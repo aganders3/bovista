@@ -1,0 +1,213 @@
+"""Stand-ins for ``bovista.Viewer`` and its visuals that are in a browser.
+
+They have the methods the adapters use. Calls are collected until the end of the
+frame and sent in one message, except those that wouldn't change anything.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import itertools
+import json
+import threading
+from typing import Any
+
+import numpy as np
+
+# How much chunk data goes in one frame. More makes data appear in fewer frames,
+# but nothing else can happen until such a message is received and drawn.
+CHUNK_BYTES_PER_FRAME = 16 * 2**20
+
+# Setters that overwrite each other's effect.
+_SAME_STATE = {'set_slice_z': 'slice', 'set_slice_plane': 'slice'}
+
+
+def _plain(value: Any) -> Any:
+    """An argument as something :func:`encode` can send."""
+    if isinstance(value, np.ndarray):
+        return np.ascontiguousarray(value)
+    if isinstance(value, (bytes, bytearray)):
+        return np.frombuffer(value, np.uint8)
+    if isinstance(value, np.generic):
+        return value.item()
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    return int(value)  # bovista's enums
+
+
+def _fingerprint(args: list[Any]) -> tuple:
+    return tuple(
+        (a.dtype.str, a.shape, hashlib.blake2b(a, digest_size=16).digest())
+        if isinstance(a, np.ndarray)
+        else repr(a)
+        for a in args
+    )
+
+
+def encode(message: dict[str, Any]) -> bytes:
+    """A message as bytes: the length of the JSON part, that part, and the arrays.
+
+    In the JSON, arrays are ``{"$array": [dtype, shape, offset]}``, with offsets
+    from the end of the JSON. Everything is aligned to 8 bytes, so the receiver
+    can use the arrays without copying them.
+    """
+    buffers: list[Any] = []
+    offset = 0
+
+    def replace(value: Any) -> dict[str, Any]:
+        nonlocal offset
+        if not isinstance(value, np.ndarray):
+            raise TypeError(f"can't send a {type(value).__name__}")
+        reference = {'$array': [value.dtype.name, value.shape, offset]}
+        padding = -value.nbytes % 8
+        buffers.extend([value.tobytes(), b'\0' * padding])
+        offset += value.nbytes + padding
+        return reference
+
+    text = json.dumps(message, default=replace, allow_nan=False, separators=(',', ':')).encode()
+    text += b' ' * (-(4 + len(text)) % 8)
+    return b''.join([len(text).to_bytes(4, 'little'), text, *buffers])
+
+
+class RemoteVisual:
+    """A visual in the browser. Any ``set_...`` method is passed on to it."""
+
+    def __init__(self, viewer: RemoteViewer, visual_id: int, chunk_bytes: int = 0) -> None:
+        self._viewer = viewer
+        self._id = visual_id
+        self._state: dict[str, tuple] = {}
+        self._lock = threading.Lock()  # chunks are set from worker threads
+        self._chunks_per_frame = max(1, CHUNK_BYTES_PER_FRAME // max(chunk_bytes, 1))
+        self._wanted: list[tuple] = []
+        self._supplied: set[tuple] = set()
+        """Chunks sent since the browser last told us what it wants."""
+
+    def __getattr__(self, name: str) -> Any:
+        if not name.startswith('set_'):
+            raise AttributeError(name)
+
+        def setter(*args: Any) -> None:
+            args = [_plain(a) for a in args]
+            state, fingerprint = _SAME_STATE.get(name, name), (name, _fingerprint(args))
+            if self._state.get(state) != fingerprint:
+                self._state[state] = fingerprint
+                self._viewer._record('call', self._id, name, args)
+
+        return setter
+
+    def set_transform(self, matrix: Any) -> None:
+        self.__getattr__('set_transform')(np.asarray(matrix, np.float32).ravel())
+
+    def set_clip_planes(self, planes: Any) -> None:
+        self.__getattr__('set_clip_planes')(np.asarray(planes, np.float32).ravel())
+
+    # -- chunks ------------------------------------------------------------------
+    def set_chunk_data_f32(self, *args: Any) -> None:
+        self._supply('set_chunk_data_f32', *args)
+
+    def set_chunk_data_rgba8(self, *args: Any) -> None:
+        self._supply('set_chunk_data_rgba8', *args)
+
+    def _supply(self, method: str, *args: Any) -> None:
+        with self._lock:
+            self._supplied.add(args[:5])
+        # copied, as the layer's data may change before this is sent
+        self._viewer._record('call', self._id, method, [*map(int, args[:5]), np.array(args[5], order='C')])
+
+    def wanted_keys(self) -> list[tuple]:
+        """What the browser said it's missing after the last frame, most urgent
+        first, but no more than should go in one."""
+        with self._lock:
+            room = self._chunks_per_frame - len(self._supplied)
+            return [key for key in self._wanted if key[:5] not in self._supplied][: max(room, 0)]
+
+    def pending_count(self) -> int:
+        return 0  # the browser reports what's left
+
+    def _on_wanted(self, flat: list[int]) -> bool:
+        """Takes the browser's answer to a frame. Returns True if it's news."""
+        wanted = [tuple(flat[i : i + 6]) for i in range(0, len(flat), 6)]
+        with self._lock:
+            changed = {key[:5] for key in wanted} != {key[:5] for key in self._wanted}
+            self._wanted = wanted
+            self._supplied.clear()
+        return changed and bool(wanted)
+
+    def __del__(self) -> None:
+        self._viewer._record('delete', self._id)
+
+
+class RemoteViewer:
+    """Collects what to draw, and turns it into messages with :meth:`flush`."""
+
+    def __init__(self, width: int, height: int) -> None:
+        self._ids = itertools.count()
+        self._streaming: dict[int, Any] = {}
+        self._operations: list[tuple] = []
+        self._scene: dict[str, Any] = {'visuals': []}
+        self.resize(width, height)
+
+    def _record(self, *operation: Any) -> None:
+        self._operations.append(operation)  # atomic, so it can be called from any thread
+
+    # -- what the canvas and adapters use ------------------------------------------
+    def new_visual(self, class_name: str, *args: Any, **kwargs: Any) -> RemoteVisual:
+        """Create a visual of a bovista class; ``args`` are the constructor's after the viewer."""
+        import weakref
+
+        visual_id = next(self._ids)
+        if not args:
+            self._record('create', visual_id, class_name, [])
+            return RemoteVisual(self, visual_id)
+        levels, max_tiles = args
+        atlas_format = kwargs['atlas_format']
+        self._record('create', visual_id, class_name, [
+            [
+                [*map(list, (v.volume_size, v.chunk_size, v.voxel_size)), v.scale_factor, list(v.translation)]
+                for v in levels
+            ],
+            int(max_tiles), 1, atlas_format,
+        ])
+        # chunks travel as float32 whatever the format
+        visual = RemoteVisual(self, visual_id, 4 * int(np.prod(levels[0].chunk_size)))
+        self._streaming[visual_id] = weakref.ref(visual)
+        return visual
+
+    def resize(self, width: int, height: int) -> None:
+        self._scene['size'] = [int(width), int(height)]
+
+    def clear_visuals(self) -> None:
+        self._scene['visuals'] = []
+
+    def add(self, visual: RemoteVisual, viewport: Any = None) -> None:
+        self._scene['visuals'].append([visual._id, None if viewport is None else [int(v) for v in viewport]])
+
+    def set_background_color(self, *color: float) -> None:
+        self._scene['background'] = color
+
+    def set_camera(self, *args: Any, **kwargs: Any) -> None:
+        self._scene['camera'] = {'args': args, **kwargs}
+
+    def prepare(self) -> None:
+        """What's missing is only known once the browser has drawn a frame."""
+
+    # -- messages ----------------------------------------------------------------------
+    def flush(self) -> bytes:
+        """Everything since the last time, as a message."""
+        operations = []
+        for _ in range(len(self._operations)):  # leaves what threads add meanwhile
+            operations.append(self._operations.pop(0))
+        return encode({'operations': operations, 'scene': self._scene})
+
+    def on_wanted(self, wanted: dict[str, list[int]]) -> bool:
+        """Takes what the browser is missing, by visual. True if any of it is new."""
+        news = False
+        for visual_id, reference in list(self._streaming.items()):
+            visual = reference()
+            if visual is None:
+                del self._streaming[visual_id]
+            else:
+                news |= visual._on_wanted(wanted.get(str(visual_id), []))
+        return news

@@ -10,6 +10,7 @@ import numpy as np
 
 from napari_bovista.chunks import Geometry, PyramidSource, SliceSource
 from napari_bovista.layers.base import BovistaBaseLayer
+from napari_bovista.visuals import new_visual
 
 # GPU memory for one layer's chunks. Only what a layer can use is allocated, and
 # bovista drops to a coarser level when the chunks in view wouldn't fit.
@@ -171,8 +172,9 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
             limit = min(limit, MAX_CHUNKS_2D)
             if self.layer.multiscale:
                 useful *= CACHED_SLICES
-        self._visual = getattr(bovista, class_name)(
+        self._visual = new_visual(
             gpu,
+            class_name,
             levels,
             max(1, min(limit, useful)),
             atlas_format='r16float' if geometry.half_float else 'r32float',

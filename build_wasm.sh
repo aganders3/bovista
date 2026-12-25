@@ -2,9 +2,9 @@
 set -e
 
 # Build WASM library for browser deployment
-# Usage: ./build_wasm.sh
+# Usage: ./build_wasm.sh [output directory]
 
-OUTPUT_DIR="examples/pkg"
+OUTPUT_DIR="${1:-examples/pkg}"
 OUTPUT_NAME="bovista"
 
 echo "🔨 Building WASM library: bovista"

@@ -19,7 +19,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-testing = ["pytest", "pytest-qt", "dask[array]", "zarr>=3"]
+web = ["tornado>=6.1"]
+testing = ["pytest", "pytest-qt", "dask[array]", "zarr>=3", "tornado>=6.1"]
 
 [project.scripts]
 napari-bovista = "napari_bovista.__main__:main"
@@ -29,6 +30,7 @@ bovista = { path = ".." }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/napari_bovista"]
+artifacts = ["src/napari_bovista/web/static/pkg/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
