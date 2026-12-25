@@ -83,7 +83,7 @@ pub fn pack_u8_label_tile(
 }
 
 /// Pack a float tile without any normalization, in the atlas's own format
-/// (`R32Float`, or `R16Float` with rounding). Contrast limits and label IDs are
+/// (`R32Float`; `R16Float` or `R16Unorm` with rounding). Contrast limits and label IDs are
 /// then in the data's own units.
 pub fn pack_f32_tile(
     data: &[f32],
@@ -94,9 +94,41 @@ pub fn pack_f32_tile(
 ) -> TileData {
     let bytes = match format {
         wgpu::TextureFormat::R32Float => bytemuck::cast_slice(data).to_vec(),
+        wgpu::TextureFormat::R16Unorm => {
+            data.iter().flat_map(|&v| (v.round() as u16).to_le_bytes()).collect()
+        }
         _ => data.iter().flat_map(|&v| half::f16::from_f32(v).to_le_bytes()).collect(),
     };
     TileData { data: bytes, z_shape, y_shape, x_shape, format }
+}
+
+/// Pack a uint16 tile without any normalization, for an `R16Unorm` or `R32Float`
+/// atlas. See [`pack_f32_tile`].
+pub fn pack_exact_u16_tile(
+    data: &[u16],
+    z_shape: u32,
+    y_shape: u32,
+    x_shape: u32,
+    format: wgpu::TextureFormat,
+) -> TileData {
+    let bytes = match format {
+        wgpu::TextureFormat::R16Unorm => bytemuck::cast_slice(data).to_vec(),
+        _ => {
+            let floats: Vec<f32> = data.iter().map(|&v| v as f32).collect();
+            bytemuck::cast_slice(&floats).to_vec()
+        }
+    };
+    TileData { data: bytes, z_shape, y_shape, x_shape, format }
+}
+
+/// The atlas format with this name in the bindings.
+pub fn atlas_format(name: &str) -> Result<wgpu::TextureFormat, String> {
+    match name {
+        "r16float" => Ok(wgpu::TextureFormat::R16Float),
+        "r32float" => Ok(wgpu::TextureFormat::R32Float),
+        "r16unorm" => Ok(wgpu::TextureFormat::R16Unorm),
+        other => Err(format!("atlas_format must be 'r16float', 'r32float' or 'r16unorm', not '{other}'")),
+    }
 }
 
 /// Pack an RGBA8 color into a float that survives a trip through an `R32Float`

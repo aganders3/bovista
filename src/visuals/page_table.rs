@@ -1,10 +1,13 @@
-// Virtual-texture page table backed by a wgpu R32Uint 2D-array texture.
+// Virtual-texture page table backed by a wgpu Rgba32Uint 2D-array texture.
 //
 // Layout:
 //   - One array layer per LOD level.
-//   - Width  = min(max_linear, max_texture_dimension_2d).
+//   - Width  = max_linear rounded up to a power of two (which volume_raymarch.wgsl
+//     relies on), at most max_texture_dimension_2d.
 //   - Height = ceil(max_linear / width).
-//   - Each texel encodes a single tile:
+//   - Each texel encodes a single tile. Green and blue hold its lowest and highest
+//     value (f32 bits), so that ray marching can skip it. Alpha is the position of
+//     its slot in the atlas, in slots: 8 bits x, 8 bits y, 16 bits z. Red:
 //       bit 31     : resident
 //       bits 29-30 : atlas_id (2 bits, 0..=3) — which of up to MAX_ATLAS_COUNT
 //                    physical atlas textures holds this tile's voxel data
@@ -48,7 +51,7 @@ impl PageTable {
         }
 
         let max_dim = device.limits().max_texture_dimension_2d;
-        let pt_width  = max_linear.min(max_dim);
+        let pt_width  = max_linear.next_power_of_two().min(1 << max_dim.ilog2());
         let pt_height = max_linear.div_ceil(pt_width);
         let num_lods  = levels.len() as u32;
 
@@ -68,7 +71,7 @@ impl PageTable {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R32Uint,
+            format: wgpu::TextureFormat::Rgba32Uint,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
@@ -89,13 +92,15 @@ impl PageTable {
     /// explicit clearing on every desired_t change.
     #[allow(clippy::too_many_arguments)]
     pub fn update(&self, queue: &wgpu::Queue, lod: usize, tz: u32, ty: u32, tx: u32,
-                  atlas_id: u32, t: u32, slot: u32) {
+                  atlas_id: u32, t: u32, slot: u32, slot_position: [u32; 3], range: (f32, f32)) {
         let (gx, gy, _gz) = self.lod_grids[lod];
         let linear = tz * gy * gx + ty * gx + tx;
         let value: u32 = (1u32 << 31)
                        | ((atlas_id & 0x3) << 29)
                        | ((t & 0x1FFF) << 16)
                        | (slot & 0xFFFF);
+        let [x, y, z] = slot_position;
+        let value = [value, range.0.to_bits(), range.1.to_bits(), x | y << 8 | z << 16];
         self.write_texel(queue, lod as u32, linear, value);
     }
 
@@ -103,10 +108,10 @@ impl PageTable {
     pub fn clear(&self, queue: &wgpu::Queue, lod: usize, tz: u32, ty: u32, tx: u32) {
         let (gx, gy, _gz) = self.lod_grids[lod];
         let linear = tz * gy * gx + ty * gx + tx;
-        self.write_texel(queue, lod as u32, linear, 0u32);
+        self.write_texel(queue, lod as u32, linear, [0; 4]);
     }
 
-    fn write_texel(&self, queue: &wgpu::Queue, layer: u32, linear: u32, value: u32) {
+    fn write_texel(&self, queue: &wgpu::Queue, layer: u32, linear: u32, value: [u32; 4]) {
         let px = linear % self.width;
         let py = linear / self.width;
         queue.write_texture(
@@ -116,10 +121,10 @@ impl PageTable {
                 origin: wgpu::Origin3d { x: px, y: py, z: layer },
                 aspect: wgpu::TextureAspect::All,
             },
-            &value.to_ne_bytes(),
+            bytemuck::bytes_of(&value),
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(self.width * 4),
+                bytes_per_row: Some(self.width * 16),
                 rows_per_image: None,
             },
             wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },

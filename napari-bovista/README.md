@@ -103,9 +103,10 @@ bovista visuals to draw from `draw()`, and register it in `layers/__init__.py`.
 
 Layers that can't be drawn show a warning and are skipped.
 
-Volumes are interpolated by default, as in vispy. bovista does that in the
-shader, so if a large volume turns slowly, `layer.interpolation3d = 'nearest'`
-about doubles the frame rate.
+Volumes are interpolated by default, as in vispy. That costs little, except on GPUs
+that can't filter 32-bit float textures: with anything but 8 or 16-bit integers,
+`layer.interpolation3d = 'nearest'` is then a lot faster. Parts of a volume that are
+outside the contrast limits are skipped where possible, so set those tightly.
 
 Known differences from vispy: `translucent` and `additive` volume rendering are
 the same (brighter is denser), attenuated MIP is approximate, the handles of

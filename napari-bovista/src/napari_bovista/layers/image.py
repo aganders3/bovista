@@ -72,11 +72,13 @@ class BovistaImageLayer(BovistaScalarFieldLayer):
         if self.layer.rgb:
             self._visual.set_rgba(True)
 
-    def _push(self, visual: Any, key: Any, data: np.ndarray) -> None:
+    def _push(self, visual: Any, source: Any, key: Any) -> None:
         if self.layer.rgb:
+            level, _, z, y, x = key
+            data = source.read(level, z, y, x)
             visual.set_chunk_data_rgba8(*key, np.ascontiguousarray(to_uint8(data)))
         else:
-            super()._push(visual, key, data)
+            super()._push(visual, source, key)
 
     def _slice_values(self) -> np.ndarray:
         # not ``.view``, which napari may rescale to suit OpenGL

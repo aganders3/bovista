@@ -5,22 +5,23 @@
 // does an AABB slab test to find the entry/exit points, then marches forward.
 //
 // Tile data is looked up via the same virtual-texture page table as the slice shader.
-// It also remembers the last tile, which speeds up marching.
+// That's slow, so a ray takes all of its samples in a tile (a "run") in one go. It
+// leaves out runs that can't change the result, given the range of values in the tile.
 //
 // Bind groups:
 //   0 — camera (view_proj matrix; shared with all other visuals)
-//   1 — atlas[0..=3], page_table, vt_uniforms, vol_uniforms
+//   1 — atlas[0..=3], atlas_sampler, page_table, vt_uniforms, vol_uniforms
 //   2 — colormap, colormap_sampler
 //
 // Multiple fragment entry points, one render pipeline per mode:
 //   fs_translucent    — front-to-back alpha compositing (Beer-Lambert, default).
-//                       Also hosts debug modes 1/2/3 via vol.debug_mode.
-//   fs_mip            — Maximum Intensity Projection (attenuation = 0 degenerates
-//                       to plain MIP; vol.attenuation > 0 weights near-camera).
+//   fs_translucent_debug — the same, with debug modes 1/2/3 via vol.debug_mode.
+//   fs_mip            — Maximum Intensity Projection.
+//   fs_attenuated_mip — the same, weighting near-camera by vol.attenuation.
 //   fs_minip          — Minimum Intensity Projection.
 //   fs_average        — Mean intensity along the ray.
 //   fs_iso            — First-hit isosurface with Phong shading and a sub-voxel
-//                       bisection refinement against the smooth (manual trilinear)
+//                       bisection refinement against the smooth (trilinear)
 //                       field; gradient stencil sized to the resident LOD.
 
 struct VTLodInfo {
@@ -64,7 +65,10 @@ struct VTUniforms {
     // 1: blend neighboring voxels instead of showing the nearest one.
     interpolate: u32,
     clip_count: u32,
-    _pad: vec2<u32>,
+    // Voxels of the next tiles that each atlas slot holds after its own, per axis.
+    apron: u32,
+    // 1: atlas_sampler blends voxels. 0: this device can't, for this format.
+    filterable: u32,
     lods: array<VTLodInfo, 16>,
     // The visible side of plane i is where dot(xyz, uv) + w >= 0.
     clip_planes: array<vec4<f32>, 8>,
@@ -87,11 +91,11 @@ struct VolumeUniforms {
     /// Full-volume voxel dimensions at LOD 0 (x, y, z).
     lod0_dims: vec3<u32>,
     /// 0=normal DVR, 1=LOD tint + tile wireframe, 2=atlas direct,
-    /// 3=step heatmap. Only honoured by fs_translucent.
+    /// 3=step heatmap. Only honoured by fs_translucent_debug.
     debug_mode: u32,
     /// Isosurface threshold in contrast-normalised raw units (0..1). fs_iso.
     iso_threshold: f32,
-    /// Attenuated-MIP falloff per accumulated normalised density. fs_mip.
+    /// Attenuated-MIP falloff per accumulated normalised density. fs_attenuated_mip.
     attenuation: f32,
     /// Per-visual opacity multiplier in [0, 1], applied to the final output.
     opacity: f32,
@@ -126,6 +130,7 @@ struct CameraUniforms {
 @group(1) @binding(1) var atlas1: texture_3d<f32>;
 @group(1) @binding(2) var atlas2: texture_3d<f32>;
 @group(1) @binding(3) var atlas3: texture_3d<f32>;
+@group(1) @binding(4) var atlas_sampler: sampler;
 @group(1) @binding(5) var page_table: texture_2d_array<u32>;
 @group(1) @binding(6) var<uniform> vt: VTUniforms;
 @group(1) @binding(7) var<uniform> vol: VolumeUniforms;
@@ -204,160 +209,143 @@ fn lookup_label(id: u32) -> vec4f {
 
 // ── Page-table sampling (see also virtual_tile.wgsl) ─────────────────────
 
+// This runs a lot, so there are no integer divisions: GPUs take long for those.
+
 // Page-table entry of tile `tc`, or 0 if it isn't resident at the displayed t.
-fn page_entry(tc: vec3u, lod: i32) -> u32 {
+// page_table.rs has the layout.
+fn page_entry(tc: vec3u, lod: i32) -> vec4u {
     let grid = vt.lods[lod].grid_dims;
-    let linear = tc.z * grid.y * grid.x + tc.y * grid.x + tc.x;
-    let pt_x = i32(linear % vt.page_table_width);
-    let pt_y = i32(linear / vt.page_table_width);
-    let entry = textureLoad(page_table, vec2i(pt_x, pt_y), lod, 0).r;
-    // bit 31 = resident; 29-30 = atlas_id (2 bits); 16-28 = t (13 bits); 0-15 = slot.
-    let resident = (entry >> 31u) & 1u;
-    let slot_t   = (entry >> 16u) & 0x1FFFu;
-    if resident == 0u || slot_t != vt.desired_t { return 0u; }
+    let linear = (tc.z * grid.y + tc.y) * grid.x + tc.x;
+    let width = vt.page_table_width; // a power of two
+    let texel = vec2u(linear & (width - 1u), linear >> firstTrailingBit(width));
+    let entry = textureLoad(page_table, texel, lod, 0);
+    let resident = (entry.r >> 31u) & 1u;
+    let slot_t   = (entry.r >> 16u) & 0x1FFFu;
+    if resident == 0u || slot_t != vt.desired_t { return vec4u(0u); }
     return entry;
 }
 
-// First texel of a tile in its atlas, given its page-table entry. Every slot has
-// LOD 0's tile dimensions.
-fn slot_origin(entry: u32) -> vec3u {
-    let slot = entry & 0xFFFFu;
-    return vt.lods[0].tile_dims * vec3u(slot % vt.atlas_cols,
-                                        (slot / vt.atlas_cols) % vt.atlas_rows,
-                                        slot / (vt.atlas_cols * vt.atlas_rows));
+// Whether the intensity modes blend neighboring voxels. A tile then has all it
+// needs from the center of its first voxels to the center of the next tile's,
+// which are in its apron. So that's the part of the volume that it covers.
+fn is_linear() -> bool {
+    return vt.interpolate != 0u;
 }
 
-// The voxel of `lod` that contains `vol_uv`.
-fn voxel_at(vol_uv: vec3f, lod: i32) -> vec3u {
-    let info = vt.lods[lod];
-    return min(vec3u(max(vol_uv, vec3f(0.0)) * info.uv_to_voxel), info.volume_dims - vec3u(1u));
-}
-
-// A tile: its voxels, from `low` up to but excluding `high`, start at texel
-// `origin` of an atlas if it's resident.
+// A resident tile: its voxels, from `low` up to but excluding `high`, start at
+// texel `origin` of an atlas.
 struct Tile {
     low: vec3u,
     lod: i32,
     high: vec3u,
     atlas_id: u32,
     origin: vec3u,
-    resident: bool,
+    // Lowest and highest value.
+    range: vec2f,
 }
 
-// The tile that was sampled last. The next sample along a ray is nearly always
-// in the same one, which saves looking it up. Starts out empty.
+// The tile that was found last. Starts out empty.
 var<private> tile: Tile;
-// The same for the other tile that's involved near a border.
-var<private> neighbor: Tile;
-
-fn look_up_tile(voxel: vec3u, lod: i32) -> Tile {
-    let tile_dims = vt.lods[lod].tile_dims;
-    let tc = voxel / tile_dims;
-    let low = tc * tile_dims;
-    let entry = page_entry(tc, lod);
-    return Tile(low, lod, low + tile_dims, (entry >> 29u) & 0x3u, slot_origin(entry), entry != 0u);
-}
-
-fn is_inside(voxel: vec3u, low: vec3u, high: vec3u) -> bool {
-    return all(voxel >= low) && all(voxel < high);
-}
+// Whether that was a success, and the part of the volume, in UV, where the search
+// has the same outcome.
+var<private> found: bool;
+var<private> region_low: vec3f;
+var<private> region_high: vec3f;
 
 // Point `tile` at the best resident LOD for `vol_uv`: the ideal one, else
-// coarser ones, else finer ones. Returns false if there is none.
-fn find_tile(vol_uv: vec3f) -> bool {
+// coarser ones, else finer ones. Returns false if there is none. `linear` has to
+// be the same every time.
+fn find_tile(vol_uv: vec3f, linear: bool) -> bool {
+    if all(vol_uv >= region_low) && all(vol_uv < region_high) { return found; }
+    found = search_tile(vol_uv, linear);
+    return found;
+}
+
+fn search_tile(vol_uv: vec3f, linear: bool) -> bool {
+    region_low = vec3f(0.0);
+    region_high = vec3f(1.0);
+    let shift = select(0.0, 0.5, linear);
     let ideal_lod = i32(vt.target_lod);
     let lod_count = i32(vt.lod_count);
     for (var i = 0; i < lod_count; i++) {
         var lod = ideal_lod + i;
         if lod >= lod_count { lod = lod_count - 1 - i; }
-        let voxel = voxel_at(vol_uv, lod);
-        if lod == tile.lod && is_inside(voxel, tile.low, tile.high) { return true; }
-        let found = look_up_tile(voxel, lod);
-        if found.resident {
-            tile = found;
+        let info = vt.lods[lod];
+        let voxel = min(vec3u(max(vol_uv * info.uv_to_voxel - shift, vec3f(0.0))),
+                        info.volume_dims - vec3u(1u));
+        let tc = vec3u((vec3f(voxel) + 0.5) / vec3f(info.tile_dims));
+        let low = tc * info.tile_dims;
+        let high = low + info.tile_dims;
+        // Another tile of this LOD may be resident, so this ends where it does.
+        region_low = max(region_low, select((vec3f(low) + shift) / info.uv_to_voxel,
+                                            vec3f(0.0), low == vec3u(0u)));
+        region_high = min(region_high, select((vec3f(high) + shift) / info.uv_to_voxel,
+                                              vec3f(1.0), high >= info.volume_dims));
+        let entry = page_entry(tc, lod);
+        if entry.r != 0u {
+            // Every slot has LOD 0's tile dimensions, plus the apron.
+            let slot = vec3u(entry.a & 0xFFu, (entry.a >> 8u) & 0xFFu, entry.a >> 16u);
+            tile = Tile(low, lod, high, (entry.r >> 29u) & 0x3u,
+                        slot * (vt.lods[0].tile_dims + vt.apron), bitcast<vec2f>(entry.gb));
             return true;
         }
     }
     return false;
 }
 
-// Returns (value, lod), or lod = -1 if nothing is resident.
-fn sample_vvt(vol_uv: vec3f) -> vec2f {
-    if !find_tile(vol_uv) { return vec2f(0.0, -1.0); }
-    let texel = tile.origin + voxel_at(vol_uv, tile.lod) - tile.low;
-    return vec2f(load_atlas(tile.atlas_id, texel), f32(tile.lod));
-}
-
-// Blend of eight neighboring texels. `step` is 1 in every direction, or 0 where
-// there's no neighbor.
-fn blend_texels(atlas: texture_3d<f32>, low: vec3u, step: vec3u, f: vec3f) -> f32 {
-    let high = low + step;
+// Blend of the eight texels around a position in the atlas, for when
+// atlas_sampler can't. No texel past `last` is read.
+fn blend_texels(atlas_id: u32, position: vec3f, last: vec3f) -> f32 {
+    let low = vec3u(position - 0.5);
+    let high = min(low + vec3u(1u), vec3u(last));
+    let f = position - 0.5 - vec3f(low);
     let front = mix(
-        mix(textureLoad(atlas, low, 0).r, textureLoad(atlas, vec3u(high.x, low.yz), 0).r, f.x),
-        mix(textureLoad(atlas, vec3u(low.x, high.y, low.z), 0).r, textureLoad(atlas, vec3u(high.xy, low.z), 0).r, f.x),
+        mix(load_atlas(atlas_id, low), load_atlas(atlas_id, vec3u(high.x, low.yz)), f.x),
+        mix(load_atlas(atlas_id, vec3u(low.x, high.y, low.z)), load_atlas(atlas_id, vec3u(high.xy, low.z)), f.x),
         f.y,
     );
     let back = mix(
-        mix(textureLoad(atlas, vec3u(low.xy, high.z), 0).r, textureLoad(atlas, vec3u(high.x, low.y, high.z), 0).r, f.x),
-        mix(textureLoad(atlas, vec3u(low.x, high.yz), 0).r, textureLoad(atlas, high, 0).r, f.x),
+        mix(load_atlas(atlas_id, vec3u(low.xy, high.z)), load_atlas(atlas_id, vec3u(high.x, low.y, high.z)), f.x),
+        mix(load_atlas(atlas_id, vec3u(low.x, high.yz)), load_atlas(atlas_id, high), f.x),
         f.y,
     );
     return mix(front, back, f.z);
 }
 
-// Trilinear blend of the voxels around `vol_uv`, in the form of sample_vvt.
-fn sample_linear(vol_uv: vec3f) -> vec2f {
-    if !find_tile(vol_uv) { return vec2f(0.0, -1.0); }
-    let lod = tile.lod;
-    let info = vt.lods[lod];
-    let last = info.volume_dims - vec3u(1u);
-    let p = clamp(vol_uv * info.uv_to_voxel - 0.5, vec3f(0.0), vec3f(last));
-    let low = vec3u(p);
-    let high = min(low + vec3u(1u), last);
-    let fraction = p - vec3f(low);
-
-    // Nearly always, all eight are in the tile that was found.
-    if all(low >= tile.low) && all(high < tile.high) {
-        let texel = tile.origin + low - tile.low;
-        let step = high - low;
-        switch tile.atlas_id {
-            case 1u: { return vec2f(blend_texels(atlas1, texel, step, fraction), f32(lod)); }
-            case 2u: { return vec2f(blend_texels(atlas2, texel, step, fraction), f32(lod)); }
-            case 3u: { return vec2f(blend_texels(atlas3, texel, step, fraction), f32(lod)); }
-            default: { return vec2f(blend_texels(atlas0, texel, step, fraction), f32(lod)); }
-        }
+// Value at a position in an atlas, in texels. `last` is the center of the last
+// texel that may be used.
+fn sample_atlas(atlas_id: u32, position: vec3f, last: vec3f, linear: bool) -> f32 {
+    if !linear { return load_atlas(atlas_id, vec3u(position)); }
+    if vt.filterable == 0u { return blend_texels(atlas_id, position, last); }
+    // All atlases that are in use have the same size.
+    let uvw = position / vec3f(textureDimensions(atlas0));
+    switch atlas_id {
+        case 1u: { return textureSampleLevel(atlas1, atlas_sampler, uvw, 0.0).r; }
+        case 2u: { return textureSampleLevel(atlas2, atlas_sampler, uvw, 0.0).r; }
+        case 3u: { return textureSampleLevel(atlas3, atlas_sampler, uvw, 0.0).r; }
+        default: { return textureSampleLevel(atlas0, atlas_sampler, uvw, 0.0).r; }
     }
-
-    // Voxels of neighboring tiles aren't next to each other in the atlas. The
-    // ones that aren't resident are left out.
-    var sum = 0.0;
-    var total = 0.0;
-    for (var i = 0u; i < 8u; i++) {
-        let up = vec3<bool>((i & 1u) != 0u, (i & 2u) != 0u, (i & 4u) != 0u);
-        let w = select(1.0 - fraction, fraction, up);
-        let weight = w.x * w.y * w.z;
-        if weight <= 0.0 { continue; }
-        let voxel = select(low, high, up);
-        var atlas_id = tile.atlas_id;
-        var texel = tile.origin + voxel - tile.low;
-        if !is_inside(voxel, tile.low, tile.high) {
-            if lod != neighbor.lod || !is_inside(voxel, neighbor.low, neighbor.high) {
-                neighbor = look_up_tile(voxel, lod);
-            }
-            if !neighbor.resident { continue; }
-            atlas_id = neighbor.atlas_id;
-            texel = neighbor.origin + voxel - neighbor.low;
-        }
-        sum += weight * load_atlas(atlas_id, texel);
-        total += weight;
-    }
-    return vec2f(sum / max(total, 1e-6), f32(lod));
 }
 
-// What the intensity modes show at `vol_uv`.
-fn sample_field(vol_uv: vec3f) -> vec2f {
-    if vt.interpolate != 0u { return sample_linear(vol_uv); }
-    return sample_vvt(vol_uv);
+// Centers of the first and last texel that samples in `tile` may use.
+fn first_texel() -> vec3f {
+    return vec3f(tile.origin) + 0.5;
+}
+fn last_texel(linear: bool) -> vec3f {
+    let end = vt.lods[tile.lod].volume_dims;
+    let size = min(tile.high, end) - tile.low;
+    // Only where there's another tile, the apron is of use.
+    let in_apron = vec3<bool>(linear) & (tile.high < end);
+    return vec3f(tile.origin + size) + select(vec3f(-0.5), vec3f(0.5), in_apron);
+}
+
+// Returns (value, lod) at one position, or lod = -1 if nothing is resident.
+fn sample_at(vol_uv: vec3f, linear: bool) -> vec2f {
+    if !find_tile(vol_uv, linear) { return vec2f(0.0, -1.0); }
+    let voxel = vol_uv * vt.lods[tile.lod].uv_to_voxel;
+    let last = last_texel(linear);
+    let position = clamp(voxel - vec3f(tile.low) + vec3f(tile.origin), first_texel(), last);
+    return vec2f(sample_atlas(tile.atlas_id, position, last, linear), f32(tile.lod));
 }
 
 // ── Shared ray-setup helpers ──────────────────────────────────────────────────
@@ -373,7 +361,6 @@ struct RaySetup {
     ray_dir: vec3f,
     vol_extent: vec3f,
     step_size: f32,
-    inv_tile0_scale_x: f32,
     hit: bool,
 }
 
@@ -424,40 +411,77 @@ fn setup_ray(exit_pos: vec3f) -> RaySetup {
     // the camera is.
     s.step_size = max(vol.relative_step_size / length(s.ray_dir / voxel_world), t_exit * 5e-7);
     s.t_start = s.t_enter + 0.5 * min(s.step_size, s.t_exit - s.t_enter);
-    s.inv_tile0_scale_x = 1.0 / vt.lods[0].tile_scale.x;
     return s;
 }
 
-// World-space advance for the next step. Resident tiles → step_size scaled to
-// the current LOD; unresident regions → jump to the next *ideal-LOD* tile
-// boundary so we skip the gap without crawling voxel-by-voxel.
-//
-// This must be the ideal-LOD tile, NOT the coarsest: tiles stream in at (and
-// around) the ideal LOD, so a coarsest-tile jump would leap a span that may
-// contain a *loaded* finer tile behind the unresident point — stepping over it
-// entirely. The ray then comes up empty and the region renders black, looking
-// like the unloaded near tile "occludes" the loaded one behind it. Jumping by
-// the ideal tile is the largest stride that can't skip a loaded tile.
-fn compute_advance(lod_f: f32, step_size: f32, vol_uv: vec3f, ray_dir: vec3f,
-                   vol_extent: vec3f, inv_tile0_scale_x: f32) -> f32 {
-    if lod_f >= 0.0 {
-        let lod_i = i32(lod_f);
-        return step_size * vt.lods[lod_i].tile_scale.x * inv_tile0_scale_x;
+// The samples that a ray takes in one tile.
+struct Run {
+    // Without a resident tile, there's one sample without a value, and `advance`
+    // leads to where there may be one.
+    resident: bool,
+    lod: i32,
+    count: i32,
+    // Where the first sample is along the ray.
+    t: f32,
+    // Distance along the ray between samples: `step_size`, scaled to the LOD.
+    advance: f32,
+    // Position of the first sample in the atlas, and the step to the next one.
+    start: vec3f,
+    delta: vec3f,
+    first: vec3f,
+    last: vec3f,
+    atlas_id: u32,
+    // Lowest and highest value in the tile.
+    range: vec2f,
+}
+
+// The run that starts at `t`. It ends where the ray does, or where another tile
+// takes over: also when that's a better LOD that's only resident further along.
+fn start_run(s: RaySetup, t: f32, linear: bool) -> Run {
+    var run: Run;
+    run.t = t;
+    let vol_uv = clamp((s.ray_origin + s.ray_dir * t - vol.vol_min) / s.vol_extent,
+                       vec3f(0.0), vec3f(1.0));
+    run.resident = find_tile(vol_uv, linear);
+
+    let duv_dt = s.ray_dir / s.vol_extent;
+    let speed = select(duv_dt, vec3f(1e-9), abs(duv_dt) < vec3f(1e-9));
+    let to_end = (select(region_low, region_high, speed > vec3f(0.0)) - vol_uv) / speed;
+    let dt = min(to_end.x, min(to_end.y, to_end.z));
+    if !run.resident {
+        run.count = 1;
+        run.advance = max(dt, s.step_size);
+        return run;
     }
-    let step_scale = vt.lods[vt.target_lod].tile_scale;
-    let duv_dt = ray_dir / vol_extent;
-    let tile_idx  = floor(vol_uv / step_scale);
-    let next_uv   = select(tile_idx, tile_idx + 1.0, duv_dt > vec3f(0.0)) * step_scale;
-    let dt_to_bound = select(
-        vec3f(1e9),
-        (next_uv - vol_uv) / duv_dt,
-        abs(duv_dt) > vec3f(1e-7)
-    );
-    return max(min(dt_to_bound.x, min(dt_to_bound.y, dt_to_bound.z)), step_size);
+
+    let info = vt.lods[tile.lod];
+    run.lod = tile.lod;
+    run.advance = s.step_size * info.tile_scale.x / vt.lods[0].tile_scale.x;
+    run.count = i32(max(ceil(min(dt, s.t_exit - t) / run.advance), 1.0));
+    run.start = vol_uv * info.uv_to_voxel - vec3f(tile.low) + vec3f(tile.origin);
+    run.delta = duv_dt * info.uv_to_voxel * run.advance;
+    run.first = first_texel();
+    run.last = last_texel(linear);
+    run.atlas_id = tile.atlas_id;
+    run.range = tile.range;
+    return run;
+}
+
+// The modes go through runs and samples in one loop, not two. The GPU works on
+// blocks of pixels in step, and with an inner loop, all would wait for the one with
+// the most samples in its tile.
+fn sample_run(run: Run, i: i32, linear: bool) -> f32 {
+    let position = clamp(run.start + f32(i) * run.delta, run.first, run.last);
+    return sample_atlas(run.atlas_id, position, run.last, linear);
 }
 
 fn contrast_normalise(raw: f32) -> f32 {
     return clamp((raw - vt.contrast_min) / (vt.contrast_max - vt.contrast_min), 0.0, 1.0);
+}
+
+// The highest that values of a run get to with contrast_normalise.
+fn highest_normalised(run: Run) -> f32 {
+    return max(contrast_normalise(run.range.x), contrast_normalise(run.range.y));
 }
 
 fn sample_colormap(adjusted: f32) -> vec4f {
@@ -468,6 +492,17 @@ fn sample_colormap(adjusted: f32) -> vec4f {
 
 @fragment
 fn fs_translucent(in: VertexOutput) -> @location(0) vec4<f32> {
+    return translucent(in, 0u);
+}
+
+@fragment
+fn fs_translucent_debug(in: VertexOutput) -> @location(0) vec4<f32> {
+    return translucent(in, vol.debug_mode);
+}
+
+// With a constant for `debug_mode`, the compiler can leave out the rest. Code that
+// never runs still costs registers, and with that, speed.
+fn translucent(in: VertexOutput, debug_mode: u32) -> vec4<f32> {
     let s = setup_ray(in.local_pos);
     if !s.hit { discard; }
 
@@ -475,76 +510,65 @@ fn fs_translucent(in: VertexOutput) -> @location(0) vec4<f32> {
     var accum_alpha = 0.0;
     var step_count  = 0u;
     var t = s.t_start;
+    let linear = is_linear();
 
-    loop {
-        if t >= s.t_exit || accum_alpha >= vol.early_exit_alpha { break; }
-        step_count += 1u;
-
-        let world_p = s.ray_origin + s.ray_dir * t;
-        let vol_uv  = clamp((world_p - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
-
-        // Mode 2: atlas direct — bypass page table, sample atlas 0 directly.
-        if vol.debug_mode == 2u {
-            let atlas_dims = textureDimensions(atlas0);
-            let raw      = load_atlas(0u, min(vec3u(vol_uv * vec3f(atlas_dims)), atlas_dims - vec3u(1u)));
-            let adjusted = contrast_normalise(raw);
-            if adjusted > 0.01 {
-                let cs         = sample_colormap(adjusted);
-                let extinction = cs.a * vol.density_scale * s.step_size;
-                let alpha      = 1.0 - exp(-extinction);
-                accum_color += (1.0 - accum_alpha) * alpha * cs.rgb;
-                accum_alpha += (1.0 - accum_alpha) * alpha;
-            }
-            t += s.step_size;
-            continue;
+    // Mode 2: atlas direct — bypass page table, sample atlas 0 directly.
+    while debug_mode == 2u && t < s.t_exit && accum_alpha < vol.early_exit_alpha {
+        let vol_uv     = clamp((s.ray_origin + s.ray_dir * t - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
+        let atlas_dims = textureDimensions(atlas0);
+        let raw        = load_atlas(0u, min(vec3u(vol_uv * vec3f(atlas_dims)), atlas_dims - vec3u(1u)));
+        let adjusted   = contrast_normalise(raw);
+        if adjusted > 0.01 {
+            let cs    = sample_colormap(adjusted);
+            let alpha = 1.0 - exp(-cs.a * vol.density_scale * s.step_size);
+            accum_color += (1.0 - accum_alpha) * alpha * cs.rgb;
+            accum_alpha += (1.0 - accum_alpha) * alpha;
         }
-
-        let result  = sample_field(vol_uv);
-        let raw     = result.x;
-        let lod_f   = result.y;
-        let advance = compute_advance(lod_f, s.step_size, vol_uv, s.ray_dir,
-                                       s.vol_extent, s.inv_tile0_scale_x);
-
-        if vol.debug_mode == 1u {
-            // Mode 1: LOD tinting.
-            let adjusted = contrast_normalise(raw);
-            if lod_f < 0.0 {
-                let extinction = 0.04 * vol.density_scale * advance;
-                let alpha = 1.0 - exp(-extinction);
-                accum_color += (1.0 - accum_alpha) * alpha * vec3f(0.2, 0.2, 1.0);
-                accum_alpha += (1.0 - accum_alpha) * alpha;
-            } else {
-                let max_lod = f32(vt.lod_count) - 1.0;
-                let lod_t   = lod_f / max(max_lod, 1.0);
-                let tint    = vec3f(
-                    clamp(lod_t * 2.0, 0.0, 1.0),
-                    clamp(2.0 - lod_t * 2.0, 0.0, 1.0),
-                    0.0,
-                );
-                if adjusted > 0.01 {
-                    let cs         = sample_colormap(adjusted);
-                    let extinction = cs.a * vol.density_scale * advance;
-                    let alpha      = 1.0 - exp(-extinction);
-                    accum_color += (1.0 - accum_alpha) * alpha * tint;
-                    accum_alpha += (1.0 - accum_alpha) * alpha;
-                }
-            }
-        } else {
-            // Mode 0: normal DVR (Beer-Lambert).
-            let adjusted = contrast_normalise(raw);
-            if adjusted > 0.01 {
-                let cs         = sample_colormap(adjusted);
-                let extinction = cs.a * vol.density_scale * advance;
-                let alpha      = 1.0 - exp(-extinction);
-                accum_color += (1.0 - accum_alpha) * alpha * cs.rgb;
-                accum_alpha += (1.0 - accum_alpha) * alpha;
-            }
-        }
-
-        t += advance;
+        t += s.step_size;
     }
 
-    if vol.debug_mode == 3u {
+    var run: Run;
+    var i = 0;
+    while accum_alpha < vol.early_exit_alpha {
+        if i >= run.count {
+            if t >= s.t_exit { break; }
+            run = start_run(s, t, linear);
+            t += run.advance * f32(run.count);
+            i = 0;
+            if !run.resident {
+                run.count = 0;
+                step_count += 1u;
+                if debug_mode == 1u {
+                    let alpha = 1.0 - exp(-0.04 * vol.density_scale * run.advance);
+                    accum_color += (1.0 - accum_alpha) * alpha * vec3f(0.2, 0.2, 1.0);
+                    accum_alpha += (1.0 - accum_alpha) * alpha;
+                }
+                continue;
+            }
+            if highest_normalised(run) <= 0.01 {
+                run.count = 0;
+                continue;
+            }
+        }
+        step_count += 1u;
+        let adjusted = contrast_normalise(sample_run(run, i, linear));
+        i++;
+        if adjusted <= 0.01 { continue; }
+
+        // Beer-Lambert.
+        let cs    = sample_colormap(adjusted);
+        let alpha = 1.0 - exp(-cs.a * vol.density_scale * run.advance);
+        var color = cs.rgb;
+        if debug_mode == 1u {
+            // Mode 1: LOD tinting.
+            let lod_t = f32(run.lod) / max(f32(vt.lod_count) - 1.0, 1.0);
+            color = vec3f(clamp(lod_t * 2.0, 0.0, 1.0), clamp(2.0 - lod_t * 2.0, 0.0, 1.0), 0.0);
+        }
+        accum_color += (1.0 - accum_alpha) * alpha * color;
+        accum_alpha += (1.0 - accum_alpha) * alpha;
+    }
+
+    if debug_mode == 3u {
         // Step-count heatmap, normalised against the largest LOD-0 dim.
         let max_dim = f32(max(vol.lod0_dims.x, max(vol.lod0_dims.y, vol.lod0_dims.z)));
         let s_norm = clamp(f32(step_count) / max_dim, 0.0, 1.0);
@@ -560,50 +584,83 @@ fn fs_translucent(in: VertexOutput) -> @location(0) vec4<f32> {
     return encode_output(vec4f(accum_color * vol.opacity, accum_alpha * vol.opacity));
 }
 
-// ── Mode: attenuated MIP ─────────────────────────────────────────────────────
-// vispy-style attenuated MIP. Attenuation is driven by accumulated *contrast-
-// normalised density*, not by raw ray distance — so empty regions don't burn
-// through the attenuation budget. attenuation = 0 degenerates to plain MIP.
+// ── Modes: MIP and attenuated MIP ────────────────────────────────────────────
 
 @fragment
 fn fs_mip(in: VertexOutput) -> @location(0) vec4<f32> {
     let s = setup_ray(in.local_pos);
     if !s.hit { discard; }
 
-    let ray_len        = max(s.t_exit - s.t_start, 1e-9);
-    let inv_ray_len    = 1.0 / ray_len;
-    let inv_clim_range = 1.0 / max(vt.contrast_max - vt.contrast_min, 1e-9);
-
     var maxval = -1.0e30;  // raw values may be negative
-    var sumval = 0.0;
     var t = s.t_start;
+    let linear = is_linear();
+    var run: Run;
+    var i = 0;
 
+    // All that's as high as the contrast limit is the same.
     loop {
-        if t >= s.t_exit { break; }
-        let world_p = s.ray_origin + s.ray_dir * t;
-        let vol_uv  = clamp((world_p - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
-        let result  = sample_field(vol_uv);
-        let raw     = result.x;
-        let lod_f   = result.y;
-        let advance = compute_advance(lod_f, s.step_size, vol_uv, s.ray_dir,
-                                       s.vol_extent, s.inv_tile0_scale_x);
-
-        if lod_f >= 0.0 {
-            let norm = clamp((raw - vt.contrast_min) * inv_clim_range, 0.0, 1.0);
-            sumval += (advance * inv_ray_len) * norm;
-            let scale = exp(-vol.attenuation * sumval);
-
-            // Future samples can't beat this — attenuation only grows.
-            if maxval > vt.contrast_max * scale { break; }
-
-            let attenuated = raw * scale;
-            if attenuated > maxval {
-                maxval = attenuated;
+        if i >= run.count {
+            if t >= s.t_exit || maxval >= vt.contrast_max { break; }
+            run = start_run(s, t, linear);
+            t += run.advance * f32(run.count);
+            i = 0;
+            if !run.resident || run.range.y <= max(maxval, vt.contrast_min) {
+                run.count = 0;
+                continue;
             }
         }
-        t += advance;
+        maxval = max(maxval, sample_run(run, i, linear));
+        i++;
     }
 
+    return maximum_color(maxval);
+}
+
+// vispy-style attenuated MIP. Attenuation is driven by accumulated *contrast-
+// normalised density*, not by raw ray distance — so empty regions don't burn
+// through the attenuation budget.
+@fragment
+fn fs_attenuated_mip(in: VertexOutput) -> @location(0) vec4<f32> {
+    let s = setup_ray(in.local_pos);
+    if !s.hit { discard; }
+
+    var maxval = -1.0e30;  // raw values may be negative
+    var t = s.t_start;
+    let linear = is_linear();
+    var run: Run;
+    var i = 0;
+
+    let inv_ray_len    = 1.0 / max(s.t_exit - s.t_start, 1e-9);
+    let inv_clim_range = 1.0 / max(vt.contrast_max - vt.contrast_min, 1e-9);
+    var sumval = 0.0;
+    loop {
+        if i >= run.count {
+            if t >= s.t_exit { break; }
+            run = start_run(s, t, linear);
+            t += run.advance * f32(run.count);
+            i = 0;
+            // Values below the contrast limits don't attenuate, and can't be seen
+            // unless they're negative, since attenuation brings those up.
+            if !run.resident || (run.range.y <= vt.contrast_min && vt.contrast_min >= 0.0) {
+                run.count = 0;
+                continue;
+            }
+        }
+        let raw  = sample_run(run, i, linear);
+        let norm = clamp((raw - vt.contrast_min) * inv_clim_range, 0.0, 1.0);
+        sumval += (run.advance * inv_ray_len) * norm;
+        let scale = exp(-vol.attenuation * sumval);
+
+        // Future samples can't beat this — attenuation only grows.
+        if maxval > vt.contrast_max * scale { break; }
+        maxval = max(maxval, raw * scale);
+        i++;
+    }
+
+    return maximum_color(maxval);
+}
+
+fn maximum_color(maxval: f32) -> vec4f {
     // Rays that never rise above the contrast floor show whatever is behind the
     // volume instead of painting an opaque box.
     if maxval <= vt.contrast_min { discard; }
@@ -619,27 +676,29 @@ fn fs_minip(in: VertexOutput) -> @location(0) vec4<f32> {
     if !s.hit { discard; }
 
     var min_val = 1.0e30;
-    var any_hit = false;
     var t = s.t_start;
+    let linear = is_linear();
+
+    var run: Run;
+    var i = 0;
 
     loop {
-        if t >= s.t_exit { break; }
-        let world_p = s.ray_origin + s.ray_dir * t;
-        let vol_uv  = clamp((world_p - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
-        let result  = sample_field(vol_uv);
-        let raw     = result.x;
-        let lod_f   = result.y;
-        let advance = compute_advance(lod_f, s.step_size, vol_uv, s.ray_dir,
-                                       s.vol_extent, s.inv_tile0_scale_x);
-
-        if lod_f >= 0.0 {
-            if raw < min_val { min_val = raw; any_hit = true; }
+        if i >= run.count {
+            if t >= s.t_exit || min_val <= vt.contrast_min { break; }
+            run = start_run(s, t, linear);
+            t += run.advance * f32(run.count);
+            i = 0;
+            if !run.resident || run.range.x >= min(min_val, vt.contrast_max) {
+                run.count = 0;
+                continue;
+            }
         }
-        t += advance;
+        min_val = min(min_val, sample_run(run, i, linear));
+        i++;
     }
 
     // Like MIP: rays that never drop below the contrast ceiling show nothing.
-    if !any_hit || min_val >= vt.contrast_max { discard; }
+    if min_val >= vt.contrast_max { discard; }
     let cs = sample_colormap(contrast_normalise(min_val));
     return encode_output(vec4f(cs.rgb * vol.opacity, vol.opacity));
 }
@@ -652,27 +711,30 @@ fn fs_average(in: VertexOutput) -> @location(0) vec4<f32> {
     if !s.hit { discard; }
 
     var sum = 0.0;
-    var n   = 0u;
+    var n   = 0;
     var t = s.t_start;
+    let linear = is_linear();
+
+    var run: Run;
+    var i = 0;
 
     loop {
-        if t >= s.t_exit { break; }
-        let world_p = s.ray_origin + s.ray_dir * t;
-        let vol_uv  = clamp((world_p - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
-        let result  = sample_field(vol_uv);
-        let raw     = result.x;
-        let lod_f   = result.y;
-        let advance = compute_advance(lod_f, s.step_size, vol_uv, s.ray_dir,
-                                       s.vol_extent, s.inv_tile0_scale_x);
-
-        if lod_f >= 0.0 {
-            sum += raw;
-            n += 1u;
+        if i >= run.count {
+            if t >= s.t_exit { break; }
+            run = start_run(s, t, linear);
+            t += run.advance * f32(run.count);
+            i = 0;
+            if !run.resident {
+                run.count = 0;
+                continue;
+            }
         }
-        t += advance;
+        sum += sample_run(run, i, linear);
+        n++;
+        i++;
     }
 
-    if n == 0u { discard; }
+    if n == 0 { discard; }
     let mean = sum / f32(n);
     let cs = sample_colormap(contrast_normalise(mean));
     return encode_output(vec4f(cs.rgb * vol.opacity, vol.opacity));
@@ -684,7 +746,7 @@ fn fs_average(in: VertexOutput) -> @location(0) vec4<f32> {
 // the normal via a 3³ Sobel-Feldman kernel.
 
 fn sample_adjusted(vol_uv: vec3f) -> f32 {
-    let r = sample_field(vol_uv);
+    let r = sample_at(vol_uv, is_linear());
     if r.y < 0.0 { return 0.0; }
     return contrast_normalise(r.x);
 }
@@ -737,25 +799,30 @@ fn fs_iso(in: VertexOutput) -> @location(0) vec4<f32> {
     var t_prev = s.t_enter;
     var hit_t = -1.0;
 
-    loop {
-        if t >= s.t_exit { break; }
-        let world_p = s.ray_origin + s.ray_dir * t;
-        let vol_uv  = clamp((world_p - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
-        let result  = sample_field(vol_uv);
-        let raw     = result.x;
-        let lod_f   = result.y;
-        let advance = compute_advance(lod_f, s.step_size, vol_uv, s.ray_dir,
-                                       s.vol_extent, s.inv_tile0_scale_x);
+    let linear = is_linear();
+    var run: Run;
+    var i = 0;
+    // Last sample before the run.
+    var t_before = s.t_enter;
 
-        if lod_f >= 0.0 {
-            let adjusted = contrast_normalise(raw);
-            if adjusted >= vol.iso_threshold {
-                hit_t = t;
-                break;
+    loop {
+        if i >= run.count {
+            if t >= s.t_exit { break; }
+            if run.resident { t_before = t - run.advance; }
+            run = start_run(s, t, linear);
+            t += run.advance * f32(run.count);
+            i = 0;
+            if !run.resident || highest_normalised(run) < vol.iso_threshold {
+                run.count = 0;
+                continue;
             }
-            t_prev = t;
         }
-        t += advance;
+        if contrast_normalise(sample_run(run, i, linear)) >= vol.iso_threshold {
+            hit_t = run.t + run.advance * f32(i);
+            t_prev = select(hit_t - run.advance, t_before, i == 0);
+            break;
+        }
+        i++;
     }
 
     if hit_t < 0.0 { discard; }
@@ -781,14 +848,13 @@ fn fs_iso(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Sobel-3³ gradient sampled at one voxel of the resident LOD per step.
     // The 3³ stencil smooths over a 3-voxel neighbourhood — much cleaner
-    // normal than a 6-tap central difference at Nearest sampling, with a
-    // 4× walk-count increase that we can afford after dropping manual
-    // trilinear.
+    // normal than a 6-tap central difference at Nearest sampling, for a
+    // 4× walk-count increase.
     //
     // sobel_gradient uses napari's `-i` formulation, so the result IS the
     // outward-pointing normal (= −∇f, pointing from high-density interior
     // toward low-density exterior) — used directly without another flip.
-    let surface_center = sample_field(surface_uv);
+    let surface_center = sample_at(surface_uv, is_linear());
     let lod_i = max(i32(surface_center.y), 0);
     let voxel = lod_voxel_size_uv(lod_i);
     let grad = sobel_gradient(surface_uv, voxel);
@@ -840,7 +906,7 @@ fn is_label(raw: f32) -> bool {
 // not-resident). This binary mask is the field whose gradient is the segment's
 // surface normal.
 fn sample_foreground(vol_uv: vec3f) -> f32 {
-    let r = sample_vvt(vol_uv);
+    let r = sample_at(vol_uv, false);
     return select(0.0, 1.0, r.y >= 0.0 && is_label(r.x));
 }
 
@@ -879,24 +945,29 @@ fn fs_label_iso(in: VertexOutput) -> @location(0) vec4<f32> {
     var t_prev = s.t_enter;
     var hit_t = -1.0;
 
-    loop {
-        if t >= s.t_exit { break; }
-        let world_p = s.ray_origin + s.ray_dir * t;
-        let vol_uv  = clamp((world_p - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
-        let result  = sample_vvt(vol_uv);
-        let raw     = result.x;
-        let lod_f   = result.y;
-        let advance = compute_advance(lod_f, s.step_size, vol_uv, s.ray_dir,
-                                       s.vol_extent, s.inv_tile0_scale_x);
+    var run: Run;
+    var i = 0;
+    // Last sample before the run.
+    var t_before = s.t_enter;
 
-        if lod_f >= 0.0 {
-            if is_label(raw) {
-                hit_t = t;
-                break;
+    loop {
+        if i >= run.count {
+            if t >= s.t_exit { break; }
+            if run.resident { t_before = t - run.advance; }
+            run = start_run(s, t, false);
+            t += run.advance * f32(run.count);
+            i = 0;
+            if !run.resident || (run.range.x == run.range.y && !is_label(run.range.x)) {
+                run.count = 0;
+                continue;
             }
-            t_prev = t;
         }
-        t += advance;
+        if is_label(sample_run(run, i, false)) {
+            hit_t = run.t + run.advance * f32(i);
+            t_prev = select(hit_t - run.advance, t_before, i == 0);
+            break;
+        }
+        i++;
     }
 
     if hit_t < 0.0 { discard; }
@@ -915,7 +986,7 @@ fn fs_label_iso(in: VertexOutput) -> @location(0) vec4<f32> {
     let surface_uv = clamp((surface_p - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
 
     // Normal from the binary-mask gradient (outward = −∇mask, high inside).
-    let surface_center = sample_vvt(surface_uv);
+    let surface_center = sample_at(surface_uv, false);
     let lod_i  = max(i32(surface_center.y), 0);
     let voxel  = lod_voxel_size_uv(lod_i);
     let grad   = sobel_gradient_mask(surface_uv, voxel);

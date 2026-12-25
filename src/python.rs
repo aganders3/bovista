@@ -132,7 +132,7 @@ impl PyViewer {
     ) -> PyResult<()> {
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("Bovista Device"),
-            required_features: wgpu::Features::empty(),
+            required_features: adapter.features() & crate::visuals::OPTIONAL_FEATURES,
             required_limits: wgpu::Limits::default(),
             memory_hints: Default::default(),
             trace: wgpu::Trace::Off,
@@ -526,8 +526,15 @@ impl PyViewer {
         staging.slice(..).map_async(wgpu::MapMode::Read, move |result| {
             let _ = tx.send(result);
         });
-        device.poll(wgpu::PollType::Wait).map_err(runtime_error)?;
-        rx.recv().map_err(runtime_error)?.map_err(runtime_error)?;
+        // Not PollType::Wait, which on Metal only checks every millisecond.
+        let mapped = loop {
+            device.poll(wgpu::PollType::Poll).map_err(runtime_error)?;
+            match rx.recv_timeout(std::time::Duration::from_micros(50)) {
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                result => break result,
+            }
+        };
+        mapped.map_err(runtime_error)?.map_err(runtime_error)?;
 
         let mapped = staging.slice(..).get_mapped_range();
         let mut pixels = Vec::with_capacity(row_bytes * self.height as usize);
@@ -951,9 +958,11 @@ macro_rules! py_vt_visual {
         #[visual_methods($rust_ty)]
         #[pymethods]
         impl $wrapper {
-            /// `atlas_format` is "r16float" (default) or "r32float". r32float
-            /// holds uint16 and float32 data exactly at twice the memory; it
-            /// only accepts tiles through `set_chunk_data_f32`.
+            /// `atlas_format` is "r16float" (default), "r32float" or "r16unorm".
+            /// r32float holds uint16 and float32 data exactly at twice the
+            /// memory. r16unorm holds uint16 data exactly at no extra memory;
+            /// where the device or visual doesn't support it, it means r32float.
+            /// Both take tiles through `set_chunk_data_f32` and `set_chunk_data_u16`.
             #[new]
             #[pyo3(signature = (viewer, levels, max_tiles, atlas_count = 1, atlas_format = "r16float"))]
             fn new(
@@ -963,13 +972,8 @@ macro_rules! py_vt_visual {
                 atlas_count: usize,
                 atlas_format: &str,
             ) -> PyResult<Self> {
-                let atlas_format = match atlas_format {
-                    "r16float" => wgpu::TextureFormat::R16Float,
-                    "r32float" => wgpu::TextureFormat::R32Float,
-                    other => return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                        "atlas_format must be 'r16float' or 'r32float', not '{other}'"
-                    ))),
-                };
+                let atlas_format = bindings_common::atlas_format(atlas_format)
+                    .map_err(pyo3::exceptions::PyValueError::new_err)?;
                 let renderer = viewer.renderer.as_ref()
                     .ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("Viewer not initialized"))?;
 
@@ -992,6 +996,7 @@ macro_rules! py_vt_visual {
                     atlas_format,
                 );
 
+                let atlas_format = visual.atlas_format();
                 let pending_chunks = visual.pending_chunks().unwrap();
                 let wanted = visual.wanted_handle();
                 let inner = Arc::new(Mutex::new(visual));
@@ -1099,22 +1104,24 @@ macro_rules! py_vt_visual {
                 Ok(())
             }
 
-            /// Provide uint16 tile data (full u16 range maps to [0, 1]).
+            /// Provide uint16 tile data. In an r16float atlas, the full u16 range
+            /// maps to [0, 1]. Others store it as is, so that contrast limits are
+            /// in the data's units.
             fn set_chunk_data_u16(
                 &self,
                 lod_level: usize, t: u32, z: u32, y: u32, x: u32,
                 data: PyReadonlyArray3<u16>,
             ) -> PyResult<()> {
-                if self.atlas_format != wgpu::TextureFormat::R16Float {
-                    return Err(pyo3::exceptions::PyValueError::new_err(
-                        "r32float atlases take tiles through set_chunk_data_f32",
-                    ));
-                }
                 let a = data.as_array();
-                let tile = $pack16(
-                    a.iter().copied(),
-                    a.shape()[0] as u32, a.shape()[1] as u32, a.shape()[2] as u32,
-                );
+                let [z_shape, y_shape, x_shape] = [0, 1, 2].map(|i| a.shape()[i] as u32);
+                let tile = if self.atlas_format == wgpu::TextureFormat::R16Float {
+                    $pack16(a.iter().copied(), z_shape, y_shape, x_shape)
+                } else {
+                    let values = data.as_slice().map_err(|_| {
+                        pyo3::exceptions::PyValueError::new_err("data must be C-contiguous")
+                    })?;
+                    bindings_common::pack_exact_u16_tile(values, z_shape, y_shape, x_shape, self.atlas_format)
+                };
                 self.pending_chunks.lock().unwrap()
                     .insert(crate::visuals::gpu_structs::TileKey { lod_level, t, z, y, x }, tile);
                 Ok(())
@@ -1128,7 +1135,7 @@ macro_rules! py_vt_visual {
             ) -> PyResult<()> {
                 if self.atlas_format != wgpu::TextureFormat::R16Float {
                     return Err(pyo3::exceptions::PyValueError::new_err(
-                        "r32float atlases take tiles through set_chunk_data_f32",
+                        "only r16float atlases take uint8 tiles; use set_chunk_data_f32",
                     ));
                 }
                 let a = data.as_array();

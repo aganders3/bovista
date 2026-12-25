@@ -230,7 +230,7 @@ impl JsViewer {
             .request_device(
                 &wgpu::DeviceDescriptor {
                     label: None,
-                    required_features: wgpu::Features::empty(),
+                    required_features: adapter.features() & crate::visuals::OPTIONAL_FEATURES,
                     required_limits: wgpu::Limits {
                         // Inherit the adapter's buffer size limit so large atlas textures
                         // and staging buffers don't hit the conservative 256 MB default.
@@ -639,9 +639,11 @@ macro_rules! js_vt_visual {
         #[visual_methods($rust_ty)]
         #[wasm_bindgen]
         impl $wrapper {
-            /// `atlas_format` is "r16float" (default) or "r32float". r32float
-            /// holds uint16 and float32 data exactly at twice the memory; it
-            /// only accepts tiles through `setChunkDataF32`.
+            /// `atlas_format` is "r16float" (default), "r32float" or "r16unorm".
+            /// r32float holds uint16 and float32 data exactly at twice the
+            /// memory. r16unorm holds uint16 data exactly at no extra memory;
+            /// where the device or visual doesn't support it, it means r32float.
+            /// Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
             #[wasm_bindgen(constructor)]
             pub fn new(
                 viewer: &JsViewer,
@@ -650,13 +652,9 @@ macro_rules! js_vt_visual {
                 atlas_count: Option<usize>,
                 atlas_format: Option<String>,
             ) -> Result<Self, JsValue> {
-                let atlas_format = match atlas_format.as_deref() {
-                    None | Some("r16float") => wgpu::TextureFormat::R16Float,
-                    Some("r32float") => wgpu::TextureFormat::R32Float,
-                    Some(other) => return Err(js_error(format!(
-                        "atlas_format must be 'r16float' or 'r32float', not '{other}'"
-                    ))),
-                };
+                let atlas_format =
+                    bindings_common::atlas_format(atlas_format.as_deref().unwrap_or("r16float"))
+                        .map_err(js_error)?;
                 let rust_levels: Vec<LodLevelConfig> =
                     levels.iter().map(|l| l.to_lod_level_config()).collect();
                 let renderer = viewer.renderer();
@@ -670,6 +668,7 @@ macro_rules! js_vt_visual {
                     atlas_count.unwrap_or(1),
                     atlas_format,
                 );
+                let atlas_format = visual.atlas_format();
                 let pending_chunks = visual.pending_chunks();
                 let wanted = visual.wanted_handle();
                 let inner = Rc::new(RefCell::new(visual));
@@ -798,7 +797,9 @@ macro_rules! js_vt_visual {
                 }
             }
 
-            /// Provide uint16 tile data (full u16 range maps to [0, 1]).
+            /// Provide uint16 tile data. In an r16float atlas, the full u16 range
+            /// maps to [0, 1]. Others store it as is, so that contrast limits are
+            /// in the data's units.
             ///
             /// TODO: switch to `({ lod, t, z, y, x, shape, channel }, data)` object-args
             /// when multi-channel support lands.
@@ -810,14 +811,16 @@ macro_rules! js_vt_visual {
                 data: &js_sys::Uint16Array,
                 z_shape: u32, y_shape: u32, x_shape: u32,
             ) -> Result<(), JsValue> {
-                if self.atlas_format != wgpu::TextureFormat::R16Float {
-                    return Err(js_error("r32float atlases take tiles through setChunkDataF32"));
-                }
                 if !check_chunk_len(data.length(), lod, t, z, y, x, z_shape, y_shape, x_shape) {
                     return Ok(());
                 }
                 if let Some(ref pending_chunks) = self.pending_chunks {
-                    let tile = $pack16(data.to_vec(), z_shape, y_shape, x_shape);
+                    let values = data.to_vec();
+                    let tile = if self.atlas_format == wgpu::TextureFormat::R16Float {
+                        $pack16(values, z_shape, y_shape, x_shape)
+                    } else {
+                        bindings_common::pack_exact_u16_tile(&values, z_shape, y_shape, x_shape, self.atlas_format)
+                    };
                     pending_chunks.lock().unwrap()
                         .insert(TileKey { lod_level: lod, t, z, y, x }, tile);
                 }
@@ -834,7 +837,7 @@ macro_rules! js_vt_visual {
                 z_shape: u32, y_shape: u32, x_shape: u32,
             ) -> Result<(), JsValue> {
                 if self.atlas_format != wgpu::TextureFormat::R16Float {
-                    return Err(js_error("r32float atlases take tiles through setChunkDataF32"));
+                    return Err(js_error("only r16float atlases take uint8 tiles; use setChunkDataF32"));
                 }
                 if !check_chunk_len(data.length(), lod, t, z, y, x, z_shape, y_shape, x_shape) {
                     return Ok(());

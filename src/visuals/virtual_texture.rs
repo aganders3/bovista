@@ -4,6 +4,7 @@ use crate::visuals::gpu_structs::{TileData, TileKey, VTLodInfo, AABB, VT_MAX_LOD
 use crate::visuals::image::SlicePlane;
 use crate::visuals::atlas::AtlasAllocator;
 use crate::visuals::page_table::PageTable;
+use crate::visuals::tile_border::{padded_tile, value_range, LowFaces, NEIGHBORS};
 use glam::Vec3;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -178,7 +179,8 @@ pub struct VirtualTextureData {
     pub atlas_count: usize,
     /// Voxel format of the atlas; incoming tiles must match it.
     /// `R16Float` (2 bytes/voxel) or `R32Float` (exact for u16 and for
-    /// integers up to 2^24, at twice the memory).
+    /// integers up to 2^24, at twice the memory), or `R16Unorm` (2 bytes/voxel,
+    /// exact for u16; see `supported_format`).
     pub atlas_format: wgpu::TextureFormat,
     pub atlas_cols: u32,
     pub atlas_rows: u32,
@@ -191,6 +193,15 @@ pub struct VirtualTextureData {
 
     // Page table (owns its own texture + view)
     pub page_table: PageTable,
+
+    /// Whether slots have room for one more voxel at the end of each axis, holding
+    /// the start of the next tiles. Linear filtering then works everywhere in a
+    /// tile. Only volumes do this.
+    apron: u32,
+    track_ranges: bool,
+    /// What's known about resident tiles besides their slot, for volumes. Has
+    /// the same keys as `slot_map`.
+    tile_info: HashMap<TileKey, TileInfo>,
 
     // TileKey → (atlas_id, slot)
     pub slot_map: HashMap<TileKey, (u32, u32)>,
@@ -259,10 +270,36 @@ pub struct VirtualTextureData {
     t_count: u32,
 }
 
+/// See [`VirtualTextureData::tile_info`].
+struct TileInfo {
+    /// Lowest and highest value, including the apron.
+    range: (f32, f32),
+    /// The voxels that go in the aprons of the tiles before this one.
+    low_faces: Option<LowFaces>,
+}
+
+/// The range of tiles nobody asked for the range of: they're never skipped.
+const ANY_VALUE: (f32, f32) = (f32::MIN, f32::MAX);
+
 impl VirtualTextureData {
+    /// Like [`Self::new`], for ray marching: keeps track of the range of values in
+    /// each tile, and with `apron`, gives tiles a border that makes the atlas
+    /// filterable.
+    pub fn for_volume(
+        device: &Device,
+        lod_levels: Vec<LodLevelConfig>,
+        max_tiles: usize,
+        atlas_count: usize,
+        atlas_format: wgpu::TextureFormat,
+        apron: bool,
+    ) -> Self {
+        Self::build(device, lod_levels, max_tiles, atlas_count, atlas_format, apron as u32, true)
+    }
+
     /// `max_tiles` is the *total* slot budget across all atlases; it's split
     /// evenly into `atlas_count` per-atlas capacities. `atlas_count` is clamped
-    /// to `[1, MAX_ATLAS_COUNT]`. `atlas_format` is `R16Float` or `R32Float`.
+    /// to `[1, MAX_ATLAS_COUNT]`. `atlas_format` is `R16Float`,
+    /// `R32Float` or, if it's supported, `R16Unorm`.
     pub fn new(
         device: &Device,
         lod_levels: Vec<LodLevelConfig>,
@@ -270,12 +307,57 @@ impl VirtualTextureData {
         atlas_count: usize,
         atlas_format: wgpu::TextureFormat,
     ) -> Self {
+        Self::build(device, lod_levels, max_tiles, atlas_count, atlas_format, 0, false)
+    }
+
+    /// The voxel format to use when `wanted` is asked for. That's what it returns,
+    /// except that not all devices have `R16Unorm`.
+    pub fn supported_format(device: &Device, wanted: wgpu::TextureFormat) -> wgpu::TextureFormat {
+        if device.features().contains(wanted.required_features()) {
+            wanted
+        } else {
+            wgpu::TextureFormat::R32Float
+        }
+    }
+
+    /// What values in the data's own units are divided by in the atlas. `R16Unorm`
+    /// textures hold integers, but shaders read them as 0 to 1.
+    pub fn value_scale(&self) -> f32 {
+        if self.atlas_format == wgpu::TextureFormat::R16Unorm { u16::MAX as f32 } else { 1.0 }
+    }
+
+    fn atlas_usage(
+        device: &Device, format: wgpu::TextureFormat, for_volume: bool,
+    ) -> wgpu::TextureUsages {
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+        // Apple GPUs compress textures that shaders only read. That makes ray
+        // marching take about twice as long (measured on an M4 Pro), so say that
+        // shaders may write to them.
+        let can_store = format == wgpu::TextureFormat::R32Float
+            || device.features().contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES);
+        if for_volume && cfg!(target_vendor = "apple") && can_store {
+            usage | wgpu::TextureUsages::STORAGE_BINDING
+        } else {
+            usage
+        }
+    }
+
+    fn build(
+        device: &Device,
+        lod_levels: Vec<LodLevelConfig>,
+        max_tiles: usize,
+        atlas_count: usize,
+        atlas_format: wgpu::TextureFormat,
+        apron: u32,
+        track_ranges: bool,
+    ) -> Self {
         assert!(!lod_levels.is_empty(), "VirtualTextureData requires at least one LOD level");
 
         let atlas_count = atlas_count.clamp(1, MAX_ATLAS_COUNT);
         let tile_size = lod_levels[0].tile_size; // (z, y, x)
 
-        let (tile_d, tile_h, tile_w) = tile_size;
+        // From here on, sizes are those of a slot.
+        let (tile_d, tile_h, tile_w) = (tile_size.0 + apron, tile_size.1 + apron, tile_size.2 + apron);
 
         // Per-atlas slot budget. Round up so the sum >= max_tiles.
         let capacity_per_atlas = max_tiles.div_ceil(atlas_count);
@@ -330,7 +412,7 @@ impl VirtualTextureData {
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D3,
                 format: atlas_format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                usage: Self::atlas_usage(device, atlas_format, track_ranges),
                 view_formats: &[],
             });
             let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
@@ -355,6 +437,9 @@ impl VirtualTextureData {
             atlas_layers: layers,
             atlas_capacity,
             page_table,
+            apron,
+            track_ranges,
+            tile_info: HashMap::new(),
             slot_map: HashMap::new(),
             last_written_slot: HashMap::new(),
             lru_map: HashMap::new(),
@@ -396,6 +481,9 @@ impl VirtualTextureData {
 
     pub fn desired_t(&self) -> u32 { self.desired_t }
 
+    /// How many voxels of the next tiles each slot holds, per axis.
+    pub fn apron(&self) -> u32 { self.apron }
+
     /// (resident, visible) — how many of the visible spatial tiles at
     /// `desired_t` are actually in the atlas right now. Useful for
     /// progress reporting; returns (0, 0) before the first prepare.
@@ -426,6 +514,7 @@ impl VirtualTextureData {
         }
         self.last_written_slot.clear();
         self.slot_map.clear();
+        self.tile_info.clear();
         self.lru_map.clear();
         self.wanted.lock().unwrap().clear();
         self.pending_chunks.lock().unwrap().clear();
@@ -489,6 +578,9 @@ impl VirtualTextureData {
         let mut dropped = 0usize;
         let mut page_table_writes = 0usize;
         let mut deferred: Vec<(TileKey, TileData)> = Vec::new();
+        // Written once it's known which tiles there are, so that new neighbors
+        // are in each other's aprons from the start.
+        let mut installs: Vec<(TileKey, TileData)> = Vec::new();
 
         for (key, data) in pending {
             if installed >= self.max_tiles_per_frame {
@@ -500,8 +592,9 @@ impl VirtualTextureData {
             // New data for a resident tile replaces it in place, so edits
             // (e.g. painting labels) show without a gap. Loaders are never
             // asked for resident tiles, so this isn't duplicate work.
-            if let Some(&(atlas_id, slot)) = self.slot_map.get(&key) {
-                self.write_tile_to_atlas(queue, atlas_id, slot, &data);
+            if self.slot_map.contains_key(&key) {
+                self.describe_tile(key, &data);
+                installs.push((key, data));
                 self.lru_map.insert(key, self.frame_counter);
                 installed += 1;
                 continue;
@@ -515,18 +608,27 @@ impl VirtualTextureData {
                 continue;
             };
 
-            self.write_tile_to_atlas(queue, atlas_id, slot, &data);
-
-            let TileKey { lod_level, t, z, y, x } = key;
-            if t == self.desired_t {
-                self.page_table.update(queue, lod_level, z, y, x, atlas_id, t, slot);
-                self.last_written_slot.insert(key.spatial(), (atlas_id, slot));
-                page_table_writes += 1;
-            }
-
             self.slot_map.insert(key, (atlas_id, slot));
+            self.describe_tile(key, &data);
+            installs.push((key, data));
             self.lru_map.insert(key, self.frame_counter);
             installed += 1;
+        }
+        let mut atlas_writes = installs.len();
+        for (key, data) in &installs {
+            self.write_tile_to_atlas(queue, *key, data);
+        }
+        if self.apron > 0 {
+            let new: HashSet<TileKey> = installs.iter().map(|(key, _)| *key).collect();
+            for (key, data) in &installs {
+                atlas_writes += self.update_aprons_before(queue, *key, data, &new);
+            }
+        }
+        for (key, _) in &installs {
+            if key.t == self.desired_t {
+                self.write_page_table_entry(queue, *key);
+                page_table_writes += 1;
+            }
         }
         // Re-queue deferred entries into pending for next frame.
         if !deferred.is_empty() {
@@ -538,20 +640,120 @@ impl VirtualTextureData {
         self.stats.process_pending_ns = started.elapsed().as_nanos() as u64;
         self.stats.tiles_installed = installed;
         self.stats.tiles_dropped = dropped;
-        self.stats.atlas_writes = installed;
+        self.stats.atlas_writes = atlas_writes;
         self.stats.page_table_writes = page_table_writes;
     }
 
-    fn write_tile_to_atlas(&self, queue: &Queue, atlas_id: u32, slot: u32, data: &TileData) {
-        let col   = slot % self.atlas_cols;
-        let row   = (slot / self.atlas_cols) % self.atlas_rows;
-        let layer = slot / (self.atlas_cols * self.atlas_rows);
+    /// Note what later tiles and the shader need to know about a new tile.
+    fn describe_tile(&mut self, key: TileKey, data: &TileData) {
+        if !self.track_ranges || !self.is_well_formed(data) {
+            return;
+        }
+        let low_faces = (self.apron > 0).then(|| LowFaces::new(data));
+        // With an apron, the range is set once that's filled in.
+        let range = if self.apron > 0 { ANY_VALUE } else { value_range(&data.data, data.format) };
+        self.tile_info.insert(key, TileInfo { range, low_faces });
+    }
+
+    fn write_page_table_entry(&mut self, queue: &Queue, key: TileKey) {
+        let Some(&(atlas_id, slot)) = self.slot_map.get(&key) else { return };
+        let range = self.tile_info.get(&key).map_or(ANY_VALUE, |info| info.range);
+        let TileKey { lod_level, t, z, y, x } = key;
+        self.page_table.update(queue, lod_level, z, y, x, atlas_id, t, slot, self.slot_position(slot), range);
+        self.last_written_slot.insert(key.spatial(), (atlas_id, slot));
+    }
+
+    /// Put the start of a new tile in the aprons of the tiles before it, except
+    /// for `new` ones, which have it already. Returns the number of writes.
+    fn update_aprons_before(
+        &mut self, queue: &Queue, key: TileKey, data: &TileData, new: &HashSet<TileKey>,
+    ) -> usize {
+        if !self.is_well_formed(data) {
+            return 0;
+        }
+        let bpv = data.bytes_per_voxel();
+        let mut writes = 0;
+        for (dz, dy, dx) in NEIGHBORS {
+            let (Some(z), Some(y), Some(x)) =
+                (key.z.checked_sub(dz), key.y.checked_sub(dy), key.x.checked_sub(dx)) else { continue };
+            let before = TileKey { z, y, x, ..key };
+            let Some(&(atlas_id, slot)) = self.slot_map.get(&before) else { continue };
+            if new.contains(&before) {
+                continue;
+            }
+            // One voxel thick towards that tile, and all of it in other directions.
+            let shape = (
+                if dz > 0 { 1 } else { data.z_shape },
+                if dy > 0 { 1 } else { data.y_shape },
+                if dx > 0 { 1 } else { data.x_shape },
+            );
+            let Some(info) = self.tile_info.get_mut(&before) else { continue };
+            let bytes = LowFaces::block(data, shape);
+            let range = value_range(&bytes, data.format);
+            info.range = (info.range.0.min(range.0), info.range.1.max(range.1));
+            let mut origin = self.slot_origin(slot);
+            origin.z += dz * self.tile_size.0;
+            origin.y += dy * self.tile_size.1;
+            origin.x += dx * self.tile_size.2;
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.atlas_textures[atlas_id as usize],
+                    mip_level: 0,
+                    origin,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(shape.2 * bpv),
+                    rows_per_image: Some(shape.1),
+                },
+                wgpu::Extent3d { width: shape.2, height: shape.1, depth_or_array_layers: shape.0 },
+            );
+            writes += 1;
+            if self.last_written_slot.get(&before.spatial()) == Some(&(atlas_id, slot)) {
+                self.write_page_table_entry(queue, before);
+            }
+        }
+        writes
+    }
+
+    /// Where a slot is in its atlas (x, y, z), in slots.
+    fn slot_position(&self, slot: u32) -> [u32; 3] {
+        [
+            slot % self.atlas_cols,
+            slot / self.atlas_cols % self.atlas_rows,
+            slot / (self.atlas_cols * self.atlas_rows),
+        ]
+    }
+
+    /// First texel of a slot in its atlas.
+    fn slot_origin(&self, slot: u32) -> wgpu::Origin3d {
         let (tile_d, tile_h, tile_w) = self.tile_size;
-        let origin = wgpu::Origin3d {
-            x: col   * tile_w,
-            y: row   * tile_h,
-            z: layer * tile_d,
-        };
+        let [x, y, z] = self.slot_position(slot);
+        wgpu::Origin3d {
+            x: x * (tile_w + self.apron),
+            y: y * (tile_h + self.apron),
+            z: z * (tile_d + self.apron),
+        }
+    }
+
+    /// Whether a tile has the atlas's format, fits a slot, and has as many bytes
+    /// as its shape says.
+    fn is_well_formed(&self, data: &TileData) -> bool {
+        let (tile_d, tile_h, tile_w) = self.tile_size;
+        let voxels = data.z_shape as usize * data.y_shape as usize * data.x_shape as usize;
+        data.format == self.atlas_format
+            && data.data.len() == voxels * data.bytes_per_voxel() as usize
+            && data.x_shape <= tile_w
+            && data.y_shape <= tile_h
+            && data.z_shape <= tile_d
+    }
+
+    fn write_tile_to_atlas(&mut self, queue: &Queue, key: TileKey, data: &TileData) {
+        let Some(&(atlas_id, slot)) = self.slot_map.get(&key) else { return };
+        let (tile_d, tile_h, tile_w) = self.tile_size;
+        let origin = self.slot_origin(slot);
         let atlas_texture = &self.atlas_textures[atlas_id as usize];
         let bpv = data.bytes_per_voxel() as usize;
 
@@ -567,22 +769,40 @@ impl VirtualTextureData {
         //      transposed to the same total). Boundary tiles are always <= the
         //      slot, so a larger extent is by definition malformed.
         // Native/Python derive the shape from the array and never hit either.
-        let expected = data.z_shape as usize
-            * data.y_shape as usize
-            * data.x_shape as usize
-            * bpv;
-        if data.format != self.atlas_format
-            || data.data.len() != expected
-            || data.x_shape > tile_w
-            || data.y_shape > tile_h
-            || data.z_shape > tile_d
-        {
+        if !self.is_well_formed(data) {
             log::warn!(
                 "write_tile_to_atlas: skipping malformed tile — {} bytes, shape \
-                 z={} y={} x={}, {:?} (expected {expected} bytes, slot \
+                 z={} y={} x={}, {:?} (slot \
                  {tile_d}x{tile_h}x{tile_w}, {:?})",
                 data.data.len(), data.z_shape, data.y_shape, data.x_shape,
                 data.format, self.atlas_format,
+            );
+            return;
+        }
+
+        if self.apron > 0 {
+            let next = |(dz, dy, dx): (u32, u32, u32)| {
+                let key = TileKey { z: key.z + dz, y: key.y + dy, x: key.x + dx, ..key };
+                self.tile_info.get(&key).and_then(|info| info.low_faces.as_ref())
+            };
+            let bytes = padded_tile(data, self.tile_size, next);
+            if let Some(info) = self.tile_info.get_mut(&key) {
+                info.range = value_range(&bytes, data.format);
+            }
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.atlas_textures[atlas_id as usize],
+                    mip_level: 0,
+                    origin,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some((tile_w + 1) * bpv as u32),
+                    rows_per_image: Some(tile_h + 1),
+                },
+                wgpu::Extent3d { width: tile_w + 1, height: tile_h + 1, depth_or_array_layers: tile_d + 1 },
             );
             return;
         }
@@ -768,9 +988,7 @@ impl VirtualTextureData {
                                 z: spatial.z, y: spatial.y, x: spatial.x };
             let Some(&(atlas_id, slot)) = self.slot_map.get(&key) else { continue; };
             if self.last_written_slot.get(spatial) == Some(&(atlas_id, slot)) { continue; }
-            self.page_table.update(queue,
-                spatial.lod_level, spatial.z, spatial.y, spatial.x, atlas_id, target, slot);
-            self.last_written_slot.insert(*spatial, (atlas_id, slot));
+            self.write_page_table_entry(queue, key);
             writes += 1;
         }
         self.stats.refresh_page_table_ns = t0.elapsed().as_nanos() as u64;
@@ -824,6 +1042,7 @@ impl VirtualTextureData {
                 continue;
             }
             self.slot_map.remove(&vkey);
+            self.tile_info.remove(&vkey);
             self.lru_map.remove(&vkey);
             self.atlas_allocators[vatlas as usize].free(vslot);
             let spatial = vkey.spatial();
