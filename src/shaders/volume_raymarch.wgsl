@@ -19,6 +19,7 @@
 //   0 — camera (view_proj matrix; shared with all other visuals)
 //   1 — atlas[0..=3], atlas_sampler, page_table, vt_uniforms, vol_uniforms
 //   2 — colormap, colormap_sampler
+//   3 — depths to draw between (only for fs_..._between)
 //
 // Multiple fragment entry points, one render pipeline per mode:
 //   fs_translucent    — front-to-back alpha compositing (Beer-Lambert, default).
@@ -167,6 +168,12 @@ fn load_atlas(atlas_id: u32, texel: vec3u) -> Voxel {
 // (alpha is preserved).
 @group(2) @binding(0) var colormap: texture_2d<f32>;
 @group(2) @binding(1) var colormap_sampler: sampler;
+
+// ── Group 3: depths to draw between ──────────────────────────────────────────
+
+// Either can also be a single texel for the whole canvas.
+@group(3) @binding(0) var depth_from: texture_2d<f32>;
+@group(3) @binding(1) var depth_to: texture_2d<f32>;
 
 // ── Vertex stage ──────────────────────────────────────────────────────────────
 
@@ -425,6 +432,49 @@ fn setup_ray(exit_pos: vec3f) -> RaySetup {
     return s;
 }
 
+// ── Drawing between two depths ───────────────────────────────────────────────
+//
+// Translucent and average volumes fill space, so other visuals can be in them. Those
+// are drawn first, and the volume in two parts: what's behind them, then what's in
+// front. That's what fs_..._between are for.
+
+// Whether the ray ends at depth_to instead of at the end of the volume,
+var<private> is_cut: bool;
+// and how much of what's left of the ray from depth_from on is before that.
+var<private> coverage: f32;
+
+fn load_depth(depths: texture_2d<f32>, pixel: vec2f) -> f32 {
+    return textureLoad(depths, min(vec2u(pixel), textureDimensions(depths) - vec2u(1u)), 0).r;
+}
+
+fn setup_ray_between(in: VertexOutput) -> RaySetup {
+    var s = setup_ray(in.local_pos);
+    let from_depth = load_depth(depth_from, in.clip_position.xy);
+    let to_depth = load_depth(depth_to, in.clip_position.xy);
+    // Nothing is at 1, which is what depth buffers are cleared to.
+    if !s.hit || from_depth >= 1.0 || from_depth >= to_depth {
+        s.hit = false;
+        return s;
+    }
+    // Clip coordinates change linearly along the ray.
+    let start = camera.view_proj * (vol.model * vec4f(s.ray_origin, 1.0));
+    let change = camera.view_proj * (vol.model * vec4f(s.ray_dir, 0.0));
+    if from_depth > 0.0 { s.t_enter = max(s.t_enter, t_at_depth(from_depth, start, change)); }
+    let end = s.t_exit;
+    if to_depth < 1.0 { s.t_exit = min(end, t_at_depth(to_depth, start, change)); }
+
+    s.hit = s.t_exit > s.t_enter;
+    s.t_start = s.t_enter + 0.5 * min(s.step_size, s.t_exit - s.t_enter);
+    is_cut = s.t_exit < end;
+    coverage = clamp((s.t_exit - s.t_enter) / max(end - s.t_enter, 1e-9), 0.0, 1.0);
+    return s;
+}
+
+fn t_at_depth(depth: f32, start: vec4f, change: vec4f) -> f32 {
+    let speed = change.z - depth * change.w;
+    return (depth * start.w - start.z) / select(speed, 1e-20, abs(speed) < 1e-20);
+}
+
 // The samples that a ray takes in one tile.
 struct Run {
     // Without a resident tile, there's one sample without a value, and `advance`
@@ -553,18 +603,27 @@ fn index_of(v: Four, wanted: f32) -> i32 {
 
 @fragment
 fn fs_translucent(in: VertexOutput) -> @location(0) vec4<f32> {
-    return translucent(in, 0u);
+    return translucent(setup_ray(in.local_pos), 0u, false);
+}
+
+@fragment
+fn fs_translucent_between(in: VertexOutput) -> @location(0) vec4<f32> {
+    return translucent(setup_ray_between(in), 0u, true);
 }
 
 @fragment
 fn fs_translucent_debug(in: VertexOutput) -> @location(0) vec4<f32> {
-    return translucent(in, vol.debug_mode);
+    return translucent(setup_ray(in.local_pos), vol.debug_mode, false);
 }
 
-// With a constant for `debug_mode`, the compiler can leave out the rest. Code that
+@fragment
+fn fs_translucent_debug_between(in: VertexOutput) -> @location(0) vec4<f32> {
+    return translucent(setup_ray_between(in), vol.debug_mode, true);
+}
+
+// With constants for `debug_mode` and `between`, the compiler can leave out the rest. Code that
 // never runs still costs registers, and with that, speed.
-fn translucent(in: VertexOutput, debug_mode: u32) -> vec4<f32> {
-    let s = setup_ray(in.local_pos);
+fn translucent(s: RaySetup, debug_mode: u32, between: bool) -> vec4<f32> {
     if !s.hit { discard; }
 
     var accum_color = vec3f(0.0);
@@ -611,6 +670,17 @@ fn translucent(in: VertexOutput, debug_mode: u32) -> vec4<f32> {
         for (; i < run.count && ray.a < vol.early_exit_alpha; i++) {
             ray = translucent_step(ray, sample_run(run, i, linear), run, debug_mode);
             step_count += 1u;
+        }
+
+        // Each sample stands for a whole step, so the last one reaches up to half a step
+        // too far or not far enough. That would show as bands on what the ray ends at, so
+        // add what's missing. If that's less than nothing, this takes it away again.
+        if between && is_cut && t >= s.t_exit && ray.a < vol.early_exit_alpha {
+            let voxel = sample_run(run, run.count - 1, linear);
+            let last_t = max(t - run.advance, s.t_enter + 0.5 * s.step_size);
+            if !is_clear(voxel) {
+                ray = behind(ray, translucent_color(voxel, s.t_exit - last_t - 0.5 * run.advance));
+            }
         }
     }
 
@@ -824,7 +894,17 @@ fn minip(in: VertexOutput, needs_place: bool) -> vec4f {
 
 @fragment
 fn fs_average(in: VertexOutput) -> @location(0) vec4<f32> {
-    let s = setup_ray(in.local_pos);
+    return average(setup_ray(in.local_pos), 1.0);
+}
+
+// Every part of the ray counts the same, so what a ray ends at counts for the rest of it.
+@fragment
+fn fs_average_between(in: VertexOutput) -> @location(0) vec4<f32> {
+    let s = setup_ray_between(in);
+    return average(s, coverage);
+}
+
+fn average(s: RaySetup, weight: f32) -> vec4f {
     if !s.hit { discard; }
 
     var sum = Voxel();
@@ -847,7 +927,8 @@ fn fs_average(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     if n == 0 { discard; }
-    return encode_output(projected_color(sum / f32(n)) * vol.opacity);
+    // The weight isn't part of the color, so it comes after encoding.
+    return encode_output(projected_color(sum / f32(n)) * vol.opacity) * weight;
 }
 
 // ── Mode: isosurface ─────────────────────────────────────────────────────────

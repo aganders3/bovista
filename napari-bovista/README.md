@@ -135,8 +135,10 @@ outside the contrast limits are skipped where possible, so set those tightly.
 
 Known differences from vispy: `translucent` and `additive` volume rendering are the
 same (brighter is denser, or for RGBA, alpha is the opacity of a voxel). Those and
-`average` have no depth: they never hide other layers, and what's inside or in front of
-them is drawn over them. Attenuated
+`average` show what's inside them at its depth, if their blending is `translucent`: the
+part of the volume in front covers it. Images start out as `translucent_no_depth`, which
+draws layers strictly in order. Only the depth of the nearest object counts, so what's
+seen through a see-through one isn't covered by the volume between the two. Attenuated
 MIP is approximate, the handles of selected shapes are square, the coordinate grid
 only has lines at the labels, and `viewer.screenshot(canvas_only=False)` leaves the
 canvas blank on macOS and Windows unless `NAPARI_BOVISTA_PRESENT=bitmap` is set.

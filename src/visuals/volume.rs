@@ -1,10 +1,10 @@
 // Force recompilation when any shader file changes.
 const _SHADER_HASH: &str = env!("SHADER_HASH");
 
-use crate::visual::{BlendMode, ColorMode, Transform, Visual};
+use crate::visual::{BlendMode, ColorMode, DepthUse, Transform, Visual};
 use crate::visuals::colormap::ColormapLut;
 use crate::visuals::virtual_texture::{LodLevelConfig, PendingChunks, VirtualTextureData};
-use crate::visuals::gpu_structs::{blend_state, depth_state, ClipPlanes, AABB, VolumeVertex, VolumeUniforms, VTUniforms, VT_MAX_LODS};
+use crate::visuals::gpu_structs::{blend_state, depth_range_layout, depth_state, ClipPlanes, AABB, VolumeVertex, VolumeUniforms, VTUniforms, VT_MAX_LODS};
 use std::collections::HashMap;
 use wgpu::RenderPass;
 
@@ -30,10 +30,26 @@ impl VolumeRenderMode {
         !matches!(self, Self::Translucent | Self::Average)
     }
 
+    /// What to do with depth. The other modes could stop at what's in front of them
+    /// too, but they paint opaque pixels: all that's in the volume would get lost
+    /// behind the slightest noise.
+    fn depth_use(self, blend_mode: BlendMode, see_through: bool) -> DepthUse {
+        match blend_mode {
+            BlendMode::Normal | BlendMode::Additive if !self.has_depth() => DepthUse::Reads,
+            BlendMode::Normal | BlendMode::Opaque if self.has_depth() => {
+                DepthUse::Writes { see_through: see_through && blend_mode == BlendMode::Normal }
+            }
+            _ => DepthUse::InOrder,
+        }
+    }
+
     /// Extras and depth only get a pipeline of their own because they slow down
     /// the others.
-    fn fragment_entry(self, extras: &VolumeUniformExtras, with_depth: bool) -> &'static str {
+    fn fragment_entry(self, extras: &VolumeUniformExtras, with_depth: bool, depth_use: DepthUse) -> &'static str {
         match self {
+            Self::Translucent if depth_use == DepthUse::Reads && extras.debug_mode != 0 => "fs_translucent_debug_between",
+            Self::Translucent if depth_use == DepthUse::Reads => "fs_translucent_between",
+            Self::Average if depth_use == DepthUse::Reads => "fs_average_between",
             Self::Mip if with_depth && extras.attenuation != 0.0 => "fs_attenuated_mip_depth",
             Self::Mip if with_depth      => "fs_mip_depth",
             Self::Minip if with_depth    => "fs_minip_depth",
@@ -136,9 +152,12 @@ pub struct VolumeCore {
     mode: VolumeRenderMode,
     shader: wgpu::ShaderModule,
     pipeline_layout: wgpu::PipelineLayout,
+    /// The same, plus the bind group with depths to draw between.
+    reading_pipeline_layout: wgpu::PipelineLayout,
     surface_format: wgpu::TextureFormat,
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     pipeline_key: PipelineKey,
+    depth_use: DepthUse,
 
     contrast_limits: (f32, f32),
     relative_step_size: f32,
@@ -331,6 +350,13 @@ impl VolumeCore {
             bind_group_layouts: &[camera_bind_group_layout, &vt_bgl, colormap.layout()],
             push_constant_ranges: &[],
         });
+        let reading_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Depth Reading Volume Pipeline Layout"),
+            bind_group_layouts: &[
+                camera_bind_group_layout, &vt_bgl, colormap.layout(), &depth_range_layout(device),
+            ],
+            push_constant_ranges: &[],
+        });
         let default_name = match mode {
             VolumeRenderMode::Translucent   => "DirectVolume",
             VolumeRenderMode::Mip           => "MipVolume",
@@ -353,9 +379,11 @@ impl VolumeCore {
             mode,
             shader,
             pipeline_layout,
+            reading_pipeline_layout,
             surface_format,
             pipelines: HashMap::new(),
             pipeline_key: ("", BlendMode::Normal, false),
+            depth_use: DepthUse::InOrder,
             contrast_limits: (0.0, 1.0),
             relative_step_size: 1.0,
             blend_mode: BlendMode::Normal,
@@ -378,10 +406,13 @@ impl VolumeCore {
         let mut depth_stencil = depth_state(self.blend_mode);
         let uses_depth = depth_stencil.depth_compare != wgpu::CompareFunction::Always;
         let with_depth = uses_depth && self.mode.has_depth();
-        // Without a depth of its own, a volume counts as being where its box ends:
-        // hidden by all that's in it, and it hides nothing.
+        // Opaque volumes without a depth of their own count as being where their box ends:
+        // hidden by all that's in it, and they hide nothing.
         depth_stencil.depth_write_enabled &= with_depth;
-        let entry = self.mode.fragment_entry(extras, with_depth);
+        let see_through = self.opacity < 1.0 || self.vt.holds_colors();
+        self.depth_use = self.mode.depth_use(self.blend_mode, see_through);
+        let reads_depth = self.depth_use == DepthUse::Reads;
+        let entry = self.mode.fragment_entry(extras, with_depth, self.depth_use);
         self.pipeline_key = (entry, self.blend_mode, self.interpolate);
         if self.pipelines.contains_key(&self.pipeline_key) {
             return;
@@ -393,7 +424,7 @@ impl VolumeCore {
         ];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Volume Render Pipeline"),
-            layout: Some(&self.pipeline_layout),
+            layout: Some(if reads_depth { &self.reading_pipeline_layout } else { &self.pipeline_layout }),
             vertex: wgpu::VertexState {
                 module: &self.shader,
                 entry_point: Some("vs_main"),
@@ -422,7 +453,8 @@ impl VolumeCore {
                 polygon_mode: wgpu::PolygonMode::Fill,
                 conservative: false,
             },
-            depth_stencil: Some(depth_stencil),
+            // What reads depth is drawn in a pass without a depth buffer.
+            depth_stencil: (!reads_depth).then_some(depth_stencil),
             multisample: wgpu::MultisampleState { count: 1, mask: !0, alpha_to_coverage_enabled: false },
             multiview: None,
             cache: None,
@@ -610,6 +642,7 @@ macro_rules! impl_volume_visual {
             fn set_visible(&mut self, visible: bool) { self.core.visible = visible; }
             fn set_blend_mode(&mut self, mode: BlendMode) { self.core.set_blend_mode(mode); }
             fn blend_mode(&self) -> BlendMode { self.core.blend_mode() }
+            fn depth_use(&self) -> DepthUse { self.core.depth_use }
             fn set_opacity(&mut self, opacity: f32) { self.core.set_opacity(opacity); }
             fn opacity(&self) -> f32 { self.core.opacity() }
             fn name(&self) -> &str { &self.core.name }
