@@ -56,6 +56,9 @@ pub struct Camera {
     pub far: f32,
     pub projection_mode: ProjectionMode,
     pub ortho_height: f32,
+    /// Flip the image left-right. Needed to show data whose axes form a
+    /// left-handed frame on screen, which no rotation can reproduce.
+    pub mirrored: bool,
 }
 
 impl Camera {
@@ -70,11 +73,17 @@ impl Camera {
             far: 100.0,
             projection_mode: ProjectionMode::Perspective,
             ortho_height: 2.0,
+            mirrored: false,
         }
     }
 
     pub fn view_matrix(&self) -> Mat4 {
-        Mat4::look_at_rh(self.position, self.target, self.up)
+        let view = Mat4::look_at_rh(self.position, self.target, self.up);
+        if self.mirrored {
+            Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0)) * view
+        } else {
+            view
+        }
     }
 
     pub fn projection_matrix(&self) -> Mat4 {
@@ -132,6 +141,7 @@ impl Camera {
         let forward = (self.target - self.position).normalize();
         let right = forward.cross(self.up).normalize();
         let up = right.cross(forward).normalize();
+        let right = if self.mirrored { -right } else { right };
 
         // Move both position and target
         let offset = right * delta_x + up * delta_y;

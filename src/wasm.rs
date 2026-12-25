@@ -39,6 +39,14 @@ impl From<crate::ProjectionMode> for JsProjectionMode {
 pub enum JsBlendMode {
     Normal = 0,
     Additive = 1,
+    /// Like Normal but ignores depth: visuals composite in scene order.
+    NormalNoDepth = 2,
+    /// Replace what's already drawn.
+    Opaque = 3,
+    /// Per-channel minimum with what's already drawn.
+    Minimum = 4,
+    /// Per-channel product with what's already drawn.
+    Multiplicative = 5,
 }
 
 impl From<JsBlendMode> for BlendMode {
@@ -46,6 +54,10 @@ impl From<JsBlendMode> for BlendMode {
         match mode {
             JsBlendMode::Normal => BlendMode::Normal,
             JsBlendMode::Additive => BlendMode::Additive,
+            JsBlendMode::NormalNoDepth => BlendMode::NormalNoDepth,
+            JsBlendMode::Opaque => BlendMode::Opaque,
+            JsBlendMode::Minimum => BlendMode::Minimum,
+            JsBlendMode::Multiplicative => BlendMode::Multiplicative,
         }
     }
 }
@@ -55,6 +67,10 @@ impl From<BlendMode> for JsBlendMode {
         match mode {
             BlendMode::Normal => JsBlendMode::Normal,
             BlendMode::Additive => JsBlendMode::Additive,
+            BlendMode::NormalNoDepth => JsBlendMode::NormalNoDepth,
+            BlendMode::Opaque => JsBlendMode::Opaque,
+            BlendMode::Minimum => JsBlendMode::Minimum,
+            BlendMode::Multiplicative => JsBlendMode::Multiplicative,
         }
     }
 }
@@ -215,17 +231,7 @@ impl JsViewer {
         self.renderer.update_camera(&self.camera);
 
         // Prepare scene (this triggers chunk loading callbacks)
-        let camera_info = crate::visual::CameraInfo {
-            position: self.camera.position,
-            target: self.camera.target,
-            fov_y: self.camera.fov_y,
-            viewport_width: self.config.width,
-            viewport_height: self.config.height,
-            frustum: self.camera.frustum_planes(),
-            projection_mode: self.camera.projection_mode,
-            ortho_height: self.camera.ortho_height,
-            view_proj: self.camera.view_projection_matrix(),
-        };
+        let camera_info = crate::visual::CameraInfo::new(&self.camera, self.config.width, self.config.height);
         self.scene.prepare(self.renderer.device(), self.renderer.queue(), &camera_info);
 
         // DEBUG: Log once at frame 60
