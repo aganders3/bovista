@@ -13,7 +13,7 @@ pub mod virtual_texture;
 pub mod volume;
 
 pub use custom::Custom;
-pub use geometry::{Markers, Mesh, Segments};
+pub use geometry::{Markers, Mesh, Segments, Sprites};
 pub use image::{Image, SliceOrientation, SlicePlane};
 pub use labels::Labels;
 pub use lines::Lines;

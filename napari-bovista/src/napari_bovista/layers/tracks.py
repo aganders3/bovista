@@ -6,7 +6,9 @@ from typing import Any
 
 import numpy as np
 
-from napari_bovista.layers.geometry import BovistaGeometryLayer, rgba, to_f32
+from napari_bovista.layers.geometry import BovistaGeometryLayer
+from napari_bovista.text import make_font
+from napari_bovista.visuals import rgba, to_f32
 
 
 class BovistaTracksLayer(BovistaGeometryLayer):
@@ -16,7 +18,7 @@ class BovistaTracksLayer(BovistaGeometryLayer):
         for emitter in (
             events.tail_width, events.tail_length, events.head_length, events.display_tail,
             events.display_graph, events.color_by, events.colormap, events.hide_completed_tracks,
-            events.rebuild_tracks, events.rebuild_graph,
+            events.rebuild_tracks, events.rebuild_graph, events.display_id,
         ):
             emitter.connect(self._on_data_change)
 
@@ -33,6 +35,15 @@ class BovistaTracksLayer(BovistaGeometryLayer):
             )
         return visuals
 
+    def _update_text(self, gpu: Any) -> list[Any]:
+        layer = self.layer
+        if not layer.display_id:
+            return []
+        labels, positions = layer.track_labels
+        if not labels:
+            return []
+        return self._visuals.text(gpu, 'ids', positions, labels, 'white', make_font(8, self._pixel_ratio))
+
     def _set_lines(self, gpu: Any, name: str, points: Any, connected: Any, times: Any, colors: Any) -> list[Any]:
         if points is None or len(points) < 2:
             return []
@@ -44,7 +55,7 @@ class BovistaTracksLayer(BovistaGeometryLayer):
         if len(starts) == 0:
             return []
         points = to_f32(points)  # in xyz order already
-        visual = self._visual(gpu, name, 'Segments')
+        visual = self._visuals.get(gpu, name, 'Segments')
         visual.set_data(points[starts], points[starts + 1], colors[starts], colors[starts + 1])
         visual.set_width(float(self.layer.tail_width) * self._pixel_ratio)
         return [visual]

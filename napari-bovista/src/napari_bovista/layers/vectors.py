@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from napari_bovista.layers.geometry import BovistaGeometryLayer, zyx_to_xyz
+from napari_bovista.layers.geometry import BovistaGeometryLayer
+from napari_bovista.visuals import zyx_to_xyz
 
 
 class BovistaVectorsLayer(BovistaGeometryLayer):
@@ -24,4 +25,4 @@ class BovistaVectorsLayer(BovistaGeometryLayer):
         vertices, faces = generate_vector_meshes(
             layer._view_data, layer.edge_width, layer.length, layer.vector_style
         )
-        return self._set_triangles(gpu, 'vectors', zyx_to_xyz(vertices), faces, layer._view_face_color)
+        return self._visuals.triangles(gpu, 'vectors', zyx_to_xyz(vertices), faces, layer._view_face_color)

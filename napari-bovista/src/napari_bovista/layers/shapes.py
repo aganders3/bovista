@@ -4,14 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
-import numpy as np
 from napari.settings import get_settings
 
-from napari_bovista.layers.geometry import BovistaGeometryLayer, pad_xyz, rgba, to_f32, zyx_to_xyz
-from napari_bovista.layers.points import symbol_numbers
+from napari_bovista.layers.geometry import BovistaTextLayer
+from napari_bovista.visuals import pad_xyz, zyx_to_xyz
 
 
-class BovistaShapesLayer(BovistaGeometryLayer):
+class BovistaShapesLayer(BovistaTextLayer):
     def __init__(self, layer: Any) -> None:
         super().__init__(layer)
         events = layer.events
@@ -23,7 +22,7 @@ class BovistaShapesLayer(BovistaGeometryLayer):
         mesh = self.layer._data_view._mesh
         if mesh.vertices is None or len(mesh.vertices) == 0:
             return []
-        return self._set_triangles(
+        return self._visuals.triangles(
             gpu, 'shapes', zyx_to_xyz(mesh.vertices), mesh.displayed_triangles, mesh.displayed_triangles_colors
         )
 
@@ -38,23 +37,15 @@ class BovistaShapesLayer(BovistaGeometryLayer):
         visuals = []
         vertices, faces = layer._outline_shapes()
         if vertices is not None:
-            visuals += self._set_triangles(gpu, 'outline', pad_xyz(vertices), faces, highlight.highlight_color)
+            visuals += self._visuals.triangles(gpu, 'outline', pad_xyz(vertices), faces, highlight.highlight_color)
 
         vertices, face_color, edge_color, box, _ = layer._compute_vertices_and_box()
         if box is not None and len(box) > 0:
             corners = pad_xyz(box)
-            visuals += self._set_segments(gpu, 'box', corners[:-1], corners[1:], edge_color, thickness)
+            visuals += self._segments(gpu, 'box', corners[:-1], corners[1:], edge_color, thickness)
         if vertices is not None and len(vertices) > 0:
-            n = len(vertices)
-            handles = self._visual(gpu, 'handles', 'Markers')
-            handles.set_data(
-                pad_xyz(vertices),
-                to_f32(np.full(n, layer._vertex_size * layer.scale_factor)),
-                rgba(face_color, n),
-                rgba(edge_color, n),
-                to_f32(np.full(n, thickness * layer.scale_factor)),
-                symbol_numbers(['square'] * n),
+            visuals += self._visuals.handles(
+                gpu, 'handles', pad_xyz(vertices), layer._vertex_size, face_color, self._pixel_ratio,
+                edge=edge_color, edge_width=thickness, symbol='square', world_per_pixel=layer.scale_factor,
             )
-            handles.set_antialias(self._pixel_ratio)
-            visuals.append(handles)
         return visuals

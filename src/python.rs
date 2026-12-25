@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::{
     bindings_common::{self, VisualRef},
-    BlendMode, Camera, Custom, Image, Labels, Lines, Markers, Mesh, Points, Segments, Renderer, Scene, SlicePlane,
+    BlendMode, Camera, Custom, Image, Labels, Lines, Markers, Mesh, Points, Segments, Sprites, Renderer, Scene, SlicePlane,
     AverageVolume, DirectVolume, IsosurfaceVolume, LabelVolume, MinipVolume, MipVolume,
     VertexBufferLayout, Visual, visual::ColorMode,
 };
@@ -405,12 +405,13 @@ impl PyViewer {
         if let Ok(v) = visual.extract::<PyRef<PyMarkers>>()       { return Ok(self.scene.add(v.inner.clone())); }
         if let Ok(v) = visual.extract::<PyRef<PySegments>>()      { return Ok(self.scene.add(v.inner.clone())); }
         if let Ok(v) = visual.extract::<PyRef<PyMesh>>()          { return Ok(self.scene.add(v.inner.clone())); }
+        if let Ok(v) = visual.extract::<PyRef<PySprites>>()       { return Ok(self.scene.add(v.inner.clone())); }
         if let Ok(custom) = visual.extract::<PyRef<PyCustom>>() {
             return Ok(self.scene.add(custom.inner.clone()));
         }
 
         Err(pyo3::exceptions::PyTypeError::new_err(
-            "Expected a visual object (Points, Lines, Image, Labels, *Volume, Markers, Segments, Mesh, or Custom)"
+            "Expected a visual object (Points, Lines, Image, Labels, *Volume, Markers, Segments, Mesh, Sprites, or Custom)"
         ))
     }
 
@@ -1445,6 +1446,12 @@ impl PyMarkers {
         self.with_visual(|v| v.set_spherical(enabled))
     }
 
+    /// Take positions as pixels from the top left corner of the viewport, y down,
+    /// instead of world coordinates. The camera then has no effect.
+    fn set_screen_space(&self, enabled: bool) -> PyResult<()> {
+        self.with_visual(|v| v.set_screen_space(enabled))
+    }
+
     /// Set blend mode.
     fn set_blend_mode(&self, mode: PyBlendMode) -> PyResult<()> {
         self.with_visual(|v| v.set_blend_mode(mode.into()))
@@ -1524,6 +1531,12 @@ impl PySegments {
         self.with_visual(|v| v.set_width(pixels))
     }
 
+    /// Take positions as pixels from the top left corner of the viewport, y down,
+    /// instead of world coordinates. The camera then has no effect.
+    fn set_screen_space(&self, enabled: bool) -> PyResult<()> {
+        self.with_visual(|v| v.set_screen_space(enabled))
+    }
+
     /// Set blend mode.
     fn set_blend_mode(&self, mode: PyBlendMode) -> PyResult<()> {
         self.with_visual(|v| v.set_blend_mode(mode.into()))
@@ -1540,6 +1553,15 @@ impl PySegments {
             glam::Mat4::from_cols_array_2d(&matrix).transpose(),
         )))
     }
+}
+
+/// Width, height and bytes of a (h, w, 4) array.
+fn texture_bytes(rgba: &PyReadonlyArray3<u8>) -> PyResult<(u32, u32, Vec<u8>)> {
+    let (height, width) = (rgba.shape()[0], rgba.shape()[1]);
+    if rgba.shape()[2] != 4 || width == 0 || height == 0 {
+        return Err(pyo3::exceptions::PyValueError::new_err("texture must have shape (h, w, 4)"));
+    }
+    Ok((width as u32, height as u32, rgba.as_array().iter().copied().collect()))
 }
 
 /// A triangle mesh, seen from both sides. Colors are RGBA in 0-1 with straight
@@ -1621,15 +1643,114 @@ impl PyMesh {
     /// Set a (height, width, 4) uint8 texture, or None for plain vertex colors.
     #[pyo3(signature = (rgba))]
     fn set_texture(&self, rgba: Option<PyReadonlyArray3<u8>>) -> PyResult<()> {
-        let Some(rgba) = rgba else {
-            return self.with_visual(|v| v.set_texture(None));
-        };
-        let (height, width) = (rgba.shape()[0], rgba.shape()[1]);
-        if rgba.shape()[2] != 4 || width == 0 || height == 0 {
-            return Err(pyo3::exceptions::PyValueError::new_err("texture must have shape (h, w, 4)"));
+        match rgba {
+            Some(rgba) => {
+                let (width, height, bytes) = texture_bytes(&rgba)?;
+                self.with_visual(|v| v.set_texture(Some((width, height, &bytes))))
+            }
+            None => self.with_visual(|v| v.set_texture(None)),
         }
-        let bytes: Vec<u8> = rgba.as_array().iter().copied().collect();
-        self.with_visual(|v| v.set_texture(Some((width as u32, height as u32, &bytes))))
+    }
+
+    /// Take positions as pixels from the top left corner of the viewport, y down,
+    /// instead of world coordinates. The camera then has no effect.
+    fn set_screen_space(&self, enabled: bool) -> PyResult<()> {
+        self.with_visual(|v| v.set_screen_space(enabled))
+    }
+
+    /// Set blend mode.
+    fn set_blend_mode(&self, mode: PyBlendMode) -> PyResult<()> {
+        self.with_visual(|v| v.set_blend_mode(mode.into()))
+    }
+
+    /// Set the opacity multiplier in [0, 1].
+    fn set_opacity(&self, opacity: f32) -> PyResult<()> {
+        self.with_visual(|v| v.set_opacity(opacity))
+    }
+
+    /// Set the 4x4 row-major transform from data (x, y, z) to world space.
+    fn set_transform(&self, matrix: [[f32; 4]; 4]) -> PyResult<()> {
+        self.with_visual(|v| v.set_transform(crate::Transform::from_matrix(
+            glam::Mat4::from_cols_array_2d(&matrix).transpose(),
+        )))
+    }
+}
+
+/// Pieces of a texture that keep their size on screen, like labels.
+#[pyclass(name = "Sprites")]
+pub struct PySprites {
+    inner: VisualRef,
+}
+
+impl PySprites {
+    fn with_visual<R>(&self, f: impl FnOnce(&mut Sprites) -> R) -> PyResult<R> {
+        bindings_common::with_visual_mut::<Sprites, _, _>(&self.inner, f)
+            .map_err(pyo3::exceptions::PyTypeError::new_err)
+    }
+}
+
+#[pymethods]
+impl PySprites {
+    #[new]
+    fn new(viewer: &PyViewer) -> PyResult<Self> {
+        let renderer = viewer.initialized_renderer()?;
+        let visual = Sprites::new(
+            renderer.device(), renderer.surface_format(), renderer.camera_bind_group_layout(),
+        );
+        Ok(Self { inner: Arc::new(Mutex::new(visual)) })
+    }
+
+    /// Replace all sprites.
+    ///
+    /// Args:
+    ///     anchors: (n, 3) float32 positions (x, y, z)
+    ///     rects: (n, 4) float32 left, top, width, height in pixels relative to
+    ///         the anchor, y down
+    ///     uvs: (n, 4) float32 left, top, width, height in texture coordinates
+    ///     colors: (n, 4) float32, multiplied with the texture
+    ///     rotations: (n,) float32, clockwise around the anchor in radians
+    fn set_data(
+        &self,
+        anchors: PyReadonlyArray2<f32>,
+        rects: PyReadonlyArray2<f32>,
+        uvs: PyReadonlyArray2<f32>,
+        colors: PyReadonlyArray2<f32>,
+        rotations: PyReadonlyArray1<f32>,
+    ) -> PyResult<()> {
+        let anchors = rows::<3, _>("anchors", &anchors)?;
+        let rects = rows::<4, _>("rects", &rects)?;
+        let uvs = rows::<4, _>("uvs", &uvs)?;
+        let colors = rows::<4, _>("colors", &colors)?;
+        let rotations = rotations.as_array();
+        let n = anchors.len();
+        check_length("rects", rects.len(), n)?;
+        check_length("uvs", uvs.len(), n)?;
+        check_length("colors", colors.len(), n)?;
+        check_length("rotations", rotations.len(), n)?;
+        let sprites: Vec<_> = (0..n)
+            .map(|i| crate::visuals::geometry::Sprite {
+                anchor: anchors[i], rect: rects[i], uv: uvs[i], color: colors[i], rotation: rotations[i],
+            })
+            .collect();
+        self.with_visual(|v| v.set_data(&sprites))
+    }
+
+    /// Set a (height, width, 4) uint8 texture with premultiplied alpha, or None for white.
+    #[pyo3(signature = (rgba))]
+    fn set_texture(&self, rgba: Option<PyReadonlyArray3<u8>>) -> PyResult<()> {
+        match rgba {
+            Some(rgba) => {
+                let (width, height, bytes) = texture_bytes(&rgba)?;
+                self.with_visual(|v| v.set_texture(Some((width, height, &bytes))))
+            }
+            None => self.with_visual(|v| v.set_texture(None)),
+        }
+    }
+
+    /// Take positions as pixels from the top left corner of the viewport, y down,
+    /// instead of world coordinates. The camera then has no effect.
+    fn set_screen_space(&self, enabled: bool) -> PyResult<()> {
+        self.with_visual(|v| v.set_screen_space(enabled))
     }
 
     /// Set blend mode.
@@ -1667,6 +1788,7 @@ fn bovista(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyMarkers>()?;
     m.add_class::<PySegments>()?;
     m.add_class::<PyMesh>()?;
+    m.add_class::<PySprites>()?;
     m.add_class::<PyLevelMetadata>()?;
     m.add_class::<PyCustom>()?;
     m.add_class::<PyVertexBufferLayout>()?;

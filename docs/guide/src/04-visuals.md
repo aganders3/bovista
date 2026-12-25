@@ -29,6 +29,7 @@ The **prepare** phase updates GPU resources (buffers, uniforms) before the frame
 | `Markers` | Symbols with a size, border and color each |
 | `Segments` | Antialiased lines with a width in pixels |
 | `Mesh` | Triangles with optional lighting and texture |
+| `Sprites` | Pieces of a texture with a fixed size on screen, like labels |
 | `Lines` | Line segments and wireframes; same pattern as points |
 | `Image` | Arbitrary-orientation slice plane through a 3D volume; virtual texture streaming |
 | `DirectVolume` | Direct volume rendering via GPU ray marching (front-to-back alpha compositing); same streaming back-end as `Image` |

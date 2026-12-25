@@ -40,9 +40,14 @@ it's missing for the current view, and the layer's adapter supplies them:
 | --- | --- |
 | `chunks.py` | Chunk sources: describe a layer's pyramid and read one chunk |
 | `layers/` | Adapters from layer models to bovista visuals |
+| `overlays/` | Adapters from overlay models to bovista visuals |
+| `visuals.py`, `text.py` | Lines, markers, triangles and text for both kinds of adapters |
 | `canvas.py` | What napari's Qt code expects from a canvas |
 | `widget.py` | The Qt widget and the `bovista.Viewer` in it |
 | `camera.py`, `events.py` | Camera and input, shared with napari-pygfx |
+
+Text and overlays that stay in place on the canvas are painted by Qt and shown
+as textures.
 
 To support another layer type, subclass `BovistaBaseLayer`, return the
 bovista visuals to draw from `draw()`, and register it in `layers/__init__.py`.
@@ -56,8 +61,8 @@ bovista visuals to draw from `draw()`, and register it in `layers/__init__.py`.
 | Transforms, units, blending, gamma, colormaps | yes |
 | RGB(A) images (2D, plane depiction) | yes, at 8 bits per channel |
 | Points, Shapes, Surface, Vectors, Tracks | yes |
-| Text on points and shapes, track IDs | not yet |
-| Overlays (scale bar, axes, brush outline, bounding box, ...) | not yet |
+| Text on points and shapes, track IDs | yes |
+| Overlays (scale bar, axes, color bar, bounding box, drawing tools, ...) | yes |
 | Grid mode, clipping planes | not yet |
 | Interpolation | nearest only |
 
@@ -65,7 +70,7 @@ Layers that can't be drawn show a warning and are skipped.
 
 Known differences from vispy: `translucent` and `additive` volume rendering are
 the same (brighter is denser), attenuated MIP is approximate, the handles of
-selected shapes are square, and
+selected shapes are square, the coordinate grid only has lines at the labels, and
 `viewer.screenshot(canvas_only=False)` leaves the canvas blank on macOS and
 Windows unless `NAPARI_BOVISTA_PRESENT=bitmap` is set.
 

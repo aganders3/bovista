@@ -16,7 +16,7 @@ Current capabilities:
 - **OME-Zarr** examples: streams tiles from S3 / HTTP / local filesystem - loading is handled at the
   application level
 - **Points and lines**: for annotations, axis helpers, point clouds
-- **Markers, segments and meshes**: 14 marker symbols, wide antialiased lines, lit and textured triangles
+- **Markers, segments, meshes and sprites**: 14 marker symbols, wide antialiased lines, lit and textured triangles, labels
 
 | Native (PyQt6) | Browser (WebAssembly) |
 | :---: | :---: |
@@ -135,7 +135,7 @@ src/
     page_table.rs           — PageTable: 2D-array indirection texture
     gpu_structs.rs          — TileKey, TileData, vertex/uniform structs
     points.rs               — Points
-    geometry.rs             — Markers, Segments, Mesh
+    geometry.rs             — Markers, Segments, Mesh, Sprites
     lines.rs                — Lines
     custom.rs               — Custom (user-defined shaders)
   shaders/

@@ -8,10 +8,11 @@ import numpy as np
 from napari.settings import get_settings
 from napari.utils.events import disconnect_events
 
-from napari_bovista.layers.geometry import BovistaGeometryLayer, rgba, to_f32, zyx_to_xyz
+from napari_bovista.layers.geometry import BovistaTextLayer
+from napari_bovista.visuals import rgba, symbol_numbers, to_f32, zyx_to_xyz
 
 
-class BovistaPointsLayer(BovistaGeometryLayer):
+class BovistaPointsLayer(BovistaTextLayer):
     def __init__(self, layer: Any) -> None:
         super().__init__(layer)
         events = layer.events
@@ -68,7 +69,7 @@ class BovistaPointsLayer(BovistaGeometryLayer):
         box = layer._highlight_box
         if box is not None and 0 not in box.shape:
             corners = zyx_to_xyz(box)
-            visuals += self._set_segments(gpu, 'box', corners[:-1], corners[1:], color, thickness)
+            visuals += self._segments(gpu, 'box', corners[:-1], corners[1:], color, thickness)
         return visuals
 
     def _set_markers(
@@ -77,7 +78,7 @@ class BovistaPointsLayer(BovistaGeometryLayer):
     ) -> Any:
         layer = self.layer
         n = len(data)
-        visual = self._visual(gpu, name, 'Markers')
+        visual = self._visuals.get(gpu, name, 'Markers')
         visual.set_data(
             zyx_to_xyz(data), to_f32(np.broadcast_to(size, n)), rgba(face, n), rgba(border, n),
             to_f32(np.broadcast_to(border_width, n)), symbol_numbers(symbol),
@@ -92,12 +93,3 @@ class BovistaPointsLayer(BovistaGeometryLayer):
         for manager in (self.layer._border, self.layer._face):
             disconnect_events(manager.events, self)
         super().close()
-
-
-def symbol_numbers(symbols: Any) -> np.ndarray:
-    """bovista's numbers for napari symbols."""
-    import bovista
-
-    numbers = {name: i for i, name in enumerate(bovista.Markers.symbols())}
-    return np.array([numbers[str(s)] for s in symbols], dtype=np.uint32)
-

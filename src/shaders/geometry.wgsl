@@ -1,14 +1,11 @@
-// Markers, line segments and meshes. See visuals/geometry.rs.
+// Markers, line segments, meshes and sprites. See visuals/geometry.rs.
 //
 // Colors are display values with straight alpha; `shade` turns them into what
 // the blend mode expects.
 
-struct Camera {
-    view_proj: mat4x4<f32>,
-}
-@group(0) @binding(0) var<uniform> camera: Camera;
-
 struct Geometry {
+    // The camera's, or from pixels to clip space for visuals in screen space.
+    view_proj: mat4x4<f32>,
     model: mat4x4<f32>,
     // Camera position (w = 1), or view direction if orthographic (w = 0).
     eye: vec4<f32>,
@@ -77,7 +74,7 @@ struct MarkerOutput {
 fn vs_marker(in: MarkerInput) -> MarkerOutput {
     var out: MarkerOutput;
     let world = geometry.model * vec4f(in.center, 1.0);
-    let clip = camera.view_proj * world;
+    let clip = geometry.view_proj * world;
     let true_size = in.size * geometry.pixel_scale / clip.w;
     if clip.w <= 0.0 || in.size <= 0.0 {
         out.clip_position = NOWHERE;
@@ -100,7 +97,7 @@ fn vs_marker(in: MarkerInput) -> MarkerOutput {
     out.clip_position = vec4f(ndc.xy + shift, ndc.z, 1.0);
 
     let to_eye = select(-geometry.eye.xyz, normalize(geometry.eye.xyz - world.xyz), geometry.eye.w > 0.0);
-    let front = camera.view_proj * vec4f(world.xyz + to_eye * 0.5 * in.size, 1.0);
+    let front = geometry.view_proj * vec4f(world.xyz + to_eye * 0.5 * in.size, 1.0);
     out.bulge = select(0.0, front.z / front.w - ndc.z, front.w > 0.0);
 
     out.size = size;
@@ -278,7 +275,7 @@ fn belongs_to_neighbor(from_joint: vec2f, inward: vec2f, neighbor: vec2f) -> boo
 @vertex
 fn vs_segment(in: SegmentInput) -> SegmentOutput {
     var out: SegmentOutput;
-    let transform = camera.view_proj * geometry.model;
+    let transform = geometry.view_proj * geometry.model;
     var a = transform * vec4f(in.start, 1.0);
     var b = transform * vec4f(in.end, 1.0);
     if a.z < 0.0 && b.z < 0.0 {
@@ -368,7 +365,7 @@ struct MeshOutput {
 fn vs_mesh(in: MeshInput) -> MeshOutput {
     var out: MeshOutput;
     let world = geometry.model * vec4f(in.position, 1.0);
-    out.clip_position = camera.view_proj * world;
+    out.clip_position = geometry.view_proj * world;
     out.world = world.xyz;
     // Transforming normals takes the inverse transpose; the cofactor matrix is
     // that, up to scale.
@@ -391,4 +388,57 @@ fn fs_mesh(in: MeshOutput) -> @location(0) vec4f {
         color = vec4f(color.rgb * (0.25 + 0.7 * max(dot(normal, geometry.light.xyz), 0.0)), color.a);
     }
     return shade(color);
+}
+
+// ── Sprites ──────────────────────────────────────────────────────────────────
+
+struct SpriteInput {
+    @builtin(vertex_index) index: u32,
+    @location(0) anchor: vec3f,
+    // Rectangle in pixels relative to the anchor, y down: left, top, width, height.
+    @location(1) rect: vec4f,
+    // Rectangle in the texture: left, top, width, height.
+    @location(2) uv: vec4f,
+    @location(3) color: vec4f,
+    // Clockwise around the anchor, in radians.
+    @location(4) rotation: f32,
+}
+
+struct SpriteOutput {
+    @builtin(position) clip_position: vec4f,
+    @location(0) uv: vec2f,
+    @location(1) @interpolate(flat) color: vec4f,
+}
+
+@vertex
+fn vs_sprite(in: SpriteInput) -> SpriteOutput {
+    var out: SpriteOutput;
+    let clip = geometry.view_proj * (geometry.model * vec4f(in.anchor, 1.0));
+    if clip.z < 0.0 {
+        out.clip_position = NOWHERE;
+        return out;
+    }
+    var origin = (clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5) * geometry.viewport;
+    if in.rotation == 0.0 {
+        // Match texels to pixels, which keeps text sharp.
+        origin = round(origin + in.rect.xy) - in.rect.xy;
+    }
+    let corner = quad_corner(in.index) * 0.5 + 0.5;
+    let p = in.rect.xy + corner * in.rect.zw;
+    let c = cos(in.rotation);
+    let s = sin(in.rotation);
+    let pixel = origin + vec2f(c * p.x - s * p.y, s * p.x + c * p.y);
+    let ndc = (pixel / geometry.viewport - 0.5) * vec2f(2.0, -2.0);
+    out.clip_position = vec4f(ndc, clip.z / clip.w, 1.0);
+    out.uv = in.uv.xy + corner * in.uv.zw;
+    out.color = in.color;
+    return out;
+}
+
+@fragment
+fn fs_sprite(in: SpriteOutput) -> @location(0) vec4f {
+    // The texture has premultiplied alpha, so that its edges filter correctly.
+    let texel = textureSample(mesh_texture, mesh_sampler, in.uv);
+    if texel.a <= 0.0 { discard; }
+    return shade(vec4f(texel.rgb / texel.a, texel.a) * in.color);
 }

@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+from napari.settings import get_settings
 from napari.utils._proxies import ReadOnlyWrapper
 from napari.utils.colormaps.standardize_color import transform_color
 from napari.utils.events import disconnect_events
@@ -30,6 +31,7 @@ from qtpy import QtCore, QtGui
 
 from napari_bovista.camera import BovistaCamera
 from napari_bovista.events import MouseEvent, QtEventTranslator
+from napari_bovista.overlays import Overlays
 from napari_bovista.widget import CanvasWidget
 
 if TYPE_CHECKING:
@@ -117,6 +119,16 @@ class BovistaCanvas:
         viewer.layers.events.removed.connect(self._on_layer_removed)
         viewer.layers.events.units.connect(self._on_units_change)
 
+        # what overlays show, other than their own settings
+        viewer.events.mouse_over_canvas.connect(self.update)
+        viewer.cursor.events.position.connect(self._on_cursor_position)
+        viewer.dims.events.order.connect(self.update)
+        viewer.dims.events.range.connect(self.update)
+        viewer.dims.events.axis_labels.connect(self.update)
+        viewer.canvas.overlay_tiling.events.connect(self.update)
+        get_settings().appearance.events.font_size.connect(self._on_font_size)
+
+        self.overlays = Overlays(self)
         self._on_bgcolor_change()
         self._on_grid_change()
 
@@ -237,6 +249,10 @@ class BovistaCanvas:
                 gpu.add(visual)
             if visuals:
                 drawn.append(adapter)
+            for visual in self.overlays.draw_for_layer(gpu, layer):
+                gpu.add(visual)
+        for visual in self.overlays.draw(gpu):
+            gpu.add(visual)
 
         for _ in range(MAX_SERVE_ROUNDS):
             gpu.prepare()
@@ -308,6 +324,8 @@ class BovistaCanvas:
         self.layer_to_visual[napari_layer] = adapter
         adapter.attach(self)
         napari_layer.events.units.connect(self._on_units_change)
+        napari_layer.events.name.connect(self.update)
+        self.overlays.add_layer(napari_layer)
         self._on_units_change()
 
     def _on_layer_removed(self, event: Any) -> None:
@@ -316,6 +334,7 @@ class BovistaCanvas:
 
     def _disconnect_layer(self, layer: Layer) -> None:
         disconnect_events(layer.events, self)
+        self.overlays.remove_layer(layer)
         self.layer_to_visual.pop(layer).close()
 
     def _on_units_change(self, event: Any = None) -> None:
@@ -351,21 +370,36 @@ class BovistaCanvas:
         from napari._vispy.utils.cursor import QtCursorVisual  # pure Qt helper
 
         style = self.viewer.cursor.style
+        circle = self.viewer.canvas.overlays._brush_circle
+        circle.visible = False
         if style in {'square', 'circle', 'circle_frozen'}:
             size = self.viewer.cursor.size
             if self.viewer.cursor.scaled:
                 size *= self.viewer.scene.camera.zoom
             size = int(size)
-            if size < 8 or size > min(*self.size) - 4:
+            if (size < 8 or size > min(*self.size) - 4) and style != 'circle_frozen':
                 self.cursor = QtCursorVisual['cross'].value
             elif style == 'square':
                 self.cursor = QtCursorVisual.square(size)
             else:
-                self.cursor = _circle_cursor(size)
+                # frozen while a key changes the size of the brush
+                circle.position_is_frozen = style == 'circle_frozen'
+                circle.size = size
+                circle.visible = True
+                self.cursor = QtCursorVisual['standard'].value if circle.position_is_frozen else QtCursorVisual.blank()
         elif style == 'crosshair':
             self.cursor = QtCursorVisual.crosshair()
         else:
             self.cursor = QtCursorVisual[style].value
+
+    def _on_cursor_position(self, event: Any = None) -> None:
+        if self.viewer.scene.overlays.crosshair.visible:
+            self.update()
+
+    def _on_font_size(self, event: Any = None) -> None:
+        for adapter in self.layer_to_visual.values():
+            adapter._on_data_change()  # its text may use the default size
+        self.update()
 
     # -- mouse --------------------------------------------------------------------------
     def _view_direction_at(self, event_pos: Any) -> np.ndarray | None:
@@ -425,6 +459,9 @@ class BovistaCanvas:
         self._process_mouse_event(mouse_double_click_callbacks, event)
 
     def _on_mouse_move(self, event: MouseEvent) -> None:
+        circle = self.viewer.canvas.overlays._brush_circle
+        if not circle.position_is_frozen:
+            circle.position = tuple(int(p) for p in event.pos)
         self._process_mouse_event(mouse_move_callbacks, event)
 
     def _on_mouse_press(self, event: MouseEvent) -> None:
@@ -444,6 +481,8 @@ class BovistaCanvas:
         self._disconnected = self._closing = True
         for layer in list(self.layer_to_visual):
             self._disconnect_layer(layer)
+        self.overlays.close()
+        get_settings().appearance.events.font_size.disconnect(self._on_font_size)
         if self._executor is not None:
             self._executor.shutdown(wait=False, cancel_futures=True)
             self._executor = None
@@ -456,22 +495,10 @@ class BovistaCanvas:
             viewer.cursor.events,
             viewer.canvas.events,
             viewer.canvas.grid.events,
+            viewer.canvas.overlay_tiling.events,
         ):
             disconnect_events(group, self)
         viewer.canvas.overlays._zoom_box.events.zoom_area.disconnect(self._on_boxzoom)
-
-
-def _circle_cursor(size: int) -> QtGui.QCursor:
-    """Outline of a round brush, for want of napari's brush overlay."""
-    pixmap = QtGui.QPixmap(QtCore.QSize(size, size))
-    pixmap.fill(QtCore.Qt.GlobalColor.transparent)
-    painter = QtGui.QPainter(pixmap)
-    painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-    for color, inset in ((QtCore.Qt.GlobalColor.white, 1), (QtCore.Qt.GlobalColor.black, 2)):
-        painter.setPen(color)
-        painter.drawEllipse(inset, inset, size - 2 * inset - 1, size - 2 * inset - 1)
-    painter.end()
-    return QtGui.QCursor(pixmap)
 
 
 __all__ = ['BovistaCanvas']

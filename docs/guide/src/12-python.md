@@ -208,7 +208,7 @@ viewer.add(bv.Lines.axis_helper(viewer, length=1.0))   # RGB axis gizmo
 viewer.add(bv.Lines.test_cube(viewer))
 ```
 
-## `Markers`, `Segments`, `Mesh`
+## `Markers`, `Segments`, `Mesh`, `Sprites`
 
 Geometry with per-element colors, for annotations and plots. The data can be replaced at any time with `set_data`. Colors are `(n, 4)` `float32` display values (0-1) with straight alpha; positions are `(n, 3)` `float32` in xyz order.
 
@@ -233,9 +233,19 @@ mesh = bv.Mesh(viewer)
 mesh.set_data(vertices, faces, vertex_colors, normals=None, uvs=None)  # faces: (m, 3) uint32
 mesh.set_light((0, 0, 1))         # direction towards the light; None = unlit
 mesh.set_texture(rgba)            # (h, w, 4) uint8, multiplied with the colors
+
+sprites = bv.Sprites(viewer)      # pieces of a texture with a fixed size, e.g. labels
+sprites.set_texture(rgba)         # (h, w, 4) uint8, premultiplied alpha
+sprites.set_data(
+    anchors,         # (n, 3)
+    rects,           # (n, 4) left, top, width, height in pixels from the anchor
+    uvs,             # (n, 4) the same in texture coordinates
+    colors,
+    rotations,       # (n,) radians, clockwise
+)
 ```
 
-Consecutive segments that share a point are joined without overlapping, so translucent paths have an even opacity. All three have `set_transform`, `set_opacity` and `set_blend_mode`.
+Consecutive segments that share a point are joined without overlapping, so translucent paths have an even opacity. All of these have `set_transform`, `set_opacity`, `set_blend_mode`, and `set_screen_space(True)`, which takes positions as pixels from the top left corner of the viewport instead of world coordinates.
 
 ## `Custom`
 

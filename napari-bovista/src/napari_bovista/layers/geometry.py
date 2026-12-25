@@ -5,8 +5,11 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+from napari.utils.events import disconnect_events
 
 from napari_bovista.layers.base import BovistaBaseLayer
+from napari_bovista.text import default_font_size, make_font
+from napari_bovista.visuals import VisualSet, blend_mode, zyx_to_xyz
 
 
 class BovistaGeometryLayer(BovistaBaseLayer):
@@ -18,7 +21,10 @@ class BovistaGeometryLayer(BovistaBaseLayer):
 
     def __init__(self, layer: Any) -> None:
         super().__init__(layer)
-        self._visuals: dict[str, Any] = {}
+        self._visuals = VisualSet()
+        self._drawn: list[Any] = []
+        self._drawn_highlight: list[Any] = []
+        self._drawn_text: list[Any] = []
         self._data_changed = True
         self._highlight_changed = True
         self._highlight_zoom: float | None = None
@@ -32,6 +38,16 @@ class BovistaGeometryLayer(BovistaBaseLayer):
     def _update_highlight(self, gpu: Any) -> list[Any]:
         """The same for what marks the selection. It's drawn on top."""
         return []
+
+    def _update_text(self, gpu: Any) -> list[Any]:
+        """The same for text. It's drawn over the data, but below highlights."""
+        return []
+
+    def _text_follows_zoom(self) -> bool:
+        return False
+
+    def _text_blending(self) -> Any:
+        return 'translucent_no_depth'
 
     # -- model -------------------------------------------------------------------
     def _on_data_change(self, event: Any = None) -> None:
@@ -53,9 +69,12 @@ class BovistaGeometryLayer(BovistaBaseLayer):
             self._data_changed = self._highlight_changed = True
         if self._data_changed:
             self._drawn = self._update_data(gpu)
-            self._data_changed = False
+        zoomed = layer.scale_factor != self._highlight_zoom
+        if self._data_changed or (zoomed and self._text_follows_zoom()):
+            self._drawn_text = self._update_text(gpu)
+        self._data_changed = False
         # highlights keep their size on screen
-        if self._highlight_changed or layer.scale_factor != self._highlight_zoom:
+        if self._highlight_changed or zoomed:
             self._drawn_highlight = self._update_highlight(gpu)
             self._highlight_changed = False
             self._highlight_zoom = layer.scale_factor
@@ -68,18 +87,15 @@ class BovistaGeometryLayer(BovistaBaseLayer):
             visual.set_transform(matrix)
             visual.set_blend_mode(mode)
             visual.set_opacity(opacity)
+        text_mode = blend_mode(self._text_blending(), layer._slice_input.ndisplay == 3)
+        for visual in self._drawn_text:
+            visual.set_transform(matrix)
+            visual.set_blend_mode(text_mode)
+            visual.set_opacity(opacity)
         for visual in self._drawn_highlight:
             visual.set_transform(matrix)
             visual.set_blend_mode(bovista.BlendMode.NormalNoDepth)
-        return self._drawn + self._drawn_highlight
-
-    def _visual(self, gpu: Any, name: str, class_name: str) -> Any:
-        """This layer's visual called ``name``, created the first time."""
-        if name not in self._visuals:
-            import bovista
-
-            self._visuals[name] = getattr(bovista, class_name)(gpu)
-        return self._visuals[name]
+        return self._drawn + self._drawn_text + self._drawn_highlight
 
     def _blend_mode_and_opacity(self) -> tuple[Any, float]:
         from bovista import BlendMode
@@ -93,61 +109,50 @@ class BovistaGeometryLayer(BovistaBaseLayer):
     def close(self) -> None:
         super().close()
         self._visuals.clear()
-        self._drawn = self._drawn_highlight = []
+        self._drawn, self._drawn_text, self._drawn_highlight = [], [], []
 
     # -- helpers -------------------------------------------------------------------
     def _world_size_scale(self) -> float:
         """World units per unit of napari's sizes, which follow the last axis (#5582)."""
         return abs(float(self.layer.scale[-1])) * self._units_scale[-1]
 
-    def _set_segments(
-        self, gpu: Any, name: str, starts: np.ndarray, ends: np.ndarray, color: Any, width: float
-    ) -> list[Any]:
-        """Lines of one color. ``starts`` and ``ends`` are (n, 3) xyz."""
-        if len(starts) == 0 or width <= 0:
-            return []
-        colors = rgba(color, len(starts))
-        visual = self._visual(gpu, name, 'Segments')
-        visual.set_data(to_f32(starts), to_f32(ends), colors, colors)
-        visual.set_width(float(width) * self._pixel_ratio)
-        return [visual]
+    def _segments(self, gpu: Any, name: str, starts: Any, ends: Any, color: Any, width: float) -> list[Any]:
+        return self._visuals.segments(gpu, name, starts, ends, color, width, self._pixel_ratio)
 
-    def _set_triangles(self, gpu: Any, name: str, vertices: np.ndarray, faces: np.ndarray, colors: Any) -> list[Any]:
-        """Triangles of one color each. ``vertices`` are (n, 3) xyz."""
-        if vertices is None or faces is None or len(vertices) == 0 or len(faces) == 0:
+
+class BovistaTextLayer(BovistaGeometryLayer):
+    """Base for the layers with a ``text``: points and shapes."""
+
+    def __init__(self, layer: Any) -> None:
+        super().__init__(layer)
+        layer.text.events.connect(self._on_data_change)
+
+    def _text_blending(self) -> Any:
+        return self.layer.text.blending
+
+    def _text_follows_zoom(self) -> bool:
+        return self.layer.text.visible and self.layer.text.scaling
+
+    def _update_text(self, gpu: Any) -> list[Any]:
+        layer = self.layer
+        text = layer.text
+        if not text.visible or len(layer._view_indices) == 0:
             return []
-        colors = np.repeat(rgba(colors, len(faces)), 3, axis=0)
-        visual = self._visual(gpu, name, 'Mesh')
-        visual.set_data(
-            to_f32(vertices[np.asarray(faces).ravel()]),
-            np.arange(3 * len(faces), dtype=np.uint32).reshape(-1, 3),
-            colors,
+        strings = np.atleast_1d(layer._view_text)
+        if not any(strings):
+            return []
+        coords, side_x, side_y = layer._view_text_coords
+        size = text.size or default_font_size()
+        if text.scaling:
+            size *= self._units_scale[-1] / layer.scale_factor
+        return self._visuals.text(
+            gpu, 'text', zyx_to_xyz(coords), np.broadcast_to(strings, len(coords)), layer._view_text_color,
+            make_font(size, self._pixel_ratio),
+            # napari's 'top' puts text above the anchor
+            align=(side_x, {'top': 'bottom', 'bottom': 'top'}.get(side_y, side_y)),
+            rotation=text.rotation,
         )
-        return [visual]
 
-
-def to_f32(array: Any) -> np.ndarray:
-    return np.ascontiguousarray(array, dtype=np.float32)
-
-
-def rgba(colors: Any, n: int) -> np.ndarray:
-    """(n, 4) float32 colors from one color of any kind, or an array of them."""
-    if isinstance(colors, str):
-        from napari.utils.colormaps.standardize_color import transform_color
-
-        colors = transform_color(colors)
-    colors = np.atleast_2d(np.asarray(colors, dtype=np.float32))
-    if colors.shape[1] == 3:
-        colors = np.pad(colors, ((0, 0), (0, 1)), constant_values=1)
-    return to_f32(np.broadcast_to(colors, (n, 4)))
-
-
-def pad_xyz(points: np.ndarray) -> np.ndarray:
-    """(n, 2 or 3) xy(z) -> (n, 3) xyz."""
-    points = np.asarray(points, dtype=np.float32)
-    return np.pad(points, ((0, 0), (0, 3 - points.shape[1])))
-
-
-def zyx_to_xyz(points: np.ndarray) -> np.ndarray:
-    """(n, 2 or 3) napari points (z)yx -> (n, 3) xyz."""
-    return pad_xyz(np.asarray(points)[:, ::-1])
+    def close(self) -> None:
+        disconnect_events(self.layer.text.events, self)
+        super().close()

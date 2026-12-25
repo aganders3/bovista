@@ -8,7 +8,8 @@ import numpy as np
 from napari.utils.events import disconnect_events
 
 from napari_bovista.camera import camera_frame_xyz
-from napari_bovista.layers.geometry import BovistaGeometryLayer, rgba, to_f32, zyx_to_xyz
+from napari_bovista.layers.geometry import BovistaGeometryLayer
+from napari_bovista.visuals import rgba, to_f32, zyx_to_xyz
 from napari_bovista.layers.image import colormap_table, to_uint8
 
 
@@ -29,7 +30,7 @@ class BovistaSurfaceLayer(BovistaGeometryLayer):
     def draw(self, gpu: Any) -> list[Any]:
         visuals = super().draw(gpu)
         if 'surface' in self._visuals:
-            self._visuals['surface'].set_light(self._light() if self._is_lit() else None)
+            self._visuals.get(gpu, 'surface', 'Mesh').set_light(self._light() if self._is_lit() else None)
         return visuals
 
     def _is_lit(self) -> bool:
@@ -56,7 +57,7 @@ class BovistaSurfaceLayer(BovistaGeometryLayer):
         for corner in range(3):
             np.add.at(vertex_normals, faces[:, corner], face_normals)
 
-        surface = self._visual(gpu, 'surface', 'Mesh')
+        surface = self._visuals.get(gpu, 'surface', 'Mesh')
         surface.set_texture(texture)
         if self._is_lit() and str(layer.shading) == 'flat':
             corners = faces.ravel()  # no sharing, since each triangle has its own normal
@@ -70,7 +71,7 @@ class BovistaSurfaceLayer(BovistaGeometryLayer):
 
         if layer.wireframe.visible:
             edges = np.unique(np.sort(faces[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1), axis=0)
-            visuals += self._set_segments(
+            visuals += self._segments(
                 gpu, 'wireframe', vertices[edges[:, 0]], vertices[edges[:, 1]],
                 layer.wireframe.color, layer.wireframe.width,
             )
@@ -82,7 +83,7 @@ class BovistaSurfaceLayer(BovistaGeometryLayer):
                 if model.visible:
                     length = np.linalg.norm(normals, axis=1, keepdims=True)
                     ends = origins + normals / np.maximum(length, 1e-12) * model.length
-                    visuals += self._set_segments(gpu, name, origins, ends, model.color, model.width)
+                    visuals += self._segments(gpu, name, origins, ends, model.color, model.width)
         return visuals
 
     def _colors(self, n: int) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
