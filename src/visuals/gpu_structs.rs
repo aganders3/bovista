@@ -63,6 +63,25 @@ pub fn blend_state(mode: BlendMode) -> wgpu::BlendState {
     }
 }
 
+/// Depth state for flat geometry drawn with `mode`. Order-independent and
+/// no-depth modes never write depth, so coplanar layers can't occlude each other.
+pub fn depth_state(mode: BlendMode) -> wgpu::DepthStencilState {
+    let (depth_write_enabled, depth_compare) = match mode {
+        BlendMode::Normal | BlendMode::Opaque => (true, wgpu::CompareFunction::LessEqual),
+        BlendMode::Additive => (false, wgpu::CompareFunction::LessEqual),
+        BlendMode::NormalNoDepth | BlendMode::Minimum | BlendMode::Multiplicative => {
+            (false, wgpu::CompareFunction::Always)
+        }
+    };
+    wgpu::DepthStencilState {
+        format: wgpu::TextureFormat::Depth24PlusStencil8,
+        depth_write_enabled,
+        depth_compare,
+        stencil: wgpu::StencilState::default(),
+        bias: wgpu::DepthBiasState::default(),
+    }
+}
+
 /// Response containing tile/chunk data.
 ///
 /// Shape uses the numpy convention: `z_shape`, `y_shape`, `x_shape` are voxel

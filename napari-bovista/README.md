@@ -44,8 +44,8 @@ it's missing for the current view, and the layer's adapter supplies them:
 | `widget.py` | The Qt widget and the `bovista.Viewer` in it |
 | `camera.py`, `events.py` | Camera and input, shared with napari-pygfx |
 
-To support another layer type, subclass `BovistaBaseLayer`, return a bovista
-visual from `draw()`, and register it in `layers/__init__.py`.
+To support another layer type, subclass `BovistaBaseLayer`, return the
+bovista visuals to draw from `draw()`, and register it in `layers/__init__.py`.
 
 ## Status
 
@@ -55,7 +55,8 @@ visual from `draw()`, and register it in `layers/__init__.py`.
 | Labels (2D, 3D, painting, contours) | yes |
 | Transforms, units, blending, gamma, colormaps | yes |
 | RGB(A) images (2D, plane depiction) | yes, at 8 bits per channel |
-| Points, Shapes, Surface, Vectors, Tracks | not yet |
+| Points, Shapes, Surface, Vectors, Tracks | yes |
+| Text on points and shapes, track IDs | not yet |
 | Overlays (scale bar, axes, brush outline, bounding box, ...) | not yet |
 | Grid mode, clipping planes | not yet |
 | Interpolation | nearest only |
@@ -63,7 +64,8 @@ visual from `draw()`, and register it in `layers/__init__.py`.
 Layers that can't be drawn show a warning and are skipped.
 
 Known differences from vispy: `translucent` and `additive` volume rendering are
-the same (brighter is denser), attenuated MIP is approximate, and
+the same (brighter is denser), attenuated MIP is approximate, the handles of
+selected shapes are square, and
 `viewer.screenshot(canvas_only=False)` leaves the canvas blank on macOS and
 Windows unless `NAPARI_BOVISTA_PRESENT=bitmap` is set.
 

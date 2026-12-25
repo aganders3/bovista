@@ -9,12 +9,12 @@
 #![allow(clippy::useless_conversion)]
 
 use pyo3::prelude::*;
-use numpy::{PyArray1, PyArray3, PyArrayMethods, PyReadonlyArray3, PyReadonlyArray4, PyUntypedArrayMethods};
+use numpy::{PyArray1, PyArray3, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3, PyReadonlyArray4, PyUntypedArrayMethods};
 use std::sync::{Arc, Mutex};
 
 use crate::{
     bindings_common::{self, VisualRef},
-    BlendMode, Camera, Custom, Image, Labels, Lines, Points, Renderer, Scene, SlicePlane,
+    BlendMode, Camera, Custom, Image, Labels, Lines, Markers, Mesh, Points, Segments, Renderer, Scene, SlicePlane,
     AverageVolume, DirectVolume, IsosurfaceVolume, LabelVolume, MinipVolume, MipVolume,
     VertexBufferLayout, Visual, visual::ColorMode,
 };
@@ -402,12 +402,15 @@ impl PyViewer {
         if let Ok(v) = visual.extract::<PyRef<PyAverageVolume>>()   { return Ok(self.scene.add(v.inner.clone())); }
         if let Ok(v) = visual.extract::<PyRef<PyIsosurfaceVolume>>(){ return Ok(self.scene.add(v.inner.clone())); }
         if let Ok(v) = visual.extract::<PyRef<PyLabelVolume>>()     { return Ok(self.scene.add(v.inner.clone())); }
+        if let Ok(v) = visual.extract::<PyRef<PyMarkers>>()       { return Ok(self.scene.add(v.inner.clone())); }
+        if let Ok(v) = visual.extract::<PyRef<PySegments>>()      { return Ok(self.scene.add(v.inner.clone())); }
+        if let Ok(v) = visual.extract::<PyRef<PyMesh>>()          { return Ok(self.scene.add(v.inner.clone())); }
         if let Ok(custom) = visual.extract::<PyRef<PyCustom>>() {
             return Ok(self.scene.add(custom.inner.clone()));
         }
 
         Err(pyo3::exceptions::PyTypeError::new_err(
-            "Expected a visual object (Points, Lines, Image, Labels, *Volume, or Custom)"
+            "Expected a visual object (Points, Lines, Image, Labels, *Volume, Markers, Segments, Mesh, or Custom)"
         ))
     }
 
@@ -1330,6 +1333,323 @@ py_vt_visual!(@full PyLabelVolume, "LabelVolume", LabelVolume,
     }
 );
 
+// ── Geometry ─────────────────────────────────────────────────────────────────
+
+/// The rows of an (n, N) array.
+fn rows<const N: usize, T: numpy::Element + Copy>(
+    name: &str,
+    array: &PyReadonlyArray2<T>,
+) -> PyResult<Vec<[T; N]>> {
+    if array.shape()[1] != N {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "{name} must have shape (n, {N}), not {:?}", array.shape()
+        )));
+    }
+    let view = array.as_array();
+    Ok(view.rows().into_iter().map(|row| std::array::from_fn(|i| row[i])).collect())
+}
+
+fn check_length(name: &str, length: usize, expected: usize) -> PyResult<()> {
+    if length == expected {
+        return Ok(());
+    }
+    Err(pyo3::exceptions::PyValueError::new_err(format!(
+        "{name} has {length} rows, expected {expected}"
+    )))
+}
+
+/// Symbols at 3D positions, always facing the camera. Colors are RGBA in 0-1
+/// with straight alpha, in display (sRGB) values.
+#[pyclass(name = "Markers")]
+pub struct PyMarkers {
+    inner: VisualRef,
+}
+
+impl PyMarkers {
+    fn with_visual<R>(&self, f: impl FnOnce(&mut Markers) -> R) -> PyResult<R> {
+        bindings_common::with_visual_mut::<Markers, _, _>(&self.inner, f)
+            .map_err(pyo3::exceptions::PyTypeError::new_err)
+    }
+}
+
+#[pymethods]
+impl PyMarkers {
+    #[new]
+    fn new(viewer: &PyViewer) -> PyResult<Self> {
+        let renderer = viewer.initialized_renderer()?;
+        let visual = Markers::new(
+            renderer.device(), renderer.surface_format(), renderer.camera_bind_group_layout(),
+        );
+        Ok(Self { inner: Arc::new(Mutex::new(visual)) })
+    }
+
+    /// Marker shapes, in the order `set_data` numbers them.
+    #[staticmethod]
+    fn symbols() -> Vec<&'static str> {
+        crate::visuals::geometry::Symbol::ALL.iter().map(|(name, _)| *name).collect()
+    }
+
+    /// Replace all markers. Later ones are drawn over earlier ones.
+    ///
+    /// Args:
+    ///     centers: (n, 3) float32 positions (x, y, z)
+    ///     sizes: (n,) float32 diameters in world units
+    ///     face_colors: (n, 4) float32
+    ///     edge_colors: (n, 4) float32
+    ///     edge_widths: (n,) float32, in world units
+    ///     symbols: (n,) uint32 indices into `Markers.symbols()`
+    fn set_data(
+        &self,
+        centers: PyReadonlyArray2<f32>,
+        sizes: PyReadonlyArray1<f32>,
+        face_colors: PyReadonlyArray2<f32>,
+        edge_colors: PyReadonlyArray2<f32>,
+        edge_widths: PyReadonlyArray1<f32>,
+        symbols: PyReadonlyArray1<u32>,
+    ) -> PyResult<()> {
+        let centers = rows::<3, _>("centers", &centers)?;
+        let face_colors = rows::<4, _>("face_colors", &face_colors)?;
+        let edge_colors = rows::<4, _>("edge_colors", &edge_colors)?;
+        let (sizes, edge_widths, symbols) = (sizes.as_array(), edge_widths.as_array(), symbols.as_array());
+        let n = centers.len();
+        check_length("sizes", sizes.len(), n)?;
+        check_length("face_colors", face_colors.len(), n)?;
+        check_length("edge_colors", edge_colors.len(), n)?;
+        check_length("edge_widths", edge_widths.len(), n)?;
+        check_length("symbols", symbols.len(), n)?;
+        let markers: Vec<_> = (0..n)
+            .map(|i| crate::visuals::geometry::Marker {
+                center: centers[i],
+                size: sizes[i],
+                face_color: face_colors[i],
+                edge_color: edge_colors[i],
+                edge_width: edge_widths[i],
+                symbol: symbols[i],
+            })
+            .collect();
+        self.with_visual(|v| v.set_data(&markers))
+    }
+
+    /// Keep diameters on screen between `min` and `max` pixels.
+    fn set_size_limits(&self, min: f32, max: f32) -> PyResult<()> {
+        self.with_visual(|v| v.set_size_limits(min, max))
+    }
+
+    /// Width of antialiased edges in pixels (default 1); 0 for sharp ones.
+    fn set_antialias(&self, pixels: f32) -> PyResult<()> {
+        self.with_visual(|v| v.set_antialias(pixels))
+    }
+
+    /// Light markers as if they were spheres, and let them intersect as such.
+    fn set_spherical(&self, enabled: bool) -> PyResult<()> {
+        self.with_visual(|v| v.set_spherical(enabled))
+    }
+
+    /// Set blend mode.
+    fn set_blend_mode(&self, mode: PyBlendMode) -> PyResult<()> {
+        self.with_visual(|v| v.set_blend_mode(mode.into()))
+    }
+
+    /// Set the opacity multiplier in [0, 1].
+    fn set_opacity(&self, opacity: f32) -> PyResult<()> {
+        self.with_visual(|v| v.set_opacity(opacity))
+    }
+
+    /// Set the 4x4 row-major transform from data (x, y, z) to world space.
+    fn set_transform(&self, matrix: [[f32; 4]; 4]) -> PyResult<()> {
+        self.with_visual(|v| v.set_transform(crate::Transform::from_matrix(
+            glam::Mat4::from_cols_array_2d(&matrix).transpose(),
+        )))
+    }
+}
+
+/// Line segments with a width in pixels and round caps. Colors are RGBA in 0-1
+/// with straight alpha, in display (sRGB) values.
+#[pyclass(name = "Segments")]
+pub struct PySegments {
+    inner: VisualRef,
+}
+
+impl PySegments {
+    fn with_visual<R>(&self, f: impl FnOnce(&mut Segments) -> R) -> PyResult<R> {
+        bindings_common::with_visual_mut::<Segments, _, _>(&self.inner, f)
+            .map_err(pyo3::exceptions::PyTypeError::new_err)
+    }
+}
+
+#[pymethods]
+impl PySegments {
+    #[new]
+    fn new(viewer: &PyViewer) -> PyResult<Self> {
+        let renderer = viewer.initialized_renderer()?;
+        let visual = Segments::new(
+            renderer.device(), renderer.surface_format(), renderer.camera_bind_group_layout(),
+        );
+        Ok(Self { inner: Arc::new(Mutex::new(visual)) })
+    }
+
+    /// Replace all segments. Colors are interpolated between the ends.
+    ///
+    /// Args:
+    ///     starts, ends: (n, 3) float32 positions (x, y, z)
+    ///     start_colors, end_colors: (n, 4) float32
+    fn set_data(
+        &self,
+        starts: PyReadonlyArray2<f32>,
+        ends: PyReadonlyArray2<f32>,
+        start_colors: PyReadonlyArray2<f32>,
+        end_colors: PyReadonlyArray2<f32>,
+    ) -> PyResult<()> {
+        let starts = rows::<3, _>("starts", &starts)?;
+        let ends = rows::<3, _>("ends", &ends)?;
+        let start_colors = rows::<4, _>("start_colors", &start_colors)?;
+        let end_colors = rows::<4, _>("end_colors", &end_colors)?;
+        let n = starts.len();
+        check_length("ends", ends.len(), n)?;
+        check_length("start_colors", start_colors.len(), n)?;
+        check_length("end_colors", end_colors.len(), n)?;
+        let segments: Vec<_> = (0..n)
+            .map(|i| crate::visuals::geometry::Segment {
+                start: starts[i],
+                end: ends[i],
+                start_color: start_colors[i],
+                end_color: end_colors[i],
+            })
+            .collect();
+        self.with_visual(|v| v.set_data(&segments))
+    }
+
+    /// Width of the lines in pixels (default 1).
+    fn set_width(&self, pixels: f32) -> PyResult<()> {
+        self.with_visual(|v| v.set_width(pixels))
+    }
+
+    /// Set blend mode.
+    fn set_blend_mode(&self, mode: PyBlendMode) -> PyResult<()> {
+        self.with_visual(|v| v.set_blend_mode(mode.into()))
+    }
+
+    /// Set the opacity multiplier in [0, 1].
+    fn set_opacity(&self, opacity: f32) -> PyResult<()> {
+        self.with_visual(|v| v.set_opacity(opacity))
+    }
+
+    /// Set the 4x4 row-major transform from data (x, y, z) to world space.
+    fn set_transform(&self, matrix: [[f32; 4]; 4]) -> PyResult<()> {
+        self.with_visual(|v| v.set_transform(crate::Transform::from_matrix(
+            glam::Mat4::from_cols_array_2d(&matrix).transpose(),
+        )))
+    }
+}
+
+/// A triangle mesh, seen from both sides. Colors are RGBA in 0-1 with straight
+/// alpha, in display (sRGB) values.
+#[pyclass(name = "Mesh")]
+pub struct PyMesh {
+    inner: VisualRef,
+}
+
+impl PyMesh {
+    fn with_visual<R>(&self, f: impl FnOnce(&mut Mesh) -> R) -> PyResult<R> {
+        bindings_common::with_visual_mut::<Mesh, _, _>(&self.inner, f)
+            .map_err(pyo3::exceptions::PyTypeError::new_err)
+    }
+}
+
+#[pymethods]
+impl PyMesh {
+    #[new]
+    fn new(viewer: &PyViewer) -> PyResult<Self> {
+        let renderer = viewer.initialized_renderer()?;
+        let visual = Mesh::new(
+            renderer.device(), renderer.surface_format(), renderer.camera_bind_group_layout(),
+        );
+        Ok(Self { inner: Arc::new(Mutex::new(visual)) })
+    }
+
+    /// Replace the mesh.
+    ///
+    /// Args:
+    ///     vertices: (n, 3) float32 positions (x, y, z)
+    ///     faces: (m, 3) uint32 vertex indices
+    ///     colors: (n, 4) float32, multiplied with the texture
+    ///     normals: (n, 3) float32, only used with a light
+    ///     uvs: (n, 2) float32 texture coordinates
+    #[pyo3(signature = (vertices, faces, colors, normals=None, uvs=None))]
+    fn set_data(
+        &self,
+        vertices: PyReadonlyArray2<f32>,
+        faces: PyReadonlyArray2<u32>,
+        colors: PyReadonlyArray2<f32>,
+        normals: Option<PyReadonlyArray2<f32>>,
+        uvs: Option<PyReadonlyArray2<f32>>,
+    ) -> PyResult<()> {
+        let positions = rows::<3, _>("vertices", &vertices)?;
+        let faces = rows::<3, _>("faces", &faces)?;
+        let colors = rows::<4, _>("colors", &colors)?;
+        let n = positions.len();
+        let normals = match normals {
+            Some(normals) => rows::<3, _>("normals", &normals)?,
+            None => vec![[0.0; 3]; n],
+        };
+        let uvs = match uvs {
+            Some(uvs) => rows::<2, _>("uvs", &uvs)?,
+            None => vec![[0.0; 2]; n],
+        };
+        check_length("colors", colors.len(), n)?;
+        check_length("normals", normals.len(), n)?;
+        check_length("uvs", uvs.len(), n)?;
+        if faces.iter().flatten().any(|&i| i as usize >= n) {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "faces refer to vertices past the last of {n}"
+            )));
+        }
+        let vertices: Vec<_> = (0..n)
+            .map(|i| crate::visuals::geometry::MeshVertex {
+                position: positions[i], normal: normals[i], color: colors[i], uv: uvs[i],
+            })
+            .collect();
+        self.with_visual(|v| v.set_data(&vertices, faces.as_flattened()))
+    }
+
+    /// Direction (x, y, z) towards a light in world space, or None for flat colors.
+    #[pyo3(signature = (direction))]
+    fn set_light(&self, direction: Option<[f32; 3]>) -> PyResult<()> {
+        self.with_visual(|v| v.set_light(direction))
+    }
+
+    /// Set a (height, width, 4) uint8 texture, or None for plain vertex colors.
+    #[pyo3(signature = (rgba))]
+    fn set_texture(&self, rgba: Option<PyReadonlyArray3<u8>>) -> PyResult<()> {
+        let Some(rgba) = rgba else {
+            return self.with_visual(|v| v.set_texture(None));
+        };
+        let (height, width) = (rgba.shape()[0], rgba.shape()[1]);
+        if rgba.shape()[2] != 4 || width == 0 || height == 0 {
+            return Err(pyo3::exceptions::PyValueError::new_err("texture must have shape (h, w, 4)"));
+        }
+        let bytes: Vec<u8> = rgba.as_array().iter().copied().collect();
+        self.with_visual(|v| v.set_texture(Some((width as u32, height as u32, &bytes))))
+    }
+
+    /// Set blend mode.
+    fn set_blend_mode(&self, mode: PyBlendMode) -> PyResult<()> {
+        self.with_visual(|v| v.set_blend_mode(mode.into()))
+    }
+
+    /// Set the opacity multiplier in [0, 1].
+    fn set_opacity(&self, opacity: f32) -> PyResult<()> {
+        self.with_visual(|v| v.set_opacity(opacity))
+    }
+
+    /// Set the 4x4 row-major transform from data (x, y, z) to world space.
+    fn set_transform(&self, matrix: [[f32; 4]; 4]) -> PyResult<()> {
+        self.with_visual(|v| v.set_transform(crate::Transform::from_matrix(
+            glam::Mat4::from_cols_array_2d(&matrix).transpose(),
+        )))
+    }
+}
+
 /// Python module definition
 #[pymodule]
 fn bovista(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -1344,6 +1664,9 @@ fn bovista(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyAverageVolume>()?;
     m.add_class::<PyIsosurfaceVolume>()?;
     m.add_class::<PyLabelVolume>()?;
+    m.add_class::<PyMarkers>()?;
+    m.add_class::<PySegments>()?;
+    m.add_class::<PyMesh>()?;
     m.add_class::<PyLevelMetadata>()?;
     m.add_class::<PyCustom>()?;
     m.add_class::<PyVertexBufferLayout>()?;

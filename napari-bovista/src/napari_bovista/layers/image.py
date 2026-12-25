@@ -20,13 +20,19 @@ _VOLUME_CLASSES = {
 }
 
 
-def _to_uint8(colors: np.ndarray) -> np.ndarray:
+def to_uint8(colors: np.ndarray) -> np.ndarray:
     """Colors in 0-255, from any dtype's usual range (0-1 for floats)."""
     if colors.dtype == np.uint8:
         return colors
     if colors.dtype.kind in 'iu':
         colors = colors / np.iinfo(colors.dtype).max
     return np.round(np.clip(colors.astype(np.float32), 0, 1) * 255).astype(np.uint8)
+
+
+def colormap_table(layer: Any) -> np.ndarray:
+    """(256, 4) uint8 colors across the layer's contrast limits."""
+    colors = layer.colormap.map(np.linspace(0, 1, 256) ** float(layer.gamma))
+    return np.round(np.asarray(colors) * 255).clip(0, 255).astype(np.uint8)
 
 
 class BovistaImageLayer(BovistaScalarFieldLayer):
@@ -67,7 +73,7 @@ class BovistaImageLayer(BovistaScalarFieldLayer):
 
     def _push(self, visual: Any, key: Any, data: np.ndarray) -> None:
         if self.layer.rgb:
-            visual.set_chunk_data_rgba8(*key, np.ascontiguousarray(_to_uint8(data)))
+            visual.set_chunk_data_rgba8(*key, np.ascontiguousarray(to_uint8(data)))
         else:
             super()._push(visual, key, data)
 
@@ -84,12 +90,11 @@ class BovistaImageLayer(BovistaScalarFieldLayer):
             high = low + np.finfo(np.float32).eps * max(1.0, abs(low))
         visual.set_contrast(low, high)
 
-        ramp = np.linspace(0, 1, 256)
-        colors = np.array(layer.colormap.map(ramp ** float(layer.gamma)), dtype=np.float64)
+        colors = colormap_table(layer)
         if class_name == 'DirectVolume':
-            colors[:, 3] *= ramp  # brighter is denser
+            colors[:, 3] = np.round(colors[:, 3] * np.linspace(0, 1, 256))  # brighter is denser
             visual.set_density_scale(1.0)
-        visual.set_colormap(np.round(colors * 255).clip(0, 255).astype(np.uint8).reshape(256, 1, 4))
+        visual.set_colormap(colors.reshape(256, 1, 4))
 
         if class_name == 'Image':
             if self._is_volume():

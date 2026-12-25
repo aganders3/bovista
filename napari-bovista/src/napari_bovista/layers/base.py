@@ -50,15 +50,15 @@ class BovistaBaseLayer:
         """Called once, when the canvas takes ownership of this adapter."""
         self._canvas = canvas
 
-    def draw(self, gpu: Any) -> Any | None:
-        """Bring the visual up to date and return it, or None to draw nothing.
+    def draw(self, gpu: Any) -> list[Any]:
+        """Bring the visuals up to date and return those to draw, bottom first.
 
         ``gpu`` is the canvas's ``bovista.Viewer``.
         """
-        return None
+        return []
 
     def serve(self) -> bool:
-        """Supply data the visual asked for in the last ``gpu.prepare()``.
+        """Supply data the visuals asked for in the last ``gpu.prepare()``.
 
         Returns True if anything was supplied right away.
         """

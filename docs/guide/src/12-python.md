@@ -193,7 +193,7 @@ for lod, t, z, y, x, priority in volume.wanted_keys():
 volume.set_chunk_data_u16(lod, t, z, y, x, array)
 ```
 
-## `Points`, `Lines`, `Custom`
+## `Points`, `Lines`
 
 `Points` renders a point cloud; `Lines` renders segments (each vertex pair is one segment). Both are static geometry — no streaming.
 
@@ -207,6 +207,37 @@ viewer.add(bv.Points.test_cube(viewer, size=10))       # quick test shape
 viewer.add(bv.Lines.axis_helper(viewer, length=1.0))   # RGB axis gizmo
 viewer.add(bv.Lines.test_cube(viewer))
 ```
+
+## `Markers`, `Segments`, `Mesh`
+
+Geometry with per-element colors, for annotations and plots. The data can be replaced at any time with `set_data`. Colors are `(n, 4)` `float32` display values (0-1) with straight alpha; positions are `(n, 3)` `float32` in xyz order.
+
+```python
+markers = bv.Markers(viewer)
+markers.set_data(
+    centers,         # (n, 3)
+    sizes,           # (n,) diameters in world units
+    face_colors, edge_colors,
+    edge_widths,     # (n,) in world units
+    symbols,         # (n,) uint32, indices into bv.Markers.symbols()
+)
+markers.set_size_limits(2, 1000)  # smallest and largest diameter in pixels
+markers.set_antialias(1)          # pixels
+markers.set_spherical(True)       # light them, and let them intersect, as spheres
+
+segments = bv.Segments(viewer)
+segments.set_data(starts, ends, start_colors, end_colors)
+segments.set_width(3)             # pixels
+
+mesh = bv.Mesh(viewer)
+mesh.set_data(vertices, faces, vertex_colors, normals=None, uvs=None)  # faces: (m, 3) uint32
+mesh.set_light((0, 0, 1))         # direction towards the light; None = unlit
+mesh.set_texture(rgba)            # (h, w, 4) uint8, multiplied with the colors
+```
+
+Consecutive segments that share a point are joined without overlapping, so translucent paths have an even opacity. All three have `set_transform`, `set_opacity` and `set_blend_mode`.
+
+## `Custom`
 
 `Custom` runs a user-defined WGSL shader. It must expose `vs_main` / `fs_main` entry points and declare the camera uniforms at `@group(0) @binding(0)`.
 

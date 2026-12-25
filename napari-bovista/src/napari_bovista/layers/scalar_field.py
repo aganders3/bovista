@@ -81,10 +81,10 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         self.update()
 
     # -- drawing ------------------------------------------------------------------
-    def draw(self, gpu: Any) -> Any | None:
+    def draw(self, gpu: Any) -> list[Any]:
         layer = self.layer
         if not layer.visible or layer._slice.empty:
-            return None
+            return []
         if self._data_changed:
             self._update_source()
             self._data_changed = False
@@ -92,7 +92,7 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
 
         key = (self._visual_class(), self._source.geometry)
         if key[0] is None:
-            return None
+            return []
         if key != self._visual_key:
             self._create_visual(gpu, *key)
             self._visual_key = key
@@ -107,7 +107,7 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         if self._colors_changed:
             self._apply_colors(visual)
             self._colors_changed = False
-        return visual
+        return [visual]
 
     def _update_source(self) -> None:
         layer = self.layer

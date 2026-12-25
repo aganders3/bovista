@@ -9,6 +9,7 @@ from qtpy.QtGui import QMouseEvent, QWheelEvent
 from qtpy.QtWidgets import QApplication
 
 import napari_bovista
+import napari_bovista.layers
 
 LEFT, NONE = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
 
@@ -120,7 +121,10 @@ def test_units(viewer):
     assert a.visible
 
 
-def test_unsupported_layers_warn_and_leave_the_rest(viewer):
+def test_unsupported_layers_warn_and_leave_the_rest(viewer, monkeypatch):
+    from napari.layers import Points
+
+    monkeypatch.delitem(napari_bovista.layers._ADAPTERS, Points)
     viewer.add_image(np.ones((40, 60)), contrast_limits=(0, 1))
     with notification_manager:
         viewer.add_points(np.array([[10, 10]]))

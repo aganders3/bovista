@@ -4,7 +4,7 @@ const _SHADER_HASH: &str = env!("SHADER_HASH");
 use crate::visual::{BlendMode, ColorMode, Transform, Visual};
 use crate::visuals::virtual_texture::{LodLevelConfig, PendingChunks, VirtualTextureData};
 use crate::visuals::colormap::ColormapLut;
-use crate::visuals::gpu_structs::{blend_state, TileVertex, VTUniforms, VT_MAX_LODS};
+use crate::visuals::gpu_structs::{blend_state, depth_state, TileVertex, VTUniforms, VT_MAX_LODS};
 use std::collections::HashMap;
 use wgpu::RenderPass;
 
@@ -279,15 +279,6 @@ impl Image {
         if self.vt_pipelines.contains_key(&self.blend_mode) {
             return;
         }
-        // Order-independent and no-depth modes never write depth, so coplanar
-        // layers can't occlude each other.
-        let (depth_write, depth_compare) = match self.blend_mode {
-            BlendMode::Normal | BlendMode::Opaque => (true, wgpu::CompareFunction::LessEqual),
-            BlendMode::Additive => (false, wgpu::CompareFunction::LessEqual),
-            BlendMode::NormalNoDepth | BlendMode::Minimum | BlendMode::Multiplicative => {
-                (false, wgpu::CompareFunction::Always)
-            }
-        };
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("VT Render Pipeline"),
             layout: Some(&self.vt_pipeline_layout),
@@ -316,13 +307,7 @@ impl Image {
                 polygon_mode: wgpu::PolygonMode::Fill,
                 conservative: false,
             },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth24PlusStencil8,
-                depth_write_enabled: depth_write,
-                depth_compare,
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
+            depth_stencil: Some(depth_state(self.blend_mode)),
             multisample: wgpu::MultisampleState {
                 count: 1,
                 mask: !0,

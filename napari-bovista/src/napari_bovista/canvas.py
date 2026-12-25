@@ -180,6 +180,11 @@ class BovistaCanvas:
             self._native.update()
 
     @property
+    def pixel_ratio(self) -> float:
+        """Physical pixels per logical one."""
+        return self._native.devicePixelRatioF()
+
+    @property
     def redraw_soon(self) -> Any:
         """Like :meth:`update`, but can be called from any thread."""
         return self._native.redraw_soon
@@ -227,9 +232,10 @@ class BovistaCanvas:
                 continue
             adapter.first_visible = first_visible and layer.visible
             first_visible = first_visible and not layer.visible
-            visual = adapter.draw(gpu)
-            if visual is not None:
+            visuals = adapter.draw(gpu)
+            for visual in visuals:
                 gpu.add(visual)
+            if visuals:
                 drawn.append(adapter)
 
         for _ in range(MAX_SERVE_ROUNDS):
