@@ -136,7 +136,7 @@ def blend_mode(blending: Any, in_3d: bool) -> Any:
 
     blending = str(blending)
     special = {
-        'additive': BlendMode.Additive,
+        'additive': BlendMode.AdditiveNoDepth,
         'minimum': BlendMode.Minimum,
         'multiplicative': BlendMode.Multiplicative,
     }

@@ -196,6 +196,9 @@ impl CameraInfo {
 /// order-independent; it is the basis for multi-channel compositing (render one
 /// visual per channel, additively blended). `Opaque` replaces what's there;
 /// `Minimum` and `Multiplicative` take the per-channel minimum and product.
+/// `AdditiveNoDepth` and `OpaqueNoDepth` are to those what `NormalNoDepth` is to
+/// `Normal`. `Normal` and `Opaque` hide what's behind them if it's drawn later,
+/// `Additive` doesn't; all three are hidden by what's in front.
 /// Visuals that don't support blending (e.g. points/lines) ignore this.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub enum BlendMode {
@@ -206,6 +209,8 @@ pub enum BlendMode {
     Opaque,
     Minimum,
     Multiplicative,
+    AdditiveNoDepth,
+    OpaqueNoDepth,
 }
 
 /// How the virtual-texture fragment shader turns an atlas sample into a color.

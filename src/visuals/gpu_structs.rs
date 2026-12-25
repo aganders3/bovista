@@ -39,8 +39,8 @@ pub fn blend_state(mode: BlendMode) -> wgpu::BlendState {
         BlendMode::Normal | BlendMode::NormalNoDepth => {
             wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING
         }
-        BlendMode::Additive => ADDITIVE_BLENDING,
-        BlendMode::Opaque => wgpu::BlendState {
+        BlendMode::Additive | BlendMode::AdditiveNoDepth => ADDITIVE_BLENDING,
+        BlendMode::Opaque | BlendMode::OpaqueNoDepth => wgpu::BlendState {
             color: BlendComponent::REPLACE,
             alpha: keep_alpha,
         },
@@ -63,15 +63,17 @@ pub fn blend_state(mode: BlendMode) -> wgpu::BlendState {
     }
 }
 
-/// Depth state for flat geometry drawn with `mode`. Order-independent and
+/// Depth state for what is drawn with `mode`. Order-independent and
 /// no-depth modes never write depth, so coplanar layers can't occlude each other.
 pub fn depth_state(mode: BlendMode) -> wgpu::DepthStencilState {
     let (depth_write_enabled, depth_compare) = match mode {
         BlendMode::Normal | BlendMode::Opaque => (true, wgpu::CompareFunction::LessEqual),
         BlendMode::Additive => (false, wgpu::CompareFunction::LessEqual),
-        BlendMode::NormalNoDepth | BlendMode::Minimum | BlendMode::Multiplicative => {
-            (false, wgpu::CompareFunction::Always)
-        }
+        BlendMode::NormalNoDepth
+        | BlendMode::AdditiveNoDepth
+        | BlendMode::OpaqueNoDepth
+        | BlendMode::Minimum
+        | BlendMode::Multiplicative => (false, wgpu::CompareFunction::Always),
     };
     wgpu::DepthStencilState {
         format: wgpu::TextureFormat::Depth24PlusStencil8,

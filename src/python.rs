@@ -64,6 +64,10 @@ pub enum PyBlendMode {
     Minimum = 4,
     /// Per-channel product with what's already drawn.
     Multiplicative = 5,
+    /// Like Additive but ignores depth.
+    AdditiveNoDepth = 6,
+    /// Like Opaque but ignores depth.
+    OpaqueNoDepth = 7,
 }
 
 impl From<PyBlendMode> for BlendMode {
@@ -75,6 +79,8 @@ impl From<PyBlendMode> for BlendMode {
             PyBlendMode::Opaque => BlendMode::Opaque,
             PyBlendMode::Minimum => BlendMode::Minimum,
             PyBlendMode::Multiplicative => BlendMode::Multiplicative,
+            PyBlendMode::AdditiveNoDepth => BlendMode::AdditiveNoDepth,
+            PyBlendMode::OpaqueNoDepth => BlendMode::OpaqueNoDepth,
         }
     }
 }
@@ -88,6 +94,8 @@ impl From<BlendMode> for PyBlendMode {
             BlendMode::Opaque => PyBlendMode::Opaque,
             BlendMode::Minimum => PyBlendMode::Minimum,
             BlendMode::Multiplicative => PyBlendMode::Multiplicative,
+            BlendMode::AdditiveNoDepth => PyBlendMode::AdditiveNoDepth,
+            BlendMode::OpaqueNoDepth => PyBlendMode::OpaqueNoDepth,
         }
     }
 }

@@ -124,7 +124,7 @@ image.set_contrast(min_val, max_val)              # 0.0–1.0 normalized
 image.set_colormap(rgba_array)                    # numpy (256, 4) uint8; None = grayscale
 image.set_lod_bias(bias)                          # positive = finer LOD
 image.set_opacity(opacity)
-image.set_blend_mode(bv.BlendMode.Additive)       # Normal, NormalNoDepth, Opaque, Minimum, Multiplicative
+image.set_blend_mode(bv.BlendMode.Additive)       # Normal, Opaque, Minimum, Multiplicative, ...NoDepth
 image.set_transform(matrix)                       # 4x4 row-major, data (x, y, z) -> world
 image.set_display_colors(True)                    # colormap holds display (sRGB) values, not linear light
 image.set_interpolation(True)                     # blend neighboring voxels (labels never do)

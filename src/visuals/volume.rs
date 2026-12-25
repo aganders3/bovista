@@ -4,7 +4,7 @@ const _SHADER_HASH: &str = env!("SHADER_HASH");
 use crate::visual::{BlendMode, ColorMode, Transform, Visual};
 use crate::visuals::colormap::ColormapLut;
 use crate::visuals::virtual_texture::{LodLevelConfig, PendingChunks, VirtualTextureData};
-use crate::visuals::gpu_structs::{blend_state, ClipPlanes, AABB, VolumeVertex, VolumeUniforms, VTUniforms, VT_MAX_LODS};
+use crate::visuals::gpu_structs::{blend_state, depth_state, ClipPlanes, AABB, VolumeVertex, VolumeUniforms, VTUniforms, VT_MAX_LODS};
 use std::collections::HashMap;
 use wgpu::RenderPass;
 
@@ -25,9 +25,20 @@ enum VolumeRenderMode {
 }
 
 impl VolumeRenderMode {
-    /// Extras only get a pipeline of their own because they slow down the others.
-    fn fragment_entry(self, extras: &VolumeUniformExtras) -> &'static str {
+    /// Whether rays show one place in the volume, which then has a depth.
+    fn has_depth(self) -> bool {
+        !matches!(self, Self::Translucent | Self::Average)
+    }
+
+    /// Extras and depth only get a pipeline of their own because they slow down
+    /// the others.
+    fn fragment_entry(self, extras: &VolumeUniformExtras, with_depth: bool) -> &'static str {
         match self {
+            Self::Mip if with_depth && extras.attenuation != 0.0 => "fs_attenuated_mip_depth",
+            Self::Mip if with_depth      => "fs_mip_depth",
+            Self::Minip if with_depth    => "fs_minip_depth",
+            Self::Iso if with_depth      => "fs_iso_depth",
+            Self::LabelIso if with_depth => "fs_label_iso_depth",
             Self::Translucent if extras.debug_mode != 0 => "fs_translucent_debug",
             Self::Translucent   => "fs_translucent",
             Self::Mip if extras.attenuation != 0.0 => "fs_attenuated_mip",
@@ -364,7 +375,14 @@ impl VolumeCore {
 
     /// Choose the pipeline, and build it if it doesn't exist yet.
     fn ensure_pipeline(&mut self, device: &wgpu::Device, extras: &VolumeUniformExtras) {
-        self.pipeline_key = (self.mode.fragment_entry(extras), self.blend_mode, self.interpolate);
+        let mut depth_stencil = depth_state(self.blend_mode);
+        let uses_depth = depth_stencil.depth_compare != wgpu::CompareFunction::Always;
+        let with_depth = uses_depth && self.mode.has_depth();
+        // Without a depth of its own, a volume counts as being where its box ends:
+        // hidden by all that's in it, and it hides nothing.
+        depth_stencil.depth_write_enabled &= with_depth;
+        let entry = self.mode.fragment_entry(extras, with_depth);
+        self.pipeline_key = (entry, self.blend_mode, self.interpolate);
         if self.pipelines.contains_key(&self.pipeline_key) {
             return;
         }
@@ -404,14 +422,7 @@ impl VolumeCore {
                 polygon_mode: wgpu::PolygonMode::Fill,
                 conservative: false,
             },
-            // Volumes never write depth.
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth24PlusStencil8,
-                depth_write_enabled: false,
-                depth_compare: wgpu::CompareFunction::LessEqual,
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
+            depth_stencil: Some(depth_stencil),
             multisample: wgpu::MultisampleState { count: 1, mask: !0, alpha_to_coverage_enabled: false },
             multiview: None,
             cache: None,

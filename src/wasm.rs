@@ -47,6 +47,10 @@ pub enum JsBlendMode {
     Minimum = 4,
     /// Per-channel product with what's already drawn.
     Multiplicative = 5,
+    /// Like Additive but ignores depth.
+    AdditiveNoDepth = 6,
+    /// Like Opaque but ignores depth.
+    OpaqueNoDepth = 7,
 }
 
 impl From<JsBlendMode> for BlendMode {
@@ -58,6 +62,8 @@ impl From<JsBlendMode> for BlendMode {
             JsBlendMode::Opaque => BlendMode::Opaque,
             JsBlendMode::Minimum => BlendMode::Minimum,
             JsBlendMode::Multiplicative => BlendMode::Multiplicative,
+            JsBlendMode::AdditiveNoDepth => BlendMode::AdditiveNoDepth,
+            JsBlendMode::OpaqueNoDepth => BlendMode::OpaqueNoDepth,
         }
     }
 }
@@ -71,6 +77,8 @@ impl From<BlendMode> for JsBlendMode {
             BlendMode::Opaque => JsBlendMode::Opaque,
             BlendMode::Minimum => JsBlendMode::Minimum,
             BlendMode::Multiplicative => JsBlendMode::Multiplicative,
+            BlendMode::AdditiveNoDepth => JsBlendMode::AdditiveNoDepth,
+            BlendMode::OpaqueNoDepth => JsBlendMode::OpaqueNoDepth,
         }
     }
 }

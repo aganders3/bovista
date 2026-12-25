@@ -10,6 +10,9 @@ from napari_bovista.layers.geometry import BovistaGeometryLayer
 from napari_bovista.text import make_font
 from napari_bovista.visuals import rgba, to_f32
 
+# Opacity in the future of tracks without a head.
+NOT_YET = -1000
+
 
 class BovistaTracksLayer(BovistaGeometryLayer):
     def __init__(self, layer: Any) -> None:
@@ -51,7 +54,9 @@ class BovistaTracksLayer(BovistaGeometryLayer):
         colors[:, 3] *= self._fade(np.asarray(times, dtype=np.float32).ravel())
         starts = np.flatnonzero(np.asarray(connected, dtype=bool)[: len(points) - 1])
         # skip what's entirely invisible, which is most of a long recording
-        starts = starts[(colors[starts, 3] > 0) | (colors[starts + 1, 3] > 0)]
+        ends = np.stack([colors[starts, 3], colors[starts + 1, 3]])
+        # or would be if lines didn't have round ends: tracks that just began
+        starts = starts[(ends.max(axis=0) > 0) & (ends.min(axis=0) > NOT_YET / 2)]
         if len(starts) == 0:
             return []
         points = to_f32(points)  # in xyz order already
@@ -69,5 +74,5 @@ class BovistaTracksLayer(BovistaGeometryLayer):
         alpha = np.clip(1 - (head + now - times) / max(tail + head, 1e-6), 0, 1)
         # Opacity is interpolated along each line, so this makes tracks without
         # a head stop right at the current time.
-        alpha[times > now + head] = -1000 if head == 0 else 0
+        alpha[times > now + head] = NOT_YET if head == 0 else 0
         return alpha
