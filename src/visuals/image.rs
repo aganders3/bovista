@@ -538,7 +538,7 @@ impl Visual for Image {
             interpolate: self.interpolate as u32,
             clip_count: self.clip_planes.len() as u32,
             apron: 0,
-            filterable: 0,
+            _pad: 0,
             lods: vt.lod_infos(),
             clip_planes: self.clip_planes.in_volume_uv(&vol_aabb),
         };

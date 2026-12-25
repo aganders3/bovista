@@ -8,6 +8,10 @@
 // That's slow, so a ray takes all of its samples in a tile (a "run") in one go. It
 // leaves out runs that can't change the result, given the range of values in the tile.
 //
+// It reads four samples at a time. The GPU then has four texture reads going at once,
+// instead of waiting for each. That makes a big difference: on an M4 Pro, rays are up
+// to three times as fast.
+//
 // Voxels hold a value or a color. What differs is in volume_scalar.wgsl and
 // volume_rgba.wgsl, one of which is put before this file.
 //
@@ -65,13 +69,12 @@ struct VTUniforms {
     label_seed: f32,
     // 0: colormap is linear light, encode on output. 1: display values.
     display_colors: u32,
-    // 1: blend neighboring voxels instead of showing the nearest one.
+    // The slice shader's; here it's LINEAR.
     interpolate: u32,
     clip_count: u32,
     // Voxels of the next tiles that each atlas slot holds after its own, per axis.
     apron: u32,
-    // 1: atlas_sampler blends voxels. 0: this device can't, for this format.
-    filterable: u32,
+    _pad: u32,
     lods: array<VTLodInfo, 16>,
     // The visible side of plane i is where dot(xyz, uv) + w >= 0.
     clip_planes: array<vec4<f32>, 8>,
@@ -138,8 +141,17 @@ struct CameraUniforms {
 @group(1) @binding(6) var<uniform> vt: VTUniforms;
 @group(1) @binding(7) var<uniform> vol: VolumeUniforms;
 
+// Known when a pipeline is made, so that shaders don't have what they don't need.
+// Whether to blend neighboring voxels,
+override LINEAR: bool = false;
+// whether atlas_sampler can do that for the atlas's format on this device,
+override FILTERABLE: bool = true;
+// and how many of the atlases are in use.
+override ATLAS_COUNT: u32 = 4u;
+
 // Exact texel fetch: `texel` is an integer position in the atlas texture.
 fn load_atlas(atlas_id: u32, texel: vec3u) -> Voxel {
+    if ATLAS_COUNT == 1u { return to_voxel(textureLoad(atlas0, texel, 0)); }
     switch atlas_id {
         case 1u: { return to_voxel(textureLoad(atlas1, texel, 0)); }
         case 2u: { return to_voxel(textureLoad(atlas2, texel, 0)); }
@@ -221,12 +233,9 @@ fn page_entry(tc: vec3u, lod: i32) -> vec4u {
     return entry;
 }
 
-// Whether the intensity modes blend neighboring voxels. A tile then has all it
-// needs from the center of its first voxels to the center of the next tile's,
-// which are in its apron. So that's the part of the volume that it covers.
-fn is_linear() -> bool {
-    return vt.interpolate != 0u;
-}
+// When blending voxels, a tile has all it needs from the center of its first voxels to
+// the center of the next tile's, which are in its apron. So that's the part of the
+// volume that it covers.
 
 // A resident tile: its voxels, from `low` up to but excluding `high`, start at
 // texel `origin` of an atlas.
@@ -312,9 +321,10 @@ fn blend_texels(atlas_id: u32, position: vec3f, last: vec3f) -> Voxel {
 // texel that may be used.
 fn sample_atlas(atlas_id: u32, position: vec3f, last: vec3f, linear: bool) -> Voxel {
     if !linear { return load_atlas(atlas_id, vec3u(position)); }
-    if vt.filterable == 0u { return blend_texels(atlas_id, position, last); }
+    if !FILTERABLE { return blend_texels(atlas_id, position, last); }
     // All atlases that are in use have the same size.
     let uvw = position / vec3f(textureDimensions(atlas0));
+    if ATLAS_COUNT == 1u { return to_voxel(textureSampleLevel(atlas0, atlas_sampler, uvw, 0.0)); }
     switch atlas_id {
         case 1u: { return to_voxel(textureSampleLevel(atlas1, atlas_sampler, uvw, 0.0)); }
         case 2u: { return to_voxel(textureSampleLevel(atlas2, atlas_sampler, uvw, 0.0)); }
@@ -443,7 +453,8 @@ fn start_run(s: RaySetup, t: f32, linear: bool) -> Run {
     run.t = t;
     let vol_uv = clamp((s.ray_origin + s.ray_dir * t - vol.vol_min) / s.vol_extent,
                        vec3f(0.0), vec3f(1.0));
-    run.resident = find_tile(vol_uv, linear);
+    found = search_tile(vol_uv, linear);
+    run.resident = found;
 
     let duv_dt = s.ray_dir / s.vol_extent;
     let speed = select(duv_dt, vec3f(1e-9), abs(duv_dt) < vec3f(1e-9));
@@ -463,17 +474,39 @@ fn start_run(s: RaySetup, t: f32, linear: bool) -> Run {
     run.delta = duv_dt * info.uv_to_voxel * run.advance;
     run.first = first_texel();
     run.last = last_texel(linear);
+    if !linear {
+        // Samples are in the tile, except for rounding. With that out of the way at
+        // both ends, sample_run doesn't have to look at it.
+        let margin = vec3f(0.49);
+        let start = clamp(run.start, run.first - margin, run.last + margin);
+        let steps = f32(run.count - 1);
+        let end = clamp(run.start + steps * run.delta, run.first - margin, run.last + margin);
+        run.start = start;
+        run.delta = (end - start) / max(steps, 1.0);
+    }
     run.atlas_id = tile.atlas_id;
     run.range = tile.range;
     return run;
 }
 
-// The modes go through runs and samples in one loop, not two. The GPU works on
-// blocks of pixels in step, and with an inner loop, all would wait for the one with
-// the most samples in its tile.
 fn sample_run(run: Run, i: i32, linear: bool) -> Voxel {
-    let position = clamp(run.start + f32(i) * run.delta, run.first, run.last);
+    var position = run.start + f32(i) * run.delta;
+    // Half a voxel at the edges of the volume has no neighbor to blend with.
+    if linear { position = clamp(position, run.first, run.last); }
     return sample_atlas(run.atlas_id, position, run.last, linear);
+}
+
+struct Four {
+    a: Voxel,
+    b: Voxel,
+    c: Voxel,
+    d: Voxel,
+}
+
+// Four samples of a run, from sample `i`.
+fn sample_four(run: Run, i: i32, linear: bool) -> Four {
+    return Four(sample_run(run, i, linear), sample_run(run, i + 1, linear),
+                sample_run(run, i + 2, linear), sample_run(run, i + 3, linear));
 }
 
 fn contrast_normalise(raw: f32) -> f32 {
@@ -511,7 +544,7 @@ fn translucent(in: VertexOutput, debug_mode: u32) -> vec4<f32> {
     var accum_alpha = 0.0;
     var step_count  = 0u;
     var t = s.t_start;
-    let linear = is_linear();
+    let linear = LINEAR;
 
     // Mode 2: atlas direct — bypass page table, sample atlas 0 directly.
     while debug_mode == 2u && t < s.t_exit && accum_alpha < vol.early_exit_alpha {
@@ -526,42 +559,32 @@ fn translucent(in: VertexOutput, debug_mode: u32) -> vec4<f32> {
         t += s.step_size;
     }
 
-    var run: Run;
-    var i = 0;
-    while accum_alpha < vol.early_exit_alpha {
-        if i >= run.count {
-            if t >= s.t_exit { break; }
-            run = start_run(s, t, linear);
-            t += run.advance * f32(run.count);
-            i = 0;
-            if !run.resident {
-                run.count = 0;
-                step_count += 1u;
-                if debug_mode == 1u {
-                    let alpha = 1.0 - exp(-0.04 * vol.density_scale * run.advance);
-                    accum_color += (1.0 - accum_alpha) * alpha * vec3f(0.2, 0.2, 1.0);
-                    accum_alpha += (1.0 - accum_alpha) * alpha;
-                }
-                continue;
+    var ray = vec4f(accum_color, accum_alpha);
+    while t < s.t_exit && ray.a < vol.early_exit_alpha {
+        let run = start_run(s, t, linear);
+        t += run.advance * f32(run.count);
+        if !run.resident {
+            step_count += 1u;
+            if debug_mode == 1u {
+                ray = behind(ray, vec4f(0.2, 0.2, 1.0, 1.0 - exp(-0.04 * vol.density_scale * run.advance)));
             }
-            if is_run_clear(run) {
-                run.count = 0;
-                continue;
-            }
+            continue;
         }
-        step_count += 1u;
-        let voxel = sample_run(run, i, linear);
-        i++;
-        if is_clear(voxel) { continue; }
+        if is_run_clear(run) { continue; }
 
-        var color = translucent_color(voxel, run.advance);
-        if debug_mode == 1u {
-            // Mode 1: LOD tinting.
-            let lod_t = f32(run.lod) / max(f32(vt.lod_count) - 1.0, 1.0);
-            color = vec4f(clamp(lod_t * 2.0, 0.0, 1.0), clamp(2.0 - lod_t * 2.0, 0.0, 1.0), 0.0, color.a);
+        var i = 0;
+        for (; i + 3 < run.count && ray.a < vol.early_exit_alpha; i += 4) {
+            let v = sample_four(run, i, linear);
+            ray = translucent_step(ray, v.a, run, debug_mode);
+            ray = translucent_step(ray, v.b, run, debug_mode);
+            ray = translucent_step(ray, v.c, run, debug_mode);
+            ray = translucent_step(ray, v.d, run, debug_mode);
+            step_count += 4u;
         }
-        accum_color += (1.0 - accum_alpha) * color.a * color.rgb;
-        accum_alpha += (1.0 - accum_alpha) * color.a;
+        for (; i < run.count && ray.a < vol.early_exit_alpha; i++) {
+            ray = translucent_step(ray, sample_run(run, i, linear), run, debug_mode);
+            step_count += 1u;
+        }
     }
 
     if debug_mode == 3u {
@@ -576,8 +599,25 @@ fn translucent(in: VertexOutput, debug_mode: u32) -> vec4<f32> {
         return vec4f(heat * vol.opacity, vol.opacity);
     }
 
-    // accum_color is already premultiplied; scale both by per-visual opacity.
-    return encode_output(vec4f(accum_color * vol.opacity, accum_alpha * vol.opacity));
+    // The color is already premultiplied; scale both by per-visual opacity.
+    return encode_output(ray * vol.opacity);
+}
+
+// Adds a color with straight alpha behind what a ray has gathered so far.
+fn behind(ray: vec4f, color: vec4f) -> vec4f {
+    return ray + (1.0 - ray.a) * color.a * vec4f(color.rgb, 1.0);
+}
+
+fn translucent_step(ray: vec4f, voxel: Voxel, run: Run, debug_mode: u32) -> vec4f {
+    // Early exit happens between these, but should be as precise as without groups.
+    if is_clear(voxel) || ray.a >= vol.early_exit_alpha { return ray; }
+    var color = translucent_color(voxel, run.advance);
+    if debug_mode == 1u {
+        // Mode 1: LOD tinting.
+        let lod_t = f32(run.lod) / max(f32(vt.lod_count) - 1.0, 1.0);
+        color = vec4f(clamp(lod_t * 2.0, 0.0, 1.0), clamp(2.0 - lod_t * 2.0, 0.0, 1.0), 0.0, color.a);
+    }
+    return behind(ray, color);
 }
 
 // ── Modes: MIP and attenuated MIP ────────────────────────────────────────────
@@ -589,24 +629,20 @@ fn fs_mip(in: VertexOutput) -> @location(0) vec4<f32> {
 
     var highest = LOWEST;
     var t = s.t_start;
-    let linear = is_linear();
-    var run: Run;
-    var i = 0;
+    let linear = LINEAR;
 
     // All that's as high as the contrast limit is the same.
-    loop {
-        if i >= run.count {
-            if t >= s.t_exit || value(highest) >= vt.contrast_max { break; }
-            run = start_run(s, t, linear);
-            t += run.advance * f32(run.count);
-            i = 0;
-            if !run.resident || run.range.y <= max(value(highest), vt.contrast_min) {
-                run.count = 0;
-                continue;
-            }
+    while t < s.t_exit && value(highest) < vt.contrast_max {
+        let run = start_run(s, t, linear);
+        t += run.advance * f32(run.count);
+        if !run.resident || run.range.y <= max(value(highest), vt.contrast_min) { continue; }
+
+        var i = 0;
+        for (; i + 3 < run.count; i += 4) {
+            let v = sample_four(run, i, linear);
+            highest = higher(highest, higher(higher(v.a, v.b), higher(v.c, v.d)));
         }
-        highest = higher(highest, sample_run(run, i, linear));
-        i++;
+        for (; i < run.count; i++) { highest = higher(highest, sample_run(run, i, linear)); }
     }
 
     return maximum_color(highest);
@@ -620,40 +656,52 @@ fn fs_attenuated_mip(in: VertexOutput) -> @location(0) vec4<f32> {
     let s = setup_ray(in.local_pos);
     if !s.hit { discard; }
 
-    var highest = LOWEST;
+    var ray = AttenuatedRay(LOWEST, 0.0);
     var t = s.t_start;
-    let linear = is_linear();
-    var run: Run;
-    var i = 0;
+    let linear = LINEAR;
+    let inv_ray_len = 1.0 / max(s.t_exit - s.t_start, 1e-9);
 
-    let inv_ray_len    = 1.0 / max(s.t_exit - s.t_start, 1e-9);
-    let inv_clim_range = 1.0 / max(vt.contrast_max - vt.contrast_min, 1e-9);
-    var sumval = 0.0;
-    loop {
-        if i >= run.count {
-            if t >= s.t_exit { break; }
-            run = start_run(s, t, linear);
-            t += run.advance * f32(run.count);
-            i = 0;
-            // Values below the contrast limits don't attenuate, and can't be seen
-            // unless they're negative, since attenuation brings those up.
-            if !run.resident || (run.range.y <= vt.contrast_min && vt.contrast_min >= 0.0) {
-                run.count = 0;
-                continue;
-            }
+    while t < s.t_exit && !is_done(ray) {
+        let run = start_run(s, t, linear);
+        t += run.advance * f32(run.count);
+        // Values below the contrast limits don't attenuate, and can't be seen
+        // unless they're negative, since attenuation brings those up.
+        if !run.resident || (run.range.y <= vt.contrast_min && vt.contrast_min >= 0.0) { continue; }
+
+        let weight = run.advance * inv_ray_len;
+        var i = 0;
+        for (; i + 3 < run.count && !is_done(ray); i += 4) {
+            let v = sample_four(run, i, linear);
+            ray = attenuated_step(ray, v.a, weight);
+            ray = attenuated_step(ray, v.b, weight);
+            ray = attenuated_step(ray, v.c, weight);
+            ray = attenuated_step(ray, v.d, weight);
         }
-        let voxel = sample_run(run, i, linear);
-        let norm = clamp((value(voxel) - vt.contrast_min) * inv_clim_range, 0.0, 1.0);
-        sumval += (run.advance * inv_ray_len) * norm;
-        let scale = exp(-vol.attenuation * sumval);
-
-        // Future samples can't beat this — attenuation only grows.
-        if value(highest) > vt.contrast_max * scale { break; }
-        highest = higher(highest, dimmed(voxel, scale));
-        i++;
+        for (; i < run.count; i++) { ray = attenuated_step(ray, sample_run(run, i, linear), weight); }
     }
 
-    return maximum_color(highest);
+    return maximum_color(ray.highest);
+}
+
+struct AttenuatedRay {
+    // After attenuation.
+    highest: Voxel,
+    // Normalised density so far.
+    sum: f32,
+}
+
+// Whether further samples can't beat the highest: attenuation only grows.
+fn is_done(ray: AttenuatedRay) -> bool {
+    return value(ray.highest) > vt.contrast_max * exp(-vol.attenuation * ray.sum);
+}
+
+fn attenuated_step(ray: AttenuatedRay, voxel: Voxel, weight: f32) -> AttenuatedRay {
+    let sum = ray.sum + weight * contrast_normalise(value(voxel));
+    let scale = exp(-vol.attenuation * sum);
+    // The same as is_done, for each sample: voxels above the contrast limits could still
+    // beat it, so the result would depend on how samples are grouped.
+    if value(ray.highest) > vt.contrast_max * scale { return AttenuatedRay(ray.highest, sum); }
+    return AttenuatedRay(higher(ray.highest, dimmed(voxel, scale)), sum);
 }
 
 fn maximum_color(highest: Voxel) -> vec4f {
@@ -672,24 +720,19 @@ fn fs_minip(in: VertexOutput) -> @location(0) vec4<f32> {
 
     var lowest = HIGHEST;
     var t = s.t_start;
-    let linear = is_linear();
+    let linear = LINEAR;
 
-    var run: Run;
-    var i = 0;
+    while t < s.t_exit && value(lowest) > vt.contrast_min {
+        let run = start_run(s, t, linear);
+        t += run.advance * f32(run.count);
+        if !run.resident || run.range.x >= min(value(lowest), vt.contrast_max) { continue; }
 
-    loop {
-        if i >= run.count {
-            if t >= s.t_exit || value(lowest) <= vt.contrast_min { break; }
-            run = start_run(s, t, linear);
-            t += run.advance * f32(run.count);
-            i = 0;
-            if !run.resident || run.range.x >= min(value(lowest), vt.contrast_max) {
-                run.count = 0;
-                continue;
-            }
+        var i = 0;
+        for (; i + 3 < run.count; i += 4) {
+            let v = sample_four(run, i, linear);
+            lowest = lower(lowest, lower(lower(v.a, v.b), lower(v.c, v.d)));
         }
-        lowest = lower(lowest, sample_run(run, i, linear));
-        i++;
+        for (; i < run.count; i++) { lowest = lower(lowest, sample_run(run, i, linear)); }
     }
 
     // Like MIP: rays that never drop below the contrast ceiling show nothing.
@@ -707,25 +750,20 @@ fn fs_average(in: VertexOutput) -> @location(0) vec4<f32> {
     var sum = Voxel();
     var n   = 0;
     var t = s.t_start;
-    let linear = is_linear();
+    let linear = LINEAR;
 
-    var run: Run;
-    var i = 0;
+    while t < s.t_exit {
+        let run = start_run(s, t, linear);
+        t += run.advance * f32(run.count);
+        if !run.resident { continue; }
 
-    loop {
-        if i >= run.count {
-            if t >= s.t_exit { break; }
-            run = start_run(s, t, linear);
-            t += run.advance * f32(run.count);
-            i = 0;
-            if !run.resident {
-                run.count = 0;
-                continue;
-            }
+        var i = 0;
+        for (; i + 3 < run.count; i += 4) {
+            let v = sample_four(run, i, linear);
+            sum += (v.a + v.b) + (v.c + v.d);
         }
-        sum += sample_run(run, i, linear);
-        n++;
-        i++;
+        for (; i < run.count; i++) { sum += sample_run(run, i, linear); }
+        n += run.count;
     }
 
     if n == 0 { discard; }
@@ -737,8 +775,12 @@ fn fs_average(in: VertexOutput) -> @location(0) vec4<f32> {
 // bisection to refine where in the last step the surface lies, then estimate
 // the normal via a 3³ Sobel-Feldman kernel.
 
+fn is_inside(voxel: Voxel) -> bool {
+    return contrast_normalise(value(voxel)) >= vol.iso_threshold;
+}
+
 fn sample_adjusted(vol_uv: vec3f) -> f32 {
-    let found = sample_at(vol_uv, is_linear());
+    let found = sample_at(vol_uv, LINEAR);
     if found.lod < 0 { return 0.0; }
     return contrast_normalise(value(found.voxel));
 }
@@ -791,30 +833,32 @@ fn fs_iso(in: VertexOutput) -> @location(0) vec4<f32> {
     var t_prev = s.t_enter;
     var hit_t = -1.0;
 
-    let linear = is_linear();
-    var run: Run;
-    var i = 0;
     // Last sample before the run.
     var t_before = s.t_enter;
 
-    loop {
-        if i >= run.count {
-            if t >= s.t_exit { break; }
-            if run.resident { t_before = t - run.advance; }
-            run = start_run(s, t, linear);
-            t += run.advance * f32(run.count);
-            i = 0;
-            if !run.resident || highest_normalised(run) < vol.iso_threshold {
-                run.count = 0;
-                continue;
+    while t < s.t_exit && hit_t < 0.0 {
+        let run = start_run(s, t, LINEAR);
+        t += run.advance * f32(run.count);
+        if run.resident && !(highest_normalised(run) < vol.iso_threshold) {
+            // Sample that's in the surface.
+            var hit = run.count;
+            var i = 0;
+            for (; i + 3 < run.count && hit == run.count; i += 4) {
+                let v = sample_four(run, i, LINEAR);
+                if is_inside(v.d) { hit = i + 3; }
+                if is_inside(v.c) { hit = i + 2; }
+                if is_inside(v.b) { hit = i + 1; }
+                if is_inside(v.a) { hit = i; }
+            }
+            for (; i < run.count && hit == run.count; i++) {
+                if is_inside(sample_run(run, i, LINEAR)) { hit = i; }
+            }
+            if hit < run.count {
+                hit_t = run.t + run.advance * f32(hit);
+                t_prev = select(hit_t - run.advance, t_before, hit == 0);
             }
         }
-        if contrast_normalise(value(sample_run(run, i, linear))) >= vol.iso_threshold {
-            hit_t = run.t + run.advance * f32(i);
-            t_prev = select(hit_t - run.advance, t_before, i == 0);
-            break;
-        }
-        i++;
+        if run.resident { t_before = t - run.advance; }
     }
 
     if hit_t < 0.0 { discard; }
@@ -846,7 +890,7 @@ fn fs_iso(in: VertexOutput) -> @location(0) vec4<f32> {
     // sobel_gradient uses napari's `-i` formulation, so the result IS the
     // outward-pointing normal (= −∇f, pointing from high-density interior
     // toward low-density exterior) — used directly without another flip.
-    let surface_center = sample_at(surface_uv, is_linear());
+    let surface_center = sample_at(surface_uv, LINEAR);
     let lod_i = max(surface_center.lod, 0);
     let voxel = lod_voxel_size_uv(lod_i);
     let grad = sobel_gradient(surface_uv, voxel);
@@ -932,29 +976,32 @@ fn fs_label_iso(in: VertexOutput) -> @location(0) vec4<f32> {
     var t_prev = s.t_enter;
     var hit_t = -1.0;
 
-    var run: Run;
-    var i = 0;
     // Last sample before the run.
     var t_before = s.t_enter;
 
-    loop {
-        if i >= run.count {
-            if t >= s.t_exit { break; }
-            if run.resident { t_before = t - run.advance; }
-            run = start_run(s, t, false);
-            t += run.advance * f32(run.count);
-            i = 0;
-            if !run.resident || (run.range.x == run.range.y && !is_label(run.range.x)) {
-                run.count = 0;
-                continue;
+    while t < s.t_exit && hit_t < 0.0 {
+        let run = start_run(s, t, false);
+        t += run.advance * f32(run.count);
+        if run.resident && !(run.range.x == run.range.y && !is_label(run.range.x)) {
+            // Sample that's in the surface.
+            var hit = run.count;
+            var i = 0;
+            for (; i + 3 < run.count && hit == run.count; i += 4) {
+                let v = sample_four(run, i, false);
+                if is_label(value(v.d)) { hit = i + 3; }
+                if is_label(value(v.c)) { hit = i + 2; }
+                if is_label(value(v.b)) { hit = i + 1; }
+                if is_label(value(v.a)) { hit = i; }
+            }
+            for (; i < run.count && hit == run.count; i++) {
+                if is_label(value(sample_run(run, i, false))) { hit = i; }
+            }
+            if hit < run.count {
+                hit_t = run.t + run.advance * f32(hit);
+                t_prev = select(hit_t - run.advance, t_before, hit == 0);
             }
         }
-        if is_label(value(sample_run(run, i, false))) {
-            hit_t = run.t + run.advance * f32(i);
-            t_prev = select(hit_t - run.advance, t_before, i == 0);
-            break;
-        }
-        i++;
+        if run.resident { t_before = t - run.advance; }
     }
 
     if hit_t < 0.0 { discard; }

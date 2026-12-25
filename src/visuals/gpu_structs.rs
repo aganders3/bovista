@@ -425,8 +425,7 @@ pub struct VTUniforms {
     pub clip_count: u32,
     /// Voxels of the next tiles that each atlas slot holds after its own, per axis.
     pub apron: u32,
-    /// 1 = the atlas can be sampled with linear filtering.
-    pub filterable: u32,
+    pub _pad: u32,
     pub lods: [VTLodInfo; VT_MAX_LODS],
     /// Clip planes in volume UV; see [`ClipPlanes::in_volume_uv`].
     pub clip_planes: [[f32; 4]; MAX_CLIP_PLANES],
@@ -454,7 +453,7 @@ impl Default for VTUniforms {
             interpolate: 0,
             clip_count: 0,
             apron: 0,
-            filterable: 0,
+            _pad: 0,
             lods: [VTLodInfo::default(); VT_MAX_LODS],
             clip_planes: [[0.0; 4]; MAX_CLIP_PLANES],
         }

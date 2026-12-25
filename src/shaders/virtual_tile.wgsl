@@ -96,7 +96,7 @@ struct VTUniforms {
     clip_count: u32,
     // Only used by volumes.
     apron: u32,
-    filterable: u32,
+    _pad: u32,
     lods: array<VTLodInfo, 16>,
     // The visible side of plane i is where dot(xyz, uv) + w >= 0.
     clip_planes: array<vec4<f32>, 8>,

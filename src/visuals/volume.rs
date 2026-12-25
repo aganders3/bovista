@@ -40,6 +40,9 @@ impl VolumeRenderMode {
     }
 }
 
+/// Fragment entry point, blend mode, and whether to interpolate.
+type PipelineKey = (&'static str, BlendMode, bool);
+
 /// Mode-specific values that go into the volume uniform buffer each frame.
 /// Each concrete visual fills only the fields its shader actually reads.
 struct VolumeUniformExtras {
@@ -118,14 +121,13 @@ pub struct VolumeCore {
     mirrored_index_buffer: wgpu::Buffer,
     mirrored: bool,
 
-    /// Pipelines for this visual's mode, differing in fragment entry and blend
-    /// state. The one for `pipeline_key` is built on first use, in prepare.
+    /// Pipelines for this visual's mode. The one for `pipeline_key` is built on first use, in prepare.
     mode: VolumeRenderMode,
     shader: wgpu::ShaderModule,
     pipeline_layout: wgpu::PipelineLayout,
     surface_format: wgpu::TextureFormat,
-    pipelines: HashMap<(&'static str, BlendMode), wgpu::RenderPipeline>,
-    pipeline_key: (&'static str, BlendMode),
+    pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
+    pipeline_key: PipelineKey,
 
     contrast_limits: (f32, f32),
     relative_step_size: f32,
@@ -342,7 +344,7 @@ impl VolumeCore {
             pipeline_layout,
             surface_format,
             pipelines: HashMap::new(),
-            pipeline_key: ("", BlendMode::Normal),
+            pipeline_key: ("", BlendMode::Normal, false),
             contrast_limits: (0.0, 1.0),
             relative_step_size: 1.0,
             blend_mode: BlendMode::Normal,
@@ -362,10 +364,15 @@ impl VolumeCore {
 
     /// Choose the pipeline, and build it if it doesn't exist yet.
     fn ensure_pipeline(&mut self, device: &wgpu::Device, extras: &VolumeUniformExtras) {
-        self.pipeline_key = (self.mode.fragment_entry(extras), self.blend_mode);
+        self.pipeline_key = (self.mode.fragment_entry(extras), self.blend_mode, self.interpolate);
         if self.pipelines.contains_key(&self.pipeline_key) {
             return;
         }
+        let constants = [
+            ("LINEAR", self.interpolate as u32 as f64),
+            ("FILTERABLE", self.filterable as u32 as f64),
+            ("ATLAS_COUNT", self.vt.atlas_count as f64),
+        ];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Volume Render Pipeline"),
             layout: Some(&self.pipeline_layout),
@@ -383,7 +390,10 @@ impl VolumeCore {
                     blend: Some(blend_state(self.blend_mode)),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
-                compilation_options: Default::default(),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &constants,
+                    ..Default::default()
+                },
             }),
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
@@ -465,7 +475,7 @@ impl VolumeCore {
             interpolate: self.interpolate as u32,
             clip_count: self.clip_planes.len() as u32,
             apron: vt.apron(),
-            filterable: self.filterable as u32,
+            _pad: 0,
             lods: vt.lod_infos(),
             clip_planes: self.clip_planes.in_volume_uv(&AABB::new(vol_min.into(), vol_max.into())),
         };

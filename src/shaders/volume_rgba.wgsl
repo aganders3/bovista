@@ -42,8 +42,8 @@ fn surface_voxel(found: Voxel, vol_uv: vec3f, voxel_size: vec3f) -> Voxel {
     for (var axis = 0; axis < 3; axis++) {
         var step = vec3f(0.0);
         step[axis] = 1.5 * voxel_size[axis];
-        highest = max(highest, max(sample_at(vol_uv - step, is_linear()).voxel,
-                                   sample_at(vol_uv + step, is_linear()).voxel));
+        highest = max(highest, max(sample_at(vol_uv - step, LINEAR).voxel,
+                                   sample_at(vol_uv + step, LINEAR).voxel));
     }
     return highest;
 }
