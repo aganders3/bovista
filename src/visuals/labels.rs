@@ -38,7 +38,26 @@ impl Labels {
         max_tiles: usize,
         atlas_count: usize,
     ) -> Self {
-        let mut inner = Image::new(
+        Self::with_format(
+            device, queue, surface_format, camera_bind_group_layout, lod_levels,
+            max_tiles, atlas_count, wgpu::TextureFormat::R16Float,
+        )
+    }
+
+    /// Like [`Labels::new`], choosing the atlas voxel format. `R32Float` keeps
+    /// label IDs exact up to 2^24 (`R16Float`: 2048).
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_format(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        surface_format: wgpu::TextureFormat,
+        camera_bind_group_layout: &wgpu::BindGroupLayout,
+        lod_levels: Vec<LodLevelConfig>,
+        max_tiles: usize,
+        atlas_count: usize,
+        atlas_format: wgpu::TextureFormat,
+    ) -> Self {
+        let mut inner = Image::with_format(
             device,
             queue,
             surface_format,
@@ -46,6 +65,7 @@ impl Labels {
             lod_levels,
             max_tiles,
             atlas_count,
+            atlas_format,
         );
         inner.set_color_mode(ColorMode::LabelHash);
         inner.set_colormap(&categorical_colormap());

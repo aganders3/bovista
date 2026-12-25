@@ -3,6 +3,7 @@
 //! This module provides common types and utilities used by both simple and tiled
 //! image strategies for managing and rendering image data in chunks/tiles.
 
+use crate::visual::BlendMode;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 use std::sync::Arc;
@@ -24,6 +25,43 @@ pub const ADDITIVE_BLENDING: wgpu::BlendState = wgpu::BlendState {
         operation: wgpu::BlendOperation::Add,
     },
 };
+
+/// Pipeline blend state for a [`BlendMode`]. Every state assumes the premultiplied output the VT shaders produce.
+pub fn blend_state(mode: BlendMode) -> wgpu::BlendState {
+    use wgpu::{BlendComponent, BlendFactor, BlendOperation};
+    // Alpha never drops below what's already there, so an opaque canvas stays opaque.
+    let keep_alpha = BlendComponent {
+        src_factor: BlendFactor::One,
+        dst_factor: BlendFactor::One,
+        operation: BlendOperation::Max,
+    };
+    match mode {
+        BlendMode::Normal | BlendMode::NormalNoDepth => {
+            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING
+        }
+        BlendMode::Additive => ADDITIVE_BLENDING,
+        BlendMode::Opaque => wgpu::BlendState {
+            color: BlendComponent::REPLACE,
+            alpha: keep_alpha,
+        },
+        BlendMode::Minimum => wgpu::BlendState {
+            color: BlendComponent {
+                src_factor: BlendFactor::One,
+                dst_factor: BlendFactor::One,
+                operation: BlendOperation::Min,
+            },
+            alpha: keep_alpha,
+        },
+        BlendMode::Multiplicative => wgpu::BlendState {
+            color: BlendComponent {
+                src_factor: BlendFactor::Dst,
+                dst_factor: BlendFactor::Zero,
+                operation: BlendOperation::Add,
+            },
+            alpha: keep_alpha,
+        },
+    }
+}
 
 /// Response containing tile/chunk data.
 ///
@@ -230,23 +268,32 @@ pub struct VTLodInfo {
     /// Number of tiles in (x, y, z) at this LOD (ceil).
     pub grid_dims: [u32; 3],
     pub _pad: u32,
-    /// tile_size / volume_size per axis (x, y, z).
-    /// Used for exact sub-tile UV computation independent of grid rounding.
+    /// Extent of one tile in volume UV, per axis (x, y, z).
     pub tile_scale: [f32; 3],
     pub _pad2: f32,
-    /// Multiplier on `voxel_frac` (= vol_in_tiles - floor(vol_in_tiles)).
-    /// = (tile_size - 1) / atlas_slot_size per axis. Together with
-    /// `data_offset`, maps `voxel_frac` in [0, 1] to the closed atlas-UV
-    /// range [0.5/atlas_slot, (atlas_slot - 0.5)/atlas_slot] — i.e.
-    /// onto the *centres* of the first and last texels of the slot. With
-    /// Nearest filtering this avoids the tie-break at half-texel
-    /// boundaries that produces visible lines at tile edges.
-    pub data_scale: [f32; 3],
+    /// Voxels of this LOD per unit of volume UV, per axis (x, y, z). From the
+    /// LOD-0 extent and this level's voxel size, so it needn't equal
+    /// `volume_dims` when a pyramid level was rounded up or down.
+    pub uv_to_voxel: [f32; 3],
     pub _pad3: f32,
-    /// Half-texel inset added BEFORE scaling within_tile. = 0.5 /
-    /// atlas_slot_size per axis. See `data_scale`.
-    pub data_offset: [f32; 3],
-    pub _pad4: f32,
+    /// Voxel counts of this LOD (x, y, z).
+    pub volume_dims: [u32; 3],
+    pub _pad4: u32,
+    /// Voxel counts of one tile (x, y, z).
+    pub tile_dims: [u32; 3],
+    pub _pad5: u32,
+}
+
+impl Default for VTLodInfo {
+    fn default() -> Self {
+        Self {
+            grid_dims: [1; 3], _pad: 0,
+            tile_scale: [1.0; 3], _pad2: 0.0,
+            uv_to_voxel: [1.0; 3], _pad3: 0.0,
+            volume_dims: [1; 3], _pad4: 0,
+            tile_dims: [1; 3], _pad5: 0,
+        }
+    }
 }
 
 /// Uniform block for the VT pipeline.
@@ -285,17 +332,18 @@ pub struct VTUniforms {
     /// (premultiplied) fragment output.
     pub opacity: f32,
     /// Fragment color path: 0 = Intensity (contrast + colormap), 1 = LabelHash
-    /// (integer ID → hashed colormap coordinate, ID 0 transparent). See
+    /// (integer ID → hashed colormap coordinate, ID 0 transparent),
+    /// 2 = LabelTable (integer ID → colormap entry). See
     /// `crate::visual::ColorMode`.
     pub color_mode: u32,
     /// Reshuffle seed for `LabelHash` — perturbs the ID→color hash so the same
     /// segmentation can be recolored (napari's "shuffle colors"). Unused in
     /// Intensity mode.
     pub label_seed: f32,
-    // Pad the header to a 16-byte boundary so `lods` stays aligned (12 scalars
-    // + opacity + color_mode + label_seed + 1 pad = 16 scalars = 64 bytes;
-    // 64 mod 16 = 0 ✓).
-    pub _pad_op2: f32,
+    /// 0 = colormap colors are linear light and get sRGB-encoded on output;
+    /// 1 = they are already display values and pass through unchanged.
+    // Last of 16 header scalars (64 bytes), which keeps `lods` 16-byte aligned.
+    pub display_colors: u32,
     pub lods: [VTLodInfo; VT_MAX_LODS],
 }
 
@@ -317,13 +365,8 @@ impl Default for VTUniforms {
             opacity: 1.0,
             color_mode: 0,
             label_seed: 0.0,
-            _pad_op2: 0.0,
-            lods: [VTLodInfo {
-                grid_dims: [1, 1, 1], _pad: 0,
-                tile_scale: [1.0, 1.0, 1.0], _pad2: 0.0,
-                data_scale: [1.0, 1.0, 1.0], _pad3: 0.0,
-                data_offset: [0.0, 0.0, 0.0], _pad4: 0.0,
-            }; VT_MAX_LODS],
+            display_colors: 0,
+            lods: [VTLodInfo::default(); VT_MAX_LODS],
         }
     }
 }
@@ -378,7 +421,14 @@ pub struct VolumeUniforms {
     /// Per-visual opacity multiplier in [0, 1], applied to the final
     /// (premultiplied) fragment output.
     pub opacity: f32,
-    pub _pad1: f32,
+    /// 1 = orthographic: rays run along `view_dir` instead of from `camera_pos`.
+    pub orthographic: u32,
+    /// View direction in volume-local space (unit length).
+    pub view_dir: [f32; 3],
+    /// Isosurface color: 0 = white, 1 = colormap at the surface's value.
+    pub iso_colormap: u32,
+    /// Volume-local → world transform.
+    pub model: [[f32; 4]; 4],
 }
 
 /// Shared uniforms for tile rendering

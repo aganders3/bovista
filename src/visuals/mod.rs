@@ -1,4 +1,5 @@
 pub mod atlas;
+mod colormap;
 pub mod custom;
 pub mod image;
 pub mod label_colors;

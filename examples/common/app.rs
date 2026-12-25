@@ -337,17 +337,7 @@ impl<A: ExampleApp> Harness<A> {
         let (w, h) = self.size();
 
         renderer.update_camera(&self.camera);
-        let camera_info = CameraInfo {
-            position: self.camera.position,
-            target: self.camera.target,
-            fov_y: self.camera.fov_y,
-            viewport_width: w,
-            viewport_height: h,
-            frustum: self.camera.frustum_planes(),
-            projection_mode: self.camera.projection_mode,
-            ortho_height: self.camera.ortho_height,
-            view_proj: self.camera.view_projection_matrix(),
-        };
+        let camera_info = CameraInfo::new(&self.camera, w, h);
         self.scene
             .prepare(renderer.device(), renderer.queue(), &camera_info);
 

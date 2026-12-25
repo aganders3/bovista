@@ -9,7 +9,7 @@
 #![allow(clippy::useless_conversion)]
 
 use pyo3::prelude::*;
-use numpy::PyReadonlyArray3;
+use numpy::{PyArray1, PyArray3, PyArrayMethods, PyReadonlyArray3, PyUntypedArrayMethods};
 use std::sync::{Arc, Mutex};
 
 use crate::{
@@ -55,6 +55,14 @@ impl From<crate::ProjectionMode> for PyProjectionMode {
 pub enum PyBlendMode {
     Normal = 0,
     Additive = 1,
+    /// Like Normal but ignores depth: visuals composite in scene order.
+    NormalNoDepth = 2,
+    /// Replace what's already drawn.
+    Opaque = 3,
+    /// Per-channel minimum with what's already drawn.
+    Minimum = 4,
+    /// Per-channel product with what's already drawn.
+    Multiplicative = 5,
 }
 
 impl From<PyBlendMode> for BlendMode {
@@ -62,6 +70,10 @@ impl From<PyBlendMode> for BlendMode {
         match mode {
             PyBlendMode::Normal => BlendMode::Normal,
             PyBlendMode::Additive => BlendMode::Additive,
+            PyBlendMode::NormalNoDepth => BlendMode::NormalNoDepth,
+            PyBlendMode::Opaque => BlendMode::Opaque,
+            PyBlendMode::Minimum => BlendMode::Minimum,
+            PyBlendMode::Multiplicative => BlendMode::Multiplicative,
         }
     }
 }
@@ -71,6 +83,10 @@ impl From<BlendMode> for PyBlendMode {
         match mode {
             BlendMode::Normal => PyBlendMode::Normal,
             BlendMode::Additive => PyBlendMode::Additive,
+            BlendMode::NormalNoDepth => PyBlendMode::NormalNoDepth,
+            BlendMode::Opaque => PyBlendMode::Opaque,
+            BlendMode::Minimum => PyBlendMode::Minimum,
+            BlendMode::Multiplicative => PyBlendMode::Multiplicative,
         }
     }
 }
@@ -85,8 +101,57 @@ pub struct PyViewer {
     depth_texture: Option<wgpu::TextureView>,
     camera: Camera,
     scene: Scene,
+    background: wgpu::Color,
     width: u32,
     height: u32,
+}
+
+/// Texture format of the offscreen render target.
+const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+fn runtime_error(message: impl std::fmt::Display) -> PyErr {
+    pyo3::exceptions::PyRuntimeError::new_err(message.to_string())
+}
+
+impl PyViewer {
+    fn initialized_renderer(&self) -> PyResult<&Renderer> {
+        self.renderer.as_ref().ok_or_else(|| {
+            runtime_error("Viewer not initialized. Call initialize_with_window() or initialize_offscreen() first.")
+        })
+    }
+
+    /// Request a device from `adapter` and set up everything that doesn't
+    /// depend on having a window.
+    fn initialize_device(
+        &mut self,
+        adapter: &wgpu::Adapter,
+        format: wgpu::TextureFormat,
+        width: u32,
+        height: u32,
+    ) -> PyResult<()> {
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("Bovista Device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: Default::default(),
+            trace: wgpu::Trace::Off,
+        }))
+        .map_err(|e| runtime_error(format!("Failed to create device: {e}")))?;
+        let renderer = pollster::block_on(Renderer::new(device, queue, format));
+        self.depth_texture = Some(renderer.create_depth_texture(width, height));
+        self.renderer = Some(renderer);
+        self.camera.update_aspect_ratio(width as f32 / height as f32);
+        self.width = width;
+        self.height = height;
+        Ok(())
+    }
+
+    /// Render the prepared scene to `view`.
+    fn draw_to(&self, view: &wgpu::TextureView) -> PyResult<()> {
+        let depth = self.depth_texture.as_ref().ok_or_else(|| runtime_error("Depth texture not created"))?;
+        self.initialized_renderer()?.render(&self.scene, view, depth, self.background);
+        Ok(())
+    }
 }
 
 #[camera_methods]
@@ -103,6 +168,7 @@ impl PyViewer {
             depth_texture: None,
             camera: Camera::new(width as f32 / height as f32),
             scene: Scene::new(),
+            background: wgpu::Color::BLACK,
             width,
             height,
         })
@@ -212,17 +278,7 @@ impl PyViewer {
             .find(|f| !f.is_srgb())
             .unwrap_or(surface_caps.formats[0]);
 
-        // Create device and queue
-        let (device, queue) = pollster::block_on(adapter.request_device(
-            &wgpu::DeviceDescriptor {
-                label: Some("Bovista Window Device"),
-                required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits::default(),
-                memory_hints: Default::default(),
-                trace: wgpu::Trace::Off,
-            },
-        ))
-        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Failed to create device: {}", e)))?;
+        self.initialize_device(&adapter, surface_format, width, height)?;
 
         // Configure surface
         let config = wgpu::SurfaceConfiguration {
@@ -236,26 +292,74 @@ impl PyViewer {
             desired_maximum_frame_latency: 2,
         };
 
-        surface.configure(&device, &config);
+        surface.configure(self.initialized_renderer()?.device(), &config);
 
-        // Create renderer
-        let renderer = pollster::block_on(Renderer::new(device, queue, surface_format));
-
-        // Create depth texture
-        let depth_texture = renderer.create_depth_texture(width, height);
-
-        // Update camera aspect ratio
-        self.camera.update_aspect_ratio(width as f32 / height as f32);
-
-        // Store everything
         self.instance = Some(instance);
         self.surface = Some(surface);
         self.config = Some(config);
-        self.renderer = Some(renderer);
-        self.depth_texture = Some(depth_texture);
-        self.width = width;
-        self.height = height;
 
+        Ok(())
+    }
+
+    /// Initialize without a window. Draw with `render_to_array()`.
+    fn initialize_offscreen(&mut self, width: u32, height: u32) -> PyResult<()> {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::PRIMARY,
+            ..Default::default()
+        });
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+        }))
+        .map_err(|e| runtime_error(format!("Failed to find GPU adapter: {e}")))?;
+        self.initialize_device(&adapter, OFFSCREEN_FORMAT, width.max(1), height.max(1))?;
+        self.instance = Some(instance);
+        Ok(())
+    }
+
+    /// Set the color the canvas is cleared to, as display (sRGB) values in 0..1.
+    fn set_background_color(&mut self, r: f64, g: f64, b: f64) {
+        self.background = wgpu::Color { r, g, b, a: 1.0 };
+    }
+
+    /// Set the whole camera state at once.
+    ///
+    /// Pass `ortho_height` (world units across the viewport's height) for an
+    /// orthographic view, or `fov_y` (degrees) for perspective. `mirrored`
+    /// flips the view left-right, for data axes that are left-handed on screen.
+    #[pyo3(signature = (position, target, up, near, far, *, ortho_height=None, fov_y=None, mirrored=false))]
+    #[allow(clippy::too_many_arguments)]
+    fn set_camera(
+        &mut self,
+        position: [f32; 3],
+        target: [f32; 3],
+        up: [f32; 3],
+        near: f32,
+        far: f32,
+        ortho_height: Option<f32>,
+        fov_y: Option<f32>,
+        mirrored: bool,
+    ) -> PyResult<()> {
+        match (ortho_height, fov_y) {
+            (Some(height), None) => {
+                self.camera.projection_mode = crate::ProjectionMode::Orthographic;
+                self.camera.ortho_height = height;
+            }
+            (None, Some(degrees)) => {
+                self.camera.projection_mode = crate::ProjectionMode::Perspective;
+                self.camera.fov_y = degrees.to_radians();
+            }
+            _ => return Err(pyo3::exceptions::PyValueError::new_err(
+                "Pass exactly one of ortho_height and fov_y",
+            )),
+        }
+        self.camera.position = position.into();
+        self.camera.target = target.into();
+        self.camera.up = up.into();
+        self.camera.near = near;
+        self.camera.far = far;
+        self.camera.mirrored = mirrored;
         Ok(())
     }
 
@@ -326,90 +430,123 @@ impl PyViewer {
     fn align_camera_to_slice(&mut self, cx: f32, cy: f32, cz: f32, nx: f32, ny: f32, nz: f32, distance: f32) {}
     fn visual_count(&self) -> usize {}
 
-    /// Render a single frame (for use with external event loops like Qt/Tk)
-    /// Must call initialize_with_window() first
-    fn render_frame(&mut self) -> PyResult<()> {
-        let surface = self.surface.as_ref()
-            .ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("No surface available. Call initialize_with_window() first."))?;
-
-        let renderer = self.renderer.as_ref()
-            .ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("Renderer not initialized"))?;
-
-        let depth_view = self.depth_texture.as_ref()
-            .ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("Depth texture not created"))?;
-
-        // Update camera and prepare scene
+    /// Do the per-frame CPU work without drawing: upload tiles that were
+    /// pushed, and work out which ones are needed next. `render_frame()` and
+    /// `render_to_array()` do this themselves. Call it first when tiles are at
+    /// hand, to push what `wanted_keys()` returns and have it in this frame.
+    fn prepare(&mut self) -> PyResult<()> {
+        let renderer = self.renderer.as_ref().ok_or_else(|| runtime_error("Viewer not initialized"))?;
         renderer.update_camera(&self.camera);
-
-        // Build CameraInfo for visuals that need LOD selection / culling
-        let camera_info = crate::visual::CameraInfo {
-            position: self.camera.position,
-            target: self.camera.target,
-            fov_y: self.camera.fov_y,
-            viewport_width: self.width,
-            viewport_height: self.height,
-            frustum: self.camera.frustum_planes(),
-            projection_mode: self.camera.projection_mode,
-            ortho_height: self.camera.ortho_height,
-            view_proj: self.camera.view_projection_matrix(),
-        };
-
+        let camera_info = crate::visual::CameraInfo::new(&self.camera, self.width, self.height);
         self.scene.prepare(renderer.device(), renderer.queue(), &camera_info);
-
-        // Get current frame
-        let output = surface.get_current_texture()
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Failed to get surface texture: {}", e)))?;
-
-        let view = output.texture.create_view(&wgpu::TextureViewDescriptor::default());
-
-        // Render
-        let clear_color = wgpu::Color {
-            r: 0.0,
-            g: 0.0,
-            b: 0.0,
-            a: 1.0,
-        };
-
-        renderer.render(&self.scene, &view, depth_view, clear_color);
-
-        // Present
-        output.present();
-
         Ok(())
     }
 
-    /// Resize the rendering surface
+    /// Render a single frame (for use with external event loops like Qt/Tk)
     /// Must call initialize_with_window() first
+    fn render_frame(&mut self) -> PyResult<()> {
+        self.prepare()?;
+
+        let (Some(surface), Some(config)) = (&self.surface, &self.config) else {
+            return Err(runtime_error("No surface available. Call initialize_with_window() first."));
+        };
+        let output = match surface.get_current_texture() {
+            // The window changed under us; reconfigure and try once more.
+            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                surface.configure(self.initialized_renderer()?.device(), config);
+                surface.get_current_texture()
+            }
+            other => other,
+        }
+        .map_err(|e| runtime_error(format!("Failed to get surface texture: {e}")))?;
+        let view = output.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.draw_to(&view)?;
+        output.present();
+        Ok(())
+    }
+
+    /// Render a frame offscreen and return it as a (height, width, 4) uint8
+    /// RGBA array. Works with or without a window.
+    fn render_to_array<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyArray3<u8>>> {
+        self.prepare()?;
+        let renderer = self.initialized_renderer()?;
+        let (device, queue) = (renderer.device(), renderer.queue());
+        // Pipelines are built for the surface's format, so draw in that format.
+        let format = renderer.surface_format();
+        let swap_red_blue = match format.remove_srgb_suffix() {
+            wgpu::TextureFormat::Bgra8Unorm => true,
+            wgpu::TextureFormat::Rgba8Unorm => false,
+            other => return Err(runtime_error(format!("Can't read back {other:?} surfaces"))),
+        };
+        let size = wgpu::Extent3d { width: self.width, height: self.height, depth_or_array_layers: 1 };
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Offscreen Target"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        self.draw_to(&texture.create_view(&wgpu::TextureViewDescriptor::default()))?;
+
+        let row_bytes = self.width as usize * 4;
+        let stride = row_bytes.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Readback Buffer"),
+            size: (stride * self.height as usize) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(stride as u32),
+                    rows_per_image: None,
+                },
+            },
+            size,
+        );
+        queue.submit([encoder.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        staging.slice(..).map_async(wgpu::MapMode::Read, move |result| {
+            let _ = tx.send(result);
+        });
+        device.poll(wgpu::PollType::Wait).map_err(runtime_error)?;
+        rx.recv().map_err(runtime_error)?.map_err(runtime_error)?;
+
+        let mapped = staging.slice(..).get_mapped_range();
+        let mut pixels = Vec::with_capacity(row_bytes * self.height as usize);
+        for row in mapped.chunks_exact(stride) {
+            pixels.extend_from_slice(&row[..row_bytes]);
+        }
+        if swap_red_blue {
+            pixels.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+        }
+        PyArray1::from_vec_bound(py, pixels)
+            .reshape([self.height as usize, self.width as usize, 4])
+    }
+
+    /// Resize the rendering surface (or the offscreen target).
     fn resize(&mut self, width: u32, height: u32) -> PyResult<()> {
         if width == 0 || height == 0 {
             return Ok(());
         }
-
-        let surface = self.surface.as_ref()
-            .ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("No surface available. Call initialize_with_window() first."))?;
-
-        let config = self.config.as_mut()
-            .ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("Surface not configured"))?;
-
-        let renderer = self.renderer.as_ref()
-            .ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("Renderer not initialized"))?;
-
-        // Update configuration
-        config.width = width;
-        config.height = height;
-
-        // Reconfigure surface
-        surface.configure(renderer.device(), config);
-
-        // Recreate depth texture
+        let renderer = self.renderer.as_ref().ok_or_else(|| runtime_error("Viewer not initialized"))?;
+        if let (Some(surface), Some(config)) = (&self.surface, &mut self.config) {
+            config.width = width;
+            config.height = height;
+            surface.configure(renderer.device(), config);
+        }
         self.depth_texture = Some(renderer.create_depth_texture(width, height));
-
-        // Update camera aspect ratio
         self.camera.update_aspect_ratio(width as f32 / height as f32);
-
         self.width = width;
         self.height = height;
-
         Ok(())
     }
 }
@@ -786,6 +923,7 @@ macro_rules! py_vt_visual {
             pub(crate) inner: VisualRef,
             pending_chunks: crate::visuals::virtual_texture::PendingChunks,
             wanted: crate::visuals::virtual_texture::Wanted,
+            atlas_format: wgpu::TextureFormat,
         }
 
         impl PyVisualWrapper for $wrapper {
@@ -795,14 +933,25 @@ macro_rules! py_vt_visual {
         #[visual_methods($rust_ty)]
         #[pymethods]
         impl $wrapper {
+            /// `atlas_format` is "r16float" (default) or "r32float". r32float
+            /// holds uint16 and float32 data exactly at twice the memory; it
+            /// only accepts tiles through `set_chunk_data_f32`.
             #[new]
-            #[pyo3(signature = (viewer, levels, max_tiles, atlas_count = 1))]
+            #[pyo3(signature = (viewer, levels, max_tiles, atlas_count = 1, atlas_format = "r16float"))]
             fn new(
                 viewer: &PyViewer,
                 levels: Vec<PyLevelMetadata>,
                 max_tiles: usize,
                 atlas_count: usize,
+                atlas_format: &str,
             ) -> PyResult<Self> {
+                let atlas_format = match atlas_format {
+                    "r16float" => wgpu::TextureFormat::R16Float,
+                    "r32float" => wgpu::TextureFormat::R32Float,
+                    other => return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                        "atlas_format must be 'r16float' or 'r32float', not '{other}'"
+                    ))),
+                };
                 let renderer = viewer.renderer.as_ref()
                     .ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("Viewer not initialized"))?;
 
@@ -814,7 +963,7 @@ macro_rules! py_vt_visual {
 
                 let rust_levels = levels.iter().map(PyLevelMetadata::to_lod_level_config).collect();
 
-                let visual = $rust_ty::new(
+                let visual = $rust_ty::with_format(
                     renderer.device(),
                     renderer.queue(),
                     renderer.surface_format(),
@@ -822,12 +971,13 @@ macro_rules! py_vt_visual {
                     rust_levels,
                     max_tiles,
                     atlas_count,
+                    atlas_format,
                 );
 
                 let pending_chunks = visual.pending_chunks().unwrap();
                 let wanted = visual.wanted_handle();
                 let inner = Arc::new(Mutex::new(visual));
-                Ok(Self { inner, pending_chunks, wanted })
+                Ok(Self { inner, pending_chunks, wanted, atlas_format })
             }
 
             /// Snapshot of the tile keys bovista currently wants in the atlas.
@@ -835,6 +985,12 @@ macro_rules! py_vt_visual {
             /// priority (lower = more urgent; 0 = current t, positive = prefetch).
             fn wanted_keys(&self) -> Vec<(usize, u32, u32, u32, u32, i32)> {
                 crate::visuals::virtual_texture::wanted_sorted(&self.wanted)
+            }
+
+            /// Number of tiles that were pushed but not uploaded yet. If this is
+            /// nonzero after a frame, draw another one to show more of them.
+            fn pending_count(&self) -> usize {
+                self.pending_chunks.lock().unwrap().len()
             }
 
             fn set_contrast(&self, min: f32, max: f32) -> PyResult<()> {
@@ -872,12 +1028,57 @@ macro_rules! py_vt_visual {
                     .map_err(pyo3::exceptions::PyTypeError::new_err)
             }
 
+            /// Place the visual in the world: a row-major 4x4 matrix taking
+            /// (x, y, z, 1) in the space of `LevelMetadata` to world space.
+            fn set_transform(&self, matrix: [[f32; 4]; 4]) -> PyResult<()> {
+                let matrix = glam::Mat4::from_cols_array_2d(&matrix).transpose();
+                bindings_common::with_visual_mut::<$rust_ty, _, _>(
+                    &self.inner, |v| v.set_transform(crate::Transform::from_matrix(matrix))
+                ).map_err(pyo3::exceptions::PyTypeError::new_err)
+            }
+
+            /// Treat colormap colors as display (sRGB) values and output them
+            /// unchanged. By default they are linear light and get encoded.
+            fn set_display_colors(&self, enabled: bool) -> PyResult<()> {}
+
+            /// Tiles uploaded per frame (default 16). Raise it when all the
+            /// data is in memory and should appear at once.
+            fn set_max_tiles_per_frame(&self, tiles: usize) -> PyResult<()> {}
+
+            /// Show timepoint `t` (0..=8191), the `t` of `wanted_keys()` and
+            /// `set_chunk_data_*`. Tiles of other timepoints stay cached.
+            fn set_desired_timepoint(&self, t: u32) -> PyResult<()> {}
+
+            /// Provide float32 tile data, stored as is (rounded to half floats
+            /// in an r16float atlas): contrast limits are in the data's units.
+            fn set_chunk_data_f32(
+                &self,
+                lod_level: usize, t: u32, z: u32, y: u32, x: u32,
+                data: PyReadonlyArray3<f32>,
+            ) -> PyResult<()> {
+                let slice = data.as_slice().map_err(|_| {
+                    pyo3::exceptions::PyValueError::new_err("data must be C-contiguous")
+                })?;
+                let (dz, dy, dx) = (data.shape()[0], data.shape()[1], data.shape()[2]);
+                let tile = bindings_common::pack_f32_tile(
+                    slice, dz as u32, dy as u32, dx as u32, self.atlas_format,
+                );
+                self.pending_chunks.lock().unwrap()
+                    .insert(crate::visuals::gpu_structs::TileKey { lod_level, t, z, y, x }, tile);
+                Ok(())
+            }
+
             /// Provide uint16 tile data (full u16 range maps to [0, 1]).
             fn set_chunk_data_u16(
                 &self,
                 lod_level: usize, t: u32, z: u32, y: u32, x: u32,
                 data: PyReadonlyArray3<u16>,
             ) -> PyResult<()> {
+                if self.atlas_format != wgpu::TextureFormat::R16Float {
+                    return Err(pyo3::exceptions::PyValueError::new_err(
+                        "r32float atlases take tiles through set_chunk_data_f32",
+                    ));
+                }
                 let a = data.as_array();
                 let tile = $pack16(
                     a.iter().copied(),
@@ -894,6 +1095,11 @@ macro_rules! py_vt_visual {
                 lod_level: usize, t: u32, z: u32, y: u32, x: u32,
                 data: PyReadonlyArray3<u8>,
             ) -> PyResult<()> {
+                if self.atlas_format != wgpu::TextureFormat::R16Float {
+                    return Err(pyo3::exceptions::PyValueError::new_err(
+                        "r32float atlases take tiles through set_chunk_data_f32",
+                    ));
+                }
                 let a = data.as_array();
                 let tile = $pack8(
                     a.iter().copied(),
@@ -979,6 +1185,13 @@ py_vt_visual!(@full PyLabels, "Labels", Labels,
             ).map_err(pyo3::exceptions::PyTypeError::new_err)
         }
 
+        /// Color labels by exact lookup: `rgba` holds 4 bytes per entry, and
+        /// ID `i` gets entry `i`. Alpha 0 makes a label background.
+        fn set_label_table(&self, rgba: &[u8]) -> PyResult<()> {
+            bindings_common::with_visual_mut::<Labels, _, _>(&self.inner, |v| v.set_label_table(rgba))
+                .map_err(pyo3::exceptions::PyTypeError::new_err)
+        }
+
         /// Reshuffle the label→color mapping (napari "shuffle colors"). Any
         /// distinct value recolors the segmentation without touching the data.
         fn set_label_seed(&self, seed: f32) -> PyResult<()> {}
@@ -1043,6 +1256,8 @@ py_vt_visual!(PyIsosurfaceVolume, "IsosurfaceVolume", IsosurfaceVolume, extra: {
     fn set_relative_step_size(&self, step: f32) -> PyResult<()> {}
     /// Isosurface threshold in contrast-normalised raw units (0..1).
     fn set_iso_threshold(&self, threshold: f32) -> PyResult<()> {}
+    /// Color the surface by its value through the colormap (default: white).
+    fn set_use_colormap(&self, enabled: bool) -> PyResult<()> {}
 });
 
 // LabelVolume: 3D segmentation as a first-hit isosurface colored per label.
@@ -1052,6 +1267,13 @@ py_vt_visual!(@full PyLabelVolume, "LabelVolume", LabelVolume,
     extra: {
         /// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
         fn set_relative_step_size(&self, step: f32) -> PyResult<()> {}
+        /// Color labels by exact lookup: `rgba` holds 4 bytes per entry, and
+        /// ID `i` gets entry `i`. Alpha 0 makes a label background.
+        fn set_label_table(&self, rgba: &[u8]) -> PyResult<()> {
+            bindings_common::with_visual_mut::<LabelVolume, _, _>(&self.inner, |v| v.set_label_table(rgba))
+                .map_err(pyo3::exceptions::PyTypeError::new_err)
+        }
+
         /// Reshuffle the label→color mapping (napari "shuffle colors").
         fn set_label_seed(&self, seed: f32) -> PyResult<()> {}
         /// Provide uint16 label tile data (raw integer IDs; exact up to 2048).
