@@ -12,8 +12,7 @@ from napari.utils.key_bindings import KeymapHandler
 from qtpy import QtCore, QtGui
 
 from napari_bovista.canvas import BovistaCanvas
-from napari_bovista.web.remote import RemoteViewer
-from napari_bovista.widget import CanvasWidget
+from napari_bovista.web.widgets import RemoteWidget, VideoWidget
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -73,64 +72,15 @@ def _modifiers(message: dict) -> Any:
     return _combine([_MODIFIERS[m] for m in message.get('modifiers', ())], _Qt.KeyboardModifier.NoModifier)
 
 
-class RemoteWidget(CanvasWidget):
-    """A canvas widget that's never shown, but sends its frames to a browser.
+class Session:
+    """Connects a viewer to a browser. ``send`` takes bytes (frames) or a dict (state).
 
-    The next frame is only drawn once the browser is done with the last. So a slow
-    browser or connection gets fewer frames, not a queue of old ones.
+    ``render`` is where frames are drawn: in the 'browser', or here, on the 'server'.
     """
 
-    def __init__(self, *args: Any, send: Callable[[bytes], None], ratio: float) -> None:
-        self._send = send
-        self._ratio = ratio
-        self._needs_frame = False
-        self._waiting = False
-        super().__init__(*args)
-        self._timer = QtCore.QTimer(self)
-        self._timer.setSingleShot(True)
-        self._timer.timeout.connect(self._draw_frame)
-
-    def devicePixelRatioF(self) -> float:  # noqa: N802
-        return self._ratio
-
-    def _ready_gpu(self) -> RemoteViewer:
-        if self._gpu is None:
-            self._gpu = RemoteViewer(*self.physical_size())
-        self._gpu.resize(*self.physical_size())
-        return self._gpu
-
-    def update(self) -> None:
-        self._needs_frame = True
-        if not self._waiting:
-            self._timer.start(0)
-
-    def _draw_frame(self) -> None:
-        if self._waiting:
-            return
-        self._needs_frame = False
-        gpu = self._ready_gpu()
-        try:
-            self._draw_scene(gpu)
-        except Exception:  # PyQt would end the process
-            logger.exception('Could not draw a frame')
-            return
-        self._waiting = True
-        self._send(gpu.flush())
-
-    def on_drawn(self, wanted: dict[str, list[int]]) -> None:
-        """The browser drew the last frame, and is missing these chunks."""
-        self._waiting = False
-        if self._ready_gpu().on_wanted(wanted) or self._needs_frame:
-            self.update()
-
-    def render_to_qimage(self) -> QtGui.QImage:
-        raise NotImplementedError('the frames of a web canvas are only in the browser')
-
-
-class Session:
-    """Connects a viewer to a browser. ``send`` takes bytes (frames) or a dict (state)."""
-
-    def __init__(self, viewer: ViewerModel, send: Callable[[Any], None], size: dict[str, Any]) -> None:
+    def __init__(
+        self, viewer: ViewerModel, send: Callable[[Any], None], size: dict[str, Any], render: str = 'browser'
+    ) -> None:
         self.viewer = viewer
         self._send = send
         self._sent_state: Any = None
@@ -140,7 +90,9 @@ class Session:
             viewer,
             self._keys,
             size=(size['height'], size['width']),
-            widget_class=functools.partial(RemoteWidget, send=self._send_frame, ratio=size['ratio']),
+            widget_class=functools.partial(
+                {'browser': RemoteWidget, 'server': VideoWidget}[render], send=self._send_frame, ratio=size['ratio']
+            ),
         )
         self.canvas._on_widget_resize()
         viewer.layers.events.inserted.connect(self._on_layer_inserted)
@@ -165,13 +117,15 @@ class Session:
         self.canvas.update()
 
     # -- to the browser ----------------------------------------------------------------
-    def _send_frame(self, frame: bytes) -> None:
+    def _send_frame(self, frame: bytes | None) -> None:
+        """Send a frame, or None if it looks like the last."""
         # whatever changes the page's controls also causes a frame
         state = self._state()
         if state != self._sent_state:
             self._sent_state = state
             self._send(state)
-        self._send(frame)
+        if frame is not None:
+            self._send(frame)
 
     def _state(self) -> dict[str, Any]:
         """What the page's controls show."""
@@ -208,7 +162,7 @@ class Session:
         getattr(self, f'_receive_{message["type"]}')(message)
 
     def _receive_drawn(self, message: dict) -> None:
-        self.canvas.native.on_drawn(message['wanted'])
+        self.canvas.native.on_drawn(message)
 
     def _receive_error(self, message: dict) -> None:
         logger.error('In the browser: %s', message['message'])

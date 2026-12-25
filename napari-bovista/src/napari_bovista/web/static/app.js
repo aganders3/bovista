@@ -1,13 +1,12 @@
-// Draws the frames that Python describes, and sends it input and what's missing.
-// The messages are explained in ../remote.py.
-import init, * as bovista from './pkg/bovista.js';
+// The page's controls and input, and the connection to Python. Frames are left to
+// browser.js or video.js.
+import { decode } from './messages.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('canvas');
 const isMac = navigator.platform.startsWith('Mac');
 
-let socket, viewer;
-const visuals = new Map(); // by the id Python gave them
+let socket;
 
 const send = (message) => {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
@@ -24,90 +23,27 @@ function fail(error) {
 
 // ── Frames ──────────────────────────────────────────────────────────────────
 
-const ARRAYS = { float32: Float32Array, uint32: Uint32Array, uint16: Uint16Array, uint8: Uint8Array };
-
-/** The message, with typed arrays that have a `shape`. */
-function decode(buffer) {
-  const length = new DataView(buffer).getUint32(0, true);
-  const text = new TextDecoder().decode(new Uint8Array(buffer, 4, length));
-  return JSON.parse(text, (key, value) => {
-    if (!value?.$array) return value;
-    const [dtype, shape, offset] = value.$array;
-    const array = new ARRAYS[dtype](buffer, 4 + length + offset, shape.reduce((a, b) => a * b, 1));
-    array.shape = shape;
-    return array;
-  });
-}
-
-/** bovista has the same methods in both languages, in the usual style of each. */
-function findMethod(visual, name) {
-  const camel = name.replace(/_([a-z0-9])/g, (_, c) => c.toUpperCase());
-  const method = visual[camel] ?? visual[name];
-  if (!method) throw new Error(`${visual.constructor.name} has no ${camel}`);
-  return method.bind(visual);
-}
-
-const operations = {
-  create(id, className, args) {
-    const [levels, ...rest] = args;
-    if (levels) args = [levels.map((level) => new bovista.LevelMetadata(...level)), ...rest];
-    visuals.set(id, new bovista[className](viewer, ...args));
-  },
-  call(id, name, args) {
-    const last = args.at(-1);
-    // Python's arrays know their shape, those here need it as arguments
-    if (name.startsWith('set_chunk_data')) args = [...args, ...last.shape];
-    if (name === 'set_texture') args = last ? [last, last.shape[1], last.shape[0]] : [undefined, 0, 0];
-    findMethod(visuals.get(id), name)(...args);
-  },
-  delete(id) {
-    visuals.get(id)?.free();
-    visuals.delete(id);
-  },
-};
-
-function draw({ operations: list, scene }) {
-  viewer.clearScene();
-  for (const [kind, ...args] of list) {
-    try {
-      operations[kind](...args);
-    } catch (error) {
-      fail(new Error(`${kind} ${args[1] ?? ''}: ${error}`));
-    }
-  }
-  const [width, height] = scene.size;
-  if (canvas.width !== width || canvas.height !== height) {
-    canvas.width = width;
-    canvas.height = height;
-    viewer.resize(width, height);
-  }
-  viewer.setBackgroundColor(...scene.background);
-  if (scene.camera) {
-    const { args, ortho_height, fov_y, mirrored, aspect_ratio } = scene.camera;
-    viewer.setCamera(...args, ortho_height, fov_y, mirrored, aspect_ratio);
-  }
-  for (const [id, viewport] of scene.visuals) visuals.get(id)?.addTo(viewer, viewport ?? undefined);
-  viewer.renderFrame();
-
-  const wanted = {};
-  for (const [id] of scene.visuals) {
-    const keys = visuals.get(id)?.wantedKeys?.();
-    if (keys?.length) wanted[id] = Array.from(keys);
-  }
-  return wanted;
-}
-
 const stats = { frames: 0, bytes: 0, since: performance.now() };
 
+let show; // draws a message, and resolves to the answer
+let queue = Promise.resolve(); // so that messages are shown in order
+let hasStopped = false;
+
 function onFrame(buffer) {
-  requestAnimationFrame(() => {
-    let wanted = {};
+  queue = queue.then(async () => {
+    if (hasStopped) return; // without an answer, so Python stops too
+    let answer = { failed: true };
     try {
-      wanted = draw(decode(buffer));
+      answer = await show(decode(buffer));
     } catch (error) {
       fail(error);
+      if (error.isFinal) {
+        hasStopped = true;
+        showMessage(error.message);
+        return;
+      }
     }
-    send({ type: 'drawn', wanted });
+    send({ type: 'drawn', ...answer });
     stats.frames += 1;
     stats.bytes += buffer.byteLength;
     window.framesDrawn = (window.framesDrawn ?? 0) + 1;
@@ -254,12 +190,12 @@ const canvasSize = () => {
 };
 
 async function start() {
-  if (!navigator.gpu) throw new Error("This browser doesn't support WebGPU.");
-  await init();
+  const { render } = await (await fetch('settings.json')).json();
+  const { start: startShowing } = await import(render === 'server' ? './video.js' : './browser.js');
   const { width, height, ratio } = canvasSize();
   canvas.width = Math.round(width * ratio);
   canvas.height = Math.round(height * ratio);
-  viewer = await bovista.Viewer.new('canvas');
+  show = await startShowing(canvas, fail);
 
   socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/socket`);
   socket.binaryType = 'arraybuffer';

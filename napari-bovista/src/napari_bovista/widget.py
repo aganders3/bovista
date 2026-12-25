@@ -47,6 +47,7 @@ class CanvasWidget(QtWidgets.QWidget):
     the scene and camera.
     """
 
+    can_draw_to_screen = True
     resized = QtCore.Signal()
     _redraw_requested = QtCore.Signal()
 
@@ -63,7 +64,7 @@ class CanvasWidget(QtWidgets.QWidget):
         self._size_hint = QtCore.QSize(*(int(s) for s in size))
         self._gpu: Any = None
         self._gpu_size: tuple[int, int] | None = None
-        self._to_screen = _draws_to_screen()
+        self._to_screen = self.can_draw_to_screen and _draws_to_screen()
         self.resize(self._size_hint)
         self.setMouseTracking(True)
         self.setFocusPolicy(QtCore.Qt.FocusPolicy.WheelFocus)
