@@ -91,7 +91,13 @@ struct VTUniforms {
     label_seed: f32,
     // 0: colormap is linear light, encode on output. 1: display values.
     display_colors: u32,
+    // 1: blend neighboring voxels instead of showing the nearest one.
+    interpolate: u32,
+    clip_count: u32,
+    _pad: vec2<u32>,
     lods: array<VTLodInfo, 16>,
+    // The visible side of plane i is where dot(xyz, uv) + w >= 0.
+    clip_planes: array<vec4<f32>, 8>,
 }
 
 @group(1) @binding(6)
@@ -162,31 +168,40 @@ fn lookup_label(id: u32) -> vec4f {
     return textureLoad(colormap, vec2u(id % 256u, row), 0);
 }
 
-// Sample the atlas for the given LOD and vol_uv.
-// Returns vec2f(raw_value, lod_f) if tile is resident, or vec2f(0, -1) if not.
-fn try_lod(vol_uv: vec3f, lod: i32) -> vec2f {
-    let info = vt.lods[lod];
-    let grid = info.grid_dims;
-    let voxel = min(vec3u(max(vol_uv, vec3f(0.0)) * info.uv_to_voxel), info.volume_dims - vec3u(1u));
-    let tc = voxel / info.tile_dims;
+// Page-table entry of tile `tc`, or 0 if it isn't resident at the displayed t.
+fn page_entry(tc: vec3u, lod: i32) -> u32 {
+    let grid = vt.lods[lod].grid_dims;
     let linear = tc.z * grid.y * grid.x + tc.y * grid.x + tc.x;
     let pt_x = i32(linear % vt.page_table_width);
     let pt_y = i32(linear / vt.page_table_width);
     let entry = textureLoad(page_table, vec2i(pt_x, pt_y), lod, 0).r;
     // bit 31 = resident; 29-30 = atlas_id (2 bits); 16-28 = t (13 bits); 0-15 = slot.
-    // Not-resident OR wrong-t → tell caller to walk to another LOD.
     let resident = (entry >> 31u) & 1u;
-    let atlas_id = (entry >> 29u) & 0x3u;
     let slot_t   = (entry >> 16u) & 0x1FFFu;
-    if resident == 0u || slot_t != vt.desired_t { return vec2f(0.0, -1.0); }
+    if resident == 0u || slot_t != vt.desired_t { return 0u; }
+    return entry;
+}
+
+// Value of a voxel, given the page-table entry of its tile and its position in it.
+fn load_voxel(entry: u32, in_tile: vec3u) -> f32 {
+    let atlas_id = (entry >> 29u) & 0x3u;
     let slot = entry & 0xFFFFu;
     let slot_pos = vec3u(slot % vt.atlas_cols,
                          (slot / vt.atlas_cols) % vt.atlas_rows,
                          slot / (vt.atlas_cols * vt.atlas_rows));
-
     // Every slot has LOD 0's tile dimensions.
-    let texel = slot_pos * vt.lods[0].tile_dims + (voxel - tc * info.tile_dims);
-    return vec2f(load_atlas(atlas_id, texel), f32(lod));
+    return load_atlas(atlas_id, slot_pos * vt.lods[0].tile_dims + in_tile);
+}
+
+// Look up one LOD. Returns (value, lod), or lod = -1 to have the caller walk to
+// another one.
+fn try_lod(vol_uv: vec3f, lod: i32) -> vec2f {
+    let info = vt.lods[lod];
+    let voxel = min(vec3u(max(vol_uv, vec3f(0.0)) * info.uv_to_voxel), info.volume_dims - vec3u(1u));
+    let tc = voxel / info.tile_dims;
+    let entry = page_entry(tc, lod);
+    if entry == 0u { return vec2f(0.0, -1.0); }
+    return vec2f(load_voxel(entry, voxel - tc * info.tile_dims), f32(lod));
 }
 
 // Walk the page table to find the best resident LOD for this fragment.
@@ -214,6 +229,52 @@ fn sample_vvt(vol_uv: vec3f) -> vec2f {
     return vec2f(0.0, -1.0);
 }
 
+// What an atlas value stands for: a premultiplied color in Rgba mode (see
+// pack_rgba8), and just the value, in x, otherwise.
+fn decode(raw: f32) -> vec4f {
+    if vt.color_mode != 3u { return vec4f(raw, 0.0, 0.0, 0.0); }
+    let bits = bitcast<u32>(raw);
+    let rgb = vec3f(
+        f32(((bits >> 31u) << 7u) | ((bits >> 16u) & 0x7Fu)),
+        f32((bits >> 8u) & 0xFFu),
+        f32(bits & 0xFFu),
+    ) / 255.0;
+    let a = f32(((bits >> 23u) & 0xFFu) - 1u) / 253.0;
+    return vec4f(rgb * a, a);
+}
+
+// Trilinear blend of the voxels of `lod` around `vol_uv`. Tiles have no borders
+// in the atlas, so each voxel is looked up. The ones that aren't resident are
+// left out; `fallback` is for when none is.
+fn sample_linear(vol_uv: vec3f, lod: i32, fallback: vec4f) -> vec4f {
+    let info = vt.lods[lod];
+    let last = info.volume_dims - vec3u(1u);
+    let p = clamp(vol_uv * info.uv_to_voxel - 0.5, vec3f(0.0), vec3f(last));
+    let low = vec3u(p);
+    let high = min(low + vec3u(1u), last);
+    let fraction = p - vec3f(low);
+    let low_tile = low / info.tile_dims;
+    let low_entry = page_entry(low_tile, lod);
+
+    var sum = vec4f(0.0);
+    var total = 0.0;
+    for (var i = 0u; i < 8u; i++) {
+        let up = vec3<bool>((i & 1u) != 0u, (i & 2u) != 0u, (i & 4u) != 0u);
+        let w = select(1.0 - fraction, fraction, up);
+        let weight = w.x * w.y * w.z;
+        if weight <= 0.0 { continue; }
+        let voxel = select(low, high, up);
+        let tile = voxel / info.tile_dims;
+        var entry = low_entry;
+        if any(tile != low_tile) { entry = page_entry(tile, lod); }
+        if entry == 0u { continue; }
+        sum += weight * decode(load_voxel(entry, voxel - tile * info.tile_dims));
+        total += weight;
+    }
+    if total <= 0.0 { return fallback; }
+    return sum / total;
+}
+
 // Hash an integer label ID to a stable coordinate in [0, 1), used as the
 // colormap lookup for LabelHash mode. PCG-style bit mixing: adjacent IDs land
 // far apart so neighbouring segments get distinct colors. `seed` reshuffles.
@@ -226,6 +287,10 @@ fn hash01(id: u32, seed: u32) -> f32 {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    for (var i = 0u; i < vt.clip_count; i++) {
+        if dot(vt.clip_planes[i].xyz, input.vol_uv) + vt.clip_planes[i].w < 0.0 { discard; }
+    }
+
     let result  = sample_vvt(input.vol_uv);
     let raw     = result.x;
     let lod_idx = result.y;   // -1 if nothing resident
@@ -252,24 +317,20 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         return vec4f(encode_output(vec4f(lcolor.rgb * a, 1.0)).rgb, a);
     }
 
-    // Rgba: raw is a packed color, see pack_rgba8.
-    if vt.color_mode == 3u {
-        if lod_idx < 0.0 { return vec4f(0.0); }
-        let bits = bitcast<u32>(raw);
-        let rgb = vec3f(
-            f32(((bits >> 31u) << 7u) | ((bits >> 16u) & 0x7Fu)),
-            f32((bits >> 8u) & 0xFFu),
-            f32(bits & 0xFFu),
-        ) / 255.0;
-        // The colors are display values, so there's nothing to encode.
-        let a = f32(((bits >> 23u) & 0xFFu) - 1u) / 253.0 * vt.opacity;
-        return vec4f(rgb * a, a);
+    // Labels are done; the other modes can blend neighboring voxels.
+    var value = vec4f(0.0);
+    if lod_idx >= 0.0 {
+        value = decode(raw);
+        if vt.interpolate != 0u { value = sample_linear(input.vol_uv, i32(lod_idx), value); }
     }
+
+    // Rgba: the colors are display values, so there's nothing to encode.
+    if vt.color_mode == 3u { return value * vt.opacity; }
 
     // Nothing resident here yet: leave the pixel alone (debug mode tints it).
     if lod_idx < 0.0 && vt.debug_mode == 0u { return vec4f(0.0); }
 
-    let adjusted = clamp((raw - vt.contrast_min) / (vt.contrast_max - vt.contrast_min), 0.0, 1.0);
+    let adjusted = clamp((value.x - vt.contrast_min) / (vt.contrast_max - vt.contrast_min), 0.0, 1.0);
     let color    = textureSampleLevel(colormap, colormap_sampler, vec2f(lut_coord(adjusted), 0.5), 0.0);
 
     var out: vec4f;

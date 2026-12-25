@@ -4,7 +4,7 @@ const _SHADER_HASH: &str = env!("SHADER_HASH");
 use crate::visual::{BlendMode, ColorMode, Transform, Visual};
 use crate::visuals::virtual_texture::{LodLevelConfig, PendingChunks, VirtualTextureData};
 use crate::visuals::colormap::ColormapLut;
-use crate::visuals::gpu_structs::{blend_state, depth_state, TileVertex, VTUniforms, VT_MAX_LODS};
+use crate::visuals::gpu_structs::{blend_state, depth_state, ClipPlanes, TileVertex, VTUniforms, VT_MAX_LODS};
 use std::collections::HashMap;
 use wgpu::RenderPass;
 
@@ -109,6 +109,8 @@ pub struct Image {
     color_mode: ColorMode,
     label_seed: f32,
     display_colors: bool,
+    interpolate: bool,
+    clip_planes: ClipPlanes,
     opacity: f32,
     frame_number: u64,
 
@@ -266,6 +268,8 @@ impl Image {
             color_mode: ColorMode::Intensity,
             label_seed: 0.0,
             display_colors: false,
+            interpolate: false,
+            clip_planes: ClipPlanes::default(),
             opacity: 1.0,
             frame_number: 0,
             transform: Transform::identity(),
@@ -397,6 +401,18 @@ impl Image {
         self.display_colors = enabled;
     }
 
+    /// Blend neighboring voxels linearly instead of showing the nearest one.
+    /// Labels ignore this. Default false.
+    pub fn set_interpolation(&mut self, linear: bool) {
+        self.interpolate = linear;
+    }
+
+    /// Hide what's behind any of these planes, which are in the space of the
+    /// LOD configuration, before the transform.
+    pub fn set_clip_planes(&mut self, planes: ClipPlanes) {
+        self.clip_planes = planes;
+    }
+
     /// Tiles uploaded per prepare. Raise it when all data is already in memory.
     pub fn set_max_tiles_per_frame(&mut self, tiles: usize) {
         self.vt.max_tiles_per_frame = tiles.max(1);
@@ -477,6 +493,19 @@ impl Visual for Image {
         let local_camera = camera_info.in_local_space(&self.transform);
         self.vt.prepare(queue, &self.slice_plane, self.frame_number, &local_camera);
 
+        let lod0 = &self.vt.levels[0];
+        let vol_min = glam::Vec3::new(
+            lod0.translation.2,
+            lod0.translation.1,
+            lod0.translation.0,
+        );
+        let vol_max = vol_min + glam::Vec3::new(
+            lod0.volume_size.2 as f32 * lod0.voxel_size.2,
+            lod0.volume_size.1 as f32 * lod0.voxel_size.1,
+            lod0.volume_size.0 as f32 * lod0.voxel_size.0,
+        );
+        let vol_aabb = crate::visuals::gpu_structs::AABB::new(vol_min, vol_max);
+
         // Update VT uniform buffer.
         let vt = &self.vt;
         let uniforms = VTUniforms {
@@ -496,23 +525,15 @@ impl Visual for Image {
             color_mode: self.color_mode.as_u32(),
             label_seed: self.label_seed,
             display_colors: self.display_colors as u32,
+            interpolate: self.interpolate as u32,
+            clip_count: self.clip_planes.len() as u32,
+            _pad: [0; 2],
             lods: vt.lod_infos(),
+            clip_planes: self.clip_planes.in_volume_uv(&vol_aabb),
         };
         queue.write_buffer(&self.vt_uniform_buffer, 0, bytemuck::cast_slice(&[uniforms]));
 
         // Rebuild slice-plane intersection geometry for the full volume.
-        let lod0 = &vt.levels[0];
-        let vol_min = glam::Vec3::new(
-            lod0.translation.2,
-            lod0.translation.1,
-            lod0.translation.0,
-        );
-        let vol_max = vol_min + glam::Vec3::new(
-            lod0.volume_size.2 as f32 * lod0.voxel_size.2,
-            lod0.volume_size.1 as f32 * lod0.voxel_size.1,
-            lod0.volume_size.0 as f32 * lod0.voxel_size.0,
-        );
-        let vol_aabb = crate::visuals::gpu_structs::AABB::new(vol_min, vol_max);
         let tile_plane = crate::visuals::gpu_structs::SlicePlane {
             position: self.slice_plane.position,
             normal: self.slice_plane.normal,

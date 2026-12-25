@@ -4,7 +4,7 @@ const _SHADER_HASH: &str = env!("SHADER_HASH");
 use crate::visual::{BlendMode, ColorMode, Transform, Visual};
 use crate::visuals::colormap::ColormapLut;
 use crate::visuals::virtual_texture::{LodLevelConfig, PendingChunks, VirtualTextureData};
-use crate::visuals::gpu_structs::{blend_state, VolumeVertex, VolumeUniforms, VTUniforms, VT_MAX_LODS};
+use crate::visuals::gpu_structs::{blend_state, ClipPlanes, AABB, VolumeVertex, VolumeUniforms, VTUniforms, VT_MAX_LODS};
 use std::collections::HashMap;
 use wgpu::RenderPass;
 
@@ -134,6 +134,8 @@ pub struct VolumeCore {
     label_seed: f32,
     color_mode: ColorMode,
     display_colors: bool,
+    interpolate: bool,
+    clip_planes: ClipPlanes,
     frame_number: u64,
 
     transform: Transform,
@@ -312,6 +314,8 @@ impl VolumeCore {
             label_seed: 0.0,
             color_mode: ColorMode::Intensity,
             display_colors: false,
+            interpolate: false,
+            clip_planes: ClipPlanes::default(),
             frame_number: 0,
             transform: Transform::identity(),
             visible: true,
@@ -388,8 +392,16 @@ impl VolumeCore {
         self.frame_number += 1;
         self.vt.prepare_volume(queue, self.frame_number, camera_info);
 
-        // VT uniforms (identical pattern to Image).
         let vt = &self.vt;
+        let lod0 = &vt.levels[0];
+        let vol_min = [lod0.translation.2, lod0.translation.1, lod0.translation.0];
+        let vol_max = [
+            vol_min[0] + lod0.volume_size.2 as f32 * lod0.voxel_size.2,
+            vol_min[1] + lod0.volume_size.1 as f32 * lod0.voxel_size.1,
+            vol_min[2] + lod0.volume_size.0 as f32 * lod0.voxel_size.0,
+        ];
+
+        // VT uniforms (identical pattern to Image).
         let vt_uniforms = VTUniforms {
             atlas_cols: vt.atlas_cols,
             atlas_rows: vt.atlas_rows,
@@ -412,16 +424,13 @@ impl VolumeCore {
             color_mode: self.color_mode.as_u32(),
             label_seed: self.label_seed,
             display_colors: self.display_colors as u32,
+            interpolate: self.interpolate as u32,
+            clip_count: self.clip_planes.len() as u32,
+            _pad: [0; 2],
             lods: vt.lod_infos(),
+            clip_planes: self.clip_planes.in_volume_uv(&AABB::new(vol_min.into(), vol_max.into())),
         };
 
-        let lod0 = &vt.levels[0];
-        let vol_min = [lod0.translation.2, lod0.translation.1, lod0.translation.0];
-        let vol_max = [
-            vol_min[0] + lod0.volume_size.2 as f32 * lod0.voxel_size.2,
-            vol_min[1] + lod0.volume_size.1 as f32 * lod0.voxel_size.1,
-            vol_min[2] + lod0.volume_size.0 as f32 * lod0.voxel_size.0,
-        ];
         let lod0_dims = [lod0.volume_size.2, lod0.volume_size.1, lod0.volume_size.0];
         let vol_uniforms = VolumeUniforms {
             vol_min,
@@ -482,6 +491,10 @@ impl VolumeCore {
     }
     /// See [`crate::Image::set_display_colors`].
     pub fn set_display_colors(&mut self, enabled: bool) { self.display_colors = enabled; }
+    /// See [`crate::Image::set_interpolation`].
+    pub fn set_interpolation(&mut self, linear: bool) { self.interpolate = linear; }
+    /// See [`crate::Image::set_clip_planes`].
+    pub fn set_clip_planes(&mut self, planes: ClipPlanes) { self.clip_planes = planes; }
     /// See [`crate::Image::set_max_tiles_per_frame`].
     pub fn set_max_tiles_per_frame(&mut self, tiles: usize) {
         self.vt.max_tiles_per_frame = tiles.max(1);
@@ -552,6 +565,8 @@ macro_rules! impl_common_volume_methods {
             pub fn set_contrast_limits(&mut self, min: f32, max: f32) { self.core.set_contrast_limits(min, max); }
             pub fn set_colormap(&mut self, rgba: &[u8]) { self.core.set_colormap(rgba); }
             pub fn set_display_colors(&mut self, enabled: bool) { self.core.set_display_colors(enabled); }
+            pub fn set_interpolation(&mut self, linear: bool) { self.core.set_interpolation(linear); }
+            pub fn set_clip_planes(&mut self, planes: ClipPlanes) { self.core.set_clip_planes(planes); }
             pub fn set_max_tiles_per_frame(&mut self, tiles: usize) { self.core.set_max_tiles_per_frame(tiles); }
             pub fn set_lod_bias(&mut self, bias: f32) { self.core.set_lod_bias(bias); }
             pub fn get_stats(&self) -> (usize, usize) { self.core.get_stats() }

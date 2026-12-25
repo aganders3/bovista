@@ -15,6 +15,9 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from napari_bovista.canvas import BovistaCanvas
+    from napari_bovista.viewbox import Viewbox
+
+Viewport = tuple[int, int, int, int]  # x, y, width, height in physical pixels
 
 _ADAPTERS: dict[type, type[BovistaOverlay]] = {
     getattr(models, name): adapter
@@ -113,22 +116,57 @@ class Overlays:
             for visual in adapter.draw(gpu)
         ]
 
-    def draw(self, gpu: Any) -> list[Any]:
-        """What goes on top of all layers."""
+    def draw(self, gpu: Any, boxes: list[Viewbox]) -> list[tuple[Any, Viewport | None]]:
+        """What goes on top of all layers, and where: None is the whole canvas."""
         in_scene, on_canvas = (self._shown(overlays) for overlays in self._viewer_dicts)
-        visuals = [visual for adapter in in_scene for visual in adapter.draw(gpu)]
+        ratio = self._canvas.pixel_ratio
+        placed: list[tuple[Any, Viewport | None]] = []
+        scene_visuals = [visual for adapter in in_scene for visual in adapter.draw(gpu)]
+        placed += [(visual, box.viewport(ratio)) for box in boxes for visual in scene_visuals]
+
+        # What shares a corner or an edge is lined up, separately in each viewbox.
         tiled = [adapter for adapter in on_canvas if isinstance(adapter, CanvasOverlay)]
-        for layer in self._canvas.viewer.layers:
-            tiled += [adapter for adapter in self._shown(layer._overlays) if isinstance(adapter, CanvasOverlay)]
-        visuals += self._draw_tiled(gpu, tiled)
+        whole_canvas = [adapter for adapter in tiled if not adapter.in_viewbox]
+        # These come first in every viewbox. So they're at the same place in it,
+        # and can be drawn several times with the same visuals.
+        repeated = [adapter for adapter in tiled if adapter.in_viewbox]
+        for box in boxes:
+            of_layers = [
+                adapter
+                for i in box.layers
+                for adapter in self._shown(self._canvas.viewer.layers[i]._overlays)
+                if isinstance(adapter, CanvasOverlay)
+            ]
+            # Read from the left or the top, layers are in the order of the layer list.
+            of_layers = [a for a in reversed(of_layers) if self._starts_at_edge(a)] + [
+                a for a in of_layers if not self._starts_at_edge(a)
+            ]
+            if box.in_grid:
+                visuals = self._draw_tiled(gpu, repeated + of_layers)
+                placed += [(visual, box.viewport(ratio)) for visual in visuals]
+            else:
+                whole_canvas += of_layers
+        placed += [(visual, None) for visual in self._draw_tiled(gpu, whole_canvas)]
         for adapter in on_canvas:
             if not isinstance(adapter, CanvasOverlay):
-                visuals += adapter.draw(gpu)
-        return visuals
+                placed += [(visual, None) for visual in adapter.draw(gpu)]
+        return placed
+
+    def _starts_at_edge(self, adapter: CanvasOverlay) -> bool:
+        """Whether the first overlay at this one's position is the leftmost or topmost."""
+        position = str(CanvasPosition(adapter.overlay.position))
+        if str(getattr(self._canvas.viewer.canvas.overlay_tiling, position)) == 'horizontal':
+            return position.endswith('_left')
+        return position.startswith('top_')
 
     def _draw_tiled(self, gpu: Any, adapters: list[CanvasOverlay]) -> list[Any]:
-        """Line up the overlays that share a corner or an edge."""
-        height, width = self._canvas.size
+        """Line up the overlays that share a corner or an edge.
+
+        They must all be in a viewbox, or all on the canvas.
+        """
+        if not adapters:
+            return []
+        height, width = adapters[0].area
         tiling = self._canvas.viewer.canvas.overlay_tiling
         pad_x, pad_y = tiling.padding
         offsets = {position: [pad_x, pad_y] for position in CanvasPosition}

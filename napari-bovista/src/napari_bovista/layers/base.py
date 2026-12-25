@@ -21,6 +21,9 @@ if TYPE_CHECKING:
     from napari_bovista.canvas import BovistaCanvas
 
 
+MAX_CLIPPING_PLANES = 8  # bovista's limit
+
+
 class BovistaBaseLayer:
     """What every adapter does: follow the layer's transform and blending."""
 
@@ -35,6 +38,7 @@ class BovistaBaseLayer:
         self._canvas: BovistaCanvas | None = None
         self._world_units: Any = layer.units
         self._units_scale: tuple[float, ...] = (1,) * layer.ndim
+        self._warned_about_clipping = False
 
         events = layer.events
         for emitter in (
@@ -44,6 +48,7 @@ class BovistaBaseLayer:
             emitter.connect(self.update)
         events.units.connect(self._update_units_scale)
         events.set_data.connect(self._on_data_change)
+        layer.experimental_clipping_planes.events.connect(self.update)
 
     # -- called by the canvas ------------------------------------------------
     def attach(self, canvas: BovistaCanvas) -> None:
@@ -66,6 +71,7 @@ class BovistaBaseLayer:
 
     def close(self) -> None:
         disconnect_events(self.layer.events, self)
+        disconnect_events(self.layer.experimental_clipping_planes.events, self)
         self._canvas = None
 
     # -- model ---------------------------------------------------------------
@@ -104,6 +110,16 @@ class BovistaBaseLayer:
         matrix[:n, :n] = transform.linear_matrix[::-1, ::-1] * units[:, None]
         matrix[:n, 3] = transform.translate[::-1] * units
         return matrix.tolist()
+
+    def _clipping_planes(self) -> list[Any]:
+        """Position and normal of each enabled plane, in data coordinates (xyz)."""
+        planes = self.layer.experimental_clipping_planes.as_array()[..., ::-1]
+        if len(planes) > MAX_CLIPPING_PLANES and not self._warned_about_clipping:
+            self._warned_about_clipping = True
+            show_warning(
+                f"The bovista backend only uses the first {MAX_CLIPPING_PLANES} clipping planes of '{self.layer.name}'."
+            )
+        return planes[:MAX_CLIPPING_PLANES].tolist()
 
     def _blend_mode_and_opacity(self) -> tuple[Any, float]:
         """bovista's equivalent of napari's blending presets (premultiplied)."""

@@ -95,7 +95,11 @@ class BovistaGeometryLayer(BovistaBaseLayer):
         for visual in self._drawn_highlight:
             visual.set_transform(matrix)
             visual.set_blend_mode(bovista.BlendMode.NormalNoDepth)
-        return self._drawn + self._drawn_text + self._drawn_highlight
+        visuals = self._drawn + self._drawn_text + self._drawn_highlight
+        planes = self._clipping_planes()
+        for visual in visuals:
+            visual.set_clip_planes(planes)
+        return visuals
 
     def _blend_mode_and_opacity(self) -> tuple[Any, float]:
         from bovista import BlendMode

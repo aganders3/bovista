@@ -105,6 +105,18 @@ def test_layer_overlays(viewer):
     assert not shoot(viewer).any()
 
 
+@pytest.mark.parametrize('position', ['top_left', 'top_right', 'bottom_left'])
+def test_layer_overlays_are_in_the_order_of_the_layer_list(viewer, position):
+    for color in ('red', 'lime'):
+        layer = viewer.add_points(np.zeros((0, 2)), name='name')
+        name = layer.name_overlay
+        name.visible, name.position, name.color = True, position, color
+    setattr(viewer.canvas.overlay_tiling, position, 'vertical')
+    image = shoot(viewer)
+    bottom_layer, top_layer = (np.nonzero(is_color(image, c))[0].mean() for c in ((255, 0, 0), (0, 255, 0)))
+    assert top_layer < bottom_layer
+
+
 def test_slice_text_follows_dims(viewer):
     viewer.add_image(np.zeros((5, 40, 60)))
     viewer.canvas.overlays.current_slice.visible = True

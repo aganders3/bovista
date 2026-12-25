@@ -104,6 +104,8 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         mode, opacity = self._blend_mode_and_opacity()
         visual.set_blend_mode(mode)
         visual.set_opacity(opacity)
+        # like the vispy backend, slices aren't clipped
+        visual.set_clip_planes(self._clipping_planes() if layer._slice_input.ndisplay == 3 else [])
         if self._colors_changed:
             self._apply_colors(visual)
             self._colors_changed = False

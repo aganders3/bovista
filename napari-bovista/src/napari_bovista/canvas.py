@@ -32,6 +32,7 @@ from qtpy import QtCore, QtGui
 from napari_bovista.camera import BovistaCamera
 from napari_bovista.events import MouseEvent, QtEventTranslator
 from napari_bovista.overlays import Overlays
+from napari_bovista.viewbox import Viewbox, viewboxes
 from napari_bovista.widget import CanvasWidget
 
 if TYPE_CHECKING:
@@ -81,7 +82,6 @@ class BovistaCanvas:
         self._closing = False
         self._disconnected = False
         self._world_units_changed = True
-        self._warned_about_grid = False
         self._font_info = SimpleNamespace(face=font_family, font_manager=font_manager)
         self._executor: ThreadPoolExecutor | None = None
 
@@ -112,7 +112,8 @@ class BovistaCanvas:
         viewer.canvas.events.background_color_override.connect(self._on_bgcolor_change)
         viewer.canvas.events.size.connect(self._on_model_size_change)
         viewer.canvas.overlays._zoom_box.events.zoom_area.connect(self._on_boxzoom)
-        viewer.canvas.grid.events.enabled.connect(self._on_grid_change)
+        for name in ('enabled', 'stride', 'shape', 'spacing'):
+            getattr(viewer.canvas.grid.events, name).connect(self.update)
         viewer.dims.events.ndisplay.connect(self.update, position='last')
         viewer.dims.events.point.connect(self.update)
         viewer.layers.events.reordered.connect(self.update)
@@ -130,7 +131,6 @@ class BovistaCanvas:
 
         self.overlays = Overlays(self)
         self._on_bgcolor_change()
-        self._on_grid_change()
 
     # -- Qt --------------------------------------------------------------------
     @property
@@ -232,27 +232,31 @@ class BovistaCanvas:
             return
         self._update_world_units()
         self._tell_layers_whats_in_view()
-        h, w = self.size
-        self.camera.viewbox_size = np.array([max(w, 1), max(h, 1)])
-        self.camera.apply(gpu, self._scene_bounds_xyz())
+        boxes = viewboxes(self.viewer)
+        ratio = self.pixel_ratio
+        # All viewboxes look the same to the camera. Whole pixels can make them
+        # slightly smaller than in the model, but don't change the zoom.
+        viewport = boxes[0].viewport(ratio)
+        size = self._native.physical_size() if viewport is None else viewport[2:]
+        self.camera.apply(gpu, self._scene_bounds_xyz(), (size[0] / ratio, size[1] / ratio))
 
         drawn = []
-        first_visible = True
-        for layer in self.viewer.layers:
-            adapter = self.layer_to_visual.get(layer)
-            if adapter is None:
-                continue
-            adapter.first_visible = first_visible and layer.visible
-            first_visible = first_visible and not layer.visible
-            visuals = adapter.draw(gpu)
-            for visual in visuals:
-                gpu.add(visual)
-            if visuals:
-                drawn.append(adapter)
-            for visual in self.overlays.draw_for_layer(gpu, layer):
-                gpu.add(visual)
-        for visual in self.overlays.draw(gpu):
-            gpu.add(visual)
+        for box in boxes:
+            viewport = box.viewport(ratio)
+            first_visible = True
+            for layer in (self.viewer.layers[i] for i in box.layers):
+                adapter = self.layer_to_visual.get(layer)
+                if adapter is None:
+                    continue
+                adapter.first_visible = first_visible and layer.visible
+                first_visible = first_visible and not layer.visible
+                visuals = adapter.draw(gpu)
+                if visuals:
+                    drawn.append(adapter)
+                for visual in [*visuals, *self.overlays.draw_for_layer(gpu, layer)]:
+                    gpu.add(visual, viewport)
+        for visual, viewport in self.overlays.draw(gpu, boxes):
+            gpu.add(visual, viewport)
 
         for _ in range(MAX_SERVE_ROUNDS):
             gpu.prepare()
@@ -353,15 +357,9 @@ class BovistaCanvas:
         if tuple(self.viewer.canvas.size) != self.size:
             self.size = self.viewer.canvas.size
 
-    def _on_grid_change(self, event: Any = None) -> None:
-        if self.viewer.canvas.grid.enabled and not self._warned_about_grid:
-            self._warned_about_grid = True
-            show_warning("The bovista backend doesn't support grid mode yet; layers are drawn together.")
-        self.update()
-
     def _on_boxzoom(self, zoom_area: Any) -> None:
         box = np.abs(np.diff(self.viewer.canvas.overlays._zoom_box.position, axis=0))
-        h, w = self.size
+        h, w = self.viewer.canvas.viewbox_size(self.viewer.layers)
         camera = self.viewer.scene.camera
         camera.zoom = camera.zoom * np.min(np.array([w, h]) / box)
         camera.center = tuple(np.mean(zoom_area, axis=0))
@@ -402,7 +400,14 @@ class BovistaCanvas:
         self.update()
 
     # -- mouse --------------------------------------------------------------------------
-    def _view_direction_at(self, event_pos: Any) -> np.ndarray | None:
+    def _viewbox_at(self, pos: Any) -> Viewbox | None:
+        """The viewbox at a canvas position (x, y), if there are layers in it."""
+        boxes = viewboxes(self.viewer)
+        if not self.viewer.canvas.grid.enabled:
+            return boxes[0]
+        return next((box for box in boxes if box.layers and box.contains(pos)), None)
+
+    def _view_direction_at(self, event_pos: Any, viewbox: Viewbox) -> np.ndarray | None:
         """nD direction of the view ray through a canvas position (x, y)."""
         dims = self.viewer.dims
         camera = self.viewer.scene.camera
@@ -413,8 +418,8 @@ class BovistaCanvas:
         displayed = list(dims.displayed)
         direction = np.asarray(camera.view_direction, float)
         if camera.perspective > 0:
-            clicked = np.asarray(self.viewer.canvas_to_world(tuple(event_pos[::-1]), (0, 0)))[displayed]
-            distance = (min(self.size) / camera.zoom / 2) / np.tan(np.radians(camera.perspective) / 2)
+            clicked = np.asarray(self.viewer.canvas_to_world(tuple(event_pos[::-1]), viewbox.position))[displayed]
+            distance = (min(viewbox.size) / camera.zoom / 2) / np.tan(np.radians(camera.perspective) / 2)
             eye = np.asarray(camera.center, float) - direction * distance
             direction = clicked - eye
         nd = np.zeros(dims.ndim)
@@ -422,6 +427,7 @@ class BovistaCanvas:
         return nd
 
     def _process_mouse_event(self, mouse_callbacks: Any, event: MouseEvent) -> None:
+        pressed = event.press_event
         if (
             event.type == 'mouse_press'
             and event.last_event is not None
@@ -429,19 +435,27 @@ class BovistaCanvas:
             and event.buttons == event.last_event.buttons
         ):
             # the release got lost, so this press starts a new drag
-            self._translator.press_event = None
+            self._translator.press_event = pressed = None
 
         viewer = self.viewer
+        # a drag belongs to the viewbox it began in
+        viewbox = self._viewbox_at(event.pos if pressed is None else pressed.pos)
+        viewer.cursor.viewbox = None if viewbox is None else viewbox.position
+        if viewbox is None:
+            event.handled = True
+            return
+        self.camera.viewbox_origin = np.array(viewbox.origin)
+        self.camera.viewbox_size = np.maximum(viewbox.size, 1)
+
         camera = viewer.scene.camera
         displayed = list(viewer.dims.displayed)
-        event.view_direction = self._view_direction_at(event.pos)
+        event.view_direction = self._view_direction_at(event.pos, viewbox)
         event.up_direction = camera.calculate_nd_up_direction(viewer.dims.ndim, displayed)
         event.camera_zoom = camera.zoom
-        event.position = viewer.canvas_to_world(tuple(event.pos[::-1]), (0, 0))
+        event.position = viewer.canvas_to_world(tuple(event.pos[::-1]), viewbox.position)
         event.dims_displayed = displayed
         event.dims_point = list(viewer.dims.point)
-        event.viewbox = (0, 0)
-        viewer.cursor.viewbox = (0, 0)
+        event.viewbox = viewbox.position
         viewer.cursor._view_direction = event.view_direction
         viewer.cursor.position = tuple(event.position)
 

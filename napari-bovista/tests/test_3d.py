@@ -9,6 +9,10 @@ def viewer(make_viewer):
     return make_viewer(ndisplay=3)
 
 
+# Volumes are smooth by default; most tests here compare them voxel by voxel.
+NEAREST = {'interpolation3d': 'nearest'}
+
+
 @pytest.fixture
 def volume():
     return np.random.default_rng(0).random((20, 40, 60), dtype='f4')
@@ -29,7 +33,7 @@ def assert_shows_projection(viewer, layer, projection, tolerance=2.0):
 
 @pytest.mark.parametrize('dtype', ['u1', 'u2', 'f4'])
 def test_mip(viewer, volume, dtype):
-    layer = viewer.add_image((volume**8 * 200).astype(dtype))
+    layer = viewer.add_image((volume**8 * 200).astype(dtype), **NEAREST)
     assert_shows_projection(viewer, layer, layer.data.max(axis=0))
     layer.contrast_limits = (50, 150)
     assert_shows_projection(viewer, layer, layer.data.max(axis=0))
@@ -38,14 +42,14 @@ def test_mip(viewer, volume, dtype):
 
 
 def test_minip_and_average(viewer, volume):
-    layer = viewer.add_image(volume, rendering='minip', contrast_limits=(0, 1))
+    layer = viewer.add_image(volume, rendering='minip', contrast_limits=(0, 1), **NEAREST)
     assert_shows_projection(viewer, layer, volume.min(axis=0))
     layer.rendering = 'average'
     assert_shows_projection(viewer, layer, volume.mean(axis=0), tolerance=12)
 
 
 def test_transform_and_slicing(viewer, volume):
-    layer = viewer.add_image(np.stack([volume**8, volume**4]), scale=(1, 3, 1, 1), translate=(0, 5, 6, 7))
+    layer = viewer.add_image(np.stack([volume**8, volume**4]), scale=(1, 3, 1, 1), translate=(0, 5, 6, 7), **NEAREST)
     viewer.reset_view()
     for t in (0, 1, 0):
         viewer.dims.set_point(0, t)
@@ -60,7 +64,7 @@ def test_projection_matches_picking(viewer, angles, perspective):
     """A single bright voxel shows up where napari's model puts it."""
     data = np.zeros((41, 41, 41), 'u1')
     data[30, 12, 25] = 255
-    viewer.add_image(data)
+    viewer.add_image(data, **NEAREST)
     viewer.scene.camera.angles = angles
     viewer.scene.camera.perspective = perspective
     image = shoot(viewer)[..., 0]
@@ -70,7 +74,7 @@ def test_projection_matches_picking(viewer, angles, perspective):
     canvas = canvas_of(viewer)
     spot = cols.mean() + 0.5, rows.mean() + 0.5
     near = np.array(viewer.canvas_to_world(spot[::-1], (0, 0)))
-    ray = canvas._view_direction_at(np.array(spot))
+    ray = canvas._view_direction_at(np.array(spot), canvas._viewbox_at(spot))
     offset = np.array([30, 12, 25]) - near
     assert np.linalg.norm(np.cross(offset, ray)) < 0.4
 
@@ -88,7 +92,7 @@ def test_iso_and_translucent_draw_something(viewer):
 
 
 def test_plane(viewer, volume):
-    layer = viewer.add_image(volume, depiction='plane', contrast_limits=(0, 1))
+    layer = viewer.add_image(volume, depiction='plane', contrast_limits=(0, 1), **NEAREST)
     layer.plane.position = (7, 20, 30)
     layer.plane.normal = (1, 0, 0)
     assert_shows_projection(viewer, layer, volume[7])
@@ -112,7 +116,7 @@ def test_labels(viewer, dtype):
 
 
 def test_switching_ndisplay(viewer, volume):
-    layer = viewer.add_image(volume)
+    layer = viewer.add_image(volume, **NEAREST)
     for ndisplay in (2, 3, 2, 3):
         viewer.dims.ndisplay = ndisplay
         assert shoot(viewer).max() > 100
@@ -127,6 +131,7 @@ def test_multiscale(qtbot, viewer, factor):
         [da.from_array(full, chunks=64), da.from_array(full[s, s, s], chunks=64)],
         multiscale=True,
         contrast_limits=(0, 255),
+        **NEAREST,
     )
     viewer.scene.camera.zoom = 1.3
     wait_until_loaded(qtbot, viewer)

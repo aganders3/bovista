@@ -82,14 +82,14 @@ class ScaleBarOverlay(CanvasOverlay):
         if self.overlay.length is not None:
             length, quantity = self.overlay.length, self.overlay.length * (unit * 1).units
         else:
-            wanted = max(self.canvas.size[1] / 4, self.MIN_LENGTH) / zoom
+            wanted = max(self.area[1] / 4, self.MIN_LENGTH) / zoom
             # only needs a unit, not the vispy visual
             length, quantity = VispyScaleBarOverlay._calculate_best_length(SimpleNamespace(_unit=unit * 1), wanted)
         return length * zoom, f'{quantity:g~#P}'
 
     def measure(self) -> tuple[float, float]:
         self._length, self._label = self._length_and_label()
-        thickness = max(sum(self.canvas.size) // 700, 3)
+        thickness = max(int(sum(self.area)) // 700, 3)
         self._thickness = thickness + (thickness + 1) % 2
         self._tick = max(self._thickness * 3, 11) if self.overlay.ticks else 0
         text_width, text_height = text_size(self._label, self.font())

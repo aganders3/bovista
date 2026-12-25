@@ -44,30 +44,35 @@ def shoot(viewer):
     return QImg2array(canvas_of(viewer).screenshot())[..., :3].astype(int)
 
 
-def data_under_pixels(viewer, layer):
-    """Data index under each canvas pixel's center, by napari's own picking.
-
-    Returns (h, w, ndim) indices, and a mask of the pixels far enough from a
-    voxel edge for rounding not to matter.
-    """
+def coordinates_under_pixels(viewer, layer, viewbox=(0, 0)):
+    """(h, w, ndim) data coordinates under each canvas pixel's center, by napari's own picking."""
     h, w = canvas_of(viewer).size
     rows, cols = np.mgrid[:h, :w] + 0.5
     # canvas_to_world is affine, so three points define it
     origin, down, right = (
-        np.array(viewer.canvas_to_world(p, (0, 0))) for p in ((0, 0), (1, 0), (0, 1))
+        np.array(viewer.canvas_to_world(p, viewbox)) for p in ((0, 0), (1, 0), (0, 1))
     )
     world = origin + rows[..., None] * (down - origin) + cols[..., None] * (right - origin)
     data = layer._transforms[1:].simplified.inverse(world.reshape(-1, world.shape[-1]))
-    data = np.asarray(data).reshape(h, w, -1)
+    return np.asarray(data).reshape(h, w, -1)
+
+
+def data_under_pixels(viewer, layer, viewbox=(0, 0)):
+    """Data index under each canvas pixel's center.
+
+    Returns (h, w, ndim) indices, and a mask of the pixels far enough from a
+    voxel edge for rounding not to matter.
+    """
+    data = coordinates_under_pixels(viewer, layer, viewbox)
     index = np.floor(data + 0.5).astype(int)
     shown = list(layer._slice_input.displayed)[-2:]  # the depth in 3D is arbitrary
     clear = np.all(np.abs(data + 0.5 - np.round(data + 0.5))[..., shown] > 1e-2, axis=-1)
     return index, clear
 
 
-def expected_2d(viewer, layer, colors, background):
+def expected_2d(viewer, layer, colors, background, viewbox=(0, 0)):
     """Pixels napari's model says should be there. ``colors`` maps values to RGBA."""
-    index, clear = data_under_pixels(viewer, layer)
+    index, clear = data_under_pixels(viewer, layer, viewbox)
     data = np.asarray(layer.data[0] if layer.multiscale else layer.data)
     inside = np.all((index >= 0) & (index < data.shape), axis=-1)
     values = data[tuple(np.moveaxis(index.clip(0, np.array(data.shape) - 1), -1, 0))]

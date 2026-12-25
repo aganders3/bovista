@@ -50,12 +50,14 @@ viewer.get_camera_distance() -> float
 # or everything at once, for applications with their own camera model
 viewer.set_camera(position, target, up, near, far, ortho_height=h)  # or fov_y=degrees
 viewer.set_camera(..., mirrored=True)       # flip horizontally (left-handed axes)
+viewer.set_camera(..., aspect_ratio=w / h)  # of the viewports, if visuals are added in those
 ```
 
 Scene management:
 
 ```python
 idx = viewer.add(visual)          # add any visual; returns index
+viewer.add(visual, viewport=(x, y, w, h))  # draw it in part of the canvas, in pixels from the top left
 viewer.clear_visuals()            # remove all
 viewer.visual_count() -> int
 ```
@@ -70,6 +72,8 @@ viewer.set_background_color(r, g, b)
 rgba = viewer.render_to_array()  # draw offscreen -> numpy (height, width, 4) uint8
 viewer.prepare()                 # update wanted_keys() without drawing
 ```
+
+There is one camera, and its image fills every viewport. So a grid of views needs viewports of the same size, and `aspect_ratio` set to match.
 
 ## `LevelMetadata`
 
@@ -123,6 +127,8 @@ image.set_opacity(opacity)
 image.set_blend_mode(bv.BlendMode.Additive)       # Normal, NormalNoDepth, Opaque, Minimum, Multiplicative
 image.set_transform(matrix)                       # 4x4 row-major, data (x, y, z) -> world
 image.set_display_colors(True)                    # colormap holds display (sRGB) values, not linear light
+image.set_interpolation(True)                     # blend neighboring voxels (labels never do)
+image.set_clip_planes([[position, normal]])       # up to 8, (x, y, z) before the transform; shows the normal's side
 ```
 
 Diagnostics:
@@ -245,7 +251,7 @@ sprites.set_data(
 )
 ```
 
-Consecutive segments that share a point are joined without overlapping, so translucent paths have an even opacity. All of these have `set_transform`, `set_opacity`, `set_blend_mode`, and `set_screen_space(True)`, which takes positions as pixels from the top left corner of the viewport instead of world coordinates.
+Consecutive segments that share a point are joined without overlapping, so translucent paths have an even opacity. All of these have `set_transform`, `set_opacity`, `set_blend_mode`, `set_clip_planes`, and `set_screen_space(True)`, which takes positions as pixels from the top left corner of the viewport instead of world coordinates.
 
 ## `Custom`
 

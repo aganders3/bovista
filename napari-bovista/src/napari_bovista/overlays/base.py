@@ -103,6 +103,19 @@ class CanvasOverlay(BovistaOverlay):
         self.size = (0.0, 0.0)
         self._painted = b''
 
+    @property
+    def in_viewbox(self) -> bool:
+        """Whether this is part of the viewboxes of a grid, not of the whole canvas."""
+        canvas = self.viewer.canvas
+        return canvas.grid.enabled and len(self.viewer.layers) > 0 and (self.layer is not None or self.overlay.gridded)
+
+    @property
+    def area(self) -> tuple[float, float]:
+        """(height, width) of the canvas, or of a viewbox if this is in one."""
+        if self.in_viewbox:
+            return tuple(self.viewer.canvas.viewbox_size(self.viewer.layers))
+        return self.canvas.size
+
     def measure(self) -> tuple[float, float]:
         raise NotImplementedError
 

@@ -23,6 +23,9 @@ struct Geometry {
     // 0: premultiplied output. 1: over white, the identity of the minimum and
     // multiplicative blend modes. 2: opaque.
     matte: u32,
+    clip_count: u32,
+    // In the space of the data. The visible side is where dot(xyz, p) + w >= 0.
+    clip_planes: array<vec4<f32>, 8>,
 }
 @group(1) @binding(0) var<uniform> geometry: Geometry;
 @group(1) @binding(1) var mesh_texture: texture_2d<f32>;
@@ -35,6 +38,14 @@ fn shade(color: vec4f) -> vec4f {
     return vec4f(color.rgb * a, a);
 }
 
+fn is_clipped(position: vec3f) -> bool {
+    for (var i = 0u; i < geometry.clip_count; i++) {
+        let plane = geometry.clip_planes[i];
+        if dot(plane.xyz, position) + plane.w < 0.0 { return true; }
+    }
+    return false;
+}
+
 // Two triangles covering [-1, 1]².
 fn quad_corner(index: u32) -> vec2f {
     let x = f32(index == 1u || index == 2u || index == 4u);
@@ -42,7 +53,7 @@ fn quad_corner(index: u32) -> vec2f {
     return vec2f(x, y) * 2.0 - 1.0;
 }
 
-// Outside of every clip plane, so the primitive is dropped.
+// Outside of the view, so the primitive is dropped.
 const NOWHERE = vec4f(2.0, 2.0, 2.0, 1.0);
 
 // ── Markers ──────────────────────────────────────────────────────────────────
@@ -76,7 +87,7 @@ fn vs_marker(in: MarkerInput) -> MarkerOutput {
     let world = geometry.model * vec4f(in.center, 1.0);
     let clip = geometry.view_proj * world;
     let true_size = in.size * geometry.pixel_scale / clip.w;
-    if clip.w <= 0.0 || in.size <= 0.0 {
+    if clip.w <= 0.0 || in.size <= 0.0 || is_clipped(in.center) {
         out.clip_position = NOWHERE;
         return out;
     }
@@ -272,31 +283,36 @@ fn belongs_to_neighbor(from_joint: vec2f, inward: vec2f, neighbor: vec2f) -> boo
     return along_neighbor <= len && along_neighbor > dot(from_joint, inward);
 }
 
+// Shorten `kept`, the visible part of a segment as fractions of its length, to
+// where a value that goes from `a` to `b` along the segment isn't negative.
+fn cut(kept: vec2f, a: f32, b: f32) -> vec2f {
+    if a < 0.0 && b < 0.0 { return vec2f(1.0, 0.0); }
+    if a < 0.0 { return vec2f(max(kept.x, a / (a - b)), kept.y); }
+    if b < 0.0 { return vec2f(kept.x, min(kept.y, a / (a - b))); }
+    return kept;
+}
+
 @vertex
 fn vs_segment(in: SegmentInput) -> SegmentOutput {
     var out: SegmentOutput;
     let transform = geometry.view_proj * geometry.model;
-    var a = transform * vec4f(in.start, 1.0);
-    var b = transform * vec4f(in.end, 1.0);
-    if a.z < 0.0 && b.z < 0.0 {
+    let whole_a = transform * vec4f(in.start, 1.0);
+    let whole_b = transform * vec4f(in.end, 1.0);
+    // Cut at the near plane, as points behind the camera have no screen
+    // position, and at the clip planes.
+    var kept = cut(vec2f(0.0, 1.0), whole_a.z, whole_b.z);
+    for (var i = 0u; i < geometry.clip_count; i++) {
+        let plane = geometry.clip_planes[i];
+        kept = cut(kept, dot(plane.xyz, in.start) + plane.w, dot(plane.xyz, in.end) + plane.w);
+    }
+    if kept.x >= kept.y {
         out.clip_position = NOWHERE;
         return out;
     }
-    // Cut at the near plane: points behind the camera have no screen position.
-    out.start_color = in.start_color;
-    out.end_color = in.end_color;
-    var clipped = vec2f(0.0);
-    if a.z < 0.0 {
-        clipped.x = 1.0;
-        let t = a.z / (a.z - b.z);
-        a = mix(a, b, t);
-        out.start_color = mix(in.start_color, in.end_color, t);
-    } else if b.z < 0.0 {
-        clipped.y = 1.0;
-        let t = b.z / (b.z - a.z);
-        b = mix(b, a, t);
-        out.end_color = mix(in.end_color, in.start_color, t);
-    }
+    let a = mix(whole_a, whole_b, kept.x);
+    let b = mix(whole_a, whole_b, kept.y);
+    out.start_color = mix(in.start_color, in.end_color, kept.x);
+    out.end_color = mix(in.start_color, in.end_color, kept.y);
 
     let start = a.xyz / a.w;
     let end = b.xyz / b.w;
@@ -314,12 +330,12 @@ fn vs_segment(in: SegmentInput) -> SegmentOutput {
     out.before = vec2f(0.0);
     out.after = vec2f(0.0);
     let before = transform * vec4f(in.before, 1.0);
-    if before.z >= 0.0 && clipped.x == 0.0 {
+    if before.z >= 0.0 && kept.x == 0.0 {
         let offset = (before.xy / before.w - start.xy) * 0.5 * geometry.viewport;
         out.before = vec2f(dot(offset, direction), dot(offset, normal));
     }
     let after = transform * vec4f(in.after, 1.0);
-    if after.z >= 0.0 && clipped.y == 0.0 {
+    if after.z >= 0.0 && kept.y == 1.0 {
         let offset = (after.xy / after.w - end.xy) * 0.5 * geometry.viewport;
         out.after = vec2f(dot(offset, direction), dot(offset, normal));
     }
@@ -359,6 +375,8 @@ struct MeshOutput {
     @location(1) normal: vec3f,
     @location(2) color: vec4f,
     @location(3) uv: vec2f,
+    // In the space of the data.
+    @location(4) position: vec3f,
 }
 
 @vertex
@@ -373,13 +391,14 @@ fn vs_mesh(in: MeshInput) -> MeshOutput {
     out.normal = mat3x3f(cross(m[1], m[2]), cross(m[2], m[0]), cross(m[0], m[1])) * in.normal;
     out.color = in.color;
     out.uv = in.uv;
+    out.position = in.position;
     return out;
 }
 
 @fragment
 fn fs_mesh(in: MeshOutput) -> @location(0) vec4f {
     var color = in.color * textureSample(mesh_texture, mesh_sampler, in.uv);
-    if color.a <= 0.0 { discard; }
+    if color.a <= 0.0 || is_clipped(in.position) { discard; }
     if geometry.light.w > 0.0 {
         var normal = in.normal / max(length(in.normal), 1e-9);
         // Both sides are lit.
@@ -414,7 +433,7 @@ struct SpriteOutput {
 fn vs_sprite(in: SpriteInput) -> SpriteOutput {
     var out: SpriteOutput;
     let clip = geometry.view_proj * (geometry.model * vec4f(in.anchor, 1.0));
-    if clip.z < 0.0 {
+    if clip.z < 0.0 || is_clipped(in.anchor) {
         out.clip_position = NOWHERE;
         return out;
     }

@@ -5,7 +5,7 @@
 
 use crate::visual::BlendMode;
 use bytemuck::{Pod, Zeroable};
-use glam::Vec3;
+use glam::{Vec3, Vec4};
 use std::sync::Arc;
 use wgpu::{BindGroup, Buffer, Texture, TextureView};
 
@@ -315,6 +315,63 @@ impl Default for VTLodInfo {
     }
 }
 
+/// Most clip planes that a visual can have. The shaders have this too.
+pub const MAX_CLIP_PLANES: usize = 8;
+
+/// Planes that cut away part of a visual, in its local space. A point is
+/// visible if it's on the side that the normal points to, for every plane.
+#[derive(Clone, Debug, Default)]
+pub struct ClipPlanes {
+    /// Unit normal and offset: visible where `dot(xyz, p) + w >= 0`.
+    planes: Vec<Vec4>,
+}
+
+impl ClipPlanes {
+    /// From positions and normals. Planes without a direction are ignored,
+    /// as are those after the first [`MAX_CLIP_PLANES`].
+    pub fn new(planes: &[[[f32; 3]; 2]]) -> Self {
+        let planes = planes
+            .iter()
+            .filter_map(|&[position, normal]| {
+                let normal = Vec3::from(normal).try_normalize()?;
+                Some(normal.extend(-normal.dot(position.into())))
+            })
+            .take(MAX_CLIP_PLANES)
+            .collect();
+        Self { planes }
+    }
+
+    pub fn len(&self) -> usize {
+        self.planes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.planes.is_empty()
+    }
+
+    /// The planes as uploaded to a shader that works in local space.
+    pub fn to_array(&self) -> [[f32; 4]; MAX_CLIP_PLANES] {
+        self.map(|plane| plane)
+    }
+
+    /// The planes for coordinates that go from 0 to 1 across `aabb`.
+    pub fn in_volume_uv(&self, aabb: &AABB) -> [[f32; 4]; MAX_CLIP_PLANES] {
+        let (min, max) = (aabb.min, aabb.max);
+        self.map(|plane| {
+            let normal = plane.truncate();
+            (normal * (max - min)).extend(plane.w + normal.dot(min))
+        })
+    }
+
+    fn map(&self, f: impl Fn(Vec4) -> Vec4) -> [[f32; 4]; MAX_CLIP_PLANES] {
+        let mut array = [[0.0; 4]; MAX_CLIP_PLANES];
+        for (entry, &plane) in array.iter_mut().zip(&self.planes) {
+            *entry = f(plane).into();
+        }
+        array
+    }
+}
+
 /// Uniform block for the VT pipeline.
 /// Layout must match `VTUniforms` in `virtual_tile.wgsl`.
 ///
@@ -361,9 +418,15 @@ pub struct VTUniforms {
     pub label_seed: f32,
     /// 0 = colormap colors are linear light and get sRGB-encoded on output;
     /// 1 = they are already display values and pass through unchanged.
-    // Last of 16 header scalars (64 bytes), which keeps `lods` 16-byte aligned.
     pub display_colors: u32,
+    /// 1 = blend neighboring voxels linearly instead of showing the nearest.
+    pub interpolate: u32,
+    pub clip_count: u32,
+    /// Keeps `lods` 16-byte aligned.
+    pub _pad: [u32; 2],
     pub lods: [VTLodInfo; VT_MAX_LODS],
+    /// Clip planes in volume UV; see [`ClipPlanes::in_volume_uv`].
+    pub clip_planes: [[f32; 4]; MAX_CLIP_PLANES],
 }
 
 impl Default for VTUniforms {
@@ -385,7 +448,11 @@ impl Default for VTUniforms {
             color_mode: 0,
             label_seed: 0.0,
             display_colors: 0,
+            interpolate: 0,
+            clip_count: 0,
+            _pad: [0; 2],
             lods: [VTLodInfo::default(); VT_MAX_LODS],
+            clip_planes: [[0.0; 4]; MAX_CLIP_PLANES],
         }
     }
 }
@@ -677,4 +744,33 @@ fn sort_points_on_plane(points: &[(Vec3, Vec3)], plane_normal: Vec3) -> Vec<(Vec
     });
 
     sorted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clip_planes_are_the_same_in_volume_uv() {
+        let planes = ClipPlanes::new(&[
+            [[1.0, 2.0, 3.0], [0.0, 0.0, 0.0]], // no direction, so ignored
+            [[1.0, 2.0, 3.0], [2.0, -1.0, 0.5]],
+        ]);
+        assert_eq!(planes.len(), 1);
+        let aabb = AABB::new(Vec3::new(-1.0, 0.0, 2.0), Vec3::new(4.0, 8.0, 5.0));
+        let local = Vec4::from(planes.to_array()[0]);
+        let uv = Vec4::from(planes.in_volume_uv(&aabb)[0]);
+        for point in [Vec3::new(1.0, 2.0, 3.0), Vec3::new(3.0, 1.0, 4.0), Vec3::new(0.0, 7.0, 2.5)] {
+            let distance = local.dot(point.extend(1.0));
+            let in_uv = (point - aabb.min) / (aabb.max - aabb.min);
+            assert!((distance - uv.dot(in_uv.extend(1.0))).abs() < 1e-5);
+        }
+        assert!(local.dot(Vec4::new(1.0, 2.0, 3.0, 1.0)).abs() < 1e-6);
+        assert!(local.dot(Vec4::new(2.0, 2.0, 3.0, 1.0)) > 0.0);
+    }
+
+    #[test]
+    fn extra_clip_planes_are_ignored() {
+        assert_eq!(ClipPlanes::new(&[[[0.0; 3], [1.0; 3]]; 12]).len(), MAX_CLIP_PLANES);
+    }
 }

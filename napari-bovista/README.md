@@ -63,10 +63,15 @@ bovista visuals to draw from `draw()`, and register it in `layers/__init__.py`.
 | Points, Shapes, Surface, Vectors, Tracks | yes |
 | Text on points and shapes, track IDs | yes |
 | Overlays (scale bar, axes, color bar, bounding box, drawing tools, ...) | yes |
-| Grid mode, clipping planes | not yet |
-| Interpolation | nearest only |
+| Grid mode | yes |
+| Clipping planes | yes, up to 8 per layer |
+| Interpolation | nearest and linear; napari's other filters are drawn as linear |
 
 Layers that can't be drawn show a warning and are skipped.
+
+Volumes are interpolated by default, as in vispy. bovista does that in the
+shader, so if a large volume turns slowly, `layer.interpolation3d = 'nearest'`
+about doubles the frame rate.
 
 Known differences from vispy: `translucent` and `additive` volume rendering are
 the same (brighter is denser), attenuated MIP is approximate, the handles of

@@ -19,6 +19,7 @@ use crate::{
     VertexBufferLayout, Visual, visual::ColorMode,
 };
 use bovista_codegen::{camera_methods, visual_methods};
+use crate::visuals::gpu_structs::MAX_CLIP_PLANES;
 
 /// Python wrapper for ProjectionMode enum
 #[pyclass(name = "ProjectionMode", eq, eq_int)]
@@ -328,7 +329,9 @@ impl PyViewer {
     /// Pass `ortho_height` (world units across the viewport's height) for an
     /// orthographic view, or `fov_y` (degrees) for perspective. `mirrored`
     /// flips the view left-right, for data axes that are left-handed on screen.
-    #[pyo3(signature = (position, target, up, near, far, *, ortho_height=None, fov_y=None, mirrored=false))]
+    /// `aspect_ratio` is the width of the view over its height, by default that
+    /// of the window; pass it if visuals are added in viewports.
+    #[pyo3(signature = (position, target, up, near, far, *, ortho_height=None, fov_y=None, mirrored=false, aspect_ratio=None))]
     #[allow(clippy::too_many_arguments)]
     fn set_camera(
         &mut self,
@@ -340,6 +343,7 @@ impl PyViewer {
         ortho_height: Option<f32>,
         fov_y: Option<f32>,
         mirrored: bool,
+        aspect_ratio: Option<f32>,
     ) -> PyResult<()> {
         match (ortho_height, fov_y) {
             (Some(height), None) => {
@@ -360,6 +364,8 @@ impl PyViewer {
         self.camera.near = near;
         self.camera.far = far;
         self.camera.mirrored = mirrored;
+        self.camera.aspect_ratio =
+            aspect_ratio.unwrap_or(self.width as f32 / self.height as f32);
         Ok(())
     }
 
@@ -368,6 +374,9 @@ impl PyViewer {
     /// # Arguments
     ///
     /// * `visual` - Any visual object (Points, Lines, Image, TiledImage)
+    /// * `viewport` - (x, y, width, height) in pixels from the top left, to draw
+    ///   the visual in that part of the canvas. Viewports that share a visual
+    ///   must have the same size. See also `aspect_ratio` in `set_camera`.
     ///
     /// # Returns
     ///
@@ -382,37 +391,33 @@ impl PyViewer {
     /// viewer.add(image_visual)
     /// viewer.add(tiled_image_visual)
     /// ```
-    fn add(&mut self, visual: &Bound<'_, PyAny>) -> PyResult<usize> {
+    #[pyo3(signature = (visual, viewport=None))]
+    fn add(
+        &mut self,
+        visual: &Bound<'_, PyAny>,
+        viewport: Option<(u32, u32, u32, u32)>,
+    ) -> PyResult<usize> {
         // Try each visual type
-        if let Ok(points) = visual.extract::<PyRef<PyPoints>>() {
-            return Ok(self.scene.add(points.inner.clone()));
+        macro_rules! inner_of {
+            ($($wrapper:ty),+ $(,)?) => {
+                $(if let Ok(v) = visual.extract::<PyRef<$wrapper>>() { Some(v.inner.clone()) } else)+
+                { None }
+            };
         }
-        if let Ok(lines) = visual.extract::<PyRef<PyLines>>() {
-            return Ok(self.scene.add(lines.inner.clone()));
-        }
-        if let Ok(image) = visual.extract::<PyRef<PyImage>>() {
-            return Ok(self.scene.add(image.inner.clone()));
-        }
-        if let Ok(labels) = visual.extract::<PyRef<PyLabels>>() {
-            return Ok(self.scene.add(labels.inner.clone()));
-        }
-        if let Ok(v) = visual.extract::<PyRef<PyDirectVolume>>()    { return Ok(self.scene.add(v.inner.clone())); }
-        if let Ok(v) = visual.extract::<PyRef<PyMipVolume>>()       { return Ok(self.scene.add(v.inner.clone())); }
-        if let Ok(v) = visual.extract::<PyRef<PyMinipVolume>>()     { return Ok(self.scene.add(v.inner.clone())); }
-        if let Ok(v) = visual.extract::<PyRef<PyAverageVolume>>()   { return Ok(self.scene.add(v.inner.clone())); }
-        if let Ok(v) = visual.extract::<PyRef<PyIsosurfaceVolume>>(){ return Ok(self.scene.add(v.inner.clone())); }
-        if let Ok(v) = visual.extract::<PyRef<PyLabelVolume>>()     { return Ok(self.scene.add(v.inner.clone())); }
-        if let Ok(v) = visual.extract::<PyRef<PyMarkers>>()       { return Ok(self.scene.add(v.inner.clone())); }
-        if let Ok(v) = visual.extract::<PyRef<PySegments>>()      { return Ok(self.scene.add(v.inner.clone())); }
-        if let Ok(v) = visual.extract::<PyRef<PyMesh>>()          { return Ok(self.scene.add(v.inner.clone())); }
-        if let Ok(v) = visual.extract::<PyRef<PySprites>>()       { return Ok(self.scene.add(v.inner.clone())); }
-        if let Ok(custom) = visual.extract::<PyRef<PyCustom>>() {
-            return Ok(self.scene.add(custom.inner.clone()));
-        }
-
-        Err(pyo3::exceptions::PyTypeError::new_err(
+        let inner: Option<VisualRef> = inner_of!(
+            PyPoints, PyLines, PyImage, PyLabels, PyDirectVolume, PyMipVolume, PyMinipVolume,
+            PyAverageVolume, PyIsosurfaceVolume, PyLabelVolume, PyMarkers, PySegments, PyMesh,
+            PySprites, PyCustom,
+        );
+        let inner = inner.ok_or_else(|| pyo3::exceptions::PyTypeError::new_err(
             "Expected a visual object (Points, Lines, Image, Labels, *Volume, Markers, Segments, Mesh, Sprites, or Custom)"
-        ))
+        ))?;
+        Ok(match viewport {
+            None => self.scene.add(inner),
+            Some((x, y, width, height)) => {
+                self.scene.add_in_viewport(inner, crate::Viewport { x, y, width, height })
+            }
+        })
     }
 
     fn clear_visuals(&mut self) {}
@@ -894,6 +899,15 @@ impl PyVertexBufferLayout {
 // pushes tile data via `set_chunk_data_u8/u16(...)`. The shared machinery
 // lives in the macro; per-type knobs go in each invocation's `extra` block.
 
+fn clip_planes(planes: &[[[f32; 3]; 2]]) -> PyResult<crate::ClipPlanes> {
+    if planes.len() > MAX_CLIP_PLANES {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "at most {MAX_CLIP_PLANES} clip planes are supported, got {}", planes.len(),
+        )));
+    }
+    Ok(crate::ClipPlanes::new(planes))
+}
+
 /// Generate the Python wrapper struct + `#[pymethods]` impl for a
 /// virtual-texture-backed visual (the slice `Image` and every volume mode).
 macro_rules! py_vt_visual {
@@ -1044,6 +1058,19 @@ macro_rules! py_vt_visual {
             /// Treat colormap colors as display (sRGB) values and output them
             /// unchanged. By default they are linear light and get encoded.
             fn set_display_colors(&self, enabled: bool) -> PyResult<()> {}
+
+            /// Blend neighboring voxels linearly instead of showing the nearest
+            /// one (the default). Labels ignore this.
+            fn set_interpolation(&self, linear: bool) -> PyResult<()> {}
+
+            /// Hide what's behind any of these planes (at most 8). `planes` holds a
+            /// position and a normal for each, shaped (n, 2, 3), as (x, y, z) before the
+            /// transform. The side that the normal points to stays visible.
+            fn set_clip_planes(&self, planes: Vec<[[f32; 3]; 2]>) -> PyResult<()> {
+                let planes = clip_planes(&planes)?;
+                bindings_common::with_visual_mut::<$rust_ty, _, _>(&self.inner, |v| v.set_clip_planes(planes))
+                    .map_err(pyo3::exceptions::PyTypeError::new_err)
+            }
 
             /// Tiles uploaded per frame (default 16). Raise it when all the
             /// data is in memory and should appear at once.
@@ -1452,6 +1479,14 @@ impl PyMarkers {
         self.with_visual(|v| v.set_screen_space(enabled))
     }
 
+    /// Hide what's behind any of these planes (at most 8). `planes` holds a
+    /// position and a normal for each, shaped (n, 2, 3), as (x, y, z) before the
+    /// transform. The side that the normal points to stays visible.
+    fn set_clip_planes(&self, planes: Vec<[[f32; 3]; 2]>) -> PyResult<()> {
+        let planes = clip_planes(&planes)?;
+        self.with_visual(|v| v.set_clip_planes(planes))
+    }
+
     /// Set blend mode.
     fn set_blend_mode(&self, mode: PyBlendMode) -> PyResult<()> {
         self.with_visual(|v| v.set_blend_mode(mode.into()))
@@ -1535,6 +1570,14 @@ impl PySegments {
     /// instead of world coordinates. The camera then has no effect.
     fn set_screen_space(&self, enabled: bool) -> PyResult<()> {
         self.with_visual(|v| v.set_screen_space(enabled))
+    }
+
+    /// Hide what's behind any of these planes (at most 8). `planes` holds a
+    /// position and a normal for each, shaped (n, 2, 3), as (x, y, z) before the
+    /// transform. The side that the normal points to stays visible.
+    fn set_clip_planes(&self, planes: Vec<[[f32; 3]; 2]>) -> PyResult<()> {
+        let planes = clip_planes(&planes)?;
+        self.with_visual(|v| v.set_clip_planes(planes))
     }
 
     /// Set blend mode.
@@ -1658,6 +1701,14 @@ impl PyMesh {
         self.with_visual(|v| v.set_screen_space(enabled))
     }
 
+    /// Hide what's behind any of these planes (at most 8). `planes` holds a
+    /// position and a normal for each, shaped (n, 2, 3), as (x, y, z) before the
+    /// transform. The side that the normal points to stays visible.
+    fn set_clip_planes(&self, planes: Vec<[[f32; 3]; 2]>) -> PyResult<()> {
+        let planes = clip_planes(&planes)?;
+        self.with_visual(|v| v.set_clip_planes(planes))
+    }
+
     /// Set blend mode.
     fn set_blend_mode(&self, mode: PyBlendMode) -> PyResult<()> {
         self.with_visual(|v| v.set_blend_mode(mode.into()))
@@ -1751,6 +1802,14 @@ impl PySprites {
     /// instead of world coordinates. The camera then has no effect.
     fn set_screen_space(&self, enabled: bool) -> PyResult<()> {
         self.with_visual(|v| v.set_screen_space(enabled))
+    }
+
+    /// Hide what's behind any of these planes (at most 8). `planes` holds a
+    /// position and a normal for each, shaped (n, 2, 3), as (x, y, z) before the
+    /// transform. The side that the normal points to stays visible.
+    fn set_clip_planes(&self, planes: Vec<[[f32; 3]; 2]>) -> PyResult<()> {
+        let planes = clip_planes(&planes)?;
+        self.with_visual(|v| v.set_clip_planes(planes))
     }
 
     /// Set blend mode.

@@ -142,7 +142,9 @@ class BovistaCamera:
     def __init__(self, camera: Camera, dims: Dims) -> None:
         self._camera = camera
         self._dims = dims
-        self.viewbox_size = np.array([1.0, 1.0])  # (w, h) logical px
+        # the part of the canvas that mouse events are about, in logical px
+        self.viewbox_origin = np.zeros(2)  # (x, y)
+        self.viewbox_size = np.array([1.0, 1.0])  # (w, h)
         # drag state (vispy's camera._event_value)
         self._drag_start: dict[str, Any] | None = None
         # napari 0.10 sets ``canvas.camera._3D_camera.depth_value``, a vispy
@@ -150,13 +152,17 @@ class BovistaCamera:
         self._3D_camera = SimpleNamespace(depth_value=1.0)
 
     # -- model -> bovista ----------------------------------------------
-    def apply(self, gpu: Any, scene_bounds: tuple[np.ndarray, np.ndarray]) -> None:
-        """Set ``gpu``'s camera. ``scene_bounds`` are world (min, max) in xyz."""
+    def apply(self, gpu: Any, scene_bounds: tuple[np.ndarray, np.ndarray], size: tuple[float, float]) -> None:
+        """Set ``gpu``'s camera.
+
+        ``scene_bounds`` are world (min, max) in xyz; ``size`` is the (width,
+        height) of the view in logical pixels.
+        """
         cam = self._camera
         ndisplay = self._dims.ndisplay
         frame = camera_frame_xyz(cam, ndisplay)
         center, up, back = frame['center'], frame['up'], frame['back']
-        w, h = np.maximum(self.viewbox_size, 1)
+        w, h = np.maximum(size, 1)
         zoom = max(cam.zoom, 1e-12)
         extent = min(w, h) / zoom  # world units across the short side
 
@@ -184,6 +190,7 @@ class BovistaCamera:
             float(near),
             float(distance + 2 * reach),
             mirrored=mirrored,
+            aspect_ratio=float(w / h),
             **projection,
         )
 
@@ -230,7 +237,7 @@ class BovistaCamera:
     def _zoom_about(self, pos: np.ndarray, scale: float) -> None:
         cam = self._camera
         w, h = self.viewbox_size
-        offset = pos - np.array([w / 2, h / 2])
+        offset = pos - self.viewbox_origin - np.array([w / 2, h / 2])
         before = self._canvas_delta_to_world(offset)
         new_zoom = cam.zoom * scale
         after = before * cam.zoom / new_zoom
@@ -260,8 +267,8 @@ class BovistaCamera:
     def _drag_3d(self, event: MouseEvent) -> bool:
         cam = self._camera
         mods = event.modifiers
-        p1 = np.asarray(event.press_event.pos, float)
-        p2 = np.asarray(event.pos, float)
+        p1 = np.asarray(event.press_event.pos, float) - self.viewbox_origin
+        p2 = np.asarray(event.pos, float) - self.viewbox_origin
         d = p2 - p1
         shift = 'Shift' in mods
         st = self._drag_start

@@ -6,7 +6,7 @@
 //! Colors are RGBA with straight alpha, in display (sRGB) values.
 
 use crate::visual::{BlendMode, CameraInfo, Transform, Visual};
-use crate::visuals::gpu_structs::{blend_state, depth_state};
+use crate::visuals::gpu_structs::{blend_state, depth_state, ClipPlanes, MAX_CLIP_PLANES};
 use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
 use wgpu::RenderPass;
@@ -24,6 +24,9 @@ struct GeometryUniforms {
     size_limits: [f32; 2],
     antialias: f32,
     matte: u32,
+    clip_count: u32,
+    _pad: [u32; 3],
+    clip_planes: [[f32; 4]; MAX_CLIP_PLANES],
 }
 
 /// One marker: a flat symbol that always faces the camera.
@@ -210,6 +213,7 @@ struct GeometryCore {
     opacity: f32,
     transform: Transform,
     screen_space: bool,
+    clip_planes: ClipPlanes,
     visible: bool,
 }
 
@@ -295,6 +299,7 @@ impl GeometryCore {
             opacity: 1.0,
             transform: Transform::identity(),
             screen_space: false,
+            clip_planes: ClipPlanes::default(),
             visible: true,
         }
     }
@@ -341,6 +346,9 @@ impl GeometryCore {
                 BlendMode::Opaque => 2,
                 BlendMode::Normal | BlendMode::NormalNoDepth | BlendMode::Additive => 0,
             },
+            clip_count: self.clip_planes.len() as u32,
+            _pad: [0; 3],
+            clip_planes: self.clip_planes.to_array(),
         };
         queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
     }
@@ -446,6 +454,13 @@ macro_rules! impl_geometry_visual {
             /// corner of the viewport, y down, instead of world coordinates.
             pub fn set_screen_space(&mut self, enabled: bool) {
                 self.core.screen_space = enabled;
+            }
+
+            /// Hide what's behind any of these planes, which are in the same
+            /// space as the data. Lines and surfaces are cut; markers and
+            /// sprites are shown if their position is.
+            pub fn set_clip_planes(&mut self, planes: ClipPlanes) {
+                self.core.clip_planes = planes;
             }
         }
 

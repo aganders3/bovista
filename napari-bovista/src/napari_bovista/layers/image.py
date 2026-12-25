@@ -42,6 +42,7 @@ class BovistaImageLayer(BovistaScalarFieldLayer):
         events = layer.events
         for emitter in (
             events.contrast_limits, events.gamma, events.iso_threshold, events.attenuation,
+            events.interpolation2d, events.interpolation3d,
         ):
             emitter.connect(self._on_appearance_change)
 
@@ -89,11 +90,16 @@ class BovistaImageLayer(BovistaScalarFieldLayer):
         if high <= low:
             high = low + np.finfo(np.float32).eps * max(1.0, abs(low))
         visual.set_contrast(low, high)
+        # linear stands in for napari's other filters
+        in_3d = layer._slice_input.ndisplay == 3
+        visual.set_interpolation(str(layer.interpolation3d if in_3d else layer.interpolation2d) != 'nearest')
 
         colors = colormap_table(layer)
         if class_name == 'DirectVolume':
             colors[:, 3] = np.round(colors[:, 3] * np.linspace(0, 1, 256))  # brighter is denser
             visual.set_density_scale(1.0)
+            # where rays stop shows as rings in smooth data if it's any earlier
+            visual.set_early_exit_alpha(0.995)
         visual.set_colormap(colors.reshape(256, 1, 4))
 
         if class_name == 'Image':
