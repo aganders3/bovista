@@ -127,22 +127,16 @@ pub fn atlas_format(name: &str) -> Result<wgpu::TextureFormat, String> {
         "r16float" => Ok(wgpu::TextureFormat::R16Float),
         "r32float" => Ok(wgpu::TextureFormat::R32Float),
         "r16unorm" => Ok(wgpu::TextureFormat::R16Unorm),
-        other => Err(format!("atlas_format must be 'r16float', 'r32float' or 'r16unorm', not '{other}'")),
+        "rgba8unorm" => Ok(wgpu::TextureFormat::Rgba8Unorm),
+        "rgba16float" => Ok(wgpu::TextureFormat::Rgba16Float),
+        other => Err(format!(
+            "atlas_format must be 'r16float', 'r32float', 'r16unorm', 'rgba8unorm' or 'rgba16float', not '{other}'"
+        )),
     }
 }
 
-/// Pack an RGBA8 color into a float that survives a trip through an `R32Float`
-/// texture: red's top bit is the sign, the other color bits the mantissa, and
-/// alpha the exponent. Exponents 0 and 255 are avoided, since GPUs may flush
-/// subnormals and rewrite NaNs, so alpha is rounded to 254 levels.
-pub fn pack_rgba8([r, g, b, a]: [u8; 4]) -> f32 {
-    let rgb = u32::from_be_bytes([0, r, g, b]);
-    let exponent = 1 + (a as u32 * 253 + 127) / 255;
-    f32::from_bits((rgb >> 23) << 31 | exponent << 23 | rgb & 0x7f_ffff)
-}
-
-/// Pack a color tile for [`ColorMode::Rgba`](crate::visual::ColorMode::Rgba).
-/// `data` has `channels` (3 or 4) bytes per voxel.
+/// Pack a color tile for an `Rgba8Unorm` atlas. `data` has `channels` (3 or 4) bytes
+/// per voxel, with straight alpha. In the atlas, they're 0 to 1.
 pub fn pack_rgba8_tile(
     data: &[u8],
     channels: usize,
@@ -150,11 +144,48 @@ pub fn pack_rgba8_tile(
     y_shape: u32,
     x_shape: u32,
 ) -> TileData {
-    let bytes = data
-        .chunks_exact(channels)
-        .flat_map(|c| pack_rgba8([c[0], c[1], c[2], c.get(3).copied().unwrap_or(255)]).to_le_bytes())
-        .collect();
-    TileData { data: bytes, z_shape, y_shape, x_shape, format: wgpu::TextureFormat::R32Float }
+    let bytes = if channels == 4 {
+        data.to_vec()
+    } else {
+        data.as_chunks::<3>().0.iter().flat_map(|&[r, g, b]| [r, g, b, u8::MAX]).collect()
+    };
+    TileData { data: bytes, z_shape, y_shape, x_shape, format: wgpu::TextureFormat::Rgba8Unorm }
+}
+
+/// Pack a color tile for an `Rgba16Float` atlas. `data` has `channels` (3 or 4) values
+/// per voxel, with straight alpha in 0 to 1. The others may have any range.
+pub fn pack_rgba_f32_tile(
+    data: &[f32],
+    channels: usize,
+    z_shape: u32,
+    y_shape: u32,
+    x_shape: u32,
+) -> TileData {
+    // Shaders can't count on infinities and NaNs.
+    let limit = half::f16::MAX.to_f32();
+    let finite = |v: f32| if v.is_nan() { 0.0 } else { v.clamp(-limit, limit) };
+    let mut bytes = Vec::with_capacity(data.len() / channels * 8);
+    for color in data.chunks_exact(channels) {
+        let alpha = color.get(3).map_or(1.0, |&a| finite(a).clamp(0.0, 1.0));
+        for v in [finite(color[0]), finite(color[1]), finite(color[2]), alpha] {
+            bytes.extend_from_slice(&half::f16::from_f32(v).to_le_bytes());
+        }
+    }
+    TileData { data: bytes, z_shape, y_shape, x_shape, format: wgpu::TextureFormat::Rgba16Float }
+}
+
+/// Whether color tiles of one format can go in an atlas of another. If not, says why.
+pub fn check_color_tile(
+    atlas: wgpu::TextureFormat, tile: wgpu::TextureFormat, channels: usize,
+) -> Result<(), &'static str> {
+    if !(3..=4).contains(&channels) {
+        return Err("data must have 3 or 4 channels");
+    }
+    match tile {
+        _ if atlas == tile => Ok(()),
+        wgpu::TextureFormat::Rgba8Unorm => Err("uint8 colors need an rgba8unorm atlas"),
+        _ => Err("float32 colors need an rgba16float atlas"),
+    }
 }
 
 // Type alias that works for both platforms
@@ -279,16 +310,10 @@ mod tests {
     }
 
     #[test]
-    fn packed_colors_are_normal_floats_and_unpack() {
-        for rgba in [[0, 0, 0, 0], [255, 255, 255, 255], [128, 0, 1, 77], [127, 255, 0, 254]] {
-            let packed = pack_rgba8(rgba);
-            assert!(packed.is_normal());
-            // what the shader does
-            let bits = packed.to_bits();
-            let rgb = (bits >> 31) << 23 | bits & 0x7f_ffff;
-            assert_eq!([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8], rgba[..3]);
-            let alpha = (((bits >> 23) & 0xff) - 1) as f32 / 253.0;
-            assert!((alpha - rgba[3] as f32 / 255.0).abs() < 0.0021);
-        }
+    fn color_packers_add_alpha_and_avoid_infinities() {
+        assert_eq!(pack_rgba8_tile(&[1, 2, 3, 4, 5, 6], 3, 1, 1, 2).data, [1, 2, 3, 255, 4, 5, 6, 255]);
+        let tile = pack_rgba_f32_tile(&[0.5, f32::NAN, 1e9, 2.0], 4, 1, 1, 1);
+        assert_eq!(decode_f16(&tile), [0.5, 0.0, 65504.0, 1.0]);
+        assert_eq!(decode_f16(&pack_rgba_f32_tile(&[0.5; 3], 3, 1, 1, 1)), [0.5, 0.5, 0.5, 1.0]);
     }
 }

@@ -159,7 +159,7 @@ impl VolumeCore {
         atlas_format: wgpu::TextureFormat,
         mode: VolumeRenderMode,
     ) -> Self {
-        let atlas_format = if mode == VolumeRenderMode::LabelIso && atlas_format == wgpu::TextureFormat::R16Unorm {
+        let atlas_format = if mode == VolumeRenderMode::LabelIso && atlas_format != wgpu::TextureFormat::R16Float {
             wgpu::TextureFormat::R32Float // IDs are read as they are
         } else {
             VirtualTextureData::supported_format(device, atlas_format)
@@ -304,11 +304,14 @@ impl VolumeCore {
         });
 
         // ── Shader and layout; pipelines are built on first use ──────────────────────────────────────────
+        let shader_source = if vt.holds_colors() {
+            concat!(include_str!("../shaders/volume_rgba.wgsl"), include_str!("../shaders/volume_raymarch.wgsl"))
+        } else {
+            concat!(include_str!("../shaders/volume_scalar.wgsl"), include_str!("../shaders/volume_raymarch.wgsl"))
+        };
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Volume Ray March Shader"),
-            source: wgpu::ShaderSource::Wgsl(
-                include_str!("../shaders/volume_raymarch.wgsl").into(),
-            ),
+            source: wgpu::ShaderSource::Wgsl(shader_source.into()),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Volume Pipeline Layout"),

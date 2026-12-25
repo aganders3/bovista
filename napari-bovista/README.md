@@ -93,7 +93,7 @@ bovista visuals to draw from `draw()`, and register it in `layers/__init__.py`.
 | Image (2D, 3D, plane depiction) | yes |
 | Labels (2D, 3D, painting, contours) | yes |
 | Transforms, units, blending, gamma, colormaps | yes |
-| RGB(A) images (2D, plane depiction) | yes, at 8 bits per channel |
+| RGB(A) images and volumes | yes; other than `uint8`, at half-float precision |
 | Points, Shapes, Surface, Vectors, Tracks | yes |
 | Text on points and shapes, track IDs | yes |
 | Overlays (scale bar, axes, color bar, bounding box, drawing tools, ...) | yes |
@@ -108,11 +108,11 @@ that can't filter 32-bit float textures: with anything but 8 or 16-bit integers,
 `layer.interpolation3d = 'nearest'` is then a lot faster. Parts of a volume that are
 outside the contrast limits are skipped where possible, so set those tightly.
 
-Known differences from vispy: `translucent` and `additive` volume rendering are
-the same (brighter is denser), attenuated MIP is approximate, the handles of
-selected shapes are square, the coordinate grid only has lines at the labels, and
-`viewer.screenshot(canvas_only=False)` leaves the canvas blank on macOS and
-Windows unless `NAPARI_BOVISTA_PRESENT=bitmap` is set.
+Known differences from vispy: `translucent` and `additive` volume rendering are the
+same (brighter is denser, or for RGBA, alpha is the opacity of a voxel), attenuated
+MIP is approximate, the handles of selected shapes are square, the coordinate grid
+only has lines at the labels, and `viewer.screenshot(canvas_only=False)` leaves the
+canvas blank on macOS and Windows unless `NAPARI_BOVISTA_PRESENT=bitmap` is set.
 
 `NAPARI_BOVISTA_PRESENT` chooses how frames reach the window: `screen` (default
 on macOS and Windows) or `bitmap`, which copies them through the CPU (default

@@ -8,6 +8,9 @@
 // That's slow, so a ray takes all of its samples in a tile (a "run") in one go. It
 // leaves out runs that can't change the result, given the range of values in the tile.
 //
+// Voxels hold a value or a color. What differs is in volume_scalar.wgsl and
+// volume_rgba.wgsl, one of which is put before this file.
+//
 // Bind groups:
 //   0 — camera (view_proj matrix; shared with all other visuals)
 //   1 — atlas[0..=3], atlas_sampler, page_table, vt_uniforms, vol_uniforms
@@ -136,12 +139,12 @@ struct CameraUniforms {
 @group(1) @binding(7) var<uniform> vol: VolumeUniforms;
 
 // Exact texel fetch: `texel` is an integer position in the atlas texture.
-fn load_atlas(atlas_id: u32, texel: vec3u) -> f32 {
+fn load_atlas(atlas_id: u32, texel: vec3u) -> Voxel {
     switch atlas_id {
-        case 1u: { return textureLoad(atlas1, texel, 0).r; }
-        case 2u: { return textureLoad(atlas2, texel, 0).r; }
-        case 3u: { return textureLoad(atlas3, texel, 0).r; }
-        default: { return textureLoad(atlas0, texel, 0).r; }
+        case 1u: { return to_voxel(textureLoad(atlas1, texel, 0)); }
+        case 2u: { return to_voxel(textureLoad(atlas2, texel, 0)); }
+        case 3u: { return to_voxel(textureLoad(atlas3, texel, 0)); }
+        default: { return to_voxel(textureLoad(atlas0, texel, 0)); }
     }
 }
 
@@ -184,13 +187,6 @@ fn encode_srgb(c: vec4f) -> vec4f {
                  linear_to_srgb_channel(c.g),
                  linear_to_srgb_channel(c.b),
                  c.a);
-}
-
-// Final output color. Colormaps hold linear light by default and get encoded
-// here; with vt.display_colors they are display values already.
-fn encode_output(c: vec4f) -> vec4f {
-    if vt.display_colors != 0u { return c; }
-    return encode_srgb(c);
 }
 
 // Colormap coordinate that puts 0 and 1 on the centers of the first and last
@@ -240,7 +236,7 @@ struct Tile {
     high: vec3u,
     atlas_id: u32,
     origin: vec3u,
-    // Lowest and highest value.
+    // Lowest and highest that `value` gets to.
     range: vec2f,
 }
 
@@ -295,7 +291,7 @@ fn search_tile(vol_uv: vec3f, linear: bool) -> bool {
 
 // Blend of the eight texels around a position in the atlas, for when
 // atlas_sampler can't. No texel past `last` is read.
-fn blend_texels(atlas_id: u32, position: vec3f, last: vec3f) -> f32 {
+fn blend_texels(atlas_id: u32, position: vec3f, last: vec3f) -> Voxel {
     let low = vec3u(position - 0.5);
     let high = min(low + vec3u(1u), vec3u(last));
     let f = position - 0.5 - vec3f(low);
@@ -312,18 +308,18 @@ fn blend_texels(atlas_id: u32, position: vec3f, last: vec3f) -> f32 {
     return mix(front, back, f.z);
 }
 
-// Value at a position in an atlas, in texels. `last` is the center of the last
+// Voxel at a position in an atlas, in texels. `last` is the center of the last
 // texel that may be used.
-fn sample_atlas(atlas_id: u32, position: vec3f, last: vec3f, linear: bool) -> f32 {
+fn sample_atlas(atlas_id: u32, position: vec3f, last: vec3f, linear: bool) -> Voxel {
     if !linear { return load_atlas(atlas_id, vec3u(position)); }
     if vt.filterable == 0u { return blend_texels(atlas_id, position, last); }
     // All atlases that are in use have the same size.
     let uvw = position / vec3f(textureDimensions(atlas0));
     switch atlas_id {
-        case 1u: { return textureSampleLevel(atlas1, atlas_sampler, uvw, 0.0).r; }
-        case 2u: { return textureSampleLevel(atlas2, atlas_sampler, uvw, 0.0).r; }
-        case 3u: { return textureSampleLevel(atlas3, atlas_sampler, uvw, 0.0).r; }
-        default: { return textureSampleLevel(atlas0, atlas_sampler, uvw, 0.0).r; }
+        case 1u: { return to_voxel(textureSampleLevel(atlas1, atlas_sampler, uvw, 0.0)); }
+        case 2u: { return to_voxel(textureSampleLevel(atlas2, atlas_sampler, uvw, 0.0)); }
+        case 3u: { return to_voxel(textureSampleLevel(atlas3, atlas_sampler, uvw, 0.0)); }
+        default: { return to_voxel(textureSampleLevel(atlas0, atlas_sampler, uvw, 0.0)); }
     }
 }
 
@@ -339,13 +335,18 @@ fn last_texel(linear: bool) -> vec3f {
     return vec3f(tile.origin + size) + select(vec3f(-0.5), vec3f(0.5), in_apron);
 }
 
-// Returns (value, lod) at one position, or lod = -1 if nothing is resident.
-fn sample_at(vol_uv: vec3f, linear: bool) -> vec2f {
-    if !find_tile(vol_uv, linear) { return vec2f(0.0, -1.0); }
+struct Sample {
+    voxel: Voxel,
+    // -1 if nothing is resident.
+    lod: i32,
+}
+
+fn sample_at(vol_uv: vec3f, linear: bool) -> Sample {
+    if !find_tile(vol_uv, linear) { return Sample(Voxel(), -1); }
     let voxel = vol_uv * vt.lods[tile.lod].uv_to_voxel;
     let last = last_texel(linear);
     let position = clamp(voxel - vec3f(tile.low) + vec3f(tile.origin), first_texel(), last);
-    return vec2f(sample_atlas(tile.atlas_id, position, last, linear), f32(tile.lod));
+    return Sample(sample_atlas(tile.atlas_id, position, last, linear), tile.lod);
 }
 
 // ── Shared ray-setup helpers ──────────────────────────────────────────────────
@@ -470,7 +471,7 @@ fn start_run(s: RaySetup, t: f32, linear: bool) -> Run {
 // The modes go through runs and samples in one loop, not two. The GPU works on
 // blocks of pixels in step, and with an inner loop, all would wait for the one with
 // the most samples in its tile.
-fn sample_run(run: Run, i: i32, linear: bool) -> f32 {
+fn sample_run(run: Run, i: i32, linear: bool) -> Voxel {
     let position = clamp(run.start + f32(i) * run.delta, run.first, run.last);
     return sample_atlas(run.atlas_id, position, run.last, linear);
 }
@@ -516,13 +517,11 @@ fn translucent(in: VertexOutput, debug_mode: u32) -> vec4<f32> {
     while debug_mode == 2u && t < s.t_exit && accum_alpha < vol.early_exit_alpha {
         let vol_uv     = clamp((s.ray_origin + s.ray_dir * t - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
         let atlas_dims = textureDimensions(atlas0);
-        let raw        = load_atlas(0u, min(vec3u(vol_uv * vec3f(atlas_dims)), atlas_dims - vec3u(1u)));
-        let adjusted   = contrast_normalise(raw);
-        if adjusted > 0.01 {
-            let cs    = sample_colormap(adjusted);
-            let alpha = 1.0 - exp(-cs.a * vol.density_scale * s.step_size);
-            accum_color += (1.0 - accum_alpha) * alpha * cs.rgb;
-            accum_alpha += (1.0 - accum_alpha) * alpha;
+        let voxel      = load_atlas(0u, min(vec3u(vol_uv * vec3f(atlas_dims)), atlas_dims - vec3u(1u)));
+        if !is_clear(voxel) {
+            let color = translucent_color(voxel, s.step_size);
+            accum_color += (1.0 - accum_alpha) * color.a * color.rgb;
+            accum_alpha += (1.0 - accum_alpha) * color.a;
         }
         t += s.step_size;
     }
@@ -545,27 +544,24 @@ fn translucent(in: VertexOutput, debug_mode: u32) -> vec4<f32> {
                 }
                 continue;
             }
-            if highest_normalised(run) <= 0.01 {
+            if is_run_clear(run) {
                 run.count = 0;
                 continue;
             }
         }
         step_count += 1u;
-        let adjusted = contrast_normalise(sample_run(run, i, linear));
+        let voxel = sample_run(run, i, linear);
         i++;
-        if adjusted <= 0.01 { continue; }
+        if is_clear(voxel) { continue; }
 
-        // Beer-Lambert.
-        let cs    = sample_colormap(adjusted);
-        let alpha = 1.0 - exp(-cs.a * vol.density_scale * run.advance);
-        var color = cs.rgb;
+        var color = translucent_color(voxel, run.advance);
         if debug_mode == 1u {
             // Mode 1: LOD tinting.
             let lod_t = f32(run.lod) / max(f32(vt.lod_count) - 1.0, 1.0);
-            color = vec3f(clamp(lod_t * 2.0, 0.0, 1.0), clamp(2.0 - lod_t * 2.0, 0.0, 1.0), 0.0);
+            color = vec4f(clamp(lod_t * 2.0, 0.0, 1.0), clamp(2.0 - lod_t * 2.0, 0.0, 1.0), 0.0, color.a);
         }
-        accum_color += (1.0 - accum_alpha) * alpha * color;
-        accum_alpha += (1.0 - accum_alpha) * alpha;
+        accum_color += (1.0 - accum_alpha) * color.a * color.rgb;
+        accum_alpha += (1.0 - accum_alpha) * color.a;
     }
 
     if debug_mode == 3u {
@@ -591,7 +587,7 @@ fn fs_mip(in: VertexOutput) -> @location(0) vec4<f32> {
     let s = setup_ray(in.local_pos);
     if !s.hit { discard; }
 
-    var maxval = -1.0e30;  // raw values may be negative
+    var highest = LOWEST;
     var t = s.t_start;
     let linear = is_linear();
     var run: Run;
@@ -600,20 +596,20 @@ fn fs_mip(in: VertexOutput) -> @location(0) vec4<f32> {
     // All that's as high as the contrast limit is the same.
     loop {
         if i >= run.count {
-            if t >= s.t_exit || maxval >= vt.contrast_max { break; }
+            if t >= s.t_exit || value(highest) >= vt.contrast_max { break; }
             run = start_run(s, t, linear);
             t += run.advance * f32(run.count);
             i = 0;
-            if !run.resident || run.range.y <= max(maxval, vt.contrast_min) {
+            if !run.resident || run.range.y <= max(value(highest), vt.contrast_min) {
                 run.count = 0;
                 continue;
             }
         }
-        maxval = max(maxval, sample_run(run, i, linear));
+        highest = higher(highest, sample_run(run, i, linear));
         i++;
     }
 
-    return maximum_color(maxval);
+    return maximum_color(highest);
 }
 
 // vispy-style attenuated MIP. Attenuation is driven by accumulated *contrast-
@@ -624,7 +620,7 @@ fn fs_attenuated_mip(in: VertexOutput) -> @location(0) vec4<f32> {
     let s = setup_ray(in.local_pos);
     if !s.hit { discard; }
 
-    var maxval = -1.0e30;  // raw values may be negative
+    var highest = LOWEST;
     var t = s.t_start;
     let linear = is_linear();
     var run: Run;
@@ -646,26 +642,25 @@ fn fs_attenuated_mip(in: VertexOutput) -> @location(0) vec4<f32> {
                 continue;
             }
         }
-        let raw  = sample_run(run, i, linear);
-        let norm = clamp((raw - vt.contrast_min) * inv_clim_range, 0.0, 1.0);
+        let voxel = sample_run(run, i, linear);
+        let norm = clamp((value(voxel) - vt.contrast_min) * inv_clim_range, 0.0, 1.0);
         sumval += (run.advance * inv_ray_len) * norm;
         let scale = exp(-vol.attenuation * sumval);
 
         // Future samples can't beat this — attenuation only grows.
-        if maxval > vt.contrast_max * scale { break; }
-        maxval = max(maxval, raw * scale);
+        if value(highest) > vt.contrast_max * scale { break; }
+        highest = higher(highest, dimmed(voxel, scale));
         i++;
     }
 
-    return maximum_color(maxval);
+    return maximum_color(highest);
 }
 
-fn maximum_color(maxval: f32) -> vec4f {
+fn maximum_color(highest: Voxel) -> vec4f {
     // Rays that never rise above the contrast floor show whatever is behind the
     // volume instead of painting an opaque box.
-    if maxval <= vt.contrast_min { discard; }
-    let cs = sample_colormap(contrast_normalise(maxval));
-    return encode_output(vec4f(cs.rgb * vol.opacity, vol.opacity));
+    if value(highest) <= vt.contrast_min { discard; }
+    return encode_output(projected_color(highest) * vol.opacity);
 }
 
 // ── Mode: minIP ──────────────────────────────────────────────────────────────
@@ -675,7 +670,7 @@ fn fs_minip(in: VertexOutput) -> @location(0) vec4<f32> {
     let s = setup_ray(in.local_pos);
     if !s.hit { discard; }
 
-    var min_val = 1.0e30;
+    var lowest = HIGHEST;
     var t = s.t_start;
     let linear = is_linear();
 
@@ -684,23 +679,22 @@ fn fs_minip(in: VertexOutput) -> @location(0) vec4<f32> {
 
     loop {
         if i >= run.count {
-            if t >= s.t_exit || min_val <= vt.contrast_min { break; }
+            if t >= s.t_exit || value(lowest) <= vt.contrast_min { break; }
             run = start_run(s, t, linear);
             t += run.advance * f32(run.count);
             i = 0;
-            if !run.resident || run.range.x >= min(min_val, vt.contrast_max) {
+            if !run.resident || run.range.x >= min(value(lowest), vt.contrast_max) {
                 run.count = 0;
                 continue;
             }
         }
-        min_val = min(min_val, sample_run(run, i, linear));
+        lowest = lower(lowest, sample_run(run, i, linear));
         i++;
     }
 
     // Like MIP: rays that never drop below the contrast ceiling show nothing.
-    if min_val >= vt.contrast_max { discard; }
-    let cs = sample_colormap(contrast_normalise(min_val));
-    return encode_output(vec4f(cs.rgb * vol.opacity, vol.opacity));
+    if value(lowest) >= vt.contrast_max { discard; }
+    return encode_output(projected_color(lowest) * vol.opacity);
 }
 
 // ── Mode: average ────────────────────────────────────────────────────────────
@@ -710,7 +704,7 @@ fn fs_average(in: VertexOutput) -> @location(0) vec4<f32> {
     let s = setup_ray(in.local_pos);
     if !s.hit { discard; }
 
-    var sum = 0.0;
+    var sum = Voxel();
     var n   = 0;
     var t = s.t_start;
     let linear = is_linear();
@@ -735,9 +729,7 @@ fn fs_average(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     if n == 0 { discard; }
-    let mean = sum / f32(n);
-    let cs = sample_colormap(contrast_normalise(mean));
-    return encode_output(vec4f(cs.rgb * vol.opacity, vol.opacity));
+    return encode_output(projected_color(sum / f32(n)) * vol.opacity);
 }
 
 // ── Mode: isosurface ─────────────────────────────────────────────────────────
@@ -746,9 +738,9 @@ fn fs_average(in: VertexOutput) -> @location(0) vec4<f32> {
 // the normal via a 3³ Sobel-Feldman kernel.
 
 fn sample_adjusted(vol_uv: vec3f) -> f32 {
-    let r = sample_at(vol_uv, is_linear());
-    if r.y < 0.0 { return 0.0; }
-    return contrast_normalise(r.x);
+    let found = sample_at(vol_uv, is_linear());
+    if found.lod < 0 { return 0.0; }
+    return contrast_normalise(value(found.voxel));
 }
 
 /// Voxel size at LOD `lod_i`, in vol_uv units.
@@ -817,7 +809,7 @@ fn fs_iso(in: VertexOutput) -> @location(0) vec4<f32> {
                 continue;
             }
         }
-        if contrast_normalise(sample_run(run, i, linear)) >= vol.iso_threshold {
+        if contrast_normalise(value(sample_run(run, i, linear))) >= vol.iso_threshold {
             hit_t = run.t + run.advance * f32(i);
             t_prev = select(hit_t - run.advance, t_before, i == 0);
             break;
@@ -855,7 +847,7 @@ fn fs_iso(in: VertexOutput) -> @location(0) vec4<f32> {
     // outward-pointing normal (= −∇f, pointing from high-density interior
     // toward low-density exterior) — used directly without another flip.
     let surface_center = sample_at(surface_uv, is_linear());
-    let lod_i = max(i32(surface_center.y), 0);
+    let lod_i = max(surface_center.lod, 0);
     let voxel = lod_voxel_size_uv(lod_i);
     let grad = sobel_gradient(surface_uv, voxel);
     let glen = length(grad);
@@ -868,16 +860,11 @@ fn fs_iso(in: VertexOutput) -> @location(0) vec4<f32> {
     let refl  = reflect(-light, normal);
     let spec  = pow(max(dot(refl, view), 0.0), 32.0);
 
-    // White unless asked to tint the surface by its value, which is at least
-    // the threshold.
-    var base = vec3f(1.0);
-    if vol.iso_colormap != 0u {
-        base = sample_colormap(contrast_normalise(surface_center.x)).rgb;
-    }
-    let ambient  = 0.2 * base;
-    let diffuse  = 0.7 * ndotl * base;
-    let specular = 0.3 * spec * vec3f(1.0);
-    return encode_output(vec4f((ambient + diffuse + specular) * vol.opacity, vol.opacity));
+    let base = surface_color(surface_voxel(surface_center.voxel, surface_uv, voxel));
+    let ambient  = 0.2 * base.rgb;
+    let diffuse  = 0.7 * ndotl * base.rgb;
+    let specular = 0.3 * spec * base.a;
+    return encode_output(vec4f(ambient + diffuse + specular, base.a) * vol.opacity);
 }
 
 // ── Mode: label isosurface ───────────────────────────────────────────────────
@@ -906,8 +893,8 @@ fn is_label(raw: f32) -> bool {
 // not-resident). This binary mask is the field whose gradient is the segment's
 // surface normal.
 fn sample_foreground(vol_uv: vec3f) -> f32 {
-    let r = sample_at(vol_uv, false);
-    return select(0.0, 1.0, r.y >= 0.0 && is_label(r.x));
+    let found = sample_at(vol_uv, false);
+    return select(0.0, 1.0, found.lod >= 0 && is_label(value(found.voxel)));
 }
 
 // Sobel-Feldman gradient of the foreground mask (see sobel_gradient; same
@@ -962,7 +949,7 @@ fn fs_label_iso(in: VertexOutput) -> @location(0) vec4<f32> {
                 continue;
             }
         }
-        if is_label(sample_run(run, i, false)) {
+        if is_label(value(sample_run(run, i, false))) {
             hit_t = run.t + run.advance * f32(i);
             t_prev = select(hit_t - run.advance, t_before, i == 0);
             break;
@@ -987,14 +974,14 @@ fn fs_label_iso(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Normal from the binary-mask gradient (outward = −∇mask, high inside).
     let surface_center = sample_at(surface_uv, false);
-    let lod_i  = max(i32(surface_center.y), 0);
+    let lod_i  = max(surface_center.lod, 0);
     let voxel  = lod_voxel_size_uv(lod_i);
     let grad   = sobel_gradient_mask(surface_uv, voxel);
     let glen   = length(grad);
     let normal = select(vec3f(0.0, 0.0, 1.0), grad / glen, glen > 1e-6);
 
     // Color by the hit label's ID: its table entry, or a hash into the palette.
-    let id = u32(round(max(surface_center.x, 0.0)));
+    let id = u32(round(max(value(surface_center.voxel), 0.0)));
     var base = lookup_label(id).rgb;
     if vt.color_mode != 2u { base = sample_colormap(hash01(id, bitcast<u32>(vt.label_seed))).rgb; }
 

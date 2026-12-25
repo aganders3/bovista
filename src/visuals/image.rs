@@ -143,7 +143,8 @@ impl Image {
 
     /// Like [`Image::new`], choosing the atlas voxel format: `R16Float`,
     /// `R32Float` or `R16Unorm`. The latter holds u16 data, and contrast limits are
-    /// in its units; devices without it get `R32Float`. Tiles pushed later must have
+    /// in its units; devices without it get `R32Float`. `Rgba8Unorm` and `Rgba16Float`
+    /// hold colors: see [`ColorMode::Rgba`]. Tiles pushed later must have
     /// the format that [`Image::atlas_format`] returns.
     #[allow(clippy::too_many_arguments)]
     pub fn with_format(
@@ -164,6 +165,7 @@ impl Image {
 
         let atlas_format = VirtualTextureData::supported_format(device, atlas_format);
         let vt = VirtualTextureData::new(device, lod_levels, max_tiles, atlas_count, atlas_format);
+        let color_mode = if vt.holds_colors() { ColorMode::Rgba } else { ColorMode::Intensity };
 
         let colormap = ColormapLut::new(
             device,
@@ -268,7 +270,7 @@ impl Image {
             contrast_limits: (0.0, 1.0),
             debug_mode: false,
             blend_mode: BlendMode::Normal,
-            color_mode: ColorMode::Intensity,
+            color_mode,
             label_seed: 0.0,
             display_colors: false,
             interpolate: false,

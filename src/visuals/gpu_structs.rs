@@ -110,7 +110,8 @@ impl TileData {
         match self.format {
             wgpu::TextureFormat::R8Unorm => 1,
             wgpu::TextureFormat::R16Float | wgpu::TextureFormat::R16Unorm => 2,
-            wgpu::TextureFormat::R32Float => 4,
+            wgpu::TextureFormat::R32Float | wgpu::TextureFormat::Rgba8Unorm => 4,
+            wgpu::TextureFormat::Rgba16Float => 8,
             _ => 1,
         }
     }

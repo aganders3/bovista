@@ -83,7 +83,7 @@ use web_sys::console;
 use crate::{
     bindings_common::{self, VisualRef},
     BlendMode, Camera, Image, Labels, Lines, Markers, Mesh, Points, Renderer, Scene, Segments,
-    SlicePlane, Sprites, Visual, visual::ColorMode,
+    SlicePlane, Sprites, Visual,
     AverageVolume, DirectVolume, IsosurfaceVolume, LabelVolume, MinipVolume, MipVolume,
     visuals::virtual_texture::{LodLevelConfig, PendingChunks},
     visuals::geometry::{Marker, MeshVertex, Segment, Sprite, Symbol},
@@ -639,11 +639,15 @@ macro_rules! js_vt_visual {
         #[visual_methods($rust_ty)]
         #[wasm_bindgen]
         impl $wrapper {
-            /// `atlas_format` is "r16float" (default), "r32float" or "r16unorm".
+            /// `atlas_format` is "r16float" (default), "r32float" or "r16unorm" for
+            /// values, "rgba8unorm" or "rgba16float" for colors.
             /// r32float holds uint16 and float32 data exactly at twice the
             /// memory. r16unorm holds uint16 data exactly at no extra memory;
             /// where the device or visual doesn't support it, it means r32float.
             /// Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
+            /// rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
+            /// through `setChunkDataRgbaF32`. Contrast limits and the colormap then
+            /// apply to each channel. Labels can't be colors.
             #[wasm_bindgen(constructor)]
             pub fn new(
                 viewer: &JsViewer,
@@ -827,6 +831,58 @@ macro_rules! js_vt_visual {
                 Ok(())
             }
 
+            /// Provide color tile data for an rgba8unorm atlas: `channels` (3 or 4) bytes
+            /// per voxel, with straight alpha. For the contrast limits, 0 to 255 maps to
+            /// [0, 1].
+            #[wasm_bindgen(js_name = setChunkDataRgba8)]
+            #[allow(clippy::too_many_arguments)]
+            pub fn set_chunk_data_rgba8(
+                &self,
+                lod: usize, t: u32, z: u32, y: u32, x: u32,
+                data: &[u8],
+                z_shape: u32, y_shape: u32, x_shape: u32, channels: usize,
+            ) -> Result<(), JsValue> {
+                bindings_common::check_color_tile(self.atlas_format, wgpu::TextureFormat::Rgba8Unorm, channels)
+                    .map_err(js_error)?;
+                if !data.len().is_multiple_of(channels) {
+                    return Err(js_error("data has part of a voxel"));
+                }
+                if !check_chunk_len((data.len() / channels) as u32, lod, t, z, y, x, z_shape, y_shape, x_shape) {
+                    return Ok(());
+                }
+                if let Some(ref pending_chunks) = self.pending_chunks {
+                    let tile = bindings_common::pack_rgba8_tile(data, channels, z_shape, y_shape, x_shape);
+                    pending_chunks.lock().unwrap().insert(TileKey { lod_level: lod, t, z, y, x }, tile);
+                }
+                Ok(())
+            }
+
+            /// Provide color tile data for an rgba16float atlas: `channels` (3 or 4) values
+            /// per voxel, with straight alpha in 0 to 1. They're rounded to half floats,
+            /// and contrast limits are in the data's units.
+            #[wasm_bindgen(js_name = setChunkDataRgbaF32)]
+            #[allow(clippy::too_many_arguments)]
+            pub fn set_chunk_data_rgba_f32(
+                &self,
+                lod: usize, t: u32, z: u32, y: u32, x: u32,
+                data: &[f32],
+                z_shape: u32, y_shape: u32, x_shape: u32, channels: usize,
+            ) -> Result<(), JsValue> {
+                bindings_common::check_color_tile(self.atlas_format, wgpu::TextureFormat::Rgba16Float, channels)
+                    .map_err(js_error)?;
+                if !data.len().is_multiple_of(channels) {
+                    return Err(js_error("data has part of a voxel"));
+                }
+                if !check_chunk_len((data.len() / channels) as u32, lod, t, z, y, x, z_shape, y_shape, x_shape) {
+                    return Ok(());
+                }
+                if let Some(ref pending_chunks) = self.pending_chunks {
+                    let tile = bindings_common::pack_rgba_f32_tile(data, channels, z_shape, y_shape, x_shape);
+                    pending_chunks.lock().unwrap().insert(TileKey { lod_level: lod, t, z, y, x }, tile);
+                }
+                Ok(())
+            }
+
             /// Provide uint8 tile data (full u8 range maps to [0, 1]).
             #[wasm_bindgen(js_name = setChunkDataU8)]
             #[allow(clippy::too_many_arguments)]
@@ -900,44 +956,6 @@ js_vt_visual!(JsImage, "Image", Image, extra: {
             &self.inner,
             |v| { v.set_slice_plane(plane); vec![plane.normal[0], plane.normal[1], plane.normal[2]] }
         ).map_err(|e| JsValue::from_str(&e))
-    }
-
-    /// Whether tiles hold colors, pushed with `setChunkDataRgba8`. Needs an
-    /// r32float atlas.
-    #[wasm_bindgen(js_name = setRgba)]
-    pub fn set_rgba(&self, enabled: bool) -> Result<(), JsValue> {
-        if enabled && self.atlas_format != wgpu::TextureFormat::R32Float {
-            return Err(js_error("colors need an r32float atlas"));
-        }
-        let mode = if enabled { ColorMode::Rgba } else { ColorMode::Intensity };
-        bindings_common::with_visual_mut::<Image, _, _>(&self.inner, |v| v.set_color_mode(mode))
-            .map_err(js_error)
-    }
-
-    /// Provide color tile data: `channels` (3 or 4) bytes per voxel, with
-    /// unpremultiplied alpha. Only shown correctly after `setRgba(true)`.
-    #[wasm_bindgen(js_name = setChunkDataRgba8)]
-    #[allow(clippy::too_many_arguments)]
-    pub fn set_chunk_data_rgba8(
-        &self,
-        lod: usize, t: u32, z: u32, y: u32, x: u32,
-        data: &[u8],
-        z_shape: u32, y_shape: u32, x_shape: u32, channels: usize,
-    ) -> Result<(), JsValue> {
-        if self.atlas_format != wgpu::TextureFormat::R32Float {
-            return Err(js_error("colors need an r32float atlas"));
-        }
-        if !(3..=4).contains(&channels) || !data.len().is_multiple_of(channels) {
-            return Err(js_error("data must have 3 or 4 channels"));
-        }
-        if !check_chunk_len((data.len() / channels) as u32, lod, t, z, y, x, z_shape, y_shape, x_shape) {
-            return Ok(());
-        }
-        if let Some(ref pending_chunks) = self.pending_chunks {
-            let tile = bindings_common::pack_rgba8_tile(data, channels, z_shape, y_shape, x_shape);
-            pending_chunks.lock().unwrap().insert(TileKey { lod_level: lod, t, z, y, x }, tile);
-        }
-        Ok(())
     }
 
     /// Enable or disable debug LOD tinting (green=LOD0, red=coarsest).

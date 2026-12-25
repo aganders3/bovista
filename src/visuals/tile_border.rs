@@ -109,6 +109,10 @@ pub fn padded_tile<'a>(
 
 /// The lowest and highest of some voxels, as the shader reads them. NaNs don't
 /// count; if there's nothing else, the first is higher than the second.
+///
+/// For colors, it's about their luminance times alpha, also after blending any of
+/// them, or those of two tiles whose ranges were joined. The first is higher than the
+/// second if there's no color at all.
 pub fn value_range(bytes: &[u8], format: wgpu::TextureFormat) -> (f32, f32) {
     // Shaders can't count on infinities.
     let finite = |v: f32| v.clamp(f32::MIN, f32::MAX);
@@ -120,6 +124,24 @@ pub fn value_range(bytes: &[u8], format: wgpu::TextureFormat) -> (f32, f32) {
         wgpu::TextureFormat::R16Unorm => {
             let (low, high) = extremes(bytes, u16::from_le_bytes, u16::MAX, u16::MIN);
             (low as f32 / u16::MAX as f32, high as f32 / u16::MAX as f32)
+        }
+        wgpu::TextureFormat::Rgba8Unorm => {
+            // Integers are faster to compare than floats.
+            const WEIGHTS: [u32; 3] = [2126, 7152, 722];
+            let (low, high) = extremes(bytes, |c: [u8; 4]| {
+                WEIGHTS[0] * c[0] as u32 + WEIGHTS[1] * c[1] as u32 + WEIGHTS[2] * c[2] as u32
+            }, u32::MAX, u32::MIN);
+            let (alpha, _) = extremes(bytes, |c: [u8; 4]| c[3], u8::MAX, u8::MIN);
+            let scale = 10000.0 * u8::MAX as f32;
+            color_range(bytes, alpha == u8::MAX, low as f32 / scale, high as f32 / scale)
+        }
+        wgpu::TextureFormat::Rgba16Float => {
+            let channel = |c: &[u8; 8], i: usize| half::f16::from_le_bytes([c[2 * i], c[2 * i + 1]]).to_f32();
+            let (low, high) = extremes(bytes, |c: [u8; 8]| {
+                0.2126 * channel(&c, 0) + 0.7152 * channel(&c, 1) + 0.0722 * channel(&c, 2)
+            }, f32::MAX, f32::MIN);
+            let (alpha, _) = extremes(bytes, |c: [u8; 8]| channel(&c, 3), 1.0, 0.0);
+            color_range(bytes, alpha == 1.0, low, high)
         }
         _ => {
             // Without their sign, half floats sort like integers. Those are much
@@ -142,6 +164,22 @@ pub fn value_range(bytes: &[u8], format: wgpu::TextureFormat) -> (f32, f32) {
             };
             (value(low), value(high))
         }
+    }
+}
+
+/// See [`value_range`]; `low` and `high` are of the luminance alone. Blending goes for
+/// luminance and alpha separately, so a dark opaque voxel next to a bright clear one
+/// makes something brighter than both.
+fn color_range(bytes: &[u8], is_opaque: bool, low: f32, high: f32) -> (f32, f32) {
+    // The GPU may round differently.
+    const MARGIN: f32 = 1e-5;
+    let (low, high) = (low - MARGIN * low.abs(), high + MARGIN * high.abs());
+    if is_opaque {
+        (low, high)
+    } else if bytes.iter().all(|&b| b == 0) {
+        (0.0, -1.0)
+    } else {
+        (low.min(0.0), high.max(0.0))
     }
 }
 
@@ -168,6 +206,7 @@ fn extremes<const N: usize, T: Copy + PartialOrd>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bindings_common::{pack_rgba8_tile, pack_rgba_f32_tile};
     use wgpu::TextureFormat;
 
     /// The tile at `index` of a volume with these voxels: z * 100 + y * 10 + x.
@@ -230,5 +269,29 @@ mod tests {
         assert_eq!(value_range(&f32s, TextureFormat::R32Float), (-1.0, 3.0));
         let u16s: Vec<u8> = [0u16, 65535].iter().flat_map(|v| v.to_le_bytes()).collect();
         assert_eq!(value_range(&u16s, TextureFormat::R16Unorm), (0.0, 1.0));
+    }
+
+    #[test]
+    fn color_ranges() {
+        let close = |(low, high): (f32, f32), expected: (f32, f32)| {
+            assert!((low - expected.0).abs() < 1e-3 && (high - expected.1).abs() < 1e-3, "{low} {high}");
+        };
+        let white = [255u8; 4];
+        for format in [TextureFormat::Rgba8Unorm, TextureFormat::Rgba16Float] {
+            let range = |colors: &[[u8; 4]]| {
+                let tile = pack_rgba8_tile(colors.as_flattened(), 4, 1, 1, colors.len() as u32);
+                let floats: Vec<f32> = tile.data.iter().map(|&v| v as f32 / 255.0).collect();
+                match format {
+                    TextureFormat::Rgba8Unorm => value_range(&tile.data, format),
+                    _ => value_range(&pack_rgba_f32_tile(&floats, 4, 1, 1, colors.len() as u32).data, format),
+                }
+            };
+            close(range(&[white, [255, 0, 0, 255]]), (0.2126, 1.0));
+            // blending these gives something brighter than both
+            close(range(&[[255, 255, 255, 0], [0, 0, 0, 255]]), (0.0, 1.0));
+            let (low, high) = range(&[[0; 4]; 20]);
+            assert!(low > high);
+            assert!(range(&[white]).1 >= 1.0);
+        }
     }
 }

@@ -180,7 +180,8 @@ pub struct VirtualTextureData {
     /// Voxel format of the atlas; incoming tiles must match it.
     /// `R16Float` (2 bytes/voxel) or `R32Float` (exact for u16 and for
     /// integers up to 2^24, at twice the memory), or `R16Unorm` (2 bytes/voxel,
-    /// exact for u16; see `supported_format`).
+    /// exact for u16; see `supported_format`). `Rgba8Unorm` and `Rgba16Float` hold
+    /// colors with straight alpha.
     pub atlas_format: wgpu::TextureFormat,
     pub atlas_cols: u32,
     pub atlas_rows: u32,
@@ -298,8 +299,7 @@ impl VirtualTextureData {
 
     /// `max_tiles` is the *total* slot budget across all atlases; it's split
     /// evenly into `atlas_count` per-atlas capacities. `atlas_count` is clamped
-    /// to `[1, MAX_ATLAS_COUNT]`. `atlas_format` is `R16Float`,
-    /// `R32Float` or, if it's supported, `R16Unorm`.
+    /// to `[1, MAX_ATLAS_COUNT]`. See [`Self::atlas_format`] for the formats.
     pub fn new(
         device: &Device,
         lod_levels: Vec<LodLevelConfig>,
@@ -326,6 +326,11 @@ impl VirtualTextureData {
         if self.atlas_format == wgpu::TextureFormat::R16Unorm { u16::MAX as f32 } else { 1.0 }
     }
 
+    /// Whether voxels are colors rather than values.
+    pub fn holds_colors(&self) -> bool {
+        self.atlas_format.components() == 4
+    }
+
     fn atlas_usage(
         device: &Device, format: wgpu::TextureFormat, for_volume: bool,
     ) -> wgpu::TextureUsages {
@@ -333,7 +338,10 @@ impl VirtualTextureData {
         // Apple GPUs compress textures that shaders only read. That makes ray
         // marching take about twice as long (measured on an M4 Pro), so say that
         // shaders may write to them.
-        let can_store = format == wgpu::TextureFormat::R32Float
+        let can_store = matches!(
+            format,
+            wgpu::TextureFormat::R32Float | wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba16Float
+        )
             || device.features().contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES);
         if for_volume && cfg!(target_vendor = "apple") && can_store {
             usage | wgpu::TextureUsages::STORAGE_BINDING

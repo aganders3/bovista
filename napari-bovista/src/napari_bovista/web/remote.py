@@ -113,6 +113,9 @@ class RemoteVisual:
     def set_chunk_data_rgba8(self, *args: Any) -> None:
         self._supply('set_chunk_data_rgba8', *args)
 
+    def set_chunk_data_rgba_f32(self, *args: Any) -> None:
+        self._supply('set_chunk_data_rgba_f32', *args)
+
     def _supply(self, method: str, *args: Any) -> None:
         with self._lock:
             self._supplied.add(args[:5])
@@ -173,7 +176,7 @@ class RemoteViewer:
             ],
             int(max_tiles), 1, atlas_format,
         ])
-        voxel_bytes = 2 if atlas_format == 'r16unorm' else 4  # as they're sent
+        voxel_bytes = {'r16unorm': 2, 'rgba16float': 16}.get(atlas_format, 4)  # as they're sent
         visual = RemoteVisual(self, visual_id, voxel_bytes * int(np.prod(levels[0].chunk_size)))
         self._streaming[visual_id] = weakref.ref(visual)
         return visual

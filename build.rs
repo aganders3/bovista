@@ -5,6 +5,8 @@ fn main() {
     let shaders = [
         "src/shaders/virtual_tile.wgsl",
         "src/shaders/volume_raymarch.wgsl",
+        "src/shaders/volume_scalar.wgsl",
+        "src/shaders/volume_rgba.wgsl",
     ];
 
     // Tell cargo to re-run this script if any shader file changes.

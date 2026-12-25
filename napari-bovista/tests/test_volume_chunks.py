@@ -77,6 +77,33 @@ def test_same_as_one_chunk(viewer, monkeypatch, make, dtype, interpolation):
     assert_same(inverted, draw(top - data)[0])
 
 
+@pytest.mark.parametrize('interpolation', ['nearest', 'linear'])
+@pytest.mark.parametrize('channels', [3, 4])
+@pytest.mark.parametrize('dtype', ['u1', 'f4'])
+def test_colors_are_the_same_as_one_chunk(viewer, monkeypatch, dtype, channels, interpolation):
+    top = 255 if dtype == 'u1' else 1
+    data = np.stack([spots(), spots()[::-1], spots()[:, ::-1], spots()][:channels], -1)
+    if channels == 4:
+        data[..., 3] = data[..., :3].max(axis=-1) > 0  # what's empty is clear
+    data[70:80, 60:70, 60:140] = [1, 0.5, 0.2, 1][:channels]
+    data[70:80, 60:70, 60:140, -1] *= np.linspace(0, 1, 80)
+    data = (data * top).astype(dtype)
+
+    def draw():
+        viewer.layers.clear()
+        layer = viewer.add_image(
+            data, rgb=True, contrast_limits=(0.1 * top, 0.9 * top), iso_threshold=0.3 * top, attenuation=0.01,
+        )
+        look(viewer)
+        return shoot_modes(viewer, layer, interpolation)
+
+    pictures = draw()
+    monkeypatch.setattr(chunks, 'TILE_3D', (256, 256, 256))
+    expected = draw()
+    assert expected['mip'].max() > 50
+    assert_same(pictures, expected)
+
+
 @pytest.mark.parametrize('dtype', ['u1', 'u2', 'f4'])
 def test_chunks_join_up_in_any_order(qtbot, viewer, monkeypatch, dtype):
     """Chunks that arrive over several frames are blended with those that were there."""

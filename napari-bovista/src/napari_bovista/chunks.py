@@ -40,6 +40,10 @@ def _atlas_format(dtype: Any) -> str:
     return 'r16unorm' if dtype == np.uint16 else 'r32float'
 
 
+def _color_format(dtype: Any) -> str:
+    return 'rgba8unorm' if dtype in (bool, np.uint8) else 'rgba16float'
+
+
 @dataclass(frozen=True)
 class Level:
     """One resolution level."""
@@ -116,7 +120,7 @@ class SliceSource:
                 for level, st in zip(self._levels, strides, strict=True)
             ),
             tile=tile,
-            atlas_format='r32float' if channels else _atlas_format(data.dtype),
+            atlas_format=(_color_format if channels else _atlas_format)(data.dtype),
         )
 
     def read(self, level: int, z: int, y: int, x: int) -> np.ndarray:
@@ -175,7 +179,7 @@ class PyramidSource:
                 for shape in shapes
             ),
             tile=_tile_for(shapes[0], state._slice_input.ndisplay),
-            atlas_format='r32float' if self._channels else _atlas_format(np.dtype(layer.dtype)),
+            atlas_format=(_color_format if self._channels else _atlas_format)(np.dtype(layer.dtype)),
         )
         self.position = tuple(
             repr(self._request._indices(self._request._thick_slice_at_level(i)))
