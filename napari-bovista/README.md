@@ -54,7 +54,7 @@ visual from `draw()`, and register it in `layers/__init__.py`.
 | Image (2D, 3D, plane depiction) | yes |
 | Labels (2D, 3D, painting, contours) | yes |
 | Transforms, units, blending, gamma, colormaps | yes |
-| RGB images | not yet |
+| RGB(A) images (2D, plane depiction) | yes, at 8 bits per channel |
 | Points, Shapes, Surface, Vectors, Tracks | not yet |
 | Overlays (scale bar, axes, brush outline, bounding box, ...) | not yet |
 | Grid mode, clipping planes | not yet |

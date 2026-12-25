@@ -69,24 +69,32 @@ def _pad_to_3d(values: Any, fill: Any) -> tuple:
     return (fill,) * (3 - len(values)) + values
 
 
+def _reshape_to_3d(data: np.ndarray, channels: bool) -> np.ndarray:
+    if channels:
+        return data.reshape((*_pad_to_3d(data.shape[:-1], 1), data.shape[-1]))
+    return data.reshape(_pad_to_3d(data.shape, 1))
+
+
 class SliceSource:
     """Serves an array that's already in memory.
 
     Coarser levels are strided views of it, which cost nothing to make. They
     bound the number of chunks in view for arrays larger than the canvas, and
-    skip the same voxels that nearest-neighbour sampling would.
+    skip the same voxels that nearest-neighbour sampling would. With ``channels``,
+    the last axis of the data holds colors.
     """
 
     in_memory = True
 
-    def __init__(self, data: np.ndarray, ndisplay: int) -> None:
+    def __init__(self, data: np.ndarray, ndisplay: int, *, channels: bool = False) -> None:
         data = np.asarray(data)
-        self.data = data.reshape(_pad_to_3d(data.shape, 1))
-        tile = _tile_for(self.data.shape, ndisplay)
+        self.data = _reshape_to_3d(data, channels)
+        full = self.data.shape[:3]
+        tile = _tile_for(full, ndisplay)
         strides = [(1, 1, 1)]
         while len(strides) < MAX_LEVELS:
             last = strides[-1]
-            shape = [-(-n // s) for n, s in zip(self.data.shape, last, strict=True)]
+            shape = [-(-n // s) for n, s in zip(full, last, strict=True)]
             if all(n <= t for n, t in zip(shape, tile, strict=True)):
                 break
             strides.append(
@@ -96,11 +104,11 @@ class SliceSource:
         self._levels = [self.data[tuple(slice(s // 2, None, s) for s in st)] for st in strides]
         self.geometry = Geometry(
             levels=tuple(
-                Level(level.shape, tuple(float(s) for s in st))
+                Level(level.shape[:3], tuple(float(s) for s in st))
                 for level, st in zip(self._levels, strides, strict=True)
             ),
             tile=tile,
-            half_float=data.dtype in _HALF_FLOAT_DTYPES,
+            half_float=not channels and data.dtype in _HALF_FLOAT_DTYPES,
         )
 
     def read(self, level: int, z: int, y: int, x: int) -> np.ndarray:
@@ -142,6 +150,7 @@ class PyramidSource:
             dask_indexer=nullcontext,
         )
         self._convert = convert
+        self._channels = getattr(layer, 'rgb', False)
         self._displayed = tuple(state._slice_input.displayed)
         locked = layer.locked_data_level
         self._level_indices = (
@@ -158,7 +167,7 @@ class PyramidSource:
                 for shape in shapes
             ),
             tile=_tile_for(shapes[0], state._slice_input.ndisplay),
-            half_float=np.dtype(layer.dtype) in _HALF_FLOAT_DTYPES,
+            half_float=not self._channels and np.dtype(layer.dtype) in _HALF_FLOAT_DTYPES,
         )
         self.position = tuple(
             repr(self._request._indices(self._request._thick_slice_at_level(i)))
@@ -178,4 +187,4 @@ class PyramidSource:
         data = np.transpose(data, request._get_order())
         if self._convert is not None:
             data = self._convert(data)
-        return data.reshape(_pad_to_3d(data.shape, 1))
+        return _reshape_to_3d(data, self._channels)

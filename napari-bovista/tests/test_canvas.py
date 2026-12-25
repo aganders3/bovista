@@ -124,10 +124,8 @@ def test_unsupported_layers_warn_and_leave_the_rest(viewer):
     viewer.add_image(np.ones((40, 60)), contrast_limits=(0, 1))
     with notification_manager:
         viewer.add_points(np.array([[10, 10]]))
-        viewer.add_image(np.zeros((40, 60, 3), 'u1'))
         messages = [n.message for n in notification_manager.records]
     assert any("can't draw Points layers" in m for m in messages)
-    assert any("can't draw RGB image layers" in m for m in messages)
     assert shoot(viewer)[100, 150].tolist() == [255, 255, 255]
 
 

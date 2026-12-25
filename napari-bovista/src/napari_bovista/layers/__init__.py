@@ -24,8 +24,7 @@ def create_bovista_layer(layer: Layer, font_info: Any = None) -> BovistaBaseLaye
     Layers bovista can't draw yet get an adapter that draws nothing, so the
     rest of the viewer keeps working.
     """
-    if not getattr(layer, 'rgb', False):
-        for cls in type(layer).__mro__:
-            if cls in _ADAPTERS:
-                return _ADAPTERS[cls](layer)
+    for cls in type(layer).__mro__:
+        if cls in _ADAPTERS:
+            return _ADAPTERS[cls](layer)
     return UnsupportedLayer(layer)

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+from napari.utils.notifications import show_warning
 
 from napari_bovista.layers.scalar_field import BovistaScalarFieldLayer
 
@@ -19,19 +20,56 @@ _VOLUME_CLASSES = {
 }
 
 
+def _to_uint8(colors: np.ndarray) -> np.ndarray:
+    """Colors in 0-255, from any dtype's usual range (0-1 for floats)."""
+    if colors.dtype == np.uint8:
+        return colors
+    if colors.dtype.kind in 'iu':
+        colors = colors / np.iinfo(colors.dtype).max
+    return np.round(np.clip(colors.astype(np.float32), 0, 1) * 255).astype(np.uint8)
+
+
 class BovistaImageLayer(BovistaScalarFieldLayer):
     def __init__(self, layer: Any) -> None:
         super().__init__(layer)
+        self._warned_about_rgb_volume = False
         events = layer.events
         for emitter in (
             events.contrast_limits, events.gamma, events.iso_threshold, events.attenuation,
         ):
             emitter.connect(self._on_appearance_change)
 
-    def _visual_class(self) -> str:
+    def _visual_class(self) -> str | None:
+        if self.layer.rgb:
+            if self._is_volume() and str(self.layer.depiction) != 'plane':
+                self._warn_about_rgb_volume()
+                return None
+            return 'Image'
         if self.layer._slice_input.ndisplay == 2 or str(self.layer.depiction) == 'plane':
             return 'Image'
         return _VOLUME_CLASSES[str(self.layer.rendering)]
+
+    def _is_volume(self) -> bool:
+        return len(self.layer._slice_input.displayed) == 3
+
+    def _warn_about_rgb_volume(self) -> None:
+        if not self._warned_about_rgb_volume:
+            self._warned_about_rgb_volume = True
+            show_warning(
+                f"The bovista backend can't render RGB volumes; '{self.layer.name}' "
+                "is only visible in 2D or with 'plane' depiction."
+            )
+
+    def _create_visual(self, gpu: Any, class_name: str, geometry: Any) -> None:
+        super()._create_visual(gpu, class_name, geometry)
+        if self.layer.rgb:
+            self._visual.set_rgba(True)
+
+    def _push(self, visual: Any, key: Any, data: np.ndarray) -> None:
+        if self.layer.rgb:
+            visual.set_chunk_data_rgba8(*key, np.ascontiguousarray(_to_uint8(data)))
+        else:
+            super()._push(visual, key, data)
 
     def _slice_values(self) -> np.ndarray:
         # not ``.view``, which napari may rescale to suit OpenGL
@@ -54,7 +92,7 @@ class BovistaImageLayer(BovistaScalarFieldLayer):
         visual.set_colormap(np.round(colors * 255).clip(0, 255).astype(np.uint8).reshape(256, 1, 4))
 
         if class_name == 'Image':
-            if layer._slice_input.ndisplay == 3:
+            if self._is_volume():
                 position = np.asarray(layer.plane.position, float)[-3:][::-1]
                 normal = np.asarray(layer.plane.normal, float)[-3:][::-1]
                 visual.set_slice_plane(*position.tolist(), *normal.tolist())

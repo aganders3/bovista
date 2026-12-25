@@ -85,7 +85,7 @@ struct VTUniforms {
     opacity: f32,
     // Fragment color path: 0 = Intensity (contrast + colormap),
     // 1 = LabelHash (integer ID → hashed colormap coord, ID 0 transparent),
-    // 2 = LabelTable (integer ID → colormap entry).
+    // 2 = LabelTable (integer ID → colormap entry), 3 = Rgba (packed color).
     color_mode: u32,
     // Reshuffle seed for LabelHash (perturbs the ID→color hash).
     label_seed: f32,
@@ -250,6 +250,20 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let lcolor = lookup_label(u32(round(max(raw, 0.0))));
         let a = lcolor.a * vt.opacity;
         return vec4f(encode_output(vec4f(lcolor.rgb * a, 1.0)).rgb, a);
+    }
+
+    // Rgba: raw is a packed color, see pack_rgba8.
+    if vt.color_mode == 3u {
+        if lod_idx < 0.0 { return vec4f(0.0); }
+        let bits = bitcast<u32>(raw);
+        let rgb = vec3f(
+            f32(((bits >> 31u) << 7u) | ((bits >> 16u) & 0x7Fu)),
+            f32((bits >> 8u) & 0xFFu),
+            f32(bits & 0xFFu),
+        ) / 255.0;
+        // The colors are display values, so there's nothing to encode.
+        let a = f32(((bits >> 23u) & 0xFFu) - 1u) / 253.0 * vt.opacity;
+        return vec4f(rgb * a, a);
     }
 
     // Nothing resident here yet: leave the pixel alone (debug mode tints it).

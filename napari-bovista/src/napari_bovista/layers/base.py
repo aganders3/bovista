@@ -137,7 +137,6 @@ class UnsupportedLayer(BovistaBaseLayer):
 
     def attach(self, canvas: BovistaCanvas) -> None:
         super().attach(canvas)
-        kind = 'RGB image' if getattr(self.layer, 'rgb', False) else type(self.layer).__name__
         show_warning(
-            f"The bovista backend can't draw {kind} layers yet; '{self.layer.name}' won't be visible."
+            f"The bovista backend can't draw {type(self.layer).__name__} layers yet; '{self.layer.name}' won't be visible."
         )

@@ -9,14 +9,14 @@
 #![allow(clippy::useless_conversion)]
 
 use pyo3::prelude::*;
-use numpy::{PyArray1, PyArray3, PyArrayMethods, PyReadonlyArray3, PyUntypedArrayMethods};
+use numpy::{PyArray1, PyArray3, PyArrayMethods, PyReadonlyArray3, PyReadonlyArray4, PyUntypedArrayMethods};
 use std::sync::{Arc, Mutex};
 
 use crate::{
     bindings_common::{self, VisualRef},
     BlendMode, Camera, Custom, Image, Labels, Lines, Points, Renderer, Scene, SlicePlane,
     AverageVolume, DirectVolume, IsosurfaceVolume, LabelVolume, MinipVolume, MipVolume,
-    VertexBufferLayout, Visual,
+    VertexBufferLayout, Visual, visual::ColorMode,
 };
 use bovista_codegen::{camera_methods, visual_methods};
 
@@ -1145,6 +1145,41 @@ py_vt_visual!(PyImage, "Image", Image, extra: {
             &self.inner,
             |v| { v.set_slice_plane(plane); (plane.normal[0], plane.normal[1], plane.normal[2]) }
         ).map_err(pyo3::exceptions::PyTypeError::new_err)
+    }
+
+    /// Whether tiles hold colors, pushed with `set_chunk_data_rgba8`. Needs an
+    /// r32float atlas.
+    fn set_rgba(&self, enabled: bool) -> PyResult<()> {
+        if enabled && self.atlas_format != wgpu::TextureFormat::R32Float {
+            return Err(pyo3::exceptions::PyValueError::new_err("colors need an r32float atlas"));
+        }
+        let mode = if enabled { ColorMode::Rgba } else { ColorMode::Intensity };
+        bindings_common::with_visual_mut::<Image, _, _>(&self.inner, |v| v.set_color_mode(mode))
+            .map_err(pyo3::exceptions::PyTypeError::new_err)
+    }
+
+    /// Provide color tile data: uint8, shaped (z, y, x, 3 or 4), with
+    /// unpremultiplied alpha. Only shown correctly after `set_rgba(True)`.
+    fn set_chunk_data_rgba8(
+        &self,
+        lod_level: usize, t: u32, z: u32, y: u32, x: u32,
+        data: PyReadonlyArray4<u8>,
+    ) -> PyResult<()> {
+        let value_error = pyo3::exceptions::PyValueError::new_err::<&str>;
+        if self.atlas_format != wgpu::TextureFormat::R32Float {
+            return Err(value_error("colors need an r32float atlas"));
+        }
+        let shape = data.shape();
+        if !(3..=4).contains(&shape[3]) {
+            return Err(value_error("data must have 3 or 4 channels"));
+        }
+        let bytes = data.as_slice().map_err(|_| value_error("data must be C-contiguous"))?;
+        let tile = bindings_common::pack_rgba8_tile(
+            bytes, shape[3], shape[0] as u32, shape[1] as u32, shape[2] as u32,
+        );
+        self.pending_chunks.lock().unwrap()
+            .insert(crate::visuals::gpu_structs::TileKey { lod_level, t, z, y, x }, tile);
+        Ok(())
     }
 
     /// Enable or disable debug LOD tinting.

@@ -239,6 +239,7 @@ Bovista uses a **pull** model: each frame it publishes the tiles it wants, sorte
 - `image.wanted_keys()` (identical on every volume class) returns a list of `(lod, t, z, y, x, priority)` tuples sorted by priority (lower = more urgent; `0` = currently viewed). `t` is the timepoint.
 - `image.set_chunk_data_u16(lod, t, z, y, x, array)` pushes a fetched tile back in. `array` is a NumPy `uint16` array shaped `(z, y, x)`.
 - `image.set_chunk_data_f32(...)` does the same with `float32` data, stored as is: contrast limits are then in the data's own units instead of 0–1. It's the only way to fill an `r32float` atlas.
+- `image.set_chunk_data_rgba8(...)` takes color tiles: `uint8`, shaped `(z, y, x, 3 or 4)`. It needs an `r32float` atlas and `image.set_rgba(True)`, and only `Image` supports it.
 - `image.set_desired_timepoint(t)` chooses the timepoint to show. Tiles of others stay cached.
 - At most 16 tiles are uploaded per frame (`image.set_max_tiles_per_frame(n)`). If `image.pending_count()` is nonzero after a frame, draw another.
 
