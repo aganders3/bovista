@@ -133,11 +133,24 @@ that can't filter 32-bit float textures: with anything but 8 or 16-bit integers,
 `layer.interpolation3d = 'nearest'` is then a lot faster. Parts of a volume that are
 outside the contrast limits are skipped where possible, so set those tightly.
 
+A `mip` is opaque, however dark: things inside the volume are hidden wherever the
+brightest voxel is in front of them, even if that's just noise. To see them through it,
+make its opacity follow its brightness:
+
+```python
+layer.colormap = napari_bovista.see_through('green')
+layer.blending = 'translucent'
+```
+
+The volume itself looks the same over a black background. Over anything else, dark parts
+are see-through.
+
 Known differences from vispy: `translucent` and `additive` volume rendering are the
 same (brighter is denser, or for RGBA, alpha is the opacity of a voxel). Those and
 `average` show what's inside them at its depth, if their blending is `translucent`: the
 part of the volume in front covers it. Images start out as `translucent_no_depth`, which
-draws layers strictly in order. Only the depth of the nearest object counts, so what's
+draws layers strictly in order. The same goes for `mip` and `attenuated_mip` if the
+colormap has alpha, as from `napari_bovista.see_through` (below). Only the depth of the nearest object counts, so what's
 seen through a see-through one isn't covered by the volume between the two. Attenuated
 MIP is approximate, the handles of selected shapes are square, the coordinate grid
 only has lines at the labels, and `viewer.screenshot(canvas_only=False)` leaves the

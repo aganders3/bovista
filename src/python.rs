@@ -1338,6 +1338,9 @@ py_vt_visual!(PyDirectVolume, "DirectVolume", DirectVolume, extra: {
 });
 
 py_vt_visual!(PyMipVolume, "MipVolume", MipVolume, extra: {
+    /// Whether the colormap's alpha counts; if not, the volume is opaque (the default).
+    /// If it does, a MIP is drawn around what's inside it.
+    fn set_colormap_alpha(&self, enabled: bool) -> PyResult<()> {}
     /// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
     fn set_relative_step_size(&self, step: f32) -> PyResult<()> {}
     /// Attenuated-MIP falloff per accumulated normalised density.
@@ -1346,15 +1349,21 @@ py_vt_visual!(PyMipVolume, "MipVolume", MipVolume, extra: {
 });
 
 py_vt_visual!(PyMinipVolume, "MinipVolume", MinipVolume, extra: {
+    /// Whether the colormap's alpha counts; if not, the volume is opaque (the default).
+    fn set_colormap_alpha(&self, enabled: bool) -> PyResult<()> {}
     /// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
     fn set_relative_step_size(&self, step: f32) -> PyResult<()> {}
 });
 py_vt_visual!(PyAverageVolume, "AverageVolume", AverageVolume, extra: {
+    /// Whether the colormap's alpha counts; if not, the volume is opaque (the default).
+    fn set_colormap_alpha(&self, enabled: bool) -> PyResult<()> {}
     /// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
     fn set_relative_step_size(&self, step: f32) -> PyResult<()> {}
 });
 
 py_vt_visual!(PyIsosurfaceVolume, "IsosurfaceVolume", IsosurfaceVolume, extra: {
+    /// Whether the colormap's alpha counts; if not, the volume is opaque (the default).
+    fn set_colormap_alpha(&self, enabled: bool) -> PyResult<()> {}
     /// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
     fn set_relative_step_size(&self, step: f32) -> PyResult<()> {}
     /// Isosurface threshold in contrast-normalised raw units (0..1).

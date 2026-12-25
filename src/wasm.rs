@@ -1058,18 +1058,31 @@ js_vt_visual!(JsDirectVolume, "DirectVolume", DirectVolume, extra: {
 });
 
 js_vt_visual!(JsMipVolume, "MipVolume", MipVolume, extra: {
+    /// Whether the colormap's alpha counts; if not, the volume is opaque (the default).
+    /// If it does, a MIP is drawn around what's inside it.
+    #[wasm_bindgen(js_name = setColormapAlpha)]
+    pub fn set_colormap_alpha(&self, enabled: bool) -> Result<(), JsValue> {}
     pub fn set_relative_step_size(&self, step: f32) -> Result<(), JsValue> {}
     pub fn set_attenuation(&self, attenuation: f32) -> Result<(), JsValue> {}
 });
 
 js_vt_visual!(JsMinipVolume, "MinipVolume", MinipVolume, extra: {
+    /// Whether the colormap's alpha counts; if not, the volume is opaque (the default).
+    #[wasm_bindgen(js_name = setColormapAlpha)]
+    pub fn set_colormap_alpha(&self, enabled: bool) -> Result<(), JsValue> {}
     pub fn set_relative_step_size(&self, step: f32) -> Result<(), JsValue> {}
 });
 js_vt_visual!(JsAverageVolume, "AverageVolume", AverageVolume, extra: {
+    /// Whether the colormap's alpha counts; if not, the volume is opaque (the default).
+    #[wasm_bindgen(js_name = setColormapAlpha)]
+    pub fn set_colormap_alpha(&self, enabled: bool) -> Result<(), JsValue> {}
     pub fn set_relative_step_size(&self, step: f32) -> Result<(), JsValue> {}
 });
 
 js_vt_visual!(JsIsosurfaceVolume, "IsosurfaceVolume", IsosurfaceVolume, extra: {
+    /// Whether the colormap's alpha counts; if not, the volume is opaque (the default).
+    #[wasm_bindgen(js_name = setColormapAlpha)]
+    pub fn set_colormap_alpha(&self, enabled: bool) -> Result<(), JsValue> {}
     pub fn set_relative_step_size(&self, step: f32) -> Result<(), JsValue> {}
     pub fn set_iso_threshold(&self, threshold: f32) -> Result<(), JsValue> {}
     /// Color the surface by its value through the colormap (default: white).

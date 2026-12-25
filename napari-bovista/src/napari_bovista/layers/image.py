@@ -108,6 +108,8 @@ class BovistaImageLayer(BovistaScalarFieldLayer):
             # where rays stop shows as rings in smooth data if it's any earlier
             visual.set_early_exit_alpha(0.995)
         visual.set_colormap(colors.reshape(256, 1, 4))
+        if class_name not in {'Image', 'DirectVolume'} and not layer.rgb:
+            visual.set_colormap_alpha(bool((colors[:, 3] < 255).any()))
 
         if class_name == 'Image':
             if self._is_volume():

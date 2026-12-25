@@ -12,9 +12,10 @@ or start napari with it: ``python -m napari_bovista [files...]``.
 from typing import Any
 
 from napari_bovista._install import install, uninstall
+from napari_bovista.colormaps import see_through
 
 __version__ = '0.1.0.dev0'
-__all__ = ['BovistaCanvas', 'install', 'uninstall']
+__all__ = ['BovistaCanvas', 'install', 'see_through', 'uninstall']
 
 
 def __getattr__(name: str) -> Any:

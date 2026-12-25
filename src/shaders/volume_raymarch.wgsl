@@ -149,6 +149,8 @@ override LINEAR: bool = false;
 override FILTERABLE: bool = true;
 // and how many of the atlases are in use.
 override ATLAS_COUNT: u32 = 4u;
+// Whether the colormap's alpha counts in modes that are opaque otherwise.
+override COLORMAP_ALPHA: bool = false;
 
 // Exact texel fetch: `texel` is an integer position in the atlas texture.
 fn load_atlas(atlas_id: u32, texel: vec3u) -> Voxel {
@@ -367,6 +369,10 @@ fn sample_at(vol_uv: vec3f, linear: bool) -> Sample {
 }
 
 // ── Shared ray-setup helpers ──────────────────────────────────────────────────
+//
+// Always return after `discard`, which only drops the result: without that, the code goes
+// on. For a ray that misses the volume, distances can be anything, so a loop over them may
+// take so long that the GPU gets reset.
 
 struct RaySetup {
     /// Where the ray enters the volume.
@@ -436,7 +442,10 @@ fn setup_ray(exit_pos: vec3f) -> RaySetup {
 //
 // Translucent and average volumes fill space, so other visuals can be in them. Those
 // are drawn first, and the volume in two parts: what's behind them, then what's in
-// front. That's what fs_..._between are for.
+// front. That's what fs_..._between are for. It goes for MIPs too, if they're see-through.
+
+// The ray without the depths.
+var<private> whole: RaySetup;
 
 // Whether the ray ends at depth_to instead of at the end of the volume,
 var<private> is_cut: bool;
@@ -448,7 +457,8 @@ fn load_depth(depths: texture_2d<f32>, pixel: vec2f) -> f32 {
 }
 
 fn setup_ray_between(in: VertexOutput) -> RaySetup {
-    var s = setup_ray(in.local_pos);
+    whole = setup_ray(in.local_pos);
+    var s = whole;
     let from_depth = load_depth(depth_from, in.clip_position.xy);
     let to_depth = load_depth(depth_to, in.clip_position.xy);
     // Nothing is at 1, which is what depth buffers are cleared to.
@@ -468,6 +478,20 @@ fn setup_ray_between(in: VertexOutput) -> RaySetup {
     is_cut = s.t_exit < end;
     coverage = clamp((s.t_exit - s.t_enter) / max(end - s.t_enter, 1e-9), 0.0, 1.0);
     return s;
+}
+
+// The part of the ray before `s`, which something is behind. Without that, it's empty.
+fn before(s: RaySetup) -> RaySetup {
+    var part = whole;
+    part.t_exit = s.t_enter;
+    return part;
+}
+
+// What to draw behind an object, given what a projection shows for the part of the ray
+// in front of it and for both parts together, so that the more see-through the object is,
+// the more the result looks like the latter. Drawing each part's own would add them up.
+fn rest(front: vec4f, both: vec4f) -> vec4f {
+    return clamp((both - front) / max(1.0 - front.a, 1e-3), vec4f(0.0), vec4f(1.0));
 }
 
 fn t_at_depth(depth: f32, start: vec4f, change: vec4f) -> f32 {
@@ -624,7 +648,7 @@ fn fs_translucent_debug_between(in: VertexOutput) -> @location(0) vec4<f32> {
 // With constants for `debug_mode` and `between`, the compiler can leave out the rest. Code that
 // never runs still costs registers, and with that, speed.
 fn translucent(s: RaySetup, debug_mode: u32, between: bool) -> vec4<f32> {
-    if !s.hit { discard; }
+    if !s.hit { discard; return vec4f(0.0); }
 
     var accum_color = vec3f(0.0);
     var accum_alpha = 0.0;
@@ -729,11 +753,24 @@ fn fs_mip_depth(in: VertexOutput) -> WithDepth {
     return with_depth(mip(in, true));
 }
 
+@fragment
+fn fs_mip_between(in: VertexOutput) -> @location(0) vec4<f32> {
+    let s = setup_ray_between(in);
+    if !s.hit { discard; return vec4f(0.0); }
+    let front = highest_along(before(s), LOWEST, false);
+    let both = highest_along(s, front, false);
+    return rest(maximum_or_clear(front), maximum_or_clear(both));
+}
+
 fn mip(in: VertexOutput, needs_place: bool) -> vec4f {
     let s = setup_ray(in.local_pos);
-    if !s.hit { discard; }
+    if !s.hit { discard; return vec4f(0.0); }
+    return maximum_color(highest_along(s, LOWEST, needs_place));
+}
 
-    var highest = LOWEST;
+// The highest voxel along a ray, or `start` if that's higher.
+fn highest_along(s: RaySetup, start: Voxel, needs_place: bool) -> Voxel {
+    var highest = start;
     var highest_t = s.t_start;
     var t = s.t_start;
     let linear = LINEAR;
@@ -760,8 +797,7 @@ fn mip(in: VertexOutput, needs_place: bool) -> vec4f {
         }
     }
     shown = s.ray_origin + s.ray_dir * highest_t;
-
-    return maximum_color(highest);
+    return highest;
 }
 
 // vispy-style attenuated MIP. Attenuation is driven by accumulated *contrast-
@@ -777,14 +813,31 @@ fn fs_attenuated_mip_depth(in: VertexOutput) -> WithDepth {
     return with_depth(attenuated_mip(in));
 }
 
+@fragment
+fn fs_attenuated_mip_between(in: VertexOutput) -> @location(0) vec4<f32> {
+    let s = setup_ray_between(in);
+    if !s.hit { discard; return vec4f(0.0); }
+    let front = attenuate_along(before(s), AttenuatedRay(LOWEST, 0.0, 0.0), length_of(whole));
+    let both = attenuate_along(s, front, length_of(whole));
+    return rest(maximum_or_clear(front.highest), maximum_or_clear(both.highest));
+}
+
+fn length_of(s: RaySetup) -> f32 { return max(s.t_exit - s.t_start, 1e-9); }
+
 fn attenuated_mip(in: VertexOutput) -> vec4f {
     let s = setup_ray(in.local_pos);
-    if !s.hit { discard; }
+    if !s.hit { discard; return vec4f(0.0); }
+    let ray = attenuate_along(s, AttenuatedRay(LOWEST, 0.0, s.t_start), length_of(s));
+    shown = s.ray_origin + s.ray_dir * ray.t;
+    return maximum_color(ray.highest);
+}
 
-    var ray = AttenuatedRay(LOWEST, 0.0, s.t_start);
+// Goes on from `start`. Attenuation depends on the length of the whole ray.
+fn attenuate_along(s: RaySetup, start: AttenuatedRay, ray_length: f32) -> AttenuatedRay {
+    var ray = start;
     var t = s.t_start;
     let linear = LINEAR;
-    let inv_ray_len = 1.0 / max(s.t_exit - s.t_start, 1e-9);
+    let inv_ray_len = 1.0 / ray_length;
 
     while t < s.t_exit && !is_done(ray) {
         let run = start_run(s, t, linear);
@@ -806,9 +859,7 @@ fn attenuated_mip(in: VertexOutput) -> vec4f {
             ray = attenuated_step(ray, sample_run(run, i, linear), weight, run.t + run.advance * f32(i));
         }
     }
-    shown = s.ray_origin + s.ray_dir * ray.t;
-
-    return maximum_color(ray.highest);
+    return ray;
 }
 
 struct AttenuatedRay {
@@ -835,6 +886,12 @@ fn attenuated_step(ray: AttenuatedRay, voxel: Voxel, weight: f32, t: f32) -> Att
     return AttenuatedRay(higher(ray.highest, seen), sum, select(ray.t, t, value(seen) > value(ray.highest)));
 }
 
+// Like maximum_color, but for a part of a ray.
+fn maximum_or_clear(highest: Voxel) -> vec4f {
+    if value(highest) <= vt.contrast_min { return vec4f(0.0); }
+    return encode_output(projected_color(highest) * vol.opacity);
+}
+
 fn maximum_color(highest: Voxel) -> vec4f {
     // Rays that never rise above the contrast floor show whatever is behind the
     // volume instead of painting an opaque box.
@@ -856,7 +913,7 @@ fn fs_minip_depth(in: VertexOutput) -> WithDepth {
 
 fn minip(in: VertexOutput, needs_place: bool) -> vec4f {
     let s = setup_ray(in.local_pos);
-    if !s.hit { discard; }
+    if !s.hit { discard; return vec4f(0.0); }
 
     var lowest = HIGHEST;
     var lowest_t = s.t_start;
@@ -905,7 +962,7 @@ fn fs_average_between(in: VertexOutput) -> @location(0) vec4<f32> {
 }
 
 fn average(s: RaySetup, weight: f32) -> vec4f {
-    if !s.hit { discard; }
+    if !s.hit { discard; return vec4f(0.0); }
 
     var sum = Voxel();
     var n   = 0;
@@ -997,7 +1054,7 @@ fn fs_iso_depth(in: VertexOutput) -> WithDepth {
 
 fn iso(in: VertexOutput) -> vec4f {
     let s = setup_ray(in.local_pos);
-    if !s.hit { discard; }
+    if !s.hit { discard; return vec4f(0.0); }
 
     var t = s.t_start;
     var t_prev = s.t_enter;
@@ -1150,7 +1207,7 @@ fn fs_label_iso_depth(in: VertexOutput) -> WithDepth {
 
 fn label_iso(in: VertexOutput) -> vec4f {
     let s = setup_ray(in.local_pos);
-    if !s.hit { discard; }
+    if !s.hit { discard; return vec4f(0.0); }
 
     var t = s.t_start;
     var t_prev = s.t_enter;

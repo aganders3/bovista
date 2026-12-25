@@ -4,6 +4,8 @@ import numpy as np
 import pytest
 from conftest import CANVAS, shoot
 
+import napari_bovista
+
 BLOCK = np.zeros((40, 40, 40), 'f4')
 BLOCK[15:25, 8:32, 8:32] = 0.8
 FRONT, BEHIND = 38, 2  # of the block, as seen in these tests
@@ -183,3 +185,76 @@ def test_fog_has_no_bands_on_a_slanted_surface(viewer):
     steps = np.abs(np.diff(red))
     assert np.ptp(red) > 20
     assert steps.max() <= 5
+
+
+# -- MIPs with a colormap that has alpha --
+
+
+def add_see_through(viewer, data, rendering='mip', colormap='green'):
+    return viewer.add_image(
+        data, rendering=rendering, attenuation=0.05, colormap=napari_bovista.see_through(colormap),
+        contrast_limits=(0, 1), blending='translucent',
+    )
+
+
+@pytest.mark.parametrize('rendering', ['mip', 'attenuated_mip'])
+@pytest.mark.parametrize('colormap', ['green', 'gray', 'viridis', 'bop orange'])
+def test_see_through_mips_look_the_same_over_black(viewer, colormap, rendering):
+    data = np.random.default_rng(0).random((20, 20, 20), 'f4')
+    layer = add_see_through(viewer, data, rendering, colormap)
+    viewer.scene.camera.zoom = 6
+    see_through = shoot(viewer)
+    layer.colormap = colormap
+    np.testing.assert_allclose(see_through, shoot(viewer), atol=3)
+
+
+@pytest.mark.parametrize('point_first', [False, True])
+@pytest.mark.parametrize('rendering', ['mip', 'attenuated_mip'])
+def test_only_the_front_of_a_see_through_mip_covers(viewer, rendering, point_first):
+    data = np.full((40, 40, 40), 0.1, 'f4')
+    data[8:12] = 0.7
+    colors = []
+    for z in (30, 4):  # the bright part is behind the first, and in front of the second
+        viewer.layers.clear()
+        if point_first:
+            add_point(viewer, z)
+        add_see_through(viewer, data, rendering)
+        if not point_first:
+            add_point(viewer, z)
+        colors.append(middle(viewer))
+    (red, green, _), (covered_red, covered_green, _) = colors
+    assert red > 215 and green < 40
+    assert covered_red < 140 and covered_green > 100
+
+
+@pytest.mark.parametrize('rendering', ['mip', 'attenuated_mip'])
+def test_invisible_things_in_a_see_through_mip_change_nothing(viewer, rendering):
+    data = np.full((40, 40, 40), 0.4, 'f4')
+    data[:10] = 0.6
+    data[30:] = 0.5
+    add_see_through(viewer, data, rendering)
+    alone = middle(viewer)
+    add_point(viewer, 20).opacity = 0.004
+    np.testing.assert_allclose(middle(viewer), alone, atol=3)
+
+
+@pytest.mark.parametrize('rendering', ['mip', 'minip', 'average', 'iso'])
+def test_colormaps_can_be_transparent(viewer, rendering):
+    clear = {'colors': [[0, 0.5, 0, 0.25], [0, 0.5, 0, 0.25]], 'name': 'faint'}
+    viewer.add_image(
+        np.full((40, 40, 40), 0.5, 'f4'), rendering=rendering, iso_threshold=0.4, contrast_limits=(0, 1), colormap=clear
+    )
+    faint = middle(viewer)
+    viewer.layers[0].colormap = {'colors': [[0, 0.5, 0, 1], [0, 0.5, 0, 1]], 'name': 'full'}
+    np.testing.assert_allclose(faint, middle(viewer) / 4, atol=2)
+
+
+@pytest.mark.parametrize('rendering', ['mip', 'attenuated_mip', 'translucent', 'average'])
+def test_rays_that_miss_the_volume_end(viewer, rendering):
+    """Along an axis, rays next to the volume used to go on until the GPU gave up."""
+    add_see_through(viewer, np.full((48, 48, 48), 0.5, 'f4'), rendering)
+    viewer.scene.camera.angles = (0, 0, 0)
+    viewer.scene.camera.center = (23.5, 23.5, 23.5)
+    for zoom in (40.5 / 24, 41 / 24, 60.5 / 24, 3.1):  # some put the edge right on a pixel's center
+        viewer.scene.camera.zoom = zoom
+        assert shoot(viewer)[CANVAS[0] // 2, CANVAS[1] // 2, 1] > 100
