@@ -19,8 +19,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-web = ["tornado>=6.1"]
-testing = ["pytest", "pytest-qt", "dask[array]", "zarr>=3", "tornado>=6.1"]
+web = ["av>=14", "tornado>=6.1"]
+testing = ["av>=14", "pytest", "pytest-qt", "dask[array]", "zarr>=3", "tornado>=6.1"]
 
 [project.scripts]
 napari-bovista = "napari_bovista.__main__:main"

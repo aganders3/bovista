@@ -57,6 +57,31 @@ unless told otherwise; there is no password. Each camera move makes a trip to
 Python and back, which would be felt over a slow connection. Qt is still needed,
 to draw text and handle events.
 
+### With frames drawn by the server
+
+If the data is on a computer with a GPU, such as a cluster node, bovista can draw there
+and send the page video. The browser then needs WebCodecs instead of WebGPU, and
+`build_wasm.sh` isn't needed:
+
+```sh
+python -m napari_bovista.web --render server --no-browser [files...]     # there
+ssh -N -L 8765:localhost:8765 -J <login node> <compute node>             # here
+```
+
+and open <http://localhost:8765>. Browsers only decode video on pages from `localhost`
+or `https`, so use the tunnel rather than the node's address.
+
+| | `--render browser` (default) | `--render server` |
+| --- | --- | --- |
+| Draws with | the browser's GPU | the server's GPU |
+| Sends | the chunks in view, once | video, whenever the picture changes |
+| Suits | small data | large data, slow connections, weak laptops |
+
+The video is H.264 (x264, through PyAV; it takes a few milliseconds of CPU time per
+frame). It blurs text and thin lines a little, so when the view stops changing, the
+last frame is sent again without loss. If the page falls behind, frames are skipped
+rather than queued.
+
 ## How it works
 
 napari layers are the chunk servers. For every frame, bovista lists the chunks

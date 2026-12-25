@@ -1,0 +1,202 @@
+"""The web canvas when frames are drawn here and sent as video."""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+from napari.components import ViewerModel
+
+av = pytest.importorskip('av')
+
+from napari_bovista.web.session import Session  # noqa: E402
+from napari_bovista.web.video import STRIP_ROWS, VideoEncoder  # noqa: E402
+
+SIZE = {'width': 300, 'height': 200, 'ratio': 1}
+
+
+def read(message):
+    """The JSON part of a message, with bytes for its one array."""
+    length = int.from_bytes(message[:4], 'little')
+
+    def array(value):
+        if '$array' not in value:
+            return value
+        _, (size,), offset = value['$array']
+        return message[4 + length + offset :][:size]
+
+    return json.loads(message[4 : 4 + length], object_hook=array)
+
+
+class Screen:
+    """Shows messages like the page's ``video.js``."""
+
+    def __init__(self):
+        self.pixels = None
+
+    def show(self, message):
+        if 'image' in message:
+            codec = av.CodecContext.create('png', 'r')
+            (frame,) = [*codec.decode(av.Packet(message['image'])), *codec.decode(None)]
+            rows = frame.to_ndarray(format='rgb24')
+            self.pixels[message['top'] : message['top'] + len(rows)] = rows
+            return
+        if message['codec']:
+            self.codec = av.CodecContext.create('h264', 'r')
+            self.codec.flags |= av.codec.context.Flags.low_delay
+            self.codec.thread_count = 1
+        (frame,) = self.codec.decode(av.Packet(message['video']))
+        width, height = message['size']
+        self.pixels = frame.to_ndarray(format='rgb24')[:height, :width].copy()
+
+
+class Page:
+    """Stands in for the browser. Answers only when told to, or if ``answers``."""
+
+    def __init__(self, viewer, answers=True):
+        self.messages, self.states, self.screen = [], [], Screen()
+        self.answers = answers
+        self.session = Session(viewer, self._receive, SIZE, 'server')
+
+    def _receive(self, message):
+        if isinstance(message, dict):
+            self.states.append(message)
+            return
+        self.messages.append(read(message))
+        self.screen.show(self.messages[-1])
+        if self.answers:
+            self.answer()
+
+    def answer(self, **kwargs):
+        self.session.receive({'type': 'drawn', **kwargs})
+
+    def count(self, kind):
+        return sum(kind in m for m in self.messages)
+
+    def native(self):
+        return self.session.canvas.native
+
+
+@pytest.fixture
+def show(qtbot):
+    pages = []
+
+    def make(viewer, **kwargs):
+        pages.append(Page(viewer, **kwargs))
+        return pages[-1]
+
+    yield make
+    for page in pages:
+        page.session.close()
+
+
+def make_viewer():
+    viewer = ViewerModel()
+    y, x = np.mgrid[:200, :300]
+    viewer.add_image(np.stack([y, x * 0.8, 255 - y], -1).astype(np.uint8))
+    return viewer
+
+
+@pytest.mark.parametrize('shape', [(200, 300), (201, 299)])
+def test_colors_survive_the_video(shape):
+    y, x = np.mgrid[: shape[0], : shape[1]]
+    frame = np.stack([y, x * 0.8, 255 - y, y * 0 + 255], -1).astype(np.uint8)
+    encoder, screen = VideoEncoder(), Screen()
+    for i in range(3):
+        moved = np.roll(frame, 5 * i, axis=1)
+        message = read(encoder.encode(moved))
+        assert (message['codec'] is not None) == (i == 0)
+        screen.show(message)
+        difference = np.abs(screen.pixels.astype(int) - moved[..., :3])
+        assert screen.pixels.shape == (*shape, 3)
+        assert difference.mean() < 3
+
+
+def test_a_still_view_becomes_exact(show, qtbot):
+    page = show(make_viewer())
+    strips = -(-SIZE['height'] // STRIP_ROWS)
+    qtbot.waitUntil(lambda: page.count('image') == strips, timeout=3000)
+    np.testing.assert_array_equal(page.screen.pixels, page.native()._frame[..., :3])
+    count = len(page.messages)
+    page.session.canvas.update()  # nothing changed, so nothing is sent
+    qtbot.wait(300)
+    assert len(page.messages) == count
+
+
+def test_moving_sends_video_with_one_key_frame(show, qtbot):
+    viewer = make_viewer()
+    page = show(viewer)
+    qtbot.waitUntil(lambda: page.count('video') == 1)
+    for i in range(5):
+        viewer.camera.zoom *= 1.1
+        qtbot.waitUntil(lambda i=i: page.count('video') == i + 2)
+    assert [bool(m['codec']) for m in page.messages if 'video' in m] == [True] + [False] * 5
+
+
+def test_a_slow_page_gets_fewer_frames(show, qtbot):
+    viewer = make_viewer()
+    page = show(viewer, answers=False)
+    limit = page.native().max_unanswered
+    for _ in range(3 * limit):
+        viewer.camera.zoom *= 1.1
+        qtbot.wait(20)
+    assert len(page.messages) == limit
+    page.answer()
+    qtbot.waitUntil(lambda: len(page.messages) == limit + 1)
+    assert 'video' in page.messages[-1]  # with the latest view
+    np.testing.assert_array_equal(page.native()._frame, page.native()._ready_gpu().render_to_array())
+
+
+def test_moving_interrupts_sharpening(show, qtbot):
+    viewer = make_viewer()
+    page = show(viewer, answers=False)
+    page.native().max_unanswered = 1
+    qtbot.waitUntil(lambda: page.count('video') == 1)
+    qtbot.wait(300)
+    page.answer()
+    qtbot.waitUntil(lambda: page.count('image') == 1)
+    viewer.camera.zoom *= 2
+    page.answer()
+    qtbot.waitUntil(lambda: len(page.messages) == 3)
+    assert 'video' in page.messages[-1]
+
+
+def test_resizing_and_failures_start_a_new_stream(show, qtbot):
+    page = show(make_viewer())
+    qtbot.waitUntil(lambda: page.count('video') == 1)
+    page.session.receive({'type': 'resize', 'width': 201, 'height': 101, 'ratio': 1})
+    qtbot.waitUntil(lambda: page.count('video') == 2)
+    assert page.messages[-1]['size'] == [201, 101]
+    assert page.messages[-1]['codec']
+    page.answers = False
+    page.native()._unanswered = 1
+    page.answer(failed=True)
+    qtbot.waitUntil(lambda: page.count('video') == 3)
+    assert [m for m in page.messages if 'video' in m][-1]['codec']
+
+
+def test_controls_update_without_a_new_picture(show, qtbot):
+    viewer = make_viewer()
+    page = show(viewer)
+    qtbot.waitUntil(lambda: page.count('video') == 1)
+    viewer.layers[0].name = 'renamed'
+    qtbot.waitUntil(lambda: page.states[-1]['layers'][0]['name'] == 'renamed')
+    assert page.count('video') == 1
+
+
+def test_server_says_what_draws(qtbot):
+    import threading
+    import urllib.request
+
+    from napari_bovista.web import serve
+
+    server = serve(ViewerModel(), port=0, render='server')
+    result = []
+    thread = threading.Thread(target=lambda: result.append(urllib.request.urlopen(server.url + 'settings.json').read()))
+    thread.start()
+    thread.join(5)
+    server.close()
+    assert json.loads(result[0]) == {'render': 'server'}
+    with pytest.raises(ValueError, match='render must be'):
+        serve(ViewerModel(), port=0, render='elsewhere')

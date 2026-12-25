@@ -30,6 +30,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog='python -m napari_bovista.web', description=__doc__)
     parser.add_argument('files', nargs='*', help='files to open; a sample if there are none')
     parser.add_argument('--port', type=int, default=8765)
+    parser.add_argument(
+        '--render', choices=['browser', 'server'], default='browser',
+        help='what draws: the browser (default), or this computer, which then sends video',
+    )
     parser.add_argument('--no-browser', action='store_true', help="don't open the page")
     args = parser.parse_args()
 
@@ -47,7 +51,7 @@ def main() -> None:
         viewer.open(args.files)
     else:
         add_sample(viewer)
-    server = serve(viewer, port=args.port)
+    server = serve(viewer, port=args.port, render=args.render)
     print(f'napari is at {server.url} (Ctrl+C to stop)', flush=True)
     if not args.no_browser:
         webbrowser.open(server.url)
