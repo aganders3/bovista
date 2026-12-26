@@ -5,10 +5,9 @@ import weakref
 
 import numpy as np
 import pytest
-from conftest import canvas_of, shoot
+from conftest import LEFT, canvas_of, drag, send_mouse, set_frame, shoot
 from napari.components._viewer_constants import CanvasPosition
 from qtpy.QtCore import QEvent
-from test_canvas import LEFT, drag, send_mouse
 
 
 @pytest.fixture
@@ -16,12 +15,6 @@ def viewer(make_viewer):
     viewer = make_viewer()
     viewer.canvas.background_color_override = 'black'
     return viewer
-
-
-def set_frame(viewer):
-    """5 pixels per unit, from world (0, 0) to (40, 60)."""
-    viewer.scene.camera.center = (0, 20, 30)
-    viewer.scene.camera.zoom = 5
 
 
 def box_of(image):

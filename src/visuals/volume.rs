@@ -4,7 +4,7 @@ const _SHADER_HASH: &str = env!("SHADER_HASH");
 use crate::visual::{BlendMode, ColorMode, DepthUse, Transform, Visual};
 use crate::visuals::colormap::ColormapLut;
 use crate::visuals::virtual_texture::{LodLevelConfig, PendingChunks, VirtualTextureData};
-use crate::visuals::gpu_structs::{blend_state, depth_range_layout, depth_state, ClipPlanes, AABB, VolumeVertex, VolumeUniforms, VTUniforms, VT_MAX_LODS};
+use crate::visuals::gpu_structs::{blend_state, depth_range_layout, depth_state, ClipPlanes, VolumeVertex, VolumeUniforms, VTUniforms};
 use std::collections::HashMap;
 use wgpu::RenderPass;
 
@@ -45,35 +45,33 @@ impl VolumeRenderMode {
         }
     }
 
-    /// Extras and depth only get a pipeline of their own because they slow down
-    /// the others.
-    fn fragment_entry(self, extras: &VolumeUniformExtras, with_depth: bool, depth_use: DepthUse) -> &'static str {
-        match self {
-            Self::Translucent if depth_use == DepthUse::Reads && extras.debug_mode != 0 => "fs_translucent_debug_between",
-            Self::Translucent if depth_use == DepthUse::Reads => "fs_translucent_between",
-            Self::Average if depth_use == DepthUse::Reads => "fs_average_between",
-            Self::Mip if depth_use == DepthUse::Reads && extras.attenuation != 0.0 => "fs_attenuated_mip_between",
-            Self::Mip if depth_use == DepthUse::Reads => "fs_mip_between",
-            Self::Mip if with_depth && extras.attenuation != 0.0 => "fs_attenuated_mip_depth",
-            Self::Mip if with_depth      => "fs_mip_depth",
-            Self::Minip if with_depth    => "fs_minip_depth",
-            Self::Iso if with_depth      => "fs_iso_depth",
-            Self::LabelIso if with_depth => "fs_label_iso_depth",
+    /// The name of the fragment entry point, in two parts. Extras and depth only get a
+    /// pipeline of their own because they slow down the others.
+    fn fragment_entry(
+        self, extras: &VolumeUniformExtras, with_depth: bool, depth_use: DepthUse,
+    ) -> (&'static str, &'static str) {
+        let mode = match self {
             Self::Translucent if extras.debug_mode != 0 => "fs_translucent_debug",
-            Self::Translucent   => "fs_translucent",
+            Self::Translucent => "fs_translucent",
             Self::Mip if extras.attenuation != 0.0 => "fs_attenuated_mip",
-            Self::Mip           => "fs_mip",
-            Self::Minip         => "fs_minip",
-            Self::Average       => "fs_average",
-            Self::Iso           => "fs_iso",
-            Self::LabelIso      => "fs_label_iso",
-        }
+            Self::Mip => "fs_mip",
+            Self::Minip => "fs_minip",
+            Self::Average => "fs_average",
+            Self::Iso => "fs_iso",
+            Self::LabelIso => "fs_label_iso",
+        };
+        let depth = match depth_use {
+            DepthUse::Reads => "_between",
+            _ if with_depth => "_depth",
+            _ => "",
+        };
+        (mode, depth)
     }
 }
 
 /// Fragment entry point, blend mode, whether to interpolate, and whether the colormap's
 /// alpha counts.
-type PipelineKey = (&'static str, BlendMode, bool, bool);
+type PipelineKey = ((&'static str, &'static str), BlendMode, bool, bool);
 
 /// Mode-specific values that go into the volume uniform buffer each frame.
 /// Each concrete visual fills only the fields its shader actually reads.
@@ -343,9 +341,17 @@ impl VolumeCore {
 
         // ── Shader and layout; pipelines are built on first use ──────────────────────────────────────────
         let shader_source = if vt.holds_colors() {
-            concat!(include_str!("../shaders/volume_rgba.wgsl"), include_str!("../shaders/volume_raymarch.wgsl"))
+            concat!(
+                include_str!("../shaders/vt_common.wgsl"),
+                include_str!("../shaders/volume_rgba.wgsl"),
+                include_str!("../shaders/volume_raymarch.wgsl"),
+            )
         } else {
-            concat!(include_str!("../shaders/volume_scalar.wgsl"), include_str!("../shaders/volume_raymarch.wgsl"))
+            concat!(
+                include_str!("../shaders/vt_common.wgsl"),
+                include_str!("../shaders/volume_scalar.wgsl"),
+                include_str!("../shaders/volume_raymarch.wgsl"),
+            )
         };
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Volume Ray March Shader"),
@@ -388,7 +394,7 @@ impl VolumeCore {
             reading_pipeline_layout,
             surface_format,
             pipelines: HashMap::new(),
-            pipeline_key: ("", BlendMode::Normal, false, false),
+            pipeline_key: (("", ""), BlendMode::Normal, false, false),
             depth_use: DepthUse::InOrder,
             contrast_limits: (0.0, 1.0),
             relative_step_size: 1.0,
@@ -424,6 +430,7 @@ impl VolumeCore {
         if self.pipelines.contains_key(&self.pipeline_key) {
             return;
         }
+        let entry = format!("{}{}", entry.0, entry.1);
         let constants = [
             ("LINEAR", self.interpolate as u32 as f64),
             ("FILTERABLE", self.filterable as u32 as f64),
@@ -441,7 +448,7 @@ impl VolumeCore {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &self.shader,
-                entry_point: Some(self.pipeline_key.0),
+                entry_point: Some(&entry),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: self.surface_format,
                     blend: Some(blend_state(self.blend_mode)),
@@ -492,54 +499,29 @@ impl VolumeCore {
         self.vt.prepare_volume(queue, self.frame_number, camera_info);
 
         let vt = &self.vt;
-        let lod0 = &vt.levels[0];
-        let vol_min = [lod0.translation.2, lod0.translation.1, lod0.translation.0];
-        let vol_max = [
-            vol_min[0] + lod0.volume_size.2 as f32 * lod0.voxel_size.2,
-            vol_min[1] + lod0.volume_size.1 as f32 * lod0.voxel_size.1,
-            vol_min[2] + lod0.volume_size.0 as f32 * lod0.voxel_size.0,
-        ];
-
-        // VT uniforms (identical pattern to Image).
+        let vol_aabb = vt.volume_aabb();
         let vt_uniforms = VTUniforms {
-            atlas_cols: vt.atlas_cols,
-            atlas_rows: vt.atlas_rows,
-            atlas_tile_pitch_x: 1.0 / vt.atlas_cols as f32,
-            atlas_tile_pitch_y: 1.0 / vt.atlas_rows as f32,
-            atlas_tile_pitch_z: 1.0 / vt.atlas_layers as f32,
-            lod_count: vt.levels.len().min(VT_MAX_LODS) as u32,
             contrast_min: self.contrast_limits.0 / vt.value_scale(),
             contrast_max: self.contrast_limits.1 / vt.value_scale(),
-            debug_mode: extras.debug_mode,
-            page_table_width: vt.page_table.width,
-            target_lod: vt.cached_ideal_lod as u32,
-            desired_t: vt.desired_t(),
-            // Volumes apply opacity via VolumeUniforms.opacity (the raymarch
-            // shader reads `vol.opacity`); this field is unused by the volume
-            // shader but kept consistent.
-            opacity: self.opacity,
             // Only fs_label_iso reads color_mode and label_seed; the intensity
             // modes are selected by fragment entry.
             color_mode: self.color_mode.as_u32(),
             label_seed: self.label_seed,
             display_colors: self.display_colors as u32,
-            interpolate: self.interpolate as u32,
             clip_count: self.clip_planes.len() as u32,
-            apron: vt.apron(),
-            _pad: 0,
-            lods: vt.lod_infos(),
-            clip_planes: self.clip_planes.in_volume_uv(&AABB::new(vol_min.into(), vol_max.into())),
+            clip_planes: self.clip_planes.in_volume_uv(&vol_aabb),
+            ..vt.uniforms()
         };
 
-        let lod0_dims = [lod0.volume_size.2, lod0.volume_size.1, lod0.volume_size.0];
+        let (depth, height, width) = vt.levels[0].volume_size;
         let vol_uniforms = VolumeUniforms {
-            vol_min,
+            vol_min: vol_aabb.min.into(),
             relative_step_size: self.relative_step_size,
-            vol_max,
+            vol_max: vol_aabb.max.into(),
             density_scale: extras.density_scale,
             camera_pos: camera_info.position.into(),
             early_exit_alpha: extras.early_exit_alpha,
-            lod0_dims,
+            lod0_dims: [width, height, depth],
             debug_mode: extras.debug_mode,
             iso_threshold: extras.iso_threshold,
             attenuation: extras.attenuation,
@@ -694,6 +676,48 @@ macro_rules! impl_common_volume_methods {
     };
 }
 
+/// The constructors of a volume type, given its mode and the initial values of its fields
+/// other than `core`.
+macro_rules! volume_constructors {
+    ($ty:ident, $mode:ident { $($fields:tt)* }) => {
+        impl $ty {
+            pub fn new(
+                device: &wgpu::Device,
+                queue: &wgpu::Queue,
+                surface_format: wgpu::TextureFormat,
+                camera_bind_group_layout: &wgpu::BindGroupLayout,
+                lod_levels: Vec<LodLevelConfig>,
+                max_tiles: usize,
+                atlas_count: usize,
+            ) -> Self {
+                Self::with_format(
+                    device, queue, surface_format, camera_bind_group_layout, lod_levels,
+                    max_tiles, atlas_count, wgpu::TextureFormat::R16Float,
+                )
+            }
+
+            /// Like `new`, choosing the atlas voxel format; see [`crate::Image::with_format`].
+            #[allow(clippy::too_many_arguments)]
+            pub fn with_format(
+                device: &wgpu::Device,
+                _queue: &wgpu::Queue,
+                surface_format: wgpu::TextureFormat,
+                camera_bind_group_layout: &wgpu::BindGroupLayout,
+                lod_levels: Vec<LodLevelConfig>,
+                max_tiles: usize,
+                atlas_count: usize,
+                atlas_format: wgpu::TextureFormat,
+            ) -> Self {
+                let core = VolumeCore::new(
+                    device, surface_format, camera_bind_group_layout,
+                    lod_levels, max_tiles, atlas_count, atlas_format, VolumeRenderMode::$mode,
+                );
+                Self { core, $($fields)* }
+            }
+        }
+    };
+}
+
 // ── Concrete volume visual types ────────────────────────────────────────────
 
 /// Direct volume rendering with front-to-back alpha compositing (Beer-Lambert).
@@ -705,45 +729,17 @@ pub struct DirectVolume {
     debug_mode: u32,
 }
 
+volume_constructors!(DirectVolume, Translucent {
+    density_scale: 0.01,
+    // 0.90 (vs the classic 0.95): terminate once the ray is 90% opaque.
+    // The last 10% of transmittance contributes negligibly to the final
+    // pixel, so this trims tail steps in dense regions for ~no visible
+    // change. Tunable per-visual via set_early_exit_alpha.
+    early_exit_alpha: 0.90,
+    debug_mode: 0,
+});
+
 impl DirectVolume {
-    pub fn new(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        surface_format: wgpu::TextureFormat,
-        camera_bind_group_layout: &wgpu::BindGroupLayout,
-        lod_levels: Vec<LodLevelConfig>,
-        max_tiles: usize,
-        atlas_count: usize,
-    ) -> Self {
-        Self::with_format(
-            device, queue, surface_format, camera_bind_group_layout, lod_levels,
-            max_tiles, atlas_count, wgpu::TextureFormat::R16Float,
-        )
-    }
-
-    /// Like `new`, choosing the atlas voxel format; see [`crate::Image::with_format`].
-    #[allow(clippy::too_many_arguments)]
-    pub fn with_format(
-        device: &wgpu::Device,
-        _queue: &wgpu::Queue,
-        surface_format: wgpu::TextureFormat,
-        camera_bind_group_layout: &wgpu::BindGroupLayout,
-        lod_levels: Vec<LodLevelConfig>,
-        max_tiles: usize,
-        atlas_count: usize,
-        atlas_format: wgpu::TextureFormat,
-    ) -> Self {
-        let core = VolumeCore::new(
-            device, surface_format, camera_bind_group_layout,
-            lod_levels, max_tiles, atlas_count, atlas_format, VolumeRenderMode::Translucent,
-        );
-        // 0.90 (vs the classic 0.95): terminate once the ray is 90% opaque.
-        // The last 10% of transmittance contributes negligibly to the final
-        // pixel, so this trims tail steps in dense regions for ~no visible
-        // change. Tunable per-visual via set_early_exit_alpha.
-        Self { core, density_scale: 0.01, early_exit_alpha: 0.90, debug_mode: 0 }
-    }
-
     /// Per-step extinction multiplier. Higher = denser/more opaque volume.
     pub fn set_density_scale(&mut self, scale: f32) { self.density_scale = scale; }
 
@@ -785,41 +781,9 @@ pub struct MipVolume {
     attenuation: f32,
 }
 
+volume_constructors!(MipVolume, Mip { attenuation: 0.0 });
+
 impl MipVolume {
-    pub fn new(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        surface_format: wgpu::TextureFormat,
-        camera_bind_group_layout: &wgpu::BindGroupLayout,
-        lod_levels: Vec<LodLevelConfig>,
-        max_tiles: usize,
-        atlas_count: usize,
-    ) -> Self {
-        Self::with_format(
-            device, queue, surface_format, camera_bind_group_layout, lod_levels,
-            max_tiles, atlas_count, wgpu::TextureFormat::R16Float,
-        )
-    }
-
-    /// Like `new`, choosing the atlas voxel format; see [`crate::Image::with_format`].
-    #[allow(clippy::too_many_arguments)]
-    pub fn with_format(
-        device: &wgpu::Device,
-        _queue: &wgpu::Queue,
-        surface_format: wgpu::TextureFormat,
-        camera_bind_group_layout: &wgpu::BindGroupLayout,
-        lod_levels: Vec<LodLevelConfig>,
-        max_tiles: usize,
-        atlas_count: usize,
-        atlas_format: wgpu::TextureFormat,
-    ) -> Self {
-        let core = VolumeCore::new(
-            device, surface_format, camera_bind_group_layout,
-            lod_levels, max_tiles, atlas_count, atlas_format, VolumeRenderMode::Mip,
-        );
-        Self { core, attenuation: 0.0 }
-    }
-
     /// Falloff coefficient per accumulated normalised density.
     /// 0.0 = plain MIP. Larger = stronger near-camera emphasis.
     pub fn set_attenuation(&mut self, attenuation: f32) {
@@ -838,42 +802,7 @@ impl_volume_visual!(MipVolume, |me| VolumeUniformExtras {
 /// Minimum Intensity Projection.
 pub struct MinipVolume { core: VolumeCore }
 
-impl MinipVolume {
-    pub fn new(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        surface_format: wgpu::TextureFormat,
-        camera_bind_group_layout: &wgpu::BindGroupLayout,
-        lod_levels: Vec<LodLevelConfig>,
-        max_tiles: usize,
-        atlas_count: usize,
-    ) -> Self {
-        Self::with_format(
-            device, queue, surface_format, camera_bind_group_layout, lod_levels,
-            max_tiles, atlas_count, wgpu::TextureFormat::R16Float,
-        )
-    }
-
-    /// Like `new`, choosing the atlas voxel format; see [`crate::Image::with_format`].
-    #[allow(clippy::too_many_arguments)]
-    pub fn with_format(
-        device: &wgpu::Device,
-        _queue: &wgpu::Queue,
-        surface_format: wgpu::TextureFormat,
-        camera_bind_group_layout: &wgpu::BindGroupLayout,
-        lod_levels: Vec<LodLevelConfig>,
-        max_tiles: usize,
-        atlas_count: usize,
-        atlas_format: wgpu::TextureFormat,
-    ) -> Self {
-        let core = VolumeCore::new(
-            device, surface_format, camera_bind_group_layout,
-            lod_levels, max_tiles, atlas_count, atlas_format, VolumeRenderMode::Minip,
-        );
-        Self { core }
-    }
-}
-
+volume_constructors!(MinipVolume, Minip {});
 impl_common_volume_methods!(MinipVolume);
 impl_volume_visual!(MinipVolume, |_me| VolumeUniformExtras::default());
 
@@ -882,42 +811,7 @@ impl_volume_visual!(MinipVolume, |_me| VolumeUniformExtras::default());
 /// Mean intensity along the ray.
 pub struct AverageVolume { core: VolumeCore }
 
-impl AverageVolume {
-    pub fn new(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        surface_format: wgpu::TextureFormat,
-        camera_bind_group_layout: &wgpu::BindGroupLayout,
-        lod_levels: Vec<LodLevelConfig>,
-        max_tiles: usize,
-        atlas_count: usize,
-    ) -> Self {
-        Self::with_format(
-            device, queue, surface_format, camera_bind_group_layout, lod_levels,
-            max_tiles, atlas_count, wgpu::TextureFormat::R16Float,
-        )
-    }
-
-    /// Like `new`, choosing the atlas voxel format; see [`crate::Image::with_format`].
-    #[allow(clippy::too_many_arguments)]
-    pub fn with_format(
-        device: &wgpu::Device,
-        _queue: &wgpu::Queue,
-        surface_format: wgpu::TextureFormat,
-        camera_bind_group_layout: &wgpu::BindGroupLayout,
-        lod_levels: Vec<LodLevelConfig>,
-        max_tiles: usize,
-        atlas_count: usize,
-        atlas_format: wgpu::TextureFormat,
-    ) -> Self {
-        let core = VolumeCore::new(
-            device, surface_format, camera_bind_group_layout,
-            lod_levels, max_tiles, atlas_count, atlas_format, VolumeRenderMode::Average,
-        );
-        Self { core }
-    }
-}
-
+volume_constructors!(AverageVolume, Average {});
 impl_common_volume_methods!(AverageVolume);
 impl_volume_visual!(AverageVolume, |_me| VolumeUniformExtras::default());
 
@@ -931,41 +825,9 @@ pub struct IsosurfaceVolume {
     use_colormap: bool,
 }
 
+volume_constructors!(IsosurfaceVolume, Iso { iso_threshold: 0.5, use_colormap: false });
+
 impl IsosurfaceVolume {
-    pub fn new(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        surface_format: wgpu::TextureFormat,
-        camera_bind_group_layout: &wgpu::BindGroupLayout,
-        lod_levels: Vec<LodLevelConfig>,
-        max_tiles: usize,
-        atlas_count: usize,
-    ) -> Self {
-        Self::with_format(
-            device, queue, surface_format, camera_bind_group_layout, lod_levels,
-            max_tiles, atlas_count, wgpu::TextureFormat::R16Float,
-        )
-    }
-
-    /// Like `new`, choosing the atlas voxel format; see [`crate::Image::with_format`].
-    #[allow(clippy::too_many_arguments)]
-    pub fn with_format(
-        device: &wgpu::Device,
-        _queue: &wgpu::Queue,
-        surface_format: wgpu::TextureFormat,
-        camera_bind_group_layout: &wgpu::BindGroupLayout,
-        lod_levels: Vec<LodLevelConfig>,
-        max_tiles: usize,
-        atlas_count: usize,
-        atlas_format: wgpu::TextureFormat,
-    ) -> Self {
-        let core = VolumeCore::new(
-            device, surface_format, camera_bind_group_layout,
-            lod_levels, max_tiles, atlas_count, atlas_format, VolumeRenderMode::Iso,
-        );
-        Self { core, iso_threshold: 0.5, use_colormap: false }
-    }
-
     pub fn set_iso_threshold(&mut self, threshold: f32) {
         self.iso_threshold = threshold.clamp(0.0, 1.0);
     }
@@ -993,42 +855,9 @@ pub struct LabelVolume {
     core: VolumeCore,
 }
 
+volume_constructors!(LabelVolume, LabelIso {});
+
 impl LabelVolume {
-    pub fn new(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        surface_format: wgpu::TextureFormat,
-        camera_bind_group_layout: &wgpu::BindGroupLayout,
-        lod_levels: Vec<LodLevelConfig>,
-        max_tiles: usize,
-        atlas_count: usize,
-    ) -> Self {
-        Self::with_format(
-            device, queue, surface_format, camera_bind_group_layout, lod_levels,
-            max_tiles, atlas_count, wgpu::TextureFormat::R16Float,
-        )
-    }
-
-    /// Like `new`, choosing the atlas voxel format; see [`crate::Image::with_format`].
-    #[allow(clippy::too_many_arguments)]
-    pub fn with_format(
-        device: &wgpu::Device,
-        _queue: &wgpu::Queue,
-        surface_format: wgpu::TextureFormat,
-        camera_bind_group_layout: &wgpu::BindGroupLayout,
-        lod_levels: Vec<LodLevelConfig>,
-        max_tiles: usize,
-        atlas_count: usize,
-        atlas_format: wgpu::TextureFormat,
-    ) -> Self {
-        let mut core = VolumeCore::new(
-            device, surface_format, camera_bind_group_layout,
-            lod_levels, max_tiles, atlas_count, atlas_format, VolumeRenderMode::LabelIso,
-        );
-        core.set_colormap(&crate::visuals::label_colors::categorical_colormap());
-        Self { core }
-    }
-
     /// Reshuffle the label→color mapping (napari "shuffle colors").
     pub fn set_label_seed(&mut self, seed: f32) { self.core.set_label_seed(seed); }
 
@@ -1038,3 +867,42 @@ impl LabelVolume {
 
 impl_common_volume_methods!(LabelVolume);
 impl_volume_visual!(LabelVolume, |_me| VolumeUniformExtras::default());
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{HashMap, HashSet};
+
+    /// Safari 26 refuses a pipeline that sets an override its entry point doesn't use.
+    #[test]
+    fn every_entry_point_uses_every_override() {
+        let source: String = include_str!("../shaders/volume_raymarch.wgsl")
+            .lines()
+            .map(|line| line.split("//").next().unwrap().to_owned() + "\n")
+            .collect();
+        let words = |text: &str| -> HashSet<String> {
+            text.split(|c: char| !c.is_alphanumeric() && c != '_').map(str::to_owned).collect()
+        };
+        let overrides: Vec<&str> =
+            source.split("\noverride ").skip(1).map(|rest| rest.split(':').next().unwrap()).collect();
+        assert_eq!(overrides.len(), 4);
+        let functions: HashMap<&str, HashSet<String>> = source
+            .split("\nfn ")
+            .skip(1)
+            .map(|rest| (rest.split('(').next().unwrap(), words(rest.split("\n}").next().unwrap())))
+            .collect();
+
+        let entries: Vec<&str> = functions.keys().copied().filter(|name| name.starts_with("fs_")).collect();
+        assert!(entries.len() > 10);
+        for entry in entries {
+            let (mut used, mut reached, mut next) = (HashSet::new(), HashSet::new(), vec![entry]);
+            while let Some(name) = next.pop() {
+                if !reached.insert(name) { continue; }
+                used.extend(&functions[name]);
+                next.extend(functions.keys().filter(|other| functions[name].contains(**other)));
+            }
+            for name in &overrides {
+                assert!(used.contains(&name.to_string()), "{entry} doesn't use {name}");
+            }
+        }
+    }
+}

@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::cell::RefCell;
 
 use crate::visual::Visual;
-use crate::visuals::gpu_structs::TileData;
+use crate::visuals::gpu_structs::{ClipPlanes, TileData, MAX_CLIP_PLANES};
 
 /// Pack a uint16 tile into `TileData`, normalizing the full u16 range to
 /// [0, 1] and storing as R16Float (the atlas format).
@@ -185,6 +185,23 @@ pub fn check_color_tile(
         _ if atlas == tile => Ok(()),
         wgpu::TextureFormat::Rgba8Unorm => Err("uint8 colors need an rgba8unorm atlas"),
         _ => Err("float32 colors need an rgba16float atlas"),
+    }
+}
+
+/// Clip planes from positions and normals, or why there can't be that many.
+pub fn clip_planes(planes: &[[[f32; 3]; 2]]) -> Result<ClipPlanes, String> {
+    if planes.len() > MAX_CLIP_PLANES {
+        return Err(format!("at most {MAX_CLIP_PLANES} clip planes are supported, got {}", planes.len()));
+    }
+    Ok(ClipPlanes::new(planes))
+}
+
+/// Whether an array has a row for each element. If not, says so.
+pub fn check_length(name: &str, length: usize, expected: usize) -> Result<(), String> {
+    if length == expected {
+        Ok(())
+    } else {
+        Err(format!("{name} has {length} rows, expected {expected}"))
     }
 }
 

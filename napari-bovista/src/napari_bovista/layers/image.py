@@ -32,10 +32,9 @@ def color_scale(dtype: np.dtype) -> float:
     return float(np.iinfo(dtype).max) if dtype.kind in 'iu' else 1.0
 
 
-def colormap_table(layer: Any) -> np.ndarray:
-    """(256, 4) uint8 colors across the layer's contrast limits."""
-    colors = layer.colormap.map(np.linspace(0, 1, 256) ** float(layer.gamma))
-    return np.round(np.asarray(colors) * 255).clip(0, 255).astype(np.uint8)
+def colormap_table(colormap: Any, gamma: float) -> np.ndarray:
+    """(256, 4) uint8 colors from the lower to the upper contrast limit."""
+    return to_uint8(np.asarray(colormap.map(np.linspace(0, 1, 256) ** float(gamma))))
 
 
 def tone_table(layer: Any) -> np.ndarray:
@@ -54,7 +53,7 @@ class BovistaImageLayer(BovistaScalarFieldLayer):
         ):
             emitter.connect(self._on_appearance_change)
 
-    def _visual_class(self) -> str | None:
+    def _visual_class(self) -> str:
         in_3d = self._is_volume() if self.layer.rgb else self.layer._slice_input.ndisplay == 3
         if not in_3d or str(self.layer.depiction) == 'plane':
             return 'Image'
@@ -95,7 +94,7 @@ class BovistaImageLayer(BovistaScalarFieldLayer):
         in_3d = layer._slice_input.ndisplay == 3
         visual.set_interpolation(str(layer.interpolation3d if in_3d else layer.interpolation2d) != 'nearest')
 
-        colors = tone_table(layer) if layer.rgb else colormap_table(layer)
+        colors = tone_table(layer) if layer.rgb else colormap_table(layer.colormap, layer.gamma)
         if class_name == 'DirectVolume':
             levels = np.linspace(0, 1, 256)
             if not layer.rgb:

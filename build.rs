@@ -3,6 +3,7 @@ use std::hash::{Hash, Hasher};
 
 fn main() {
     let shaders = [
+        "src/shaders/vt_common.wgsl",
         "src/shaders/virtual_tile.wgsl",
         "src/shaders/volume_raymarch.wgsl",
         "src/shaders/volume_scalar.wgsl",

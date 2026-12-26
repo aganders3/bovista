@@ -13,7 +13,7 @@
 // to three times as fast.
 //
 // Voxels hold a value or a color. What differs is in volume_scalar.wgsl and
-// volume_rgba.wgsl, one of which is put before this file.
+// volume_rgba.wgsl, one of which is put before this file, after vt_common.wgsl.
 //
 // Bind groups:
 //   0 — camera (view_proj matrix; shared with all other visuals)
@@ -31,55 +31,6 @@
 //   fs_iso            — First-hit isosurface with Phong shading and a sub-voxel
 //                       bisection refinement against the smooth (trilinear)
 //                       field; gradient stencil sized to the resident LOD.
-
-struct VTLodInfo {
-    // Number of tiles (ceil) in (x, y, z) at this LOD — used for page-table index.
-    grid_dims: vec3<u32>,
-    _pad: u32,
-    // Extent of one tile in volume UV.
-    tile_scale: vec3<f32>,
-    _pad2: f32,
-    // Voxels of this LOD per unit of volume UV.
-    uv_to_voxel: vec3<f32>,
-    _pad3: f32,
-    // Voxel counts of this LOD, and of one of its tiles.
-    volume_dims: vec3<u32>,
-    _pad4: u32,
-    tile_dims: vec3<u32>,
-    _pad5: u32,
-}
-
-struct VTUniforms {
-    atlas_cols: u32,
-    atlas_rows: u32,
-    atlas_tile_pitch_x: f32,
-    atlas_tile_pitch_y: f32,
-    atlas_tile_pitch_z: f32,
-    lod_count: u32,
-    contrast_min: f32,
-    contrast_max: f32,
-    debug_mode: u32,
-    page_table_width: u32,
-    target_lod: u32,
-    desired_t: u32,
-    // Mirror of the Rust VTUniforms: opacity + color_mode + label_seed + 1 pad
-    // keep `lods` 16-byte aligned. color_mode/label_seed are used by
-    // fs_label_iso only.
-    opacity: f32,
-    color_mode: u32,
-    label_seed: f32,
-    // 0: colormap is linear light, encode on output. 1: display values.
-    display_colors: u32,
-    // The slice shader's; here it's LINEAR.
-    interpolate: u32,
-    clip_count: u32,
-    // Voxels of the next tiles that each atlas slot holds after its own, per axis.
-    apron: u32,
-    _pad: u32,
-    lods: array<VTLodInfo, 16>,
-    // The visible side of plane i is where dot(xyz, uv) + w >= 0.
-    clip_planes: array<vec4<f32>, 8>,
-}
 
 struct VolumeUniforms {
     vol_min: vec3<f32>,
@@ -117,29 +68,9 @@ struct VolumeUniforms {
     model: mat4x4<f32>,
 }
 
-// ── Group 0: camera ──────────────────────────────────────────────────────────
+// ── Group 1: volume state; the rest is in vt_common.wgsl ─────────────────────
 
-struct CameraUniforms {
-    view_proj: mat4x4<f32>,
-}
-
-@group(0) @binding(0) var<uniform> camera: CameraUniforms;
-
-// ── Group 1: virtual texture resources + volume state ────────────────────────
-//
-// 4 atlas textures are always bound (MAX_ATLAS_COUNT). Unused entries are
-// 1×1×1 dummies on the CPU side; the shader's switch on atlas_id never
-// indexes them at runtime. This lets a single visual hold up to
-// MAX_ATLAS_COUNT × per-resource-cap of voxel data — Chrome's ~2 GiB cap
-// otherwise limits one atlas regardless of how much VRAM the GPU has.
-
-@group(1) @binding(0) var atlas0: texture_3d<f32>;
-@group(1) @binding(1) var atlas1: texture_3d<f32>;
-@group(1) @binding(2) var atlas2: texture_3d<f32>;
-@group(1) @binding(3) var atlas3: texture_3d<f32>;
 @group(1) @binding(4) var atlas_sampler: sampler;
-@group(1) @binding(5) var page_table: texture_2d_array<u32>;
-@group(1) @binding(6) var<uniform> vt: VTUniforms;
 @group(1) @binding(7) var<uniform> vol: VolumeUniforms;
 
 // Known when a pipeline is made, so that shaders don't have what they don't need.
@@ -162,14 +93,6 @@ fn load_atlas(atlas_id: u32, texel: vec3u) -> Voxel {
         default: { return to_voxel(textureLoad(atlas0, texel, 0)); }
     }
 }
-
-// ── Group 2: colormap LUT ────────────────────────────────────────────────────
-
-// 2D 256×1 instead of 1D 256 — works around a naga GLSL bug where 1D
-// Rgba8Unorm textures sampled on NVIDIA GL 4.6 zero out the RGB channels
-// (alpha is preserved).
-@group(2) @binding(0) var colormap: texture_2d<f32>;
-@group(2) @binding(1) var colormap_sampler: sampler;
 
 // ── Group 3: depths to draw between ──────────────────────────────────────────
 
@@ -195,33 +118,6 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.clip_position = camera.view_proj * (vol.model * vec4f(local, 1.0));
     out.local_pos = local;
     return out;
-}
-
-// ── sRGB encoding (for linear-format surfaces) ────────────────────────────────
-
-fn linear_to_srgb_channel(c: f32) -> f32 {
-    if c <= 0.0031308 { return c * 12.92; }
-    return 1.055 * pow(c, 1.0 / 2.4) - 0.055;
-}
-fn encode_srgb(c: vec4f) -> vec4f {
-    return vec4f(linear_to_srgb_channel(c.r),
-                 linear_to_srgb_channel(c.g),
-                 linear_to_srgb_channel(c.b),
-                 c.a);
-}
-
-// Colormap coordinate that puts 0 and 1 on the centers of the first and last
-// of the 256 entries, so the full range of the map is reachable exactly.
-fn lut_coord(x: f32) -> f32 {
-    return (x * 255.0 + 0.5) / 256.0;
-}
-
-// LabelTable mode: colormap entry `id`. The table is 256 texels wide and as
-// many rows as it needs; IDs past the end are background.
-fn lookup_label(id: u32) -> vec4f {
-    let row = id / 256u;
-    if row >= textureDimensions(colormap).y { return vec4f(0.0); }
-    return textureLoad(colormap, vec2u(id % 256u, row), 0);
 }
 
 // ── Page-table sampling (see also virtual_tile.wgsl) ─────────────────────
@@ -390,6 +286,9 @@ struct RaySetup {
 
 fn setup_ray(exit_pos: vec3f) -> RaySetup {
     var s: RaySetup;
+    // Never so. Safari 26 refuses pipelines that set an override their entry point
+    // doesn't use, and all of them come through here.
+    if ATLAS_COUNT == 0u && LINEAR && FILTERABLE && COLORMAP_ALPHA { return s; }
     if vol.orthographic != 0u {
         // Parallel rays: start far enough back to be outside the box.
         s.ray_dir    = vol.view_dir;
@@ -1145,14 +1044,6 @@ fn iso(in: VertexOutput) -> vec4f {
 // the normal comes from the *binary foreground mask* (the raw ID field has no
 // meaningful gradient across categories), and the surface color is a hash of
 // the hit label's ID into the categorical colormap.
-
-// Integer label ID → stable coordinate in [0, 1) (mirror of virtual_tile.wgsl).
-fn hash01(id: u32, seed: u32) -> f32 {
-    var h = id * 747796405u + seed * 2891336453u + 2891336453u;
-    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
-    h = (h >> 22u) ^ h;
-    return f32(h) * (1.0 / 4294967296.0);
-}
 
 // Whether a raw value is part of a segment: any nonzero label, or with a label
 // table, any label whose color isn't fully transparent.

@@ -230,20 +230,29 @@ class BovistaCamera:
         if self._dims.ndisplay == 2:
             # PanZoomCamera: zoom around the cursor
             scale = (1 + PANZOOM_ZOOM_FACTOR) ** (dy * 30)
-            self._zoom_about(np.asarray(event.pos, float), scale)
+            self._move_and_zoom(event.pos, (0, 0), scale)
         else:
             cam.zoom = cam.zoom * WHEEL_3D_BASE**dy
 
-    def _zoom_about(self, pos: np.ndarray, scale: float) -> None:
+    def set_viewbox(self, viewbox: Any) -> None:
+        """Take the gestures that follow as being in this part of the canvas."""
+        self.viewbox_origin = np.array(viewbox.origin)
+        self.viewbox_size = np.maximum(viewbox.size, 1)
+
+    def _move_and_zoom(self, pos: Any, delta: Any, scale: float) -> None:
+        """Zoom by ``scale``, and have what was at ``pos - delta`` end up at ``pos``."""
         cam = self._camera
-        w, h = self.viewbox_size
-        offset = pos - self.viewbox_origin - np.array([w / 2, h / 2])
-        before = self._canvas_delta_to_world(offset)
-        new_zoom = cam.zoom * scale
-        after = before * cam.zoom / new_zoom
+        offset = np.asarray(pos, float) - self.viewbox_origin - np.asarray(self.viewbox_size, float) / 2
+        moved = self._canvas_delta_to_world(offset - np.asarray(delta, float))
+        moved = moved - self._canvas_delta_to_world(offset) / scale
         center = np.asarray(cam.center, float)
-        center[-2:] = center[-2:] + (before - after)
-        cam.update({'zoom': new_zoom, 'center': tuple(center)})
+        center[-len(moved) :] += moved
+        cam.update({'zoom': cam.zoom * scale, 'center': tuple(center)})
+
+    def pinch(self, pos: Any, delta: Any, scale: float) -> None:
+        """Two fingers whose middle moved by ``delta`` to ``pos``, and spread by ``scale``."""
+        cam = self._camera
+        self._move_and_zoom(pos, delta if cam.mouse_pan else (0, 0), scale if cam.mouse_zoom else 1)
 
     def _drag_2d(self, event: MouseEvent) -> bool:
         if event.modifiers:
@@ -260,7 +269,7 @@ class BovistaCamera:
             # vispy zooms per-axis; with a locked aspect the y component wins.
             # Dragging up zooms in, around the press position.
             scale = (1 + PANZOOM_ZOOM_FACTOR) ** (p1[1] - p2[1])
-            self._zoom_about(np.asarray(event.press_event.pos, float), scale)
+            self._move_and_zoom(event.press_event.pos, (0, 0), scale)
             return True
         return False
 

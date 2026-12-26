@@ -56,9 +56,8 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         return not self.layer.multiscale
 
     # -- subclass hooks --------------------------------------------------------
-    def _visual_class(self) -> str | None:
-        """Name of the bovista class for the current rendering mode, or None if
-        there is none."""
+    def _visual_class(self) -> str:
+        """Name of the bovista class for the current rendering mode."""
         raise NotImplementedError
 
     def _slice_values(self) -> np.ndarray:
@@ -92,8 +91,6 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
             self._colors_changed = True  # label tables depend on the data's dtype
 
         key = (self._visual_class(), self._source.geometry)
-        if key[0] is None:
-            return []
         if key != self._visual_key:
             self._create_visual(gpu, *key)
             self._visual_key = key

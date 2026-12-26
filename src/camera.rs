@@ -77,6 +77,42 @@ impl Camera {
         }
     }
 
+    /// Set everything at once. Pass either `ortho_height`, for an orthographic view,
+    /// or `fov_y` in degrees, for perspective.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_view(
+        &mut self,
+        position: [f32; 3],
+        target: [f32; 3],
+        up: [f32; 3],
+        near: f32,
+        far: f32,
+        ortho_height: Option<f32>,
+        fov_y: Option<f32>,
+        mirrored: bool,
+        aspect_ratio: f32,
+    ) -> Result<(), &'static str> {
+        match (ortho_height, fov_y) {
+            (Some(height), None) => {
+                self.projection_mode = ProjectionMode::Orthographic;
+                self.ortho_height = height;
+            }
+            (None, Some(degrees)) => {
+                self.projection_mode = ProjectionMode::Perspective;
+                self.fov_y = degrees.to_radians();
+            }
+            _ => return Err("Pass exactly one of ortho_height and fov_y"),
+        }
+        self.position = position.into();
+        self.target = target.into();
+        self.up = up.into();
+        self.near = near;
+        self.far = far;
+        self.mirrored = mirrored;
+        self.aspect_ratio = aspect_ratio;
+        Ok(())
+    }
+
     pub fn view_matrix(&self) -> Mat4 {
         let view = Mat4::look_at_rh(self.position, self.target, self.up);
         if self.mirrored {

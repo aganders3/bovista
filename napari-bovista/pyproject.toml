@@ -30,7 +30,7 @@ bovista = { path = ".." }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/napari_bovista"]
-artifacts = ["src/napari_bovista/web/static/pkg/*"]
+artifacts = ["src/napari_bovista/web/static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -7,7 +7,6 @@ from typing import Any
 
 import numpy as np
 from napari.layers.utils.interaction_box import generate_interaction_box_vertices
-from napari.settings import get_settings
 from napari.utils._units import compute_nice_ticks
 
 from napari_bovista.camera import camera_frame_xyz
