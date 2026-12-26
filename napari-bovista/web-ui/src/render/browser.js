@@ -1,7 +1,8 @@
-// Draws the frames that Python describes with bovista. ../remote.py explains them.
-import init, * as bovista from './pkg/bovista.js';
+// Draws the frames that Python describes with bovista. web/remote.py explains them.
 
+let bovista; // its module, which is built and served apart from the rest of the page
 let viewer;
+let lastScene;
 const visuals = new Map(); // by the id Python gave them
 
 /** bovista has the same methods in both languages, in the usual style of each. */
@@ -32,6 +33,7 @@ const operations = {
 };
 
 function draw(canvas, fail, { operations: list, scene }) {
+  lastScene = scene;
   viewer.clearScene();
   for (const [kind, ...args] of list) {
     try {
@@ -64,9 +66,10 @@ function draw(canvas, fail, { operations: list, scene }) {
 
 export async function start(canvas, fail) {
   if (!navigator.gpu) throw new Error("This browser doesn't support WebGPU.");
-  await init();
+  bovista = await import(/* @vite-ignore */ new URL('pkg/bovista.js', document.baseURI).href);
+  await bovista.default();
   viewer = await bovista.Viewer.new(canvas.id);
-  return (message) => new Promise((resolve) => {
+  const show = (message) => new Promise((resolve) => {
     requestAnimationFrame(() => {
       try {
         resolve(draw(canvas, fail, message));
@@ -76,4 +79,10 @@ export async function start(canvas, fail) {
       }
     });
   });
+  /** The picture as a PNG. The canvas only has one right after drawing. */
+  const capture = () => new Promise((resolve) => {
+    if (lastScene) draw(canvas, fail, { operations: [], scene: lastScene });
+    canvas.toBlob(resolve, 'image/png');
+  });
+  return { show, capture };
 }

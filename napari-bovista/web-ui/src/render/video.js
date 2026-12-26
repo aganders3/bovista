@@ -1,4 +1,4 @@
-// Shows the video and images that ../video.py makes.
+// Shows the video and images that web/video.py makes.
 
 // Decoders can ignore bad data without an error.
 const TIMEOUT_MS = 3000;
@@ -39,7 +39,7 @@ export async function start(canvas) {
   const context = canvas.getContext('2d', { alpha: false });
   let decoder;
 
-  return async ({ video, size, codec, image, top }) => {
+  const show = async ({ video, size, codec, image, top }) => {
     if (image) {
       const bitmap = await createImageBitmap(new Blob([image], { type: 'image/png' }));
       context.drawImage(bitmap, 0, top);
@@ -66,4 +66,6 @@ export async function start(canvas) {
     frame.close();
     return {};
   };
+  const capture = () => new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+  return { show, capture };
 }

@@ -40,6 +40,11 @@ class PageWidget(CanvasWidget):
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._send_next)
 
+    @property
+    def is_behind(self) -> bool:
+        """Whether a frame is still waiting to be sent or shown."""
+        return self._needs_frame or self._unanswered >= self.max_unanswered
+
     def devicePixelRatioF(self) -> float:  # noqa: N802
         return self._ratio
 

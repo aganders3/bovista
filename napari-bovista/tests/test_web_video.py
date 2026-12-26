@@ -61,7 +61,8 @@ class Page:
 
     def _receive(self, message):
         if isinstance(message, dict):
-            self.states.append(message)
+            if message['type'] == 'state':
+                self.states.append(message)
             return
         self.messages.append(read(message))
         self.screen.show(self.messages[-1])
@@ -193,7 +194,7 @@ def test_server_says_what_draws(qtbot):
 
     server = serve(ViewerModel(), port=0, render='server')
     result = []
-    thread = threading.Thread(target=lambda: result.append(urllib.request.urlopen(server.url + 'settings.json').read()))
+    thread = threading.Thread(target=lambda: result.append(urllib.request.urlopen(server.url.replace('?', 'settings.json?')).read()))
     thread.start()
     thread.join(5)
     server.close()

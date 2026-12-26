@@ -1,4 +1,4 @@
-// Reads the messages that ../remote.py explains.
+// Reads the messages that web/remote.py explains.
 
 const ARRAYS = { float32: Float32Array, uint32: Uint32Array, uint16: Uint16Array, uint8: Uint8Array };
 
