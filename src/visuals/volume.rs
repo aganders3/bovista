@@ -1,10 +1,10 @@
 // Force recompilation when any shader file changes.
 const _SHADER_HASH: &str = env!("SHADER_HASH");
 
-use crate::visual::{BlendMode, ColorMode, Transform, Visual};
+use crate::visual::{BlendMode, ColorMode, DepthUse, Transform, Visual};
 use crate::visuals::colormap::ColormapLut;
 use crate::visuals::virtual_texture::{LodLevelConfig, PendingChunks, VirtualTextureData};
-use crate::visuals::gpu_structs::{blend_state, ClipPlanes, AABB, VolumeVertex, VolumeUniforms, VTUniforms, VT_MAX_LODS};
+use crate::visuals::gpu_structs::{blend_state, depth_range_layout, depth_state, ClipPlanes, AABB, VolumeVertex, VolumeUniforms, VTUniforms, VT_MAX_LODS};
 use std::collections::HashMap;
 use wgpu::RenderPass;
 
@@ -25,9 +25,40 @@ enum VolumeRenderMode {
 }
 
 impl VolumeRenderMode {
-    /// Extras only get a pipeline of their own because they slow down the others.
-    fn fragment_entry(self, extras: &VolumeUniformExtras) -> &'static str {
+    /// Whether rays show one place in the volume, which then has a depth.
+    fn has_depth(self) -> bool {
+        !matches!(self, Self::Translucent | Self::Average)
+    }
+
+    /// What to do with depth. The other modes could stop at what's in front of them
+    /// too, but they paint opaque pixels: all that's in the volume would get lost
+    /// behind the slightest noise.
+    /// Unless the colormap has alpha, for `colormap_alpha`.
+    fn depth_use(self, blend_mode: BlendMode, see_through: bool, colormap_alpha: bool) -> DepthUse {
+        match blend_mode {
+            BlendMode::Normal if self == Self::Mip && colormap_alpha => DepthUse::Reads,
+            BlendMode::Normal | BlendMode::Additive if !self.has_depth() => DepthUse::Reads,
+            BlendMode::Normal | BlendMode::Opaque if self.has_depth() => {
+                DepthUse::Writes { see_through: see_through && blend_mode == BlendMode::Normal }
+            }
+            _ => DepthUse::InOrder,
+        }
+    }
+
+    /// Extras and depth only get a pipeline of their own because they slow down
+    /// the others.
+    fn fragment_entry(self, extras: &VolumeUniformExtras, with_depth: bool, depth_use: DepthUse) -> &'static str {
         match self {
+            Self::Translucent if depth_use == DepthUse::Reads && extras.debug_mode != 0 => "fs_translucent_debug_between",
+            Self::Translucent if depth_use == DepthUse::Reads => "fs_translucent_between",
+            Self::Average if depth_use == DepthUse::Reads => "fs_average_between",
+            Self::Mip if depth_use == DepthUse::Reads && extras.attenuation != 0.0 => "fs_attenuated_mip_between",
+            Self::Mip if depth_use == DepthUse::Reads => "fs_mip_between",
+            Self::Mip if with_depth && extras.attenuation != 0.0 => "fs_attenuated_mip_depth",
+            Self::Mip if with_depth      => "fs_mip_depth",
+            Self::Minip if with_depth    => "fs_minip_depth",
+            Self::Iso if with_depth      => "fs_iso_depth",
+            Self::LabelIso if with_depth => "fs_label_iso_depth",
             Self::Translucent if extras.debug_mode != 0 => "fs_translucent_debug",
             Self::Translucent   => "fs_translucent",
             Self::Mip if extras.attenuation != 0.0 => "fs_attenuated_mip",
@@ -40,8 +71,9 @@ impl VolumeRenderMode {
     }
 }
 
-/// Fragment entry point, blend mode, and whether to interpolate.
-type PipelineKey = (&'static str, BlendMode, bool);
+/// Fragment entry point, blend mode, whether to interpolate, and whether the colormap's
+/// alpha counts.
+type PipelineKey = (&'static str, BlendMode, bool, bool);
 
 /// Mode-specific values that go into the volume uniform buffer each frame.
 /// Each concrete visual fills only the fields its shader actually reads.
@@ -125,9 +157,12 @@ pub struct VolumeCore {
     mode: VolumeRenderMode,
     shader: wgpu::ShaderModule,
     pipeline_layout: wgpu::PipelineLayout,
+    /// The same, plus the bind group with depths to draw between.
+    reading_pipeline_layout: wgpu::PipelineLayout,
     surface_format: wgpu::TextureFormat,
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     pipeline_key: PipelineKey,
+    depth_use: DepthUse,
 
     contrast_limits: (f32, f32),
     relative_step_size: f32,
@@ -139,6 +174,7 @@ pub struct VolumeCore {
     color_mode: ColorMode,
     display_colors: bool,
     interpolate: bool,
+    colormap_alpha: bool,
     /// Whether the device can blend voxels of the atlas's format when sampling.
     filterable: bool,
     clip_planes: ClipPlanes,
@@ -320,6 +356,13 @@ impl VolumeCore {
             bind_group_layouts: &[camera_bind_group_layout, &vt_bgl, colormap.layout()],
             push_constant_ranges: &[],
         });
+        let reading_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Depth Reading Volume Pipeline Layout"),
+            bind_group_layouts: &[
+                camera_bind_group_layout, &vt_bgl, colormap.layout(), &depth_range_layout(device),
+            ],
+            push_constant_ranges: &[],
+        });
         let default_name = match mode {
             VolumeRenderMode::Translucent   => "DirectVolume",
             VolumeRenderMode::Mip           => "MipVolume",
@@ -342,9 +385,11 @@ impl VolumeCore {
             mode,
             shader,
             pipeline_layout,
+            reading_pipeline_layout,
             surface_format,
             pipelines: HashMap::new(),
-            pipeline_key: ("", BlendMode::Normal, false),
+            pipeline_key: ("", BlendMode::Normal, false, false),
+            depth_use: DepthUse::InOrder,
             contrast_limits: (0.0, 1.0),
             relative_step_size: 1.0,
             blend_mode: BlendMode::Normal,
@@ -353,6 +398,7 @@ impl VolumeCore {
             color_mode: ColorMode::Intensity,
             display_colors: false,
             interpolate: false,
+            colormap_alpha: false,
             filterable,
             clip_planes: ClipPlanes::default(),
             frame_number: 0,
@@ -364,7 +410,17 @@ impl VolumeCore {
 
     /// Choose the pipeline, and build it if it doesn't exist yet.
     fn ensure_pipeline(&mut self, device: &wgpu::Device, extras: &VolumeUniformExtras) {
-        self.pipeline_key = (self.mode.fragment_entry(extras), self.blend_mode, self.interpolate);
+        let mut depth_stencil = depth_state(self.blend_mode);
+        let uses_depth = depth_stencil.depth_compare != wgpu::CompareFunction::Always;
+        let with_depth = uses_depth && self.mode.has_depth();
+        // Opaque volumes without a depth of their own count as being where their box ends:
+        // hidden by all that's in it, and they hide nothing.
+        depth_stencil.depth_write_enabled &= with_depth;
+        let see_through = self.opacity < 1.0 || self.vt.holds_colors() || self.colormap_alpha;
+        self.depth_use = self.mode.depth_use(self.blend_mode, see_through, self.colormap_alpha);
+        let reads_depth = self.depth_use == DepthUse::Reads;
+        let entry = self.mode.fragment_entry(extras, with_depth, self.depth_use);
+        self.pipeline_key = (entry, self.blend_mode, self.interpolate, self.colormap_alpha);
         if self.pipelines.contains_key(&self.pipeline_key) {
             return;
         }
@@ -372,10 +428,11 @@ impl VolumeCore {
             ("LINEAR", self.interpolate as u32 as f64),
             ("FILTERABLE", self.filterable as u32 as f64),
             ("ATLAS_COUNT", self.vt.atlas_count as f64),
+            ("COLORMAP_ALPHA", self.colormap_alpha as u32 as f64),
         ];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Volume Render Pipeline"),
-            layout: Some(&self.pipeline_layout),
+            layout: Some(if reads_depth { &self.reading_pipeline_layout } else { &self.pipeline_layout }),
             vertex: wgpu::VertexState {
                 module: &self.shader,
                 entry_point: Some("vs_main"),
@@ -404,14 +461,8 @@ impl VolumeCore {
                 polygon_mode: wgpu::PolygonMode::Fill,
                 conservative: false,
             },
-            // Volumes never write depth.
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth24PlusStencil8,
-                depth_write_enabled: false,
-                depth_compare: wgpu::CompareFunction::LessEqual,
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
+            // What reads depth is drawn in a pass without a depth buffer.
+            depth_stencil: (!reads_depth).then_some(depth_stencil),
             multisample: wgpu::MultisampleState { count: 1, mask: !0, alpha_to_coverage_enabled: false },
             multiview: None,
             cache: None,
@@ -540,6 +591,10 @@ impl VolumeCore {
     }
     /// See [`crate::Image::set_display_colors`].
     pub fn set_display_colors(&mut self, enabled: bool) { self.display_colors = enabled; }
+    /// Whether the colormap's alpha counts in projections and isosurfaces, which are
+    /// opaque by default. A MIP is then drawn around what's inside it, like a translucent
+    /// volume. Doesn't affect volumes that hold colors, nor translucent ones.
+    pub fn set_colormap_alpha(&mut self, enabled: bool) { self.colormap_alpha = enabled; }
     /// See [`crate::Image::set_interpolation`].
     pub fn set_interpolation(&mut self, linear: bool) { self.interpolate = linear; }
     /// See [`crate::Image::set_clip_planes`].
@@ -599,6 +654,7 @@ macro_rules! impl_volume_visual {
             fn set_visible(&mut self, visible: bool) { self.core.visible = visible; }
             fn set_blend_mode(&mut self, mode: BlendMode) { self.core.set_blend_mode(mode); }
             fn blend_mode(&self) -> BlendMode { self.core.blend_mode() }
+            fn depth_use(&self) -> DepthUse { self.core.depth_use }
             fn set_opacity(&mut self, opacity: f32) { self.core.set_opacity(opacity); }
             fn opacity(&self) -> f32 { self.core.opacity() }
             fn name(&self) -> &str { &self.core.name }
@@ -615,6 +671,7 @@ macro_rules! impl_common_volume_methods {
             pub fn set_contrast_limits(&mut self, min: f32, max: f32) { self.core.set_contrast_limits(min, max); }
             pub fn set_colormap(&mut self, rgba: &[u8]) { self.core.set_colormap(rgba); }
             pub fn set_display_colors(&mut self, enabled: bool) { self.core.set_display_colors(enabled); }
+            pub fn set_colormap_alpha(&mut self, enabled: bool) { self.core.set_colormap_alpha(enabled); }
             pub fn set_interpolation(&mut self, linear: bool) { self.core.set_interpolation(linear); }
             pub fn set_clip_planes(&mut self, planes: ClipPlanes) { self.core.set_clip_planes(planes); }
             pub fn set_max_tiles_per_frame(&mut self, tiles: usize) { self.core.set_max_tiles_per_frame(tiles); }

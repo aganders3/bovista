@@ -129,7 +129,7 @@ class BovistaBaseLayer:
         opacity = float(self.layer.opacity)
         if self.first_visible and blending in {'additive', 'minimum'}:
             # don't combine with the canvas color
-            return BlendMode.Opaque, 1.0 if blending == 'minimum' else opacity
+            return BlendMode.OpaqueNoDepth, 1.0 if blending == 'minimum' else opacity
         if not self.first_visible:
             # like the vispy backend, these ignore opacity
             unblended = {
@@ -140,7 +140,7 @@ class BovistaBaseLayer:
             if blending in unblended:
                 return unblended[blending], 1.0
             if blending == 'additive':
-                return BlendMode.Additive, opacity
+                return BlendMode.AdditiveNoDepth, opacity
         # Layers are coplanar in 2D, where only their order matters.
         in_3d = self.layer._slice_input.ndisplay == 3
         if in_3d and blending != 'translucent_no_depth':

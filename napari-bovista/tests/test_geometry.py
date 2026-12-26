@@ -331,3 +331,12 @@ def test_no_leftover_listeners(viewer, kind):
     shoot(viewer)
     gc.collect()
     assert adapter() is None
+
+
+def test_tracks_show_nothing_when_they_begin(viewer):
+    times = np.arange(4)
+    viewer.add_tracks(np.stack([times * 0, times, 10 + times, 10 + 5 * times], axis=1), tail_width=8)
+    viewer.dims.set_point(0, 0)
+    assert shoot(viewer).max() == 0
+    viewer.dims.set_point(0, 2)
+    assert shoot(viewer).max() > 30

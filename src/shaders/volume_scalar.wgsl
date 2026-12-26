@@ -26,7 +26,9 @@ fn encode_output(c: vec4f) -> vec4f {
 
 // Color of a projection that comes down to `voxel`, premultiplied.
 fn projected_color(voxel: Voxel) -> vec4f {
-    return vec4f(sample_colormap(contrast_normalise(voxel)).rgb, 1.0);
+    let color = sample_colormap(contrast_normalise(voxel));
+    if !COLORMAP_ALPHA { return vec4f(color.rgb, 1.0); }
+    return vec4f(color.rgb * color.a, color.a);
 }
 
 // Color of a surface through `voxel`, premultiplied: white unless asked to tint the
