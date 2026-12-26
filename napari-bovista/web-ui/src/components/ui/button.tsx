@@ -9,11 +9,12 @@ const styles = cva(
     variants: {
       variant: {
         ghost: 'hover:bg-accent data-[state=open]:bg-accent aria-pressed:bg-selected',
-        outline: 'border border-input bg-panel hover:bg-accent aria-pressed:bg-selected',
         primary: 'bg-primary text-primary-foreground hover:bg-primary/90 font-medium',
-        destructive: 'bg-destructive text-white dark:text-black hover:bg-destructive/90 font-medium',
       },
-      size: { default: 'h-8 px-3', small: 'h-7 px-2', icon: 'size-8', tiny: 'size-6 [&_svg]:size-3.5' },
+      size: {
+        default: 'h-8 px-3 pointer-coarse:h-10', small: 'h-7 px-2 pointer-coarse:h-10', icon: 'size-8 pointer-coarse:size-10',
+        tiny: 'size-6 [&_svg]:size-3.5 pointer-coarse:size-9 pointer-coarse:[&_svg]:size-4',
+      },
     },
     defaultVariants: { variant: 'ghost', size: 'default' },
   },

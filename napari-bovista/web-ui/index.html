@@ -5,11 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>napari</title>
     <link rel="icon" href="data:," />
-    <script>
-      // before anything is drawn, so that it doesn't flash
-      const theme = localStorage.getItem('theme') ?? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
-      document.documentElement.classList.toggle('dark', theme === 'dark');
-    </script>
   </head>
   <body>
     <div id="root"></div>

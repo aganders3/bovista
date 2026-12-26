@@ -88,13 +88,8 @@ function onMessage(message: Record<string, any>) {
       setStore({ thumbnails: { ...getStore().thumbnails, [rest.layer]: rest.url } });
       break;
     case 'catalog':
-    case 'details':
     case 'status':
-    case 'folder':
       setStore({ [type]: rest });
-      break;
-    case 'confirm':
-      setStore({ confirmation: rest as any });
       break;
     case 'notice': {
       const show = { error: toast.error, warning: toast.warning }[rest.severity as string] ?? toast.message;
@@ -147,36 +142,4 @@ export function connect(canvas: HTMLCanvasElement) {
     stop("napari can't be shown", String(error.message ?? error));
     fail(error);
   });
-}
-
-// ── Files ───────────────────────────────────────────────────────────────────
-
-/** Sends files from this computer to where napari runs, and opens them there. */
-export async function openFiles(files: File[]) {
-  if (!files.length) return;
-  const label = files.length === 1 ? files[0].name : `${files.length} files`;
-  const upload = Promise.all(files.map(async (file) => {
-    const response = await fetch('upload', {
-      method: 'POST', body: file, headers: { 'X-File-Name': encodeURIComponent(file.name) },
-    });
-    if (!response.ok) throw new Error(`The server answered with ${response.status}.`);
-    return (await response.json()).path as string;
-  }));
-  toast.promise(upload, {
-    loading: `Sending ${label}…`, success: `Sent ${label}`, error: (e) => `Couldn't send ${label}: ${e.message}`,
-  });
-  try {
-    command('open', { paths: await upload });
-  } catch { /* the toast says so */ }
-}
-
-export async function savePicture() {
-  const blob = await renderer?.capture();
-  if (!blob) {
-    toast.error("Couldn't save the picture");
-    return;
-  }
-  const url = URL.createObjectURL(blob);
-  Object.assign(document.createElement('a'), { href: url, download: 'napari.png' }).click();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }

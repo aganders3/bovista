@@ -24,37 +24,29 @@ export interface ActiveLayer {
   selectedData: number; controls: Control[];
 }
 
-export interface DimSlider { axis: number; label: string; step: number; steps: number; point: number; thickness: number; unit: string }
-export type PlayMode = 'loop' | 'once' | 'back_and_forth';
+export interface DimSlider { axis: number; label: string; step: number; steps: number; point: number; unit: string }
 
 export interface ViewerState {
   ndisplay: 2 | 3;
-  grid: { enabled: boolean; stride: number; shape: [number, number]; spacing: number };
-  camera: { zoom: number; angles: [number, number, number]; perspective: number };
+  grid: boolean;
+  zoom: number;
   overlays: Record<string, boolean>;
-  axes: string[];
   cursor: string;
-  playing: { axis: number; fps: number; mode: PlayMode } | null;
+  /** The axis. */
+  playing: number | null;
   sliders: DimSlider[];
   layers: Layer[];
   active: ActiveLayer | null;
 }
 
-export interface Shortcut { name: string; description: string; layer: string | null; keys: string[][] }
-export interface Histogram { low: number; high: number; heights: number[] }
-export interface FolderEntry { name: string; path: string; size: number | null; isFolder: boolean; canOpen: boolean }
-export interface Folder { path: string; parent: string | null; file: string | null; entries: FolderEntry[] }
-export interface Confirmation { message: string; name: string; arguments: Record<string, unknown> }
+export interface Shortcut { layer: string | null; keys: string[][] }
 
 export interface Store {
   viewer: ViewerState | null;
   catalog: { colormaps: Colormap[]; shortcuts: Shortcut[]; overlays: { name: string; label: string }[] };
   thumbnails: Record<string, string>;
-  details: { layer: string; facts: [string, string][]; histogram: Histogram | null } | null;
   status: { layer: string; text: string };
   stats: { frames: number; bytes: number };
-  folder: Folder | null;
-  confirmation: Confirmation | null;
   /** Why there's no picture, if there isn't. */
   problem: { title: string; text: string; canReload: boolean } | null;
 }
@@ -63,11 +55,8 @@ let store: Store = {
   viewer: null,
   catalog: { colormaps: [], shortcuts: [], overlays: [] },
   thumbnails: {},
-  details: null,
   status: { layer: '', text: '' },
   stats: { frames: 0, bytes: 0 },
-  folder: null,
-  confirmation: null,
   problem: null,
 };
 const listeners = new Set<() => void>();

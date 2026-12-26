@@ -1,6 +1,9 @@
 @import 'tailwindcss';
 
-@custom-variant dark (&:is(.dark *));
+/* Room for the controls beside the picture. Otherwise they go below it. */
+@custom-variant wide {
+  @media (min-width: 768px), (min-width: 560px) and (orientation: landscape) { @slot; }
+}
 
 /* The names are shadcn's, so its components can be added as they are. */
 :root {
@@ -18,9 +21,10 @@
   --selected: oklch(0.92 0.035 250);
   --destructive: oklch(0.54 0.19 27);
   --ring: oklch(0.6 0.12 250);
+  color-scheme: light dark;
 }
 
-.dark {
+@media (prefers-color-scheme: dark) { :root {
   --background: oklch(0.205 0.006 255);
   --foreground: oklch(0.93 0.004 255);
   --panel: oklch(0.235 0.007 255);
@@ -35,7 +39,7 @@
   --selected: oklch(0.355 0.045 250);
   --destructive: oklch(0.68 0.17 25);
   --ring: oklch(0.65 0.12 248);
-}
+} }
 
 @theme inline {
   --color-background: var(--background);
@@ -58,8 +62,6 @@
 
 @layer base {
   * { @apply border-border; }
-  :root { color-scheme: light; }
-  :root.dark { color-scheme: dark; }
   :root {
     /* what the system's own bars and rounded corners cover */
     --inset-top: env(safe-area-inset-top, 0px);
@@ -77,6 +79,8 @@
   canvas:focus-visible { outline: none; }
   input[type='number']::-webkit-inner-spin-button { display: none; }
   input[type='number'] { appearance: textfield; }
+  /* iPhones zoom in on fields with smaller text */
+  @media (pointer: coarse) { input { font-size: 16px; } }
   .scroll { scrollbar-width: thin; scrollbar-color: var(--input) transparent; }
 }
 

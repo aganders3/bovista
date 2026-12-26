@@ -33,7 +33,7 @@ function isShortcut(event: KeyboardEvent) {
 }
 
 const TYPED_IN = 'input, textarea, select, [contenteditable]';
-const HAS_OWN_KEYS = '[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [role=slider]';
+const HAS_OWN_KEYS = '[role=dialog], [role=menu], [role=listbox], [role=slider]';
 
 function belongsToPage(event: KeyboardEvent) {
   const target = event.target as Element;

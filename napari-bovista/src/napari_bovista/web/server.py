@@ -7,7 +7,6 @@ import hmac
 import json
 import logging
 import secrets
-import tempfile
 import threading
 import urllib.parse
 from pathlib import Path
@@ -24,7 +23,6 @@ if TYPE_CHECKING:
     from napari.components import ViewerModel
 
 STATIC = Path(__file__).parent / 'static'
-MAX_UPLOAD_BYTES = 8 * 2**30
 
 logger = logging.getLogger(__name__)
 
@@ -75,34 +73,6 @@ class _Settings(_Private):
         self.write({'render': self._server.render})
 
 
-@tornado.web.stream_request_body
-class _Upload(_Private):
-    """Keeps a file until the server closes, and answers with its path."""
-
-    def prepare(self) -> None:
-        super().prepare()
-        # other pages can't set headers without asking, which we never allow
-        name = Path(urllib.parse.unquote(self.request.headers.get('X-File-Name', ''))).name
-        if not name:
-            raise tornado.web.HTTPError(400)
-        self.request.connection.set_max_body_size(MAX_UPLOAD_BYTES)
-        folder = Path(tempfile.mkdtemp(dir=self._server._uploads.name))
-        self._path = folder / name
-        self._file = self._path.open('wb')
-
-    def data_received(self, chunk: bytes) -> None:
-        self._file.write(chunk)
-
-    def post(self) -> None:
-        self._file.close()
-        self.write({'path': str(self._path)})
-
-    def on_connection_close(self) -> None:
-        if hasattr(self, '_file'):
-            self._file.close()
-            self._path.unlink(missing_ok=True)
-
-
 class _Files(tornado.web.StaticFileHandler):
     """The page itself, which has nothing private."""
 
@@ -144,16 +114,9 @@ class WebServer(QtCore.QObject):
             raise FileNotFoundError(
                 f"bovista isn't built for browsers. In its repository, run: ./build_wasm.sh {STATIC / 'pkg'}"
             )
-        try:  # as napari's window does, so files can be opened and saved
-            from napari.plugins import _initialize_plugins
-
-            _initialize_plugins()
-        except Exception:
-            logger.exception("Could not load napari's plugins")
         self.viewer = viewer
         self.render = render
         self.token = token or secrets.token_urlsafe(18)
-        self._uploads = tempfile.TemporaryDirectory(prefix='napari-bovista-')
         self.session: Session | None = None
         self._socket: _Socket | None = None
         self._was_shown = False
@@ -175,7 +138,6 @@ class WebServer(QtCore.QObject):
         self._end_session()
         self._loop.call_soon_threadsafe(self._stop.set)
         self._thread.join(5)
-        self._uploads.cleanup()
 
     # -- server thread ---------------------------------------------------------------
     def _run(self, port: int, address: str, started: threading.Event) -> None:
@@ -185,7 +147,6 @@ class WebServer(QtCore.QObject):
                 [
                     ('/socket', _Socket, {'server': self}),
                     ('/settings.json', _Settings, {'server': self}),
-                    ('/upload', _Upload, {'server': self}),
                     ('/(.*)', _Files, {'server': self, 'path': str(STATIC), 'default_filename': 'index.html'}),
                 ],
                 websocket_max_message_size=2**24,  # of what the page sends
@@ -257,7 +218,7 @@ def serve(
     ``render`` is what draws the frames: the page ('browser', which gets the data that's
     in view), or this process ('server', which sends video).
 
-    Whoever has the ``url`` can change the viewer, and open and save files as you. So it
+    Whoever has the ``url`` can see and change the viewer. So it
     has a ``token``, a random one by default, and nobody can connect without that. It
     isn't encrypted: to use another computer, prefer an SSH tunnel to opening ``address``.
     """

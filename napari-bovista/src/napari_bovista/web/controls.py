@@ -250,12 +250,6 @@ def _panel(layer: Any, in_3d: bool) -> _Panel:
     base = _base_type(layer)
     if base is not None:
         _DESCRIBE[base](panel, in_3d)
-    panel.section = 'Appearance'
-    if layer.ndim > (3 if in_3d else 2) and len(layer._projectionclass) > 1:
-        panel.select(
-            'projection_mode', 'Thick slices', layer._projectionclass,
-            hint="How to combine what's in a slice. Its thickness is next to the dimension's play button.",
-        )
     panel.section = 'Annotations'
     for name, label in _OVERLAYS.items():
         overlay = getattr(layer, name, None)
@@ -318,28 +312,6 @@ def _with_alpha_of(old: Any, color: str) -> np.ndarray:
     return new
 
 
-def describe_data(layer: Any) -> list[list[str]]:
-    """Facts about a layer, as pairs."""
-    facts = []
-    base = _base_type(layer)
-    if base in {'Image', 'Labels'}:
-        data = layer.data[0] if layer.multiscale else layer.data
-        facts.append(['Shape', ' × '.join(map(str, data.shape))])
-        facts.append(['Type', str(np.dtype(layer.dtype)) + (', RGB' if getattr(layer, 'rgb', False) else '')])
-        if layer.multiscale:
-            facts.append(['Levels', str(len(layer.data))])
-    elif base == 'Surface':
-        facts += [['Vertices', f'{len(layer.vertices):,}'], ['Triangles', f'{len(layer.faces):,}']]
-    elif base is not None:
-        facts.append(['Count', f'{len(np.unique(layer.data[:, 0])) if base == "Tracks" else len(layer.data):,}'])
-    facts.append(['Scale', ' × '.join(f'{s:g}' for s in layer.scale)])
-    units = {f'{u:~P}' or 'none' for u in layer.units}
-    facts.append(['Units', units.pop() if len(units) == 1 else ', '.join(f'{u:~P}' for u in layer.units)])
-    if layer.source.path:
-        facts.append(['File', str(layer.source.path)])
-    return facts
-
-
 def _shown_values(layer: Any) -> np.ndarray:
     """Values in the slice that's shown, or some of them if there are many."""
     if _base_type(layer) == 'Surface':
@@ -355,19 +327,3 @@ def data_range(layer: Any) -> tuple[float, float] | None:
     if values.size == 0 or values.min() == values.max():
         return None
     return float(values.min()), float(values.max())
-
-
-def histogram(layer: Any, bins: int = 96) -> dict[str, Any] | None:
-    """How often values are in the slice that's shown, across the contrast slider."""
-    if _base_type(layer) != 'Image' or layer.rgb:
-        return None
-    values = _shown_values(layer)
-    limits, span = layer.contrast_limits, layer.contrast_limits_range
-    low, high = min(float(span[0]), float(limits[0])), max(float(span[1]), float(limits[1]))
-    if values.size == 0 or not low < high:
-        return None
-    counts, _ = np.histogram(values, bins, (low, high))
-    # a lot of background shouldn't flatten the rest, so the few highest bars may be cut
-    highest = np.sort(counts)[-4] or counts.max()
-    heights = np.sqrt((counts / max(highest, 1)).clip(0, 1))
-    return {'low': low, 'high': high, 'heights': np.round(heights, 3).tolist()}

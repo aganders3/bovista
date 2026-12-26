@@ -82,9 +82,8 @@ def _modifiers(message: dict) -> Any:
 _HIDDEN_SHORTCUTS = {  # they need napari's own window
     'napari:toggle_console_visibility', 'napari:show_shortcuts', 'napari:toggle_theme',
 }
-_PLAY_MODES = ('loop', 'once', 'back_and_forth')
+_PLAY_INTERVAL_MS = 100
 _STATE_INTERVAL_MS = 30
-_DETAILS_DELAY_MS = 200
 
 
 def _png_url(rgba: np.ndarray) -> str:
@@ -106,7 +105,6 @@ def _shortcuts() -> list[dict[str, Any]]:
             continue
         provider = getattr(action.keymapprovider, '__name__', '')
         found.append({
-            'name': name.removeprefix('napari:'), 'description': action.description.split('\n')[0],
             'layer': None if provider == 'ViewerModel' else provider,
             'keys': [
                 ['Mod' if part == primary else part for part in re.split(r'(?<!^)\+(?=.)', str(key))] for key in keys
@@ -146,11 +144,10 @@ class Session:
         self.canvas._on_widget_resize()
         self.commands = commands.Commands(viewer)
         self._thumbnails: dict[str, bytes] = {}
-        self._playing: dict[str, Any] | None = None
+        self._playing: int | None = None  # the axis
         self._status_seconds = 0.0
         self._timers: list[QtCore.QTimer] = []
         self._state_timer = self._make_timer(self._send_state)
-        self._details_timer = self._make_timer(self._send_details)
         self._status_timer = self._make_timer(self._send_status)
         self._play_timer = self._make_timer(self._play_next, repeats=True)
 
@@ -203,16 +200,11 @@ class Session:
     def _on_active_layer(self, event: Any = None) -> None:
         active = self.viewer.layers.selection.active
         self._keys.keymap_providers = [self.viewer] if active is None else [active, self.viewer]
-        self._details_timer.start(0)
         self.canvas.update()
 
     def _on_model_change(self, event: Any = None) -> None:
         if not self._state_timer.isActive():
             self._state_timer.start(_STATE_INTERVAL_MS)
-        if str(getattr(event, 'type', '')) in {
-            'set_data', 'data', 'contrast_limits_range', 'contrast_limits', 'scale', 'units',
-        } and not self._details_timer.isActive():
-            self._details_timer.start(_DETAILS_DELAY_MS)
 
     # -- to the browser ----------------------------------------------------------------
     def _send_frame(self, frame: bytes | None) -> None:
@@ -255,15 +247,6 @@ class Session:
             ],
         })
 
-    def _send_details(self) -> None:
-        """What takes longer to find out about the active layer."""
-        active = self.viewer.layers.selection.active
-        if active is not None:
-            self._send({
-                'type': 'details', 'layer': str(id(active)), 'facts': controls.describe_data(active),
-                'histogram': controls.histogram(active),
-            })
-
     def _send_status(self) -> None:
         """What's under the mouse."""
         start = time.perf_counter()
@@ -284,31 +267,22 @@ class Session:
 
     def _state(self) -> dict[str, Any]:
         viewer = self.viewer
-        dims, camera, grid = viewer.dims, viewer.scene.camera, viewer.canvas.grid
-        layers = viewer.layers
+        dims, layers = viewer.dims, viewer.layers
         active = layers.selection.active
         return {
             'ndisplay': dims.ndisplay,
-            'grid': {
-                'enabled': grid.enabled, 'stride': int(grid.stride), 'shape': [int(n) for n in grid.shape],
-                'spacing': float(grid.spacing),
-            },
-            'camera': {
-                'zoom': float(camera.zoom), 'angles': [float(a) for a in camera.angles],
-                'perspective': float(camera.perspective),
-            },
+            'grid': viewer.canvas.grid.enabled,
+            'zoom': float(viewer.scene.camera.zoom),
             'overlays': {
                 name: bool(overlay.visible) for name in commands.VIEWER_OVERLAYS
                 if (overlay := commands.overlay(viewer, name)) is not None
             },
-            'axes': [_axis_name(dims, axis) for axis in dims.displayed],
             'cursor': _CURSORS.get(self.canvas.cursor.shape(), 'crosshair'),
             'playing': self._playing,
             'sliders': [
                 {
                     'axis': axis, 'label': _axis_name(dims, axis), 'step': int(dims.current_step[axis]),
                     'steps': int(dims.nsteps[axis]), 'point': float(dims.point[axis]),
-                    'thickness': float(dims.thickness[axis]),
                     'unit': f'{dims.units[axis]:~P}' if dims.units else '',
                 }
                 for axis in dims.not_displayed
@@ -338,42 +312,23 @@ class Session:
         }
 
     # -- playback ------------------------------------------------------------------------
-    def _play(self, axis: int, fps: float, mode: str) -> None:
-        if mode not in _PLAY_MODES or axis not in self.viewer.dims.not_displayed:
+    def _play(self, axis: int) -> None:
+        if axis not in self.viewer.dims.not_displayed:
             raise ValueError("Can't play that")
-        fps = min(max(float(fps), 0.1), 100)
-        dims = self.viewer.dims
-        if mode == 'once' and dims.current_step[axis] >= dims.nsteps[axis] - 1:
-            dims.set_current_step(axis, 0)
-        self._playing = {'axis': axis, 'fps': fps, 'mode': mode}
-        self._play_direction = 1
-        self._play_timer.start(max(round(1000 / fps), 1))
+        self._playing = axis
+        self._play_timer.start(_PLAY_INTERVAL_MS)
 
     def _stop(self) -> None:
         self._playing = None
         self._play_timer.stop()
 
     def _play_next(self) -> None:
-        dims, axis = self.viewer.dims, self._playing['axis']
+        dims, axis = self.viewer.dims, self._playing
         if axis not in dims.not_displayed:
             self._stop()
             self._send_state()
-            return
-        if self.canvas.native.is_behind:
-            return  # rather than skip steps
-        last = dims.nsteps[axis] - 1
-        step = dims.current_step[axis] + self._play_direction
-        if not 0 <= step <= last:
-            if self._playing['mode'] == 'once':
-                self._stop()
-                self._send_state()
-                return
-            if self._playing['mode'] == 'back_and_forth':
-                self._play_direction *= -1
-                step = min(max(dims.current_step[axis] + self._play_direction, 0), last)
-            else:
-                step = 0
-        dims.set_current_step(axis, step)
+        elif not self.canvas.native.is_behind:  # rather than skip steps
+            dims.set_current_step(axis, (dims.current_step[axis] + 1) % dims.nsteps[axis])
 
     # -- from the browser ----------------------------------------------------------------
     def receive(self, message: dict[str, Any]) -> None:
@@ -449,12 +404,6 @@ class Session:
         elif name == 'stop':
             self._stop()
         else:
-            try:
-                self.commands.run(name, arguments)
-            except commands.NeedsConfirmation as e:
-                self._send({'type': 'confirm', 'message': str(e), 'name': name, 'arguments': arguments})
+            self.commands.run(name, arguments)
         self._on_model_change()
         self.canvas.update()
-
-    def _receive_list_folder(self, message: dict) -> None:
-        self._send({'type': 'folder', **commands.list_folder(message.get('path'))})

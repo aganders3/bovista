@@ -2,7 +2,6 @@
 
 let bovista; // its module, which is built and served apart from the rest of the page
 let viewer;
-let lastScene;
 const visuals = new Map(); // by the id Python gave them
 
 /** bovista has the same methods in both languages, in the usual style of each. */
@@ -33,7 +32,6 @@ const operations = {
 };
 
 function draw(canvas, fail, { operations: list, scene }) {
-  lastScene = scene;
   viewer.clearScene();
   for (const [kind, ...args] of list) {
     try {
@@ -98,10 +96,5 @@ export async function start(canvas, fail) {
       }
     });
   });
-  /** The picture as a PNG. The canvas only has one right after drawing. */
-  const capture = () => new Promise((resolve) => {
-    if (lastScene) draw(canvas, fail, { operations: [], scene: lastScene });
-    canvas.toBlob(resolve, 'image/png');
-  });
-  return { show, capture };
+  return { show };
 }

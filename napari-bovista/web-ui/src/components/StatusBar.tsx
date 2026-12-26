@@ -4,7 +4,7 @@ import { useStore } from '@/store';
 export function StatusBar() {
   const { layer, text } = useStore((s) => s.status);
   const { frames, bytes } = useStore((s) => s.stats);
-  const zoom = useStore((s) => s.viewer?.camera.zoom);
+  const zoom = useStore((s) => s.viewer?.zoom);
   return (
     <footer className="bg-panel text-muted-foreground flex h-6 items-center gap-4 border-t px-3 text-xs tabular-nums">
       <span className="min-w-0 flex-1 truncate" aria-label="Under the mouse">

@@ -4,51 +4,47 @@ import {
 } from 'lucide-react';
 import { command } from '@/connection';
 import { useStore } from '@/store';
-import { ShortcutFor } from './Keys';
 import { IconButton } from './ui/icon-button';
 
-/** Icon, text, and what napari calls the action, for its shortcut. */
-const MODES: Record<string, [LucideIcon, string, string]> = {
-  pan_zoom: [Hand, 'Move the view', '{type}_pan_zoom_mode'],
-  transform: [Scaling, 'Move, turn or scale the layer', '{type}_transform_mode'],
-  pick: [Pipette, 'Pick a label', 'labels_picker_mode'],
-  paint: [Brush, 'Paint', 'labels_paint_mode'],
-  polygon: [Hexagon, 'Paint a polygon', 'labels_polygon_mode'],
-  fill: [PaintBucket, 'Fill', 'labels_fill_mode'],
-  erase: [Eraser, 'Erase', 'labels_erase_mode'],
-  add: [CirclePlus, 'Add points', 'points_add_mode'],
-  select: [MousePointer2, 'Select', '{select}'],
-  direct: [SplinePointer, 'Move corners', 'direct_mode'],
-  add_rectangle: [Square, 'Add rectangles', 'add_rectangle_mode'],
-  add_ellipse: [Circle, 'Add ellipses', 'add_ellipse_mode'],
-  add_line: [Minus, 'Add lines', 'add_line_mode'],
-  add_polyline: [Waypoints, 'Add connected lines', 'add_polyline_mode'],
-  add_path: [Spline, 'Add free paths', 'add_path_mode'],
-  add_polygon: [Hexagon, 'Add polygons', 'add_polygon_mode'],
-  add_polygon_lasso: [Lasso, 'Draw polygons', 'add_polygon_lasso_mode'],
-  vertex_insert: [BadgePlus, 'Add corners', 'vertex_insert_mode'],
-  vertex_remove: [BadgeMinus, 'Remove corners', 'vertex_remove_mode'],
+const MODES: Record<string, [LucideIcon, string]> = {
+  pan_zoom: [Hand, 'Move the view'],
+  transform: [Scaling, 'Move, turn or scale the layer'],
+  pick: [Pipette, 'Pick a label'],
+  paint: [Brush, 'Paint'],
+  polygon: [Hexagon, 'Paint a polygon'],
+  fill: [PaintBucket, 'Fill'],
+  erase: [Eraser, 'Erase'],
+  add: [CirclePlus, 'Add points'],
+  select: [MousePointer2, 'Select'],
+  direct: [SplinePointer, 'Move corners'],
+  add_rectangle: [Square, 'Add rectangles'],
+  add_ellipse: [Circle, 'Add ellipses'],
+  add_line: [Minus, 'Add lines'],
+  add_polyline: [Waypoints, 'Add connected lines'],
+  add_path: [Spline, 'Add free paths'],
+  add_polygon: [Hexagon, 'Add polygons'],
+  add_polygon_lasso: [Lasso, 'Draw polygons'],
+  vertex_insert: [BadgePlus, 'Add corners'],
+  vertex_remove: [BadgeMinus, 'Remove corners'],
 };
 const ORDER = Object.keys(MODES);
 
 /** What the mouse does, for the active layer. */
 export function ToolStrip() {
   const active = useStore((s) => s.viewer?.active);
-  const type = useStore((s) => s.viewer?.layers.find((l) => l.active)?.type.toLowerCase());
-  if (!active || !type) return null;
+  if (!active) return null;
   const modes = active.modes.toSorted((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
   const act = (name: string) => command(name, { layer: active.id });
   return (
     <div
-      role="toolbar" aria-label="Tools" aria-orientation="vertical"
-      className="bg-panel/95 absolute top-3 left-3 flex max-h-[calc(100%-1.5rem)] flex-col flex-wrap gap-0.5 rounded-lg border p-1 shadow-md"
+      role="toolbar" aria-label="Tools"
+      className="bg-panel/95 absolute top-2 left-2 flex max-h-[calc(100%-1rem)] max-w-[calc(100%-1rem)] gap-0.5 overflow-auto rounded-lg [scrollbar-width:none] wide:flex-col border p-1 shadow-md"
     >
       {modes.map((mode) => {
-        const [Icon, text, action] = MODES[mode] ?? [Shapes, mode, ''];
-        const name = action.replace('{type}', type).replace('{select}', type === 'points' ? 'points_select_mode' : 'select_mode');
+        const [Icon, text] = MODES[mode] ?? [Shapes, mode];
         return (
           <IconButton
-            key={mode} text={text} side="right" keys={<ShortcutFor action={`activate_${name}`} />}
+            key={mode} text={text} side="right"
             aria-pressed={mode === active.mode} className="aria-pressed:bg-primary aria-pressed:text-primary-foreground"
             onClick={() => command('mode', { layer: active.id, value: mode })}
           >
@@ -78,4 +74,4 @@ export function ToolStrip() {
   );
 }
 
-const Divider = () => <span className="bg-border mx-1 my-0.5 h-px" />;
+const Divider = () => <span className="bg-border w-px shrink-0 wide:h-px wide:w-auto" />;

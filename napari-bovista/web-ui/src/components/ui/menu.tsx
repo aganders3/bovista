@@ -1,11 +1,10 @@
-// The same items for menus that open from a button and from a right click.
-import { Check, ChevronRight } from 'lucide-react';
-import { ContextMenu as Context, DropdownMenu as Dropdown } from 'radix-ui';
+import { Check } from 'lucide-react';
+import { DropdownMenu as Dropdown } from 'radix-ui';
 import type { ComponentProps, ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
 const CONTENT = 'bg-popover z-50 min-w-48 rounded-md border p-1 shadow-lg';
-const ITEM = 'flex h-7 items-center gap-2 rounded-sm px-2 outline-none select-none data-[highlighted]:bg-accent '
+const ITEM = 'flex h-7 pointer-coarse:h-10 items-center gap-2 rounded-sm px-2 outline-none select-none data-[highlighted]:bg-accent '
   + 'data-[disabled]:pointer-events-none data-[disabled]:opacity-40 [&_svg]:size-3.5 [&_svg]:shrink-0';
 
 export const Menu = Dropdown.Root;
@@ -19,14 +18,13 @@ export function MenuContent({ className, ...props }: ComponentProps<typeof Dropd
   );
 }
 
-export function MenuItem({ icon, keys, className, children, ...props }: ComponentProps<typeof Dropdown.Item> & {
-  icon?: ReactNode; keys?: ReactNode;
+export function MenuItem({ icon, className, children, ...props }: ComponentProps<typeof Dropdown.Item> & {
+  icon?: ReactNode;
 }) {
   return (
     <Dropdown.Item className={cn(ITEM, className)} {...props}>
       <span className="text-muted-foreground grid w-4 place-items-center">{icon}</span>
       <span className="flex-1">{children}</span>
-      {keys}
     </Dropdown.Item>
   );
 }
@@ -45,42 +43,3 @@ export function MenuLabel({ children }: { children: ReactNode }) {
 }
 
 export const MenuSeparator = () => <Dropdown.Separator className="bg-border -mx-1 my-1 h-px" />;
-
-export const ContextMenu = Context.Root;
-export const ContextMenuTrigger = Context.Trigger;
-
-export function ContextMenuContent({ className, ...props }: ComponentProps<typeof Context.Content>) {
-  return (
-    <Context.Portal>
-      <Context.Content collisionPadding={8} className={cn(CONTENT, className)} {...props} />
-    </Context.Portal>
-  );
-}
-
-export function ContextMenuItem({ icon, destructive, children, ...props }: ComponentProps<typeof Context.Item> & {
-  icon?: ReactNode; destructive?: boolean;
-}) {
-  return (
-    <Context.Item className={cn(ITEM, destructive && 'text-destructive')} {...props}>
-      <span className={cn('grid w-4 place-items-center', !destructive && 'text-muted-foreground')}>{icon}</span>
-      <span className="flex-1">{children}</span>
-    </Context.Item>
-  );
-}
-
-export function ContextMenuSub({ label, icon, children }: { label: string; icon?: ReactNode; children: ReactNode }) {
-  return (
-    <Context.Sub>
-      <Context.SubTrigger className={cn(ITEM, 'data-[state=open]:bg-accent')}>
-        <span className="text-muted-foreground grid w-4 place-items-center">{icon}</span>
-        <span className="flex-1">{label}</span>
-        <ChevronRight />
-      </Context.SubTrigger>
-      <Context.Portal>
-        <Context.SubContent collisionPadding={8} className={cn(CONTENT, 'min-w-36')}>{children}</Context.SubContent>
-      </Context.Portal>
-    </Context.Sub>
-  );
-}
-
-export const ContextMenuSeparator = () => <Context.Separator className="bg-border -mx-1 my-1 h-px" />;

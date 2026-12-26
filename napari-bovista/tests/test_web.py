@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -231,8 +230,6 @@ def test_dimensions(show, qtbot):
     assert [(s['axis'], s['steps']) for s in page.state['sliders']] == [(0, 5)]
     page.command('step', axis=0, value=4)
     assert viewer.dims.current_step[0] == 4
-    page.command('thickness', axis=0, value=3)
-    assert viewer.dims.thickness == (3, 0, 0)
     page.command('ndisplay', value=3)
     page.next_frame(qtbot)
     assert page.state['sliders'] == []
@@ -337,22 +334,6 @@ def test_see_through_keeps_the_colormap(show):
     assert layer.colormap.colors[0, 3] == 1
 
 
-def test_details(show, qtbot):
-    viewer = ViewerModel()
-    data = np.zeros((2, 20, 30), np.uint16)
-    data[1] = 1000
-    viewer.add_image(data, contrast_limits=(0, 1000), scale=(2, 1, 1))
-    viewer.dims.set_current_step(0, 0)
-    page = show(viewer)
-    qtbot.waitUntil(lambda: page.last('details') is not None)
-    details = page.last('details')
-    assert ['Shape', '2 × 20 × 30'] in details['facts']
-    assert ['Type', 'uint16'] in details['facts']
-    assert details['histogram']['heights'][0] == 1
-    page.command('step', axis=0, value=1)
-    qtbot.waitUntil(lambda: page.last('details')['histogram']['heights'][-1] == 1)
-
-
 def test_status(show, qtbot):
     viewer = ViewerModel()
     viewer.add_image(np.full((20, 30), 7, np.uint8), name='sevens')
@@ -382,39 +363,21 @@ def test_layer_list(show):
     assert order() == 'dbca'
     page.command('move', layer=ids['d'], index=3)
     assert order() == 'bcad'
-    page.command('select', layers=[ids['b'], ids['c']])
-    assert {layer.name for layer in viewer.layers.selection} == {'b', 'c'}
-    page.command('select', layers=[ids['a']], active=ids['a'])
+    page.command('select', layer=ids['a'])
     assert viewer.layers.selection.active.name == 'a'
-    page.command('show_only', layer=ids['b'])
-    assert [layer.name for layer in viewer.layers if layer.visible] == ['b']
-    page.command('show_all')
-    page.command('rename', layer=ids['a'], name=' z ')
-    page.command('duplicate')
-    assert order() == 'bczz copyd'
-    page.command('select', layers=[ids['b'], ids['c'], ids['d']])
+    page.command('visible', layer=ids['b'], value=False)
+    assert [layer.name for layer in viewer.layers if not layer.visible] == ['b']
     page.command('remove')
-    assert order() == 'zz copy'
+    assert order() == 'bcd'
     page.session._send_state()
-    assert [layer['name'] for layer in page.state['layers']] == ['z copy', 'z']
+    assert [layer['name'] for layer in page.state['layers']] == ['d', 'c', 'b']
     with pytest.raises(ValueError, match='gone'):
-        page.command('rename', layer=ids['b'], name='b')
+        page.command('select', layer=ids['a'])
 
 
-def test_layer_actions(show):
+def test_new_layers(show):
     viewer = ViewerModel()
-    stack = viewer.add_image(np.random.default_rng(0).integers(0, 9, (3, 20, 30)), name='stack')
     page = show(viewer)
-    page.command('project', mode='max')
-    np.testing.assert_array_equal(np.squeeze(viewer.layers.selection.active.data), stack.data.max(axis=0))
-    page.command('select', layers=[str(id(stack))], active=str(id(stack)))
-    page.command('convert', to='labels')
-    assert type(viewer.layers.selection.active).__name__ == 'Labels'
-    viewer.layers.clear()
-    rgb = viewer.add_image(np.random.default_rng(0).random((20, 30, 3)), rgb=True)
-    viewer.layers.selection.active = rgb
-    page.command('split')
-    assert len(viewer.layers) == 3
     for kind in ('labels', 'points', 'shapes'):
         page.command('new_layer', kind=kind)
         assert type(viewer.layers[-1]).__name__.lower() == kind
@@ -424,12 +387,8 @@ def test_labels_commands(show):
     viewer = ViewerModel()
     layer = viewer.add_labels(np.full((20, 30), 6))
     page = show(viewer)
-    before = layer.colormap.colors.copy()
     page.command('new_label', layer=str(id(layer)))
     assert layer.selected_label == 7
-    layer.selected_label = 1
-    page.command('shuffle_colors', layer=str(id(layer)))
-    assert not np.array_equal(layer.colormap.colors[: len(before)], before)  # one label may keep its color
 
 
 def test_contrast_commands(show):
@@ -459,18 +418,13 @@ def test_view_commands(show, qtbot):
         page.command('overlay', name=overlay['name'], visible=True)
         page.session._send_state()
         assert page.state['overlays'][overlay['name']]
-    page.command('grid', enabled=True, spacing=0.1, shape=[2, -1])
+    page.command('grid', enabled=True)
     page.session._send_state()
-    assert page.state['grid'] == {'enabled': True, 'stride': 1, 'shape': [2, -1], 'spacing': 0.1}
+    assert page.state['grid'] is True
     page.command('grid', enabled=False)
     page.command('roll_axes')
-    page.command('transpose_axes')
+    assert viewer.dims.order == (2, 0, 1)
     page.command('ndisplay', value=3)
-    page.command('camera', perspective=40, angles=[10, 20, 30])
-    assert viewer.camera.perspective == 40
-    for axis in range(3):
-        page.command('look_along', axis=axis)
-        np.testing.assert_allclose(viewer.camera.view_direction, np.eye(3)[axis], atol=1e-6)
     page.next_frame(qtbot)
     with pytest.raises(ValueError, match='no command'):
         page.command('nothing')
@@ -478,13 +432,12 @@ def test_view_commands(show, qtbot):
 
 def test_shortcuts_are_listed(show):
     page = show(ViewerModel())
-    shortcuts = {s['name']: s for s in page.last('catalog')['shortcuts']}
-    assert shortcuts['reset_view']['keys'] == [['Mod', 'R']] or ['Mod', '0'] in shortcuts['reset_view']['keys']
-    assert shortcuts['activate_labels_paint_mode']['layer'] == 'Labels'
+    shortcuts = page.last('catalog')['shortcuts']
+    assert any(s['layer'] is None and (['Mod', '0'] in s['keys'] or ['Mod', 'R'] in s['keys']) for s in shortcuts)
+    assert {'Labels', 'Points', 'Shapes'} <= {s['layer'] for s in shortcuts}
 
 
-@pytest.mark.parametrize('mode', ['loop', 'back_and_forth', 'once'])
-def test_playback(show, qtbot, mode):
+def test_playback(show, qtbot):
     viewer = ViewerModel()
     viewer.add_image(np.zeros((3, 20, 30)))
     viewer.dims.set_current_step(0, 0)
@@ -492,21 +445,20 @@ def test_playback(show, qtbot, mode):
     page.next_frame(qtbot)
     steps = []
     viewer.dims.events.current_step.connect(lambda e: steps.append(viewer.dims.current_step[0]))
-    page.command('play', axis=0, fps=100, mode=mode)
+    page.command('play', axis=0)
     page.session._send_state()
-    assert page.state['playing'] == {'axis': 0, 'fps': 100, 'mode': mode}
+    assert page.state['playing'] == 0
 
     def drawn():
         page.session.receive({'type': 'drawn', 'wanted': {}})
-        return len(steps) >= 5 or page.session._playing is None
+        return len(steps) >= 5
 
     qtbot.waitUntil(drawn, timeout=5000)
-    expected = {'loop': [1, 2, 0, 1, 2], 'back_and_forth': [1, 2, 1, 0, 1], 'once': [1, 2]}[mode]
-    assert steps[:5] == expected
+    assert steps[:5] == [1, 2, 0, 1, 2]
     page.command('stop')
     qtbot.wait(30)
     count = len(steps)
-    qtbot.wait(50)
+    qtbot.wait(250)
     assert len(steps) == count
 
 
@@ -516,45 +468,9 @@ def test_playback_waits_for_the_page(show, qtbot):
     viewer.dims.set_current_step(0, 0)
     page = show(viewer)
     page.next_frame(qtbot)
-    page.command('play', axis=0, fps=100, mode='loop')
-    qtbot.wait(200)
+    page.command('play', axis=0)
+    qtbot.wait(500)
     assert viewer.dims.current_step[0] <= 2
-
-
-@pytest.fixture
-def builtins(npe2pm):
-    """napari's own readers and writers."""
-    with npe2pm.tmp_plugin(package='napari') as plugin:
-        yield plugin
-
-
-def test_files(show, tmp_path, builtins):
-    viewer = ViewerModel()
-    layer = viewer.add_image(np.random.default_rng(0).integers(0, 255, (20, 30), np.uint8), name='saved')
-    page = show(viewer)
-    path = tmp_path / 'picture.tif'
-    page.command('save', path=str(path), only_selected=True)
-    assert path.exists()
-
-    before = path.stat().st_mtime_ns
-    page.command('save', path=str(path), only_selected=True)
-    assert path.stat().st_mtime_ns == before
-    question = page.last('confirm')
-    assert str(path) in question['message']
-    page.command(question['name'], **question['arguments'], overwrite=True)
-    assert path.stat().st_mtime_ns > before
-
-    page.session.receive({'type': 'list_folder', 'path': str(tmp_path)})
-    folder = page.last('folder')
-    assert [(e['name'], e['canOpen']) for e in folder['entries']] == [('picture.tif', True)]
-    assert folder['file'] is None
-    page.session.receive({'type': 'list_folder', 'path': str(path)})
-    assert page.last('folder') == {**folder, 'file': str(path)}
-    page.command('open', paths=[folder['entries'][0]['path']])
-    assert viewer.layers[-1].name == 'picture'
-    np.testing.assert_array_equal(viewer.layers[-1].data, layer.data)
-    with pytest.raises(ValueError, match='no folder'):
-        page.command('save', path=str(tmp_path / 'missing' / 'a.tif'))
 
 
 def test_resizing(show, qtbot):
@@ -658,7 +574,7 @@ def test_only_what_changed_is_sent(show, qtbot):
     viewer.scene.camera.zoom *= 2
     page.next_frame(qtbot)
     (message,) = [m for m in page.messages if m['type'] == 'state']
-    assert set(message) == {'type', 'camera'}
+    assert set(message) == {'type', 'zoom'}
 
 
 def test_opening_keeps_the_angles(server):
@@ -671,33 +587,25 @@ def test_opening_keeps_the_angles(server):
 def test_only_the_address_with_the_token_works(qtbot, server):
     from tornado.httpclient import AsyncHTTPClient
 
-    root, token = server.url.split('?')
+    root = server.url.split('?')[0]
 
     async def browse():
         async def fetch(url, **options):
             return await AsyncHTTPClient().fetch(url, raise_error=False, follow_redirects=False, **options)
 
-        upload = {'method': 'POST', 'body': b'12345', 'headers': {'X-File-Name': '..%2F..%2Fa%20b.txt'}}
         swapped = await fetch(server.url)
         cookie = {'Cookie': swapped.headers['Set-Cookie'].split(';')[0]}
         return {
             'codes': [
                 (await fetch(url, **options)).code for url, options in (
                     (root + 'settings.json', {}), (root + 'settings.json?token=wrong', {}),
-                    (root + 'upload', upload), (root + 'settings.json', {'headers': cookie}),
+                    (root + 'settings.json', {'headers': cookie}),
                 )
             ],
             'swapped': swapped,
-            'uploaded': json.loads((await fetch(f'{root}upload?{token}', **upload)).body)['path'],
         }
 
     result = in_a_browser(qtbot, browse)
-    assert result['codes'] == [403, 403, 403, 200]
+    assert result['codes'] == [403, 403, 200]
     assert result['swapped'].code == 302
     assert 'HttpOnly' in result['swapped'].headers['Set-Cookie']
-    path = Path(result['uploaded'])
-    assert path.name == 'a b.txt'
-    assert path.is_relative_to(server._uploads.name)
-    assert path.read_bytes() == b'12345'
-    server.close()
-    assert not path.exists()

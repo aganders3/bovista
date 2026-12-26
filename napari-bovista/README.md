@@ -55,13 +55,13 @@ them to the page once per frame. The page sends back mouse and key events, and
 the chunks it's missing. So a chunk crosses the network once, and turning the
 view only sends a new camera.
 
-The page has the layer list, every layer type's tools and settings, sliders with playback
-and thick slices, grid and camera settings, overlays, napari's shortcuts, and opening and
-saving files, on the computer that napari runs on or by dropping them on the page. It has no
-plugin widgets, console, feature tables or preferences. Browsers keep a few shortcuts, such
-as Cmd+T, for themselves.
+The page has the layer list, every layer type's tools and settings, sliders with playback,
+grid mode, overlays and napari's shortcuts. On a phone the settings go below the picture, and
+the button at the top left hides them. Opening and saving files, processing layers and
+anything from plugins is left to Python. Browsers keep a few shortcuts, such as Cmd+T, for
+themselves.
 
-Whoever can use the page can read and write files as you. So its address has a random token
+Whoever can use the page can see and change your data. So its address has a random token
 (like Jupyter's), and nothing works without it. The server only listens to this computer
 unless told otherwise, and shows one page at a time. It doesn't encrypt anything: from
 another computer, use an SSH tunnel.

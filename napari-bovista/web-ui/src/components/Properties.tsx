@@ -1,5 +1,5 @@
-import { ChevronDown, Plus, Shuffle } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { ChevronDown, Plus } from 'lucide-react';
+import { useState } from 'react';
 import { command, send } from '@/connection';
 import { cn } from '@/lib/utils';
 import { useStore, type Colormap, type Control } from '@/store';
@@ -16,25 +16,17 @@ interface Props<K extends Control['kind']> { control: Of<K>; layer: string; onCh
 export function Properties() {
   const active = useStore((s) => s.viewer?.active);
   const name = useStore((s) => s.viewer?.layers.find((l) => l.active)?.name);
-  const selected = useStore((s) => s.viewer?.layers.filter((l) => l.selected).length ?? 0);
   const isReady = useStore((s) => s.viewer !== null);
   if (!isReady) return null;
-  if (!active) {
-    return (
-      <p className="text-muted-foreground p-3">
-        {selected > 1 ? `${selected} layers are selected. Select one to see its settings.` : 'Select a layer to see its settings.'}
-      </p>
-    );
-  }
+  if (!active) return <p className="text-muted-foreground p-3">Select a layer to see its settings.</p>;
   const sections = Map.groupBy(active.controls, (control) => control.section);
   return (
-    <section aria-label={`Settings of ${name}`} key={active.id} className="scroll min-h-0 flex-1 overflow-y-auto">
+    <section aria-label={`Settings of ${name}`} key={active.id} className="scroll wide:min-h-0 wide:flex-1 wide:overflow-y-auto">
       {[...sections].map(([title, controls]) => (
         <Section key={title} title={title}>
           {controls.map((control) => <ControlRow key={control.name} control={control} layer={active.id} />)}
         </Section>
       ))}
-      <Facts layer={active.id} />
     </section>
   );
 }
@@ -49,7 +41,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   };
   return (
     <div className="border-b px-3 py-1.5 last:border-0">
-      <button type="button" aria-expanded={isOpen} onClick={toggle} className="flex h-7 w-full items-center justify-between rounded-sm font-semibold">
+      <button type="button" aria-expanded={isOpen} onClick={toggle} className="flex h-7 w-full items-center justify-between rounded-sm font-semibold pointer-coarse:h-9">
         {title}
         <ChevronDown className={cn('text-muted-foreground size-3.5 transition-transform', !isOpen && '-rotate-90')} />
       </button>
@@ -77,7 +69,7 @@ function RangeView({ control, onChange }: Props<'range'>) {
   return (
     <div className="flex items-center gap-2">
       <Slider label={label} min={min} max={max} step={step} value={[value]} onValueChange={([v]) => setValue(v)} />
-      <NumberInput aria-label={label} className="w-13" min={min} max={max} step={step} value={value} onChange={setValue} />
+      <NumberInput aria-label={label} min={min} max={max} step={step} value={value} onChange={setValue} />
     </div>
   );
 }
@@ -100,7 +92,7 @@ const SwitchView = ({ control, onChange }: Props<'switch'>) => (
 function ColorView({ control, onChange }: Props<'color'>) {
   const [value, setValue] = useDraft(control.value, onChange);
   return (
-    <label className="border-input bg-background focus-within:border-ring flex h-7 items-center gap-2 rounded-md border px-1.5">
+    <label className="border-input bg-background focus-within:border-ring flex h-7 pointer-coarse:h-9 items-center gap-2 rounded-md border px-1.5">
       <input type="color" aria-label={control.label} value={value} onChange={(e) => setValue(e.target.value)} className="sr-only" />
       <span className="size-4 rounded-sm border" style={{ background: value }} />
       <span className="tabular-nums">{value}</span>
@@ -117,7 +109,6 @@ function LabelView({ control, layer, onChange }: Props<'label'>) {
       />
       <NumberInput aria-label="Label" className="w-full min-w-0" min={control.min} max={control.max} value={control.value} onChange={onChange} />
       <IconButton size="tiny" text="Next unused label" onClick={() => command('new_label', { layer })}><Plus /></IconButton>
-      <IconButton size="tiny" text="Shuffle colors" onClick={() => command('shuffle_colors', { layer })}><Shuffle /></IconButton>
     </div>
   );
 }
@@ -138,15 +129,19 @@ function ColormapView({ control, onChange }: Props<'colormap'>) {
     <Popover onOpenChange={() => setFilter('')}>
       <PopoverTrigger
         aria-label={`Colormap: ${control.value.label}`}
-        className="border-input bg-background flex h-7 w-full min-w-0 items-center gap-2 rounded-md border pr-1.5 pl-1.5"
+        className="border-input bg-background flex h-7 pointer-coarse:h-9 w-full min-w-0 items-center gap-2 rounded-md border pr-1.5 pl-1.5"
       >
         <span className="h-3.5 w-12 shrink-0 rounded-sm" style={{ background: gradient(control.value) }} />
         <span className="min-w-0 flex-1 truncate text-left">{control.value.label}</span>
         <ChevronDown className="text-muted-foreground size-3.5 shrink-0" />
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-60 p-1.5">
+      <PopoverContent
+        align="start" className="w-60 p-1.5"
+        // the keyboard would cover the list
+        onOpenAutoFocus={(event) => matchMedia('(pointer: coarse)').matches && event.preventDefault()}
+      >
         <Input
-          autoFocus placeholder="Find a colormap" value={filter} onChange={(event) => setFilter(event.target.value)}
+          placeholder="Find a colormap" value={filter} onChange={(event) => setFilter(event.target.value)}
           onKeyDown={(event) => event.key === 'Enter' && shown.length && onChange(shown[0].name)}
         />
         <div className="scroll mt-1.5 max-h-72 overflow-y-auto">
@@ -154,7 +149,7 @@ function ColormapView({ control, onChange }: Props<'colormap'>) {
             <PopoverClose asChild key={colormap.name}>
               <button
                 type="button" aria-pressed={colormap.name === control.value.name} onClick={() => onChange(colormap.name)}
-                className="hover:bg-accent aria-pressed:bg-selected flex h-7 w-full items-center gap-2 rounded-sm px-1.5 text-left"
+                className="hover:bg-accent aria-pressed:bg-selected flex h-7 pointer-coarse:h-10 w-full items-center gap-2 rounded-sm px-1.5 text-left"
               >
                 <span className="h-3.5 w-20 shrink-0 rounded-sm" style={{ background: gradient(colormap) }} />
                 <span className="truncate">{colormap.label}</span>
@@ -173,20 +168,8 @@ function ColormapView({ control, onChange }: Props<'colormap'>) {
 function Contrast({ control, layer, onChange }: Props<'contrast'>) {
   const { min, max, step, auto } = control;
   const [[low, high], setLimits] = useDraft(control.value, onChange);
-  const histogram = useStore((s) => (s.details?.layer === layer ? s.details.histogram : null));
-  const colormap = useStore((s) => s.viewer?.active?.controls.find((c) => c.kind === 'colormap')?.value as Colormap | undefined);
   const set = (next: number[]) => next[0] < next[1] && setLimits([next[0], next[1]]);
   const act = (to: string) => command('contrast', { layer, to });
-
-  const outline = useMemo(() => {
-    if (!histogram) return '';
-    const span = max - min || 1;
-    const width = (histogram.high - histogram.low) / histogram.heights.length;
-    const x = (i: number) => (100 * (histogram.low + i * width - min)) / span;
-    return `M${x(0)},40${histogram.heights.map((h, i) => `V${40 - 38 * h}H${x(i + 1)}`).join('')}V40Z`;
-  }, [histogram, min, max]);
-  const place = (value: number) => (100 * (value - min)) / (max - min || 1);
-  const colors = colormap?.colors ?? ['#888888', '#ffffff'];
 
   return (
     <div className="grid gap-1.5 py-1">
@@ -194,31 +177,17 @@ function Contrast({ control, layer, onChange }: Props<'contrast'>) {
         <span className="text-muted-foreground">{control.label}</span>
         <div className="flex gap-0.5 text-xs">
           <Tooltip text="Fit to the slice that's shown">
-            <Button size="small" className="h-6 px-1.5" onClick={() => act('data')}>Fit</Button>
+            <Button size="small" className="h-6 px-1.5 pointer-coarse:h-9 pointer-coarse:px-2.5" onClick={() => act('data')}>Fit</Button>
           </Tooltip>
           <Tooltip text="Use everything the data type can hold">
-            <Button size="small" className="h-6 px-1.5" onClick={() => act('full')}>Full</Button>
+            <Button size="small" className="h-6 px-1.5 pointer-coarse:h-9 pointer-coarse:px-2.5" onClick={() => act('full')}>Full</Button>
           </Tooltip>
           {auto !== null && (
             <Tooltip text="Fit again for every slice">
-              <Button size="small" className="h-6 px-1.5" aria-pressed={auto} onClick={() => act(auto ? 'fixed' : 'auto')}>Auto</Button>
+              <Button size="small" className="h-6 px-1.5 pointer-coarse:h-9 pointer-coarse:px-2.5" aria-pressed={auto} onClick={() => act(auto ? 'fixed' : 'auto')}>Auto</Button>
             </Tooltip>
           )}
         </div>
-      </div>
-      <div className="px-[7px]">
-        {outline && (
-          <svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden className="block h-12 w-full border-b">
-            <defs>
-              <linearGradient id="contrast" gradientUnits="userSpaceOnUse" x1={place(low)} x2={place(high)} y1="0" y2="0">
-                {colors.map((color, i) => <stop key={i} offset={i / (colors.length - 1)} stopColor={color} />)}
-              </linearGradient>
-              <clipPath id="within"><rect x={place(low)} width={Math.max(place(high) - place(low), 0)} height="40" /></clipPath>
-            </defs>
-            <path d={outline} className="fill-muted-foreground/35" />
-            <path d={outline} fill="url(#contrast)" clipPath="url(#within)" stroke="var(--muted-foreground)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
-          </svg>
-        )}
       </div>
       <Slider label="Contrast" min={min} max={max} step={step} value={[low, high]} onValueChange={set} />
       <div className="flex justify-between">
@@ -226,23 +195,6 @@ function Contrast({ control, layer, onChange }: Props<'contrast'>) {
         <NumberInput aria-label="Highest" className="w-20" step={step} value={high} onChange={(v) => set([low, v])} />
       </div>
     </div>
-  );
-}
-
-function Facts({ layer }: { layer: string }) {
-  const facts = useStore((s) => (s.details?.layer === layer ? s.details.facts : null));
-  if (!facts) return null;
-  return (
-    <Section title="Data">
-      <dl className="grid grid-cols-[84px_minmax(0,1fr)] gap-x-2 gap-y-1">
-        {facts.map(([name, value]) => (
-          <div key={name} className="contents">
-            <dt className="text-muted-foreground">{name}</dt>
-            <dd title={value} className="truncate select-text">{value}</dd>
-          </div>
-        ))}
-      </dl>
-    </Section>
   );
 }
 

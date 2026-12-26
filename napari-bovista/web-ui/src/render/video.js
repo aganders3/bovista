@@ -66,6 +66,5 @@ export async function start(canvas) {
     frame.close();
     return {};
   };
-  const capture = () => new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
-  return { show, capture };
+  return { show };
 }
