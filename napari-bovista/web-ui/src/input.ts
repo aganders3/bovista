@@ -57,13 +57,69 @@ export function useInput(ref: RefObject<HTMLCanvasElement | null>) {
         button: event.button, buttons: event.buttons, modifiers: modifiers(event), ...extra,
       });
     };
+
+    // One finger is the mouse, two move and zoom the camera. As the second comes a
+    // little later, the first only presses once it moves or lifts.
+    const fingers = new Map<number, PointerEvent>();
+    let press: PointerEvent | undefined; // what napari hasn't heard of yet
+    let isPinching = false; // until all fingers are gone
+    const sendPress = () => {
+      if (press) sendMouse(press, 'press');
+      press = undefined;
+    };
+    const measure = () => {
+      const [a, b] = [...fingers.values()];
+      return {
+        x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2,
+        size: Math.max(Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), 10),
+      };
+    };
+
     canvas.addEventListener('pointerdown', (event) => {
       canvas.focus();
       canvas.setPointerCapture(event.pointerId);
-      sendMouse(event, 'press');
+      if (event.pointerType !== 'touch') {
+        sendMouse(event, 'press');
+        return;
+      }
+      fingers.set(event.pointerId, event);
+      if (fingers.size === 1) {
+        press = event;
+      } else if (!isPinching) {
+        if (!press) sendMouse(event, 'release', { button: 0, buttons: 0 });
+        press = undefined;
+        isPinching = true;
+      }
     }, options);
-    canvas.addEventListener('pointermove', (event) => sendMouse(event, 'move'), options);
-    canvas.addEventListener('pointerup', (event) => sendMouse(event, 'release'), options);
+    canvas.addEventListener('pointermove', (event) => {
+      if (!isPinching) {
+        if (press && Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) < 5) return;
+        sendPress();
+        sendMouse(event, 'move');
+      } else if (fingers.size === 2 && fingers.has(event.pointerId)) {
+        const before = measure();
+        fingers.set(event.pointerId, event);
+        const { x, y, size } = measure();
+        const box = canvas.getBoundingClientRect();
+        send({
+          type: 'pinch', x: x - box.left, y: y - box.top, dx: x - before.x, dy: y - before.y,
+          scale: size / before.size,
+        });
+      } else if (fingers.has(event.pointerId)) {
+        fingers.set(event.pointerId, event);
+      }
+    }, options);
+    const lift = (event: PointerEvent) => {
+      fingers.delete(event.pointerId);
+      if (!isPinching) {
+        sendPress();
+        sendMouse(event, 'release', { button: Math.max(event.button, 0), buttons: event.buttons });
+      } else if (!fingers.size) {
+        isPinching = false;
+      }
+    };
+    canvas.addEventListener('pointerup', lift, options);
+    canvas.addEventListener('pointercancel', lift, options);
     canvas.addEventListener('pointerleave', () => send({ type: 'leave' }), options);
     canvas.addEventListener('dblclick', (event) => sendMouse(event, 'double_click'), options);
     canvas.addEventListener('contextmenu', (event) => event.preventDefault(), options);

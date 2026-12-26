@@ -309,7 +309,7 @@ class Session:
                     'axis': axis, 'label': _axis_name(dims, axis), 'step': int(dims.current_step[axis]),
                     'steps': int(dims.nsteps[axis]), 'point': float(dims.point[axis]),
                     'thickness': float(dims.thickness[axis]),
-                    'unit': f'{dims.units[axis]:~P}' if dims.units[axis] is not None else '',
+                    'unit': f'{dims.units[axis]:~P}' if dims.units else '',
                 }
                 for axis in dims.not_displayed
                 if dims.nsteps[axis] > 1
@@ -413,6 +413,10 @@ class Session:
             self._status_timer.start(max(40, round(4000 * self._status_seconds)))
         if message['event'] in {'press', 'release'}:
             self.canvas.update()  # these can change what the controls show
+
+    def _receive_pinch(self, message: dict) -> None:
+        scale = min(max(float(message['scale']), 0.1), 10)
+        self.canvas.pinch((message['x'], message['y']), (message['dx'], message['dy']), scale)
 
     def _receive_key(self, message: dict) -> None:
         name = message['key']

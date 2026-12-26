@@ -228,7 +228,8 @@ class WebServer(QtCore.QObject):
             self.session = Session(self.viewer, lambda m: self._send(socket, m), message, self.render)
             if not self._was_shown:
                 self._was_shown = True
-                self.viewer.reset_view()  # the canvas has its real size now
+                # the canvas has its real size now, but the angles may have been chosen
+                self.viewer.reset_view(reset_camera_angle=False)
         elif socket is not self._socket:
             return
         elif message['type'] == 'closed':

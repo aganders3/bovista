@@ -245,6 +245,21 @@ class BovistaCamera:
         center[-2:] = center[-2:] + (before - after)
         cam.update({'zoom': new_zoom, 'center': tuple(center)})
 
+    def pinch(self, pos: Any, delta: Any, scale: float) -> None:
+        """Two fingers whose middle moved by ``delta`` to ``pos``, and spread by ``scale``."""
+        cam = self._camera
+        if not cam.mouse_pan:
+            delta = (0, 0)
+        if not cam.mouse_zoom:
+            scale = 1
+        # what was in the middle of the fingers stays there
+        offset = np.asarray(pos, float) - self.viewbox_origin - np.asarray(self.viewbox_size, float) / 2
+        moved = self._canvas_delta_to_world(offset - np.asarray(delta, float))
+        moved = moved - self._canvas_delta_to_world(offset) / scale
+        center = np.asarray(cam.center, float)
+        center[-len(moved) :] += moved
+        cam.update({'zoom': cam.zoom * scale, 'center': tuple(center)})
+
     def _drag_2d(self, event: MouseEvent) -> bool:
         if event.modifiers:
             return False

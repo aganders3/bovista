@@ -196,6 +196,28 @@ def test_wheel_and_keys(show):
     assert not layer.visible
 
 
+@pytest.mark.parametrize('ndisplay', [2, 3])
+def test_two_fingers(show, ndisplay):
+    """What's between the fingers stays there."""
+    viewer = ViewerModel(ndisplay=ndisplay)
+    viewer.add_image(np.zeros((10, 20, 30)))
+    page = show(viewer)
+    viewer.camera.angles = (10, 20, 30)
+    camera = page.session.canvas.camera
+    zoom, center = viewer.camera.zoom, np.array(viewer.camera.center)
+    middle = np.array(SIZE['width'] / 2), np.array(SIZE['height'] / 2)
+
+    def under(x, y):
+        offset = np.array([x - middle[0], y - middle[1]])
+        return np.array(viewer.camera.center)[-ndisplay:] + camera._canvas_delta_to_world(offset)
+
+    before = under(100, 60)
+    page.session.receive({'type': 'pinch', 'x': 120, 'y': 90, 'dx': 20, 'dy': 30, 'scale': 1.5})
+    assert viewer.camera.zoom == pytest.approx(1.5 * zoom)
+    np.testing.assert_allclose(under(120, 90), before)
+    assert not np.allclose(viewer.camera.center, center)
+
+
 def test_dimensions(show, qtbot):
     viewer = ViewerModel()
     viewer.add_image(np.zeros((5, 20, 30)), name='image')
@@ -209,6 +231,18 @@ def test_dimensions(show, qtbot):
     page.command('ndisplay', value=3)
     page.next_frame(qtbot)
     assert page.last('state')['sliders'] == []
+
+
+def test_units(show, qtbot):
+    viewer = ViewerModel()
+    viewer.add_image(np.zeros((5, 20, 30)), units='um')
+    page = show(viewer)
+    page.next_frame(qtbot)
+    assert page.last('state')['sliders'][0]['unit'] == 'μm'
+    viewer.add_image(np.zeros((5, 20, 30)), units='s')  # now there's no common unit
+    assert viewer.dims.units is None
+    page.session._send_state()
+    assert page.last('state')['sliders'][0]['unit'] == ''
 
 
 def make_layers():
@@ -595,6 +629,13 @@ def test_server(qtbot, server):
     assert 'no command' in result['notice']['message']
     assert '403' in result['foreign']
     assert '403' in result['no token']
+
+
+def test_opening_keeps_the_angles(server):
+    server.viewer.dims.ndisplay = 3
+    server.viewer.camera.angles = (10, 20, 30)
+    server._on_message(object(), {'type': 'hello', **SIZE})
+    assert server.viewer.camera.angles == (10, 20, 30)
 
 
 def test_only_the_address_with_the_token_works(qtbot, server):
