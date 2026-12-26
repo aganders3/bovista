@@ -16,7 +16,7 @@ use crate::{
     bindings_common::{self, VisualRef},
     BlendMode, Camera, Custom, Image, Labels, Lines, Markers, Mesh, Points, Segments, Sprites, Renderer, Scene, SlicePlane,
     AverageVolume, DirectVolume, IsosurfaceVolume, LabelVolume, MinipVolume, MipVolume,
-    VertexBufferLayout, Visual, visual::ColorMode,
+    VertexBufferLayout, Visual,
 };
 use bovista_codegen::{camera_methods, visual_methods};
 use crate::visuals::gpu_structs::MAX_CLIP_PLANES;
@@ -132,7 +132,7 @@ impl PyViewer {
     ) -> PyResult<()> {
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("Bovista Device"),
-            required_features: wgpu::Features::empty(),
+            required_features: adapter.features() & crate::visuals::OPTIONAL_FEATURES,
             required_limits: wgpu::Limits::default(),
             memory_hints: Default::default(),
             trace: wgpu::Trace::Off,
@@ -526,8 +526,15 @@ impl PyViewer {
         staging.slice(..).map_async(wgpu::MapMode::Read, move |result| {
             let _ = tx.send(result);
         });
-        device.poll(wgpu::PollType::Wait).map_err(runtime_error)?;
-        rx.recv().map_err(runtime_error)?.map_err(runtime_error)?;
+        // Not PollType::Wait, which on Metal only checks every millisecond.
+        let mapped = loop {
+            device.poll(wgpu::PollType::Poll).map_err(runtime_error)?;
+            match rx.recv_timeout(std::time::Duration::from_micros(50)) {
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                result => break result,
+            }
+        };
+        mapped.map_err(runtime_error)?.map_err(runtime_error)?;
 
         let mapped = staging.slice(..).get_mapped_range();
         let mut pixels = Vec::with_capacity(row_bytes * self.height as usize);
@@ -908,6 +915,27 @@ fn clip_planes(planes: &[[[f32; 3]; 2]]) -> PyResult<crate::ClipPlanes> {
     Ok(crate::ClipPlanes::new(planes))
 }
 
+/// Check and pack a (z, y, x, 3 or 4) tile for an atlas of colors.
+fn color_tile<T: numpy::Element>(
+    atlas_format: wgpu::TextureFormat,
+    data: &PyReadonlyArray4<T>,
+    tile_format: wgpu::TextureFormat,
+    pack: impl Fn(&[T], usize, u32, u32, u32) -> crate::visuals::gpu_structs::TileData,
+) -> PyResult<crate::visuals::gpu_structs::TileData> {
+    let value_error = pyo3::exceptions::PyValueError::new_err::<&str>;
+    let shape = data.shape();
+    bindings_common::check_color_tile(atlas_format, tile_format, shape[3]).map_err(value_error)?;
+    let values = data.as_slice().map_err(|_| value_error("data must be C-contiguous"))?;
+    Ok(pack(values, shape[3], shape[0] as u32, shape[1] as u32, shape[2] as u32))
+}
+
+fn check_not_colors(atlas_format: wgpu::TextureFormat) -> PyResult<()> {
+    if atlas_format.components() == 4 {
+        return Err(pyo3::exceptions::PyValueError::new_err("the atlas holds colors, so tiles need to as well"));
+    }
+    Ok(())
+}
+
 /// Generate the Python wrapper struct + `#[pymethods]` impl for a
 /// virtual-texture-backed visual (the slice `Image` and every volume mode).
 macro_rules! py_vt_visual {
@@ -951,9 +979,15 @@ macro_rules! py_vt_visual {
         #[visual_methods($rust_ty)]
         #[pymethods]
         impl $wrapper {
-            /// `atlas_format` is "r16float" (default) or "r32float". r32float
-            /// holds uint16 and float32 data exactly at twice the memory; it
-            /// only accepts tiles through `set_chunk_data_f32`.
+            /// `atlas_format` is "r16float" (default), "r32float" or "r16unorm" for
+            /// values, "rgba8unorm" or "rgba16float" for colors.
+            /// r32float holds uint16 and float32 data exactly at twice the
+            /// memory. r16unorm holds uint16 data exactly at no extra memory;
+            /// where the device or visual doesn't support it, it means r32float.
+            /// Both take tiles through `set_chunk_data_f32` and `set_chunk_data_u16`.
+            /// rgba8unorm takes them through `set_chunk_data_rgba8`, and rgba16float
+            /// through `set_chunk_data_rgba_f32`. Contrast limits and the colormap then
+            /// apply to each channel. Labels can't be colors.
             #[new]
             #[pyo3(signature = (viewer, levels, max_tiles, atlas_count = 1, atlas_format = "r16float"))]
             fn new(
@@ -963,13 +997,8 @@ macro_rules! py_vt_visual {
                 atlas_count: usize,
                 atlas_format: &str,
             ) -> PyResult<Self> {
-                let atlas_format = match atlas_format {
-                    "r16float" => wgpu::TextureFormat::R16Float,
-                    "r32float" => wgpu::TextureFormat::R32Float,
-                    other => return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                        "atlas_format must be 'r16float' or 'r32float', not '{other}'"
-                    ))),
-                };
+                let atlas_format = bindings_common::atlas_format(atlas_format)
+                    .map_err(pyo3::exceptions::PyValueError::new_err)?;
                 let renderer = viewer.renderer.as_ref()
                     .ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("Viewer not initialized"))?;
 
@@ -992,6 +1021,7 @@ macro_rules! py_vt_visual {
                     atlas_format,
                 );
 
+                let atlas_format = visual.atlas_format();
                 let pending_chunks = visual.pending_chunks().unwrap();
                 let wanted = visual.wanted_handle();
                 let inner = Arc::new(Mutex::new(visual));
@@ -1087,6 +1117,7 @@ macro_rules! py_vt_visual {
                 lod_level: usize, t: u32, z: u32, y: u32, x: u32,
                 data: PyReadonlyArray3<f32>,
             ) -> PyResult<()> {
+                check_not_colors(self.atlas_format)?;
                 let slice = data.as_slice().map_err(|_| {
                     pyo3::exceptions::PyValueError::new_err("data must be C-contiguous")
                 })?;
@@ -1099,22 +1130,55 @@ macro_rules! py_vt_visual {
                 Ok(())
             }
 
-            /// Provide uint16 tile data (full u16 range maps to [0, 1]).
+            /// Provide uint16 tile data. In an r16float atlas, the full u16 range
+            /// maps to [0, 1]. Others store it as is, so that contrast limits are
+            /// in the data's units.
             fn set_chunk_data_u16(
                 &self,
                 lod_level: usize, t: u32, z: u32, y: u32, x: u32,
                 data: PyReadonlyArray3<u16>,
             ) -> PyResult<()> {
-                if self.atlas_format != wgpu::TextureFormat::R16Float {
-                    return Err(pyo3::exceptions::PyValueError::new_err(
-                        "r32float atlases take tiles through set_chunk_data_f32",
-                    ));
-                }
+                check_not_colors(self.atlas_format)?;
                 let a = data.as_array();
-                let tile = $pack16(
-                    a.iter().copied(),
-                    a.shape()[0] as u32, a.shape()[1] as u32, a.shape()[2] as u32,
-                );
+                let [z_shape, y_shape, x_shape] = [0, 1, 2].map(|i| a.shape()[i] as u32);
+                let tile = if self.atlas_format == wgpu::TextureFormat::R16Float {
+                    $pack16(a.iter().copied(), z_shape, y_shape, x_shape)
+                } else {
+                    let values = data.as_slice().map_err(|_| {
+                        pyo3::exceptions::PyValueError::new_err("data must be C-contiguous")
+                    })?;
+                    bindings_common::pack_exact_u16_tile(values, z_shape, y_shape, x_shape, self.atlas_format)
+                };
+                self.pending_chunks.lock().unwrap()
+                    .insert(crate::visuals::gpu_structs::TileKey { lod_level, t, z, y, x }, tile);
+                Ok(())
+            }
+
+            /// Provide color tile data for an rgba8unorm atlas: uint8, shaped (z, y, x,
+            /// 3 or 4), with straight alpha. For the contrast limits, the full u8 range
+            /// maps to [0, 1].
+            fn set_chunk_data_rgba8(
+                &self,
+                lod_level: usize, t: u32, z: u32, y: u32, x: u32,
+                data: PyReadonlyArray4<u8>,
+            ) -> PyResult<()> {
+                let tile = color_tile(self.atlas_format, &data, wgpu::TextureFormat::Rgba8Unorm,
+                                      bindings_common::pack_rgba8_tile)?;
+                self.pending_chunks.lock().unwrap()
+                    .insert(crate::visuals::gpu_structs::TileKey { lod_level, t, z, y, x }, tile);
+                Ok(())
+            }
+
+            /// Provide color tile data for an rgba16float atlas: float32, shaped (z, y,
+            /// x, 3 or 4), with straight alpha in 0 to 1. It's rounded to half floats,
+            /// and contrast limits are in the data's units.
+            fn set_chunk_data_rgba_f32(
+                &self,
+                lod_level: usize, t: u32, z: u32, y: u32, x: u32,
+                data: PyReadonlyArray4<f32>,
+            ) -> PyResult<()> {
+                let tile = color_tile(self.atlas_format, &data, wgpu::TextureFormat::Rgba16Float,
+                                      bindings_common::pack_rgba_f32_tile)?;
                 self.pending_chunks.lock().unwrap()
                     .insert(crate::visuals::gpu_structs::TileKey { lod_level, t, z, y, x }, tile);
                 Ok(())
@@ -1128,7 +1192,7 @@ macro_rules! py_vt_visual {
             ) -> PyResult<()> {
                 if self.atlas_format != wgpu::TextureFormat::R16Float {
                     return Err(pyo3::exceptions::PyValueError::new_err(
-                        "r32float atlases take tiles through set_chunk_data_f32",
+                        "only r16float atlases take uint8 tiles; use set_chunk_data_f32",
                     ));
                 }
                 let a = data.as_array();
@@ -1176,41 +1240,6 @@ py_vt_visual!(PyImage, "Image", Image, extra: {
             &self.inner,
             |v| { v.set_slice_plane(plane); (plane.normal[0], plane.normal[1], plane.normal[2]) }
         ).map_err(pyo3::exceptions::PyTypeError::new_err)
-    }
-
-    /// Whether tiles hold colors, pushed with `set_chunk_data_rgba8`. Needs an
-    /// r32float atlas.
-    fn set_rgba(&self, enabled: bool) -> PyResult<()> {
-        if enabled && self.atlas_format != wgpu::TextureFormat::R32Float {
-            return Err(pyo3::exceptions::PyValueError::new_err("colors need an r32float atlas"));
-        }
-        let mode = if enabled { ColorMode::Rgba } else { ColorMode::Intensity };
-        bindings_common::with_visual_mut::<Image, _, _>(&self.inner, |v| v.set_color_mode(mode))
-            .map_err(pyo3::exceptions::PyTypeError::new_err)
-    }
-
-    /// Provide color tile data: uint8, shaped (z, y, x, 3 or 4), with
-    /// unpremultiplied alpha. Only shown correctly after `set_rgba(True)`.
-    fn set_chunk_data_rgba8(
-        &self,
-        lod_level: usize, t: u32, z: u32, y: u32, x: u32,
-        data: PyReadonlyArray4<u8>,
-    ) -> PyResult<()> {
-        let value_error = pyo3::exceptions::PyValueError::new_err::<&str>;
-        if self.atlas_format != wgpu::TextureFormat::R32Float {
-            return Err(value_error("colors need an r32float atlas"));
-        }
-        let shape = data.shape();
-        if !(3..=4).contains(&shape[3]) {
-            return Err(value_error("data must have 3 or 4 channels"));
-        }
-        let bytes = data.as_slice().map_err(|_| value_error("data must be C-contiguous"))?;
-        let tile = bindings_common::pack_rgba8_tile(
-            bytes, shape[3], shape[0] as u32, shape[1] as u32, shape[2] as u32,
-        );
-        self.pending_chunks.lock().unwrap()
-            .insert(crate::visuals::gpu_structs::TileKey { lod_level, t, z, y, x }, tile);
-        Ok(())
     }
 
     /// Enable or disable debug LOD tinting.

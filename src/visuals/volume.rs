@@ -15,10 +15,8 @@ use wgpu::RenderPass;
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum VolumeRenderMode {
     Translucent,
-    /// `MipVolume` always uses this. With attenuation = 0 the shader degenerates
-    /// to plain MIP; the `exp()` per step is cheap enough to amortise over a
-    /// single pipeline rather than maintaining two.
-    AttenuatedMip,
+    /// Plain or attenuated.
+    Mip,
     Minip,
     Average,
     Iso,
@@ -27,10 +25,13 @@ enum VolumeRenderMode {
 }
 
 impl VolumeRenderMode {
-    fn fragment_entry(self) -> &'static str {
+    /// Extras only get a pipeline of their own because they slow down the others.
+    fn fragment_entry(self, extras: &VolumeUniformExtras) -> &'static str {
         match self {
+            Self::Translucent if extras.debug_mode != 0 => "fs_translucent_debug",
             Self::Translucent   => "fs_translucent",
-            Self::AttenuatedMip => "fs_mip",
+            Self::Mip if extras.attenuation != 0.0 => "fs_attenuated_mip",
+            Self::Mip           => "fs_mip",
             Self::Minip         => "fs_minip",
             Self::Average       => "fs_average",
             Self::Iso           => "fs_iso",
@@ -38,6 +39,9 @@ impl VolumeRenderMode {
         }
     }
 }
+
+/// Fragment entry point, blend mode, and whether to interpolate.
+type PipelineKey = (&'static str, BlendMode, bool);
 
 /// Mode-specific values that go into the volume uniform buffer each frame.
 /// Each concrete visual fills only the fields its shader actually reads.
@@ -117,13 +121,13 @@ pub struct VolumeCore {
     mirrored_index_buffer: wgpu::Buffer,
     mirrored: bool,
 
-    /// Pipelines for this visual's mode, differing only in blend state. The one
-    /// for `blend_mode` is built on first use, in prepare.
+    /// Pipelines for this visual's mode. The one for `pipeline_key` is built on first use, in prepare.
     mode: VolumeRenderMode,
     shader: wgpu::ShaderModule,
     pipeline_layout: wgpu::PipelineLayout,
     surface_format: wgpu::TextureFormat,
-    pipelines: HashMap<BlendMode, wgpu::RenderPipeline>,
+    pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
+    pipeline_key: PipelineKey,
 
     contrast_limits: (f32, f32),
     relative_step_size: f32,
@@ -135,6 +139,8 @@ pub struct VolumeCore {
     color_mode: ColorMode,
     display_colors: bool,
     interpolate: bool,
+    /// Whether the device can blend voxels of the atlas's format when sampling.
+    filterable: bool,
     clip_planes: ClipPlanes,
     frame_number: u64,
 
@@ -155,7 +161,18 @@ impl VolumeCore {
         atlas_format: wgpu::TextureFormat,
         mode: VolumeRenderMode,
     ) -> Self {
-        let vt = VirtualTextureData::new(device, lod_levels, max_tiles, atlas_count, atlas_format);
+        let atlas_format = if mode == VolumeRenderMode::LabelIso && atlas_format != wgpu::TextureFormat::R16Float {
+            wgpu::TextureFormat::R32Float // IDs are read as they are
+        } else {
+            VirtualTextureData::supported_format(device, atlas_format)
+        };
+        let vt = VirtualTextureData::for_volume(
+            device, lod_levels, max_tiles, atlas_count, atlas_format,
+            // Labels are never blended.
+            mode != VolumeRenderMode::LabelIso,
+        );
+        let filterable = atlas_format != wgpu::TextureFormat::R32Float
+            || device.features().contains(wgpu::Features::FLOAT32_FILTERABLE);
 
         let vt_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Volume VT Uniform Buffer"),
@@ -177,7 +194,7 @@ impl VolumeCore {
             (0..=255u8).flat_map(|v| [v, v, v, v]).collect(),
         );
 
-        // ── Group 1: atlas[0..=3], page_table (5), vt_uniforms (6), vol_uniforms (7) ──
+        // ── Group 1: atlas[0..=3], atlas_sampler (4), page_table (5), vt_uniforms (6), vol_uniforms (7) ──
         // All 4 atlas textures are always bound; unused ones are 1×1×1 dummies
         // (created inside VirtualTextureData). The shader's switch on atlas_id
         // never indexes them at runtime.
@@ -186,8 +203,7 @@ impl VolumeCore {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
             ty: wgpu::BindingType::Texture {
-                // Read with textureLoad only, and R32Float isn't filterable.
-                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                sample_type: wgpu::TextureSampleType::Float { filterable },
                 view_dimension: wgpu::TextureViewDimension::D3,
                 multisampled: false,
             },
@@ -200,6 +216,16 @@ impl VolumeCore {
                 atlas_3d_entry(1),
                 atlas_3d_entry(2),
                 atlas_3d_entry(3),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(if filterable {
+                        wgpu::SamplerBindingType::Filtering
+                    } else {
+                        wgpu::SamplerBindingType::NonFiltering
+                    }),
+                    count: None,
+                },
                 wgpu::BindGroupLayoutEntry {
                     binding: 5,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -234,6 +260,13 @@ impl VolumeCore {
             ],
         });
         assert_eq!(vt.atlas_views.len(), MAX_ATLAS_COUNT);
+        let filter = if filterable { wgpu::FilterMode::Linear } else { wgpu::FilterMode::Nearest };
+        let atlas_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Volume Atlas Sampler"),
+            mag_filter: filter,
+            min_filter: filter,
+            ..Default::default()
+        });
         let vt_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Volume VT Bind Group"),
             layout: &vt_bgl,
@@ -242,6 +275,7 @@ impl VolumeCore {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&vt.atlas_views[1]) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&vt.atlas_views[2]) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&vt.atlas_views[3]) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&atlas_sampler) },
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&vt.page_table.texture_view) },
                 wgpu::BindGroupEntry { binding: 6, resource: vt_uniform_buffer.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 7, resource: vol_uniform_buffer.as_entire_binding() },
@@ -272,11 +306,14 @@ impl VolumeCore {
         });
 
         // ── Shader and layout; pipelines are built on first use ──────────────────────────────────────────
+        let shader_source = if vt.holds_colors() {
+            concat!(include_str!("../shaders/volume_rgba.wgsl"), include_str!("../shaders/volume_raymarch.wgsl"))
+        } else {
+            concat!(include_str!("../shaders/volume_scalar.wgsl"), include_str!("../shaders/volume_raymarch.wgsl"))
+        };
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Volume Ray March Shader"),
-            source: wgpu::ShaderSource::Wgsl(
-                include_str!("../shaders/volume_raymarch.wgsl").into(),
-            ),
+            source: wgpu::ShaderSource::Wgsl(shader_source.into()),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Volume Pipeline Layout"),
@@ -285,7 +322,7 @@ impl VolumeCore {
         });
         let default_name = match mode {
             VolumeRenderMode::Translucent   => "DirectVolume",
-            VolumeRenderMode::AttenuatedMip => "MipVolume",
+            VolumeRenderMode::Mip           => "MipVolume",
             VolumeRenderMode::Minip         => "MinipVolume",
             VolumeRenderMode::Average       => "AverageVolume",
             VolumeRenderMode::Iso           => "IsosurfaceVolume",
@@ -307,6 +344,7 @@ impl VolumeCore {
             pipeline_layout,
             surface_format,
             pipelines: HashMap::new(),
+            pipeline_key: ("", BlendMode::Normal, false),
             contrast_limits: (0.0, 1.0),
             relative_step_size: 1.0,
             blend_mode: BlendMode::Normal,
@@ -315,6 +353,7 @@ impl VolumeCore {
             color_mode: ColorMode::Intensity,
             display_colors: false,
             interpolate: false,
+            filterable,
             clip_planes: ClipPlanes::default(),
             frame_number: 0,
             transform: Transform::identity(),
@@ -323,11 +362,17 @@ impl VolumeCore {
         }
     }
 
-    /// Build the pipeline for the current blend mode if it doesn't exist yet.
-    fn ensure_pipeline(&mut self, device: &wgpu::Device) {
-        if self.pipelines.contains_key(&self.blend_mode) {
+    /// Choose the pipeline, and build it if it doesn't exist yet.
+    fn ensure_pipeline(&mut self, device: &wgpu::Device, extras: &VolumeUniformExtras) {
+        self.pipeline_key = (self.mode.fragment_entry(extras), self.blend_mode, self.interpolate);
+        if self.pipelines.contains_key(&self.pipeline_key) {
             return;
         }
+        let constants = [
+            ("LINEAR", self.interpolate as u32 as f64),
+            ("FILTERABLE", self.filterable as u32 as f64),
+            ("ATLAS_COUNT", self.vt.atlas_count as f64),
+        ];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Volume Render Pipeline"),
             layout: Some(&self.pipeline_layout),
@@ -339,13 +384,16 @@ impl VolumeCore {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &self.shader,
-                entry_point: Some(self.mode.fragment_entry()),
+                entry_point: Some(self.pipeline_key.0),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: self.surface_format,
                     blend: Some(blend_state(self.blend_mode)),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
-                compilation_options: Default::default(),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &constants,
+                    ..Default::default()
+                },
             }),
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
@@ -368,7 +416,7 @@ impl VolumeCore {
             multiview: None,
             cache: None,
         });
-        self.pipelines.insert(self.blend_mode, pipeline);
+        self.pipelines.insert(self.pipeline_key, pipeline);
     }
 
     /// Upload all uniforms for this frame. `extras` carries the mode-specific
@@ -381,7 +429,7 @@ impl VolumeCore {
         extras: VolumeUniformExtras,
     ) {
         self.colormap.upload(device, queue);
-        self.ensure_pipeline(device);
+        self.ensure_pipeline(device, &extras);
 
         // Everything below, shader included, works in the volume's local space.
         let camera_info = &camera_info.in_local_space(&self.transform);
@@ -409,8 +457,8 @@ impl VolumeCore {
             atlas_tile_pitch_y: 1.0 / vt.atlas_rows as f32,
             atlas_tile_pitch_z: 1.0 / vt.atlas_layers as f32,
             lod_count: vt.levels.len().min(VT_MAX_LODS) as u32,
-            contrast_min: self.contrast_limits.0,
-            contrast_max: self.contrast_limits.1,
+            contrast_min: self.contrast_limits.0 / vt.value_scale(),
+            contrast_max: self.contrast_limits.1 / vt.value_scale(),
             debug_mode: extras.debug_mode,
             page_table_width: vt.page_table.width,
             target_lod: vt.cached_ideal_lod as u32,
@@ -426,7 +474,8 @@ impl VolumeCore {
             display_colors: self.display_colors as u32,
             interpolate: self.interpolate as u32,
             clip_count: self.clip_planes.len() as u32,
-            _pad: [0; 2],
+            apron: vt.apron(),
+            _pad: 0,
             lods: vt.lod_infos(),
             clip_planes: self.clip_planes.in_volume_uv(&AABB::new(vol_min.into(), vol_max.into())),
         };
@@ -455,7 +504,7 @@ impl VolumeCore {
     }
 
     fn render(&self, render_pass: &mut RenderPass) {
-        let Some(pipeline) = self.pipelines.get(&self.blend_mode) else { return };
+        let Some(pipeline) = self.pipelines.get(&self.pipeline_key) else { return };
         let index_buffer =
             if self.mirrored { &self.mirrored_index_buffer } else { &self.index_buffer };
         render_pass.set_pipeline(pipeline);
@@ -500,6 +549,7 @@ impl VolumeCore {
         self.vt.max_tiles_per_frame = tiles.max(1);
     }
 
+    pub fn atlas_format(&self) -> wgpu::TextureFormat { self.vt.atlas_format }
     pub fn set_lod_bias(&mut self, bias: f32) { self.vt.lod_bias = bias; }
     pub fn get_stats(&self) -> (usize, usize) {
         (self.vt.slot_map.len(), self.vt.visible_tile_keys.len())
@@ -568,6 +618,8 @@ macro_rules! impl_common_volume_methods {
             pub fn set_interpolation(&mut self, linear: bool) { self.core.set_interpolation(linear); }
             pub fn set_clip_planes(&mut self, planes: ClipPlanes) { self.core.set_clip_planes(planes); }
             pub fn set_max_tiles_per_frame(&mut self, tiles: usize) { self.core.set_max_tiles_per_frame(tiles); }
+            /// See [`crate::Image::atlas_format`].
+            pub fn atlas_format(&self) -> wgpu::TextureFormat { self.core.atlas_format() }
             pub fn set_lod_bias(&mut self, bias: f32) { self.core.set_lod_bias(bias); }
             pub fn get_stats(&self) -> (usize, usize) { self.core.get_stats() }
             pub fn pending_chunks(&self) -> Option<PendingChunks> { self.core.pending_chunks() }
@@ -612,7 +664,7 @@ impl DirectVolume {
         )
     }
 
-    /// Like `new`, choosing the atlas voxel format (`R16Float` or `R32Float`).
+    /// Like `new`, choosing the atlas voxel format; see [`crate::Image::with_format`].
     #[allow(clippy::too_many_arguments)]
     pub fn with_format(
         device: &wgpu::Device,
@@ -692,7 +744,7 @@ impl MipVolume {
         )
     }
 
-    /// Like `new`, choosing the atlas voxel format (`R16Float` or `R32Float`).
+    /// Like `new`, choosing the atlas voxel format; see [`crate::Image::with_format`].
     #[allow(clippy::too_many_arguments)]
     pub fn with_format(
         device: &wgpu::Device,
@@ -706,7 +758,7 @@ impl MipVolume {
     ) -> Self {
         let core = VolumeCore::new(
             device, surface_format, camera_bind_group_layout,
-            lod_levels, max_tiles, atlas_count, atlas_format, VolumeRenderMode::AttenuatedMip,
+            lod_levels, max_tiles, atlas_count, atlas_format, VolumeRenderMode::Mip,
         );
         Self { core, attenuation: 0.0 }
     }
@@ -745,7 +797,7 @@ impl MinipVolume {
         )
     }
 
-    /// Like `new`, choosing the atlas voxel format (`R16Float` or `R32Float`).
+    /// Like `new`, choosing the atlas voxel format; see [`crate::Image::with_format`].
     #[allow(clippy::too_many_arguments)]
     pub fn with_format(
         device: &wgpu::Device,
@@ -789,7 +841,7 @@ impl AverageVolume {
         )
     }
 
-    /// Like `new`, choosing the atlas voxel format (`R16Float` or `R32Float`).
+    /// Like `new`, choosing the atlas voxel format; see [`crate::Image::with_format`].
     #[allow(clippy::too_many_arguments)]
     pub fn with_format(
         device: &wgpu::Device,
@@ -838,7 +890,7 @@ impl IsosurfaceVolume {
         )
     }
 
-    /// Like `new`, choosing the atlas voxel format (`R16Float` or `R32Float`).
+    /// Like `new`, choosing the atlas voxel format; see [`crate::Image::with_format`].
     #[allow(clippy::too_many_arguments)]
     pub fn with_format(
         device: &wgpu::Device,
@@ -900,7 +952,7 @@ impl LabelVolume {
         )
     }
 
-    /// Like `new`, choosing the atlas voxel format (`R16Float` or `R32Float`).
+    /// Like `new`, choosing the atlas voxel format; see [`crate::Image::with_format`].
     #[allow(clippy::too_many_arguments)]
     pub fn with_format(
         device: &wgpu::Device,

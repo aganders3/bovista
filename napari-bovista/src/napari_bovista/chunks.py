@@ -29,8 +29,19 @@ TILE_2D = (1, 256, 256)
 TILE_3D = (64, 64, 64)
 MAX_LEVELS = 16  # bovista's VT_MAX_LODS
 
-# Values these hold exactly fit in a half float; everything else needs 32 bits.
+# Values these hold exactly fit in a half float.
 _HALF_FLOAT_DTYPES = {np.dtype(t) for t in (bool, np.uint8, np.int8, np.float16)}
+
+
+def _atlas_format(dtype: Any) -> str:
+    """The smallest of bovista's voxel formats that's exact, or 32-bit floats."""
+    if dtype in _HALF_FLOAT_DTYPES:
+        return 'r16float'
+    return 'r16unorm' if dtype == np.uint16 else 'r32float'
+
+
+def _color_format(dtype: Any) -> str:
+    return 'rgba8unorm' if dtype in (bool, np.uint8) else 'rgba16float'
 
 
 @dataclass(frozen=True)
@@ -49,7 +60,8 @@ class Geometry:
 
     levels: tuple[Level, ...]
     tile: tuple[int, int, int]
-    half_float: bool
+    atlas_format: str
+    """How bovista stores voxels."""
 
     @property
     def tile_count(self) -> int:
@@ -108,7 +120,7 @@ class SliceSource:
                 for level, st in zip(self._levels, strides, strict=True)
             ),
             tile=tile,
-            half_float=not channels and data.dtype in _HALF_FLOAT_DTYPES,
+            atlas_format=(_color_format if channels else _atlas_format)(data.dtype),
         )
 
     def read(self, level: int, z: int, y: int, x: int) -> np.ndarray:
@@ -167,7 +179,7 @@ class PyramidSource:
                 for shape in shapes
             ),
             tile=_tile_for(shapes[0], state._slice_input.ndisplay),
-            half_float=not self._channels and np.dtype(layer.dtype) in _HALF_FLOAT_DTYPES,
+            atlas_format=(_color_format if self._channels else _atlas_format)(np.dtype(layer.dtype)),
         )
         self.position = tuple(
             repr(self._request._indices(self._request._thick_slice_at_level(i)))

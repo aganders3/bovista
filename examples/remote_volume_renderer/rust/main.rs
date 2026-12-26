@@ -294,7 +294,7 @@ fn main() {
 
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("orbit-device"),
-        required_features: wgpu::Features::empty(),
+        required_features: adapter.features() & bovista::visuals::OPTIONAL_FEATURES,
         required_limits: wgpu::Limits::default(),
         memory_hints: Default::default(),
         trace: wgpu::Trace::Off,

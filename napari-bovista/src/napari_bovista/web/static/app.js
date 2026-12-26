@@ -24,7 +24,7 @@ function fail(error) {
 
 // ── Frames ──────────────────────────────────────────────────────────────────
 
-const ARRAYS = { float32: Float32Array, uint32: Uint32Array, uint8: Uint8Array };
+const ARRAYS = { float32: Float32Array, uint32: Uint32Array, uint16: Uint16Array, uint8: Uint8Array };
 
 /** The message, with typed arrays that have a `shape`. */
 function decode(buffer) {

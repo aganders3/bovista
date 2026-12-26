@@ -10,7 +10,7 @@ import numpy as np
 
 from napari_bovista.chunks import Geometry, PyramidSource, SliceSource
 from napari_bovista.layers.base import BovistaBaseLayer
-from napari_bovista.visuals import new_visual
+from napari_bovista.visuals import new_visual, voxel_bytes
 
 # GPU memory for one layer's chunks. Only what a layer can use is allocated, and
 # bovista drops to a coarser level when the chunks in view wouldn't fit.
@@ -165,7 +165,7 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
             )
             for level in geometry.levels
         ]
-        chunk_bytes = int(np.prod(geometry.tile)) * (2 if geometry.half_float else 4)
+        chunk_bytes = int(np.prod(geometry.tile)) * voxel_bytes(gpu, class_name, geometry.atlas_format)
         limit = CHUNK_BUDGET_BYTES // chunk_bytes
         useful = geometry.tile_count
         if geometry.tile[0] == 1:
@@ -177,7 +177,7 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
             class_name,
             levels,
             max(1, min(limit, useful)),
-            atlas_format='r16float' if geometry.half_float else 'r32float',
+            atlas_format=geometry.atlas_format,
         )
         self._visual.set_display_colors(True)
         if self._source.in_memory:
@@ -191,7 +191,7 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         wanted = [key[:5] for key in self._visual.wanted_keys()]
         if self._source.in_memory:
             for level, slice_id, z, y, x in wanted:
-                self._push(self._visual, (level, slice_id, z, y, x), self._source.read(level, z, y, x))
+                self._push(self._visual, self._source, (level, slice_id, z, y, x))
             return bool(wanted)
         self._load(wanted)
         if self._visual.pending_count():
@@ -199,9 +199,14 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
             self.update()
         return False
 
-    @staticmethod
-    def _push(visual: Any, key: ChunkKey, data: np.ndarray) -> None:
-        visual.set_chunk_data_f32(*key, np.ascontiguousarray(data, dtype=np.float32))
+    def _push(self, visual: Any, source: SliceSource | PyramidSource, key: ChunkKey) -> None:
+        """Hand over a chunk. Also called from worker threads."""
+        level, _, z, y, x = key
+        data = source.read(level, z, y, x)
+        if source.geometry.atlas_format == 'r16unorm':
+            visual.set_chunk_data_u16(*key, np.ascontiguousarray(data, dtype=np.uint16))
+        else:
+            visual.set_chunk_data_f32(*key, np.ascontiguousarray(data, dtype=np.float32))
 
     def _load(self, wanted: list[ChunkKey]) -> None:
         """Start loading chunks in worker threads, most urgent first."""
@@ -222,7 +227,7 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         """Runs in a worker thread."""
         level, _, z, y, x = key
         try:
-            self._push(visual, key, source.read(level, z, y, x))
+            self._push(visual, source, key)
         except Exception as e:  # noqa: BLE001 - whatever the data source raises
             # Don't ask again every frame; coarser data stays visible instead.
             self._failed.add(key)

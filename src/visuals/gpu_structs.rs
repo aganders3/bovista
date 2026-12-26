@@ -109,8 +109,9 @@ impl TileData {
     pub fn bytes_per_voxel(&self) -> u32 {
         match self.format {
             wgpu::TextureFormat::R8Unorm => 1,
-            wgpu::TextureFormat::R16Float => 2,
-            wgpu::TextureFormat::R32Float => 4,
+            wgpu::TextureFormat::R16Float | wgpu::TextureFormat::R16Unorm => 2,
+            wgpu::TextureFormat::R32Float | wgpu::TextureFormat::Rgba8Unorm => 4,
+            wgpu::TextureFormat::Rgba16Float => 8,
             _ => 1,
         }
     }
@@ -422,8 +423,9 @@ pub struct VTUniforms {
     /// 1 = blend neighboring voxels linearly instead of showing the nearest.
     pub interpolate: u32,
     pub clip_count: u32,
-    /// Keeps `lods` 16-byte aligned.
-    pub _pad: [u32; 2],
+    /// Voxels of the next tiles that each atlas slot holds after its own, per axis.
+    pub apron: u32,
+    pub _pad: u32,
     pub lods: [VTLodInfo; VT_MAX_LODS],
     /// Clip planes in volume UV; see [`ClipPlanes::in_volume_uv`].
     pub clip_planes: [[f32; 4]; MAX_CLIP_PLANES],
@@ -450,7 +452,8 @@ impl Default for VTUniforms {
             display_colors: 0,
             interpolate: 0,
             clip_count: 0,
-            _pad: [0; 2],
+            apron: 0,
+            _pad: 0,
             lods: [VTLodInfo::default(); VT_MAX_LODS],
             clip_planes: [[0.0; 4]; MAX_CLIP_PLANES],
         }
