@@ -124,12 +124,10 @@ const BOX_INDICES: &[u16] = &[
 /// Shared GPU state for every volume rendering visual. Each concrete public
 /// type (`DirectVolume`, `MipVolume`, `IsosurfaceVolume`, …) owns one of these
 /// plus its mode-specific parameters. The pipeline inside the core is fixed
-/// at construction to the right mode's fragment entry point.
+/// at construction to the right mode's fragment entry point, except that
+/// [`Volume`] can change its mode: all but labels keep the same tiles.
 ///
-/// TODO: support swapping mode in place — only `pipeline` and `default_name`
-/// are mode-specific; everything else is mode-agnostic, so rebuilding the
-/// pipeline alone would let a single core change rendering mode without
-/// re-decoding tiles. Real cross-visual sharing (4-up orthogonal slices +
+/// TODO: real cross-visual sharing (4-up orthogonal slices +
 /// volume + cut planes against the same atlas) belongs at the
 /// `VirtualTextureData` layer — see the TODO there.
 pub struct VolumeCore {
@@ -195,8 +193,8 @@ impl VolumeCore {
         atlas_format: wgpu::TextureFormat,
         mode: VolumeRenderMode,
     ) -> Self {
-        let atlas_format = if mode == VolumeRenderMode::LabelIso && atlas_format != wgpu::TextureFormat::R16Float {
-            wgpu::TextureFormat::R32Float // IDs are read as they are
+        let atlas_format = if mode == VolumeRenderMode::LabelIso {
+            crate::visuals::labels::label_format(atlas_format)
         } else {
             VirtualTextureData::supported_format(device, atlas_format)
         };
@@ -843,6 +841,70 @@ impl_volume_visual!(IsosurfaceVolume, |me| VolumeUniformExtras {
     iso_threshold: me.iso_threshold,
     iso_colormap: me.use_colormap,
     ..VolumeUniformExtras::default()
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+
+/// A volume whose rendering can change without loading its tiles again. It draws like
+/// `DirectVolume`, `MipVolume`, `MinipVolume`, `AverageVolume` or `IsosurfaceVolume`, and
+/// has the settings of all of them; those of other renderings have no effect.
+pub struct Volume {
+    core: VolumeCore,
+    density_scale: f32,
+    early_exit_alpha: f32,
+    attenuation: f32,
+    iso_threshold: f32,
+    use_colormap: bool,
+}
+
+volume_constructors!(Volume, Mip {
+    density_scale: 0.01,
+    early_exit_alpha: 0.90,
+    attenuation: 0.0,
+    iso_threshold: 0.5,
+    use_colormap: false,
+});
+
+impl Volume {
+    /// "translucent", "mip" (the default), "minip", "average" or "iso".
+    pub fn set_rendering(&mut self, name: &str) -> Result<(), String> {
+        self.core.mode = match name {
+            "translucent" => VolumeRenderMode::Translucent,
+            "mip" => VolumeRenderMode::Mip,
+            "minip" => VolumeRenderMode::Minip,
+            "average" => VolumeRenderMode::Average,
+            "iso" => VolumeRenderMode::Iso,
+            other => return Err(format!(
+                "rendering must be 'translucent', 'mip', 'minip', 'average' or 'iso', not '{other}'"
+            )),
+        };
+        Ok(())
+    }
+
+    /// See [`DirectVolume::set_density_scale`].
+    pub fn set_density_scale(&mut self, scale: f32) { self.density_scale = scale; }
+
+    /// See [`DirectVolume::set_early_exit_alpha`].
+    pub fn set_early_exit_alpha(&mut self, alpha: f32) { self.early_exit_alpha = alpha.clamp(0.0, 1.0); }
+
+    /// See [`MipVolume::set_attenuation`].
+    pub fn set_attenuation(&mut self, attenuation: f32) { self.attenuation = attenuation.max(0.0); }
+
+    /// See [`IsosurfaceVolume::set_iso_threshold`].
+    pub fn set_iso_threshold(&mut self, threshold: f32) { self.iso_threshold = threshold.clamp(0.0, 1.0); }
+
+    /// See [`IsosurfaceVolume::set_use_colormap`].
+    pub fn set_use_colormap(&mut self, enabled: bool) { self.use_colormap = enabled; }
+}
+
+impl_common_volume_methods!(Volume);
+impl_volume_visual!(Volume, |me| VolumeUniformExtras {
+    density_scale: me.density_scale,
+    early_exit_alpha: me.early_exit_alpha,
+    attenuation: me.attenuation,
+    iso_threshold: me.iso_threshold,
+    iso_colormap: me.use_colormap,
+    debug_mode: 0,
 });
 
 // ────────────────────────────────────────────────────────────────────────────

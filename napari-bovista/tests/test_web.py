@@ -113,6 +113,21 @@ def test_chunks_are_sent_when_the_page_wants_them(show, qtbot):
     np.testing.assert_array_equal(args[5][0], data)
 
 
+@pytest.mark.parametrize(('dtype', 'sent'), [('u1', 'uint8'), ('?', 'uint8'), ('u2', 'uint16'), ('f4', 'float32')])
+@pytest.mark.parametrize('kind', ['image', 'labels'])
+def test_chunks_are_sent_as_small_as_they_are(show, qtbot, kind, dtype, sent):
+    if kind == 'labels' and dtype in ('?', 'f4'):
+        pytest.skip('not labels')
+    viewer = ViewerModel()
+    getattr(viewer, f'add_{kind}')(np.ones((20, 30), dtype))
+    page = show(viewer)
+    page.next_frame(qtbot)
+    (visual_id,) = page.visuals
+    page.next_frame(qtbot, {str(visual_id): [0, 0, 0, 0, 0, 0]})
+    (operation,) = [op for op in page.frames[-1]['operations'] if op[2].startswith('set_chunk_data')]
+    assert operation[-1][-1].dtype == sent
+
+
 def test_a_moving_camera_sends_nothing_else(show, qtbot):
     viewer = ViewerModel()
     viewer.add_image(np.zeros((8, 20, 20), np.uint8))

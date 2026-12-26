@@ -125,6 +125,10 @@ pub fn value_range(bytes: &[u8], format: wgpu::TextureFormat) -> (f32, f32) {
             let (low, high) = extremes(bytes, u16::from_le_bytes, u16::MAX, u16::MIN);
             (low as f32 / u16::MAX as f32, high as f32 / u16::MAX as f32)
         }
+        wgpu::TextureFormat::R8Unorm => {
+            let (low, high) = extremes(bytes, |[v]: [u8; 1]| v, u8::MAX, u8::MIN);
+            (low as f32 / u8::MAX as f32, high as f32 / u8::MAX as f32)
+        }
         wgpu::TextureFormat::Rgba8Unorm => {
             // Integers are faster to compare than floats.
             const WEIGHTS: [u32; 3] = [2126, 7152, 722];
@@ -269,6 +273,7 @@ mod tests {
         assert_eq!(value_range(&f32s, TextureFormat::R32Float), (-1.0, 3.0));
         let u16s: Vec<u8> = [0u16, 65535].iter().flat_map(|v| v.to_le_bytes()).collect();
         assert_eq!(value_range(&u16s, TextureFormat::R16Unorm), (0.0, 1.0));
+        assert_eq!(value_range(&[51, 255, 102], TextureFormat::R8Unorm), (0.2, 1.0));
     }
 
     #[test]

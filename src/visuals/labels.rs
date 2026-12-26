@@ -20,6 +20,15 @@ use crate::visuals::image::Image;
 use crate::visuals::label_colors::categorical_colormap;
 use crate::visuals::virtual_texture::LodLevelConfig;
 
+/// The atlas format for labels when `wanted` is asked for. IDs are read as they are, not
+/// scaled like `R8Unorm` and `R16Unorm` do.
+pub(crate) fn label_format(wanted: wgpu::TextureFormat) -> wgpu::TextureFormat {
+    match wanted {
+        wgpu::TextureFormat::R16Float | wgpu::TextureFormat::R8Unorm => wgpu::TextureFormat::R16Float,
+        _ => wgpu::TextureFormat::R32Float,
+    }
+}
+
 /// Segmentation-mask visual. See the module docs; behaves like [`Image`] but
 /// renders integer label IDs as flat hashed colors (ID 0 = transparent).
 pub struct Labels {
@@ -57,11 +66,7 @@ impl Labels {
         atlas_count: usize,
         atlas_format: wgpu::TextureFormat,
     ) -> Self {
-        // IDs are read as they are, not scaled like R16Unorm does.
-        let atlas_format = match atlas_format {
-            wgpu::TextureFormat::R16Float => wgpu::TextureFormat::R16Float,
-            _ => wgpu::TextureFormat::R32Float,
-        };
+        let atlas_format = label_format(atlas_format);
         let mut inner = Image::with_format(
             device,
             queue,

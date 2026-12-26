@@ -1,9 +1,14 @@
 """Volumes of several chunks look the same as if they were in one piece."""
 
+from collections import Counter
+from itertools import product
+
 import dask.array as da
 import numpy as np
 import pytest
 from conftest import canvas_of, shoot, wait_until_loaded
+from napari.components import Dims
+from napari.layers import Image
 
 from napari_bovista import chunks
 
@@ -123,3 +128,83 @@ def test_chunks_join_up_in_any_order(qtbot, viewer, monkeypatch, dtype):
     viewer.add_image(full, contrast_limits=(20, 230), rendering='minip')
     look(viewer)
     assert_same({'minip': picture}, {'minip': shoot(viewer)})
+
+
+class Stored:
+    """An array stored in chunks, which counts how often each is read."""
+
+    def __init__(self, data, chunks):
+        self.data, self.chunks = data, chunks
+        self.shape, self.dtype, self.ndim, self.size = data.shape, data.dtype, data.ndim, data.size
+        self.reads = Counter()
+
+    def __getitem__(self, index):
+        index = index if isinstance(index, tuple) else (index,)
+        index += (slice(None),) * (self.ndim - len(index))
+        touched = []
+        for i, n, c in zip(index, self.shape, self.chunks, strict=True):
+            start, stop, _ = i.indices(n) if isinstance(i, slice) else (i, i + 1, 1)
+            touched.append(range(start // c, (stop - 1) // c + 1))
+        self.reads.update(product(*touched))
+        return self.data[index]
+
+
+@pytest.mark.parametrize('stored', [(128, 128, 128), (100, 90, 70), (64, 200, 32)])
+def test_stored_chunks_are_read_once(qtbot, viewer, stored):
+    full = (noise() * 255).astype('u1')
+    levels = [Stored(full, stored), Stored(full[1::2, 1::2, 1::2], stored)]
+    layer = viewer.add_image(levels, multiscale=True, contrast_limits=(20, 230), rendering='minip')
+    look(viewer)
+    levels[0].reads.clear()
+    wait_until_loaded(qtbot, viewer)
+    picture = shoot(viewer)
+    assert canvas_of(viewer).layer_to_visual[layer]._visual.get_stats()[0] == 36 + 8  # and the coarser ones
+    assert len(levels[0].reads) == np.prod([-(-n // c) for n, c in zip(SHAPE, stored, strict=True)])
+    assert max(levels[0].reads.values()) == 1
+
+    viewer.layers.clear()
+    viewer.add_image(full, contrast_limits=(20, 230), rendering='minip')
+    look(viewer)
+    assert_same({'minip': picture}, {'minip': shoot(viewer)})
+
+
+def test_chunks_from_blocks(monkeypatch):
+    """Chunks are right wherever the stored ones end, also if none can be kept."""
+    data = np.random.default_rng(0).integers(0, 255, (150, 140, 100, 3), 'u1')
+    layer = Image([Stored(data, (100, 90, 70, 3)), Stored(data[::2, ::2, ::2], (128, 128, 128, 3))], rgb=True)
+    layer._slice_dims(Dims(ndim=3, ndisplay=3, order=(2, 0, 1)))
+    monkeypatch.setattr(chunks, 'BLOCK_CACHE_BYTES', 2 * 100 * 90 * 70 * 3)
+    source = chunks.PyramidSource(layer)
+    for level, expected in enumerate((data, data[::2, ::2, ::2])):
+        expected = expected.transpose(2, 0, 1, 3)
+        for z, y, x in np.ndindex(*(-(-n // 64) for n in expected.shape[:3])):
+            part = expected[z * 64 : (z + 1) * 64, y * 64 : (y + 1) * 64, x * 64 : (x + 1) * 64]
+            np.testing.assert_array_equal(source.read(level, z, y, x), part)
+    assert source._blocks._bytes <= chunks.BLOCK_CACHE_BYTES
+    assert source._blocks._bytes == sum(b.result().nbytes for b in source._blocks._blocks.values())
+
+
+def test_a_block_that_fails_is_read_again():
+    cache = chunks._BlockCache()
+    with pytest.raises(OSError):
+        cache.get((0,), lambda: open('/nowhere'))
+    assert cache.get((0,), lambda: np.ones(3)).sum() == 3
+
+
+@pytest.mark.parametrize('rgb', [False, True])
+def test_changing_the_rendering_keeps_chunks(viewer, rgb):
+    data = noise()[:70, :70, :70]
+    layer = viewer.add_image(np.stack([data] * 3, -1) if rgb else data, rgb=rgb)
+    look(viewer)
+    shoot(viewer)
+    adapter = canvas_of(viewer).layer_to_visual[layer]
+    pushed = []
+    push = adapter._push
+    adapter._push = lambda *args: pushed.append(args) or push(*args)
+    pictures = shoot_modes(viewer, layer, 'linear')
+    assert not pushed
+    for mode in MODES:  # none is affected by what was shown before
+        viewer.layers.clear()
+        layer = viewer.add_image(np.stack([data] * 3, -1) if rgb else data, rgb=rgb, rendering=mode)
+        look(viewer)
+        assert_same({mode: shoot(viewer)}, pictures)

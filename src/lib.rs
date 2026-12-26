@@ -23,6 +23,7 @@
 //! - **[`Image`]**: Slice-plane rendering through a 3D volume (arbitrary orientation)
 //! - **[`DirectVolume`]**, **[`MipVolume`]**, **[`MinipVolume`]**, **[`AverageVolume`]**,
 //!   **[`IsosurfaceVolume`]**: volume ray marching, one visual per rendering mode
+//! - **[`Volume`]**: any of these, switching between them without loading data again
 //! - **[`Custom`]**: Base for creating custom visualization types
 //!
 //! [`Image`] and the volume visuals share the virtual-texture streaming back-end
@@ -120,6 +121,6 @@ pub use visual::{BlendMode, DepthUse, Transform, VertexAttribute, VertexBufferLa
 pub use visuals::gpu_structs::ClipPlanes;
 pub use visuals::{
     AverageVolume, Custom, DirectVolume, Image, IsosurfaceVolume, LabelVolume, Labels,
-    Lines, LodLevelConfig, Markers, Mesh, MinipVolume, MipVolume, Points, Segments, Sprites,
+    Lines, LodLevelConfig, Markers, Mesh, MinipVolume, MipVolume, Points, Segments, Sprites, Volume,
     SliceOrientation, SlicePlane,
 };

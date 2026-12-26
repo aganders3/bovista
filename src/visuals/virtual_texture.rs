@@ -180,7 +180,8 @@ pub struct VirtualTextureData {
     /// Voxel format of the atlas; incoming tiles must match it.
     /// `R16Float` (2 bytes/voxel) or `R32Float` (exact for u16 and for
     /// integers up to 2^24, at twice the memory), or `R16Unorm` (2 bytes/voxel,
-    /// exact for u16; see `supported_format`). `Rgba8Unorm` and `Rgba16Float` hold
+    /// exact for u16; see `supported_format`), or `R8Unorm` (1 byte/voxel, exact for
+    /// u8). `Rgba8Unorm` and `Rgba16Float` hold
     /// colors with straight alpha.
     pub atlas_format: wgpu::TextureFormat,
     pub atlas_cols: u32,
@@ -319,10 +320,14 @@ impl VirtualTextureData {
         }
     }
 
-    /// What values in the data's own units are divided by in the atlas. `R16Unorm`
-    /// textures hold integers, but shaders read them as 0 to 1.
+    /// What values in the data's own units are divided by in the atlas. `R16Unorm` and
+    /// `R8Unorm` textures hold integers, but shaders read them as 0 to 1.
     pub fn value_scale(&self) -> f32 {
-        if self.atlas_format == wgpu::TextureFormat::R16Unorm { u16::MAX as f32 } else { 1.0 }
+        match self.atlas_format {
+            wgpu::TextureFormat::R16Unorm => u16::MAX as f32,
+            wgpu::TextureFormat::R8Unorm => u8::MAX as f32,
+            _ => 1.0,
+        }
     }
 
     /// Whether voxels are colors rather than values.
