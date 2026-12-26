@@ -102,8 +102,6 @@ class Commands:
             camera.angles = tuple(float(a) for a in values['angles'])
         if 'perspective' in values:
             camera.perspective = min(max(float(values['perspective']), 0), 90)
-        if 'zoom' in values and float(values['zoom']) > 0:
-            camera.zoom = float(values['zoom'])
 
     def do_look_along(self, axis: int) -> None:
         """Turn the camera to one of the displayed axes, in 3D."""

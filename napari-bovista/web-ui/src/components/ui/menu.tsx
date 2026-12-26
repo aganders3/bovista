@@ -19,9 +19,9 @@ export function MenuContent({ className, ...props }: ComponentProps<typeof Dropd
   );
 }
 
-type ItemProps = { icon?: ReactNode; keys?: ReactNode; destructive?: boolean };
-
-export function MenuItem({ icon, keys, className, children, ...props }: ComponentProps<typeof Dropdown.Item> & ItemProps) {
+export function MenuItem({ icon, keys, className, children, ...props }: ComponentProps<typeof Dropdown.Item> & {
+  icon?: ReactNode; keys?: ReactNode;
+}) {
   return (
     <Dropdown.Item className={cn(ITEM, className)} {...props}>
       <span className="text-muted-foreground grid w-4 place-items-center">{icon}</span>
@@ -31,12 +31,11 @@ export function MenuItem({ icon, keys, className, children, ...props }: Componen
   );
 }
 
-export function MenuCheckbox({ keys, children, ...props }: ComponentProps<typeof Dropdown.CheckboxItem> & ItemProps) {
+export function MenuCheckbox({ children, ...props }: ComponentProps<typeof Dropdown.CheckboxItem>) {
   return (
     <Dropdown.CheckboxItem className={ITEM} onSelect={(event) => event.preventDefault()} {...props}>
       <span className="grid w-4 place-items-center"><Dropdown.ItemIndicator><Check /></Dropdown.ItemIndicator></span>
       <span className="flex-1">{children}</span>
-      {keys}
     </Dropdown.CheckboxItem>
   );
 }
@@ -58,12 +57,13 @@ export function ContextMenuContent({ className, ...props }: ComponentProps<typeo
   );
 }
 
-export function ContextMenuItem({ icon, keys, destructive, children, ...props }: ComponentProps<typeof Context.Item> & ItemProps) {
+export function ContextMenuItem({ icon, destructive, children, ...props }: ComponentProps<typeof Context.Item> & {
+  icon?: ReactNode; destructive?: boolean;
+}) {
   return (
     <Context.Item className={cn(ITEM, destructive && 'text-destructive')} {...props}>
       <span className={cn('grid w-4 place-items-center', !destructive && 'text-muted-foreground')}>{icon}</span>
       <span className="flex-1">{children}</span>
-      {keys}
     </Context.Item>
   );
 }

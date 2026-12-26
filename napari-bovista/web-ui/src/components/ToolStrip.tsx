@@ -5,8 +5,7 @@ import {
 import { command } from '@/connection';
 import { useStore } from '@/store';
 import { ShortcutFor } from './Keys';
-import { Button } from './ui/button';
-import { Tooltip } from './ui/tooltip';
+import { IconButton } from './ui/icon-button';
 
 /** Icon, text, and what napari calls the action, for its shortcut. */
 const MODES: Record<string, [LucideIcon, string, string]> = {
@@ -48,34 +47,31 @@ export function ToolStrip() {
         const [Icon, text, action] = MODES[mode] ?? [Shapes, mode, ''];
         const name = action.replace('{type}', type).replace('{select}', type === 'points' ? 'points_select_mode' : 'select_mode');
         return (
-          <Tooltip key={mode} text={text} side="right" keys={<ShortcutFor action={`activate_${name}`} />}>
-            <Button
-              size="icon" aria-label={text} aria-pressed={mode === active.mode}
-              className="aria-pressed:bg-primary aria-pressed:text-primary-foreground"
-              onClick={() => command('mode', { layer: active.id, value: mode })}
-            >
-              <Icon />
-            </Button>
-          </Tooltip>
+          <IconButton
+            key={mode} text={text} side="right" keys={<ShortcutFor action={`activate_${name}`} />}
+            aria-pressed={mode === active.mode} className="aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+            onClick={() => command('mode', { layer: active.id, value: mode })}
+          >
+            <Icon />
+          </IconButton>
         );
       })}
       {active.canUndo !== null && (
         <>
           <Divider />
-          <Tooltip text="Undo" side="right">
-            <Button size="icon" aria-label="Undo" disabled={!active.canUndo} onClick={() => act('undo')}><Undo2 /></Button>
-          </Tooltip>
-          <Tooltip text="Redo" side="right">
-            <Button size="icon" aria-label="Redo" disabled={!active.canRedo} onClick={() => act('redo')}><Redo2 /></Button>
-          </Tooltip>
+          <IconButton text="Undo" side="right" disabled={!active.canUndo} onClick={() => act('undo')}><Undo2 /></IconButton>
+          <IconButton text="Redo" side="right" disabled={!active.canRedo} onClick={() => act('redo')}><Redo2 /></IconButton>
         </>
       )}
       {active.selectedData > 0 && (
         <>
           <Divider />
-          <Tooltip text={`Delete the ${active.selectedData} selected`} side="right">
-            <Button size="icon" aria-label="Delete selected" onClick={() => act('delete_selected_data')}><Trash2 /></Button>
-          </Tooltip>
+          <IconButton
+            text={`Delete the ${active.selectedData} selected`} aria-label="Delete selected" side="right"
+            onClick={() => act('delete_selected_data')}
+          >
+            <Trash2 />
+          </IconButton>
         </>
       )}
     </div>

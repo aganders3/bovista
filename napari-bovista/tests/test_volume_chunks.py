@@ -12,8 +12,8 @@ MODES = ('mip', 'minip', 'average', 'attenuated_mip', 'translucent', 'iso')
 
 
 @pytest.fixture
-def viewer(make_viewer):
-    return make_viewer(ndisplay=3)
+def viewer(viewer_3d):
+    return viewer_3d
 
 
 def spots():

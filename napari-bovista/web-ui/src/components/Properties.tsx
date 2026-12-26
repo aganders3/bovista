@@ -4,6 +4,7 @@ import { command, send } from '@/connection';
 import { cn } from '@/lib/utils';
 import { useStore, type Colormap, type Control } from '@/store';
 import { Button } from './ui/button';
+import { IconButton } from './ui/icon-button';
 import { Input, NumberInput, Select, Slider, Switch, useDraft } from './ui/inputs';
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from './ui/popover';
 import { Tooltip } from './ui/tooltip';
@@ -115,12 +116,8 @@ function LabelView({ control, layer, onChange }: Props<'label'>) {
         style={{ background: control.color ?? 'repeating-conic-gradient(var(--input) 0 25%, transparent 0 50%) 0 0 / 8px 8px' }}
       />
       <NumberInput aria-label="Label" className="w-full min-w-0" min={control.min} max={control.max} value={control.value} onChange={onChange} />
-      <Tooltip text="Next unused label">
-        <Button size="tiny" aria-label="Next unused label" onClick={() => command('new_label', { layer })}><Plus /></Button>
-      </Tooltip>
-      <Tooltip text="Shuffle colors">
-        <Button size="tiny" aria-label="Shuffle colors" onClick={() => command('shuffle_colors', { layer })}><Shuffle /></Button>
-      </Tooltip>
+      <IconButton size="tiny" text="Next unused label" onClick={() => command('new_label', { layer })}><Plus /></IconButton>
+      <IconButton size="tiny" text="Shuffle colors" onClick={() => command('shuffle_colors', { layer })}><Shuffle /></IconButton>
     </div>
   );
 }

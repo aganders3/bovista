@@ -71,6 +71,10 @@ class PageWidget(CanvasWidget):
     def _next_message(self) -> bytes | None:
         raise NotImplementedError
 
+    def release_gpu(self) -> None:
+        self._timer.stop()  # or the next frame would bring it back
+        super().release_gpu()
+
     def on_drawn(self, answer: dict[str, Any]) -> None:
         """The page has shown a message."""
         self._unanswered -= 1
@@ -131,6 +135,10 @@ class VideoWidget(PageWidget):
                 self._sharpen_timer.start(SHARPEN_AFTER_MS)
                 return self._encoder.encode(frame)
         return self._next_strip()
+
+    def release_gpu(self) -> None:
+        self._sharpen_timer.stop()
+        super().release_gpu()
 
     def _sharpen(self) -> None:
         self._next_row = 0

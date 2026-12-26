@@ -1,13 +1,16 @@
 """What the page shows for a layer, and how changes get back to it.
 
 :func:`describe` lists a layer's controls as plain data, with their ranges and options.
-The page draws any list of these, so a new setting only has to be added here. The kinds
+The page draws any list of these, so a new setting only has to be added here. Those that
+aren't simply an attribute of the layer come with a function that sets them. The kinds
 are ``range`` (a slider), ``number``, ``select``, ``switch``, ``color``, ``colormap``,
 ``contrast`` and ``label``.
 """
 
 from __future__ import annotations
 
+import functools
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -60,10 +63,15 @@ class _Panel:
     def __init__(self, layer: Any) -> None:
         self.layer = layer
         self.controls: list[dict[str, Any]] = []
+        self.setters: dict[str, Callable[[Any], None]] = {}
         self.section = 'Appearance'
 
-    def add(self, kind: str, name: str, label: str, value: Any = None, **options: Any) -> None:
+    def add(
+        self, kind: str, name: str, label: str, value: Any = None, *,
+        setter: Callable[[Any], None] | None = None, **options: Any,
+    ) -> None:
         value = getattr(self.layer, name) if value is None else value
+        self.setters[name] = setter or functools.partial(setattr, self.layer, name)
         self.controls.append(
             {'kind': kind, 'name': name, 'label': label, 'section': self.section, 'value': value, **options}
         )
@@ -86,21 +94,30 @@ class _Panel:
     def switch(self, name: str, label: str, value: bool | None = None, **options: Any) -> None:
         self.add('switch', name, label, bool(getattr(self.layer, name) if value is None else value), **options)
 
-    def color(self, name: str, label: str) -> None:
-        self.add('color', name, label, to_hex(getattr(self.layer, name)))
+    def visibility(self, name: str, label: str, model: Any) -> None:
+        """A switch for a part of the layer."""
+        self.switch(name, label, model.visible, setter=lambda value: setattr(model, 'visible', bool(value)))
+
+    def color(self, name: str, label: str, value: Any = None) -> None:
+        old = getattr(self.layer, name)
+        self.add(
+            'color', name, label, to_hex(old if value is None else value),
+            setter=lambda color: setattr(self.layer, name, _with_alpha_of(old, color)),
+        )
 
 
 def _describe_intensity(panel: _Panel) -> None:
     """What images and surfaces have in common."""
     layer = panel.layer
     if not getattr(layer, 'rgb', False):
-        panel.add('colormap', 'colormap', 'Colormap', describe_colormap(layer.colormap))
+        panel.add('colormap', 'colormap', 'Colormap', describe_colormap(layer.colormap), setter=lambda name: _set_colormap(layer, name))
     low, high = (float(v) for v in layer.contrast_limits_range)
     limits = [float(v) for v in layer.contrast_limits]
     is_integer = np.dtype(getattr(layer, 'dtype', None) or float).kind in 'iub'
     panel.add(
         'contrast', 'contrast_limits', 'Contrast', limits, min=min(low, limits[0]), max=max(high, limits[1]),
         step=1 if is_integer else (high - low) / 1000 or 1e-3, auto=bool(layer.auto_contrast) if _base_type(layer) == 'Image' else None,
+        setter=lambda limits: _set_contrast_limits(layer, *map(float, limits)),
     )
     panel.range('gamma', 'Gamma', 0.2, 2, 0.01)
 
@@ -125,6 +142,7 @@ def _describe_image(panel: _Panel, in_3d: bool) -> None:
             panel.switch(
                 'see_through', 'See-through', layer.colormap.name.endswith(SEE_THROUGH_SUFFIX),
                 hint='Dark parts let other layers show, instead of hiding them. Uses translucent blending.',
+                setter=lambda value: _set_see_through(layer, value),
             )
     panel.select('interpolation3d', 'Interpolation', _FILTERS)
 
@@ -154,7 +172,7 @@ def _describe_points(panel: _Panel, in_3d: bool) -> None:
     if in_3d:
         panel.select('shading', 'Shading', ['none', 'spherical'])
     if any(np.atleast_1d(panel.layer.text.values)):
-        panel.switch('text_visible', 'Text', panel.layer.text.visible)
+        panel.visibility('text_visible', 'Text', panel.layer.text)
     panel.section = 'New and selected points'
     from napari.layers.points._points_constants import Symbol
 
@@ -166,7 +184,7 @@ def _describe_points(panel: _Panel, in_3d: bool) -> None:
 
 def _describe_shapes(panel: _Panel, in_3d: bool) -> None:
     if any(np.atleast_1d(panel.layer.text.values)):
-        panel.switch('text_visible', 'Text', panel.layer.text.visible)
+        panel.visibility('text_visible', 'Text', panel.layer.text)
     panel.section = 'New and selected shapes'
     panel.range('current_edge_width', 'Edge width', 0, 40, 0.5)
     panel.color('current_edge_color', 'Edge')
@@ -178,7 +196,7 @@ def _describe_surface(panel: _Panel, in_3d: bool) -> None:
     if in_3d:
         panel.section = 'Mesh'
         panel.select('shading', 'Shading', ['none', 'flat', 'smooth'])
-        panel.switch('wireframe_visible', 'Wireframe', panel.layer.wireframe.visible)
+        panel.visibility('wireframe_visible', 'Wireframe', panel.layer.wireframe)
 
 
 def _describe_vectors(panel: _Panel, in_3d: bool) -> None:
@@ -187,7 +205,7 @@ def _describe_vectors(panel: _Panel, in_3d: bool) -> None:
     panel.number('edge_width', 'Width', 0.01, step=0.1)
     panel.number('length', 'Length', 0.1, step=0.1)
     if len(layer.edge_color) and str(layer.edge_color_mode) == 'direct':
-        panel.add('color', 'edge_color', 'Color', to_hex(layer.edge_color[0]))
+        panel.color('edge_color', 'Color', layer.edge_color[0])
 
 
 def _describe_tracks(panel: _Panel, in_3d: bool) -> None:
@@ -222,6 +240,10 @@ def _base_type(layer: Any) -> str | None:
 
 def describe(layer: Any, in_3d: bool) -> list[dict[str, Any]]:
     """The controls for a layer."""
+    return _panel(layer, in_3d).controls
+
+
+def _panel(layer: Any, in_3d: bool) -> _Panel:
     panel = _Panel(layer)
     panel.range('opacity', 'Opacity', 0, 1, 0.01)
     panel.select('blending', 'Blending', _BLENDINGS)
@@ -238,17 +260,17 @@ def describe(layer: Any, in_3d: bool) -> list[dict[str, Any]]:
     for name, label in _OVERLAYS.items():
         overlay = getattr(layer, name, None)
         if overlay is not None and (name != 'colorbar' or not getattr(layer, 'rgb', False)):
-            panel.switch(name, label, overlay.visible)
-    return panel.controls
+            panel.visibility(name, label, overlay)
+    return panel
 
 
 def change(layer: Any, name: str, value: Any, in_3d: bool) -> None:
     """Set one of the controls that :func:`describe` lists for a layer."""
-    control = next((c for c in describe(layer, in_3d) if c['name'] == name), None)
+    panel = _panel(layer, in_3d)
+    control = next((c for c in panel.controls if c['name'] == name), None)
     if control is None:
         raise ValueError(f'{type(layer).__name__} has no setting {name!r}')
-    kind = control['kind']
-    if kind in {'range', 'number', 'label'}:
+    if control['kind'] in {'range', 'number', 'label'}:
         value = float(value)
         if not np.isfinite(value):
             raise ValueError(f'{value} is not a valid {control["label"].lower()}')
@@ -258,35 +280,31 @@ def change(layer: Any, name: str, value: Any, in_3d: bool) -> None:
         if control.get('step', 1) == 1 and float(value).is_integer():
             value = int(value)
 
-    if name in _OVERLAYS:
-        getattr(layer, name).visible = bool(value)
-    elif name == 'text_visible':
-        layer.text.visible = bool(value)
-    elif name == 'wireframe_visible':
-        layer.wireframe.visible = bool(value)
-    elif name == 'see_through':
-        original = layer.colormap.name.removesuffix(SEE_THROUGH_SUFFIX)
-        if value:
-            layer.colormap = see_through(layer.colormap)
-            layer.blending = 'translucent'
-        elif original in _available_colormaps():
-            layer.colormap = original
-        else:
-            raise ValueError(f"The colormap {original!r} isn't available any more")
-    elif name == 'colormap' and hasattr(layer.colormap, 'name') and layer.colormap.name.endswith(SEE_THROUGH_SUFFIX):
-        layer.colormap = see_through(value)
-    elif name == 'contrast_limits':
-        low, high = (float(v) for v in value)
-        if low < high:
-            # the slider's range may be narrower than what's typed
-            start, stop = layer.contrast_limits_range
-            if low < start or high > stop:
-                layer.contrast_limits_range = min(low, start), max(high, stop)
-            layer.contrast_limits = low, high
-    elif kind == 'color':
-        setattr(layer, name, _with_alpha_of(getattr(layer, name), value))
+    panel.setters[name](value)
+
+
+def _set_colormap(layer: Any, name: str) -> None:
+    layer.colormap = see_through(name) if layer.colormap.name.endswith(SEE_THROUGH_SUFFIX) else name
+
+
+def _set_see_through(layer: Any, value: bool) -> None:
+    original = layer.colormap.name.removesuffix(SEE_THROUGH_SUFFIX)
+    if value:
+        layer.colormap = see_through(layer.colormap)
+        layer.blending = 'translucent'
+    elif original in _available_colormaps():
+        layer.colormap = original
     else:
-        setattr(layer, name, value)
+        raise ValueError(f"The colormap {original!r} isn't available any more")
+
+
+def _set_contrast_limits(layer: Any, low: float, high: float) -> None:
+    if low < high:
+        # the slider's range may be narrower than what's typed
+        start, stop = layer.contrast_limits_range
+        if low < start or high > stop:
+            layer.contrast_limits_range = min(low, start), max(high, stop)
+        layer.contrast_limits = low, high
 
 
 def _with_alpha_of(old: Any, color: str) -> np.ndarray:

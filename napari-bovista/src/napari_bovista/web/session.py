@@ -132,7 +132,7 @@ class Session:
     ) -> None:
         self.viewer = viewer
         self._send = send
-        self._sent_state: Any = None
+        self._sent_state: dict[str, Any] = {}
         _bind_shortcuts()
         self._keys = KeymapHandler()
         self.canvas = BovistaCanvas(
@@ -222,11 +222,12 @@ class Session:
             self._send(frame)
 
     def _send_state(self) -> None:
-        """Send what the page's controls show, if that's news."""
+        """Send what's new in what the page's controls show."""
         state = self._state()
-        if state != self._sent_state:
+        news = {name: value for name, value in state.items() if self._sent_state.get(name, ...) != value}
+        if news:
             self._sent_state = state
-            self._send(state)
+            self._send({'type': 'state', **news})
         self._send_thumbnails()
 
     def _send_thumbnails(self) -> None:
@@ -287,7 +288,6 @@ class Session:
         layers = viewer.layers
         active = layers.selection.active
         return {
-            'type': 'state',
             'ndisplay': dims.ndisplay,
             'grid': {
                 'enabled': grid.enabled, 'stride': int(grid.stride), 'shape': [int(n) for n in grid.shape],
@@ -331,7 +331,6 @@ class Session:
             'id': str(id(layer)),
             'mode': str(layer.mode),
             'modes': [str(m) for m in layer._modeclass] if layer.editable else ['pan_zoom'],
-            'isRgb': bool(getattr(layer, 'rgb', False)),
             'canUndo': None if history is None else bool(history),
             'canRedo': bool(getattr(layer, '_redo_history', None)),
             'selectedData': len(getattr(layer, 'selected_data', ())),

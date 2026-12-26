@@ -20,7 +20,7 @@ export interface Layer {
 }
 
 export interface ActiveLayer {
-  id: string; mode: string; modes: string[]; isRgb: boolean; canUndo: boolean | null; canRedo: boolean;
+  id: string; mode: string; modes: string[]; canUndo: boolean | null; canRedo: boolean;
   selectedData: number; controls: Control[];
 }
 
@@ -57,7 +57,6 @@ export interface Store {
   confirmation: Confirmation | null;
   /** Why there's no picture, if there isn't. */
   problem: { title: string; text: string; canReload: boolean } | null;
-  isConnected: boolean;
 }
 
 let store: Store = {
@@ -70,7 +69,6 @@ let store: Store = {
   folder: null,
   confirmation: null,
   problem: null,
-  isConnected: false,
 };
 const listeners = new Set<() => void>();
 

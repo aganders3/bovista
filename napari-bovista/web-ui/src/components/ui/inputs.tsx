@@ -48,8 +48,8 @@ export function NumberInput({ value, onChange, min = -Infinity, max = Infinity, 
   );
 }
 
-export function Slider({ className, thumbClassName, label, ...props }: ComponentProps<typeof SliderPrimitive.Root> & {
-  label: string; thumbClassName?: string;
+export function Slider({ className, label, ...props }: ComponentProps<typeof SliderPrimitive.Root> & {
+  label: string;
 }) {
   const thumbs = props.value?.length ?? 1;
   return (
@@ -64,7 +64,7 @@ export function Slider({ className, thumbClassName, label, ...props }: Component
           key={i} aria-label={thumbs === 2 ? `${label}, ${['lowest', 'highest'][i]}` : label}
           className={cn(
             'border-primary block size-3.5 rounded-full border-2 bg-white shadow-sm dark:bg-[oklch(0.95_0_0)]',
-            'focus-visible:outline-offset-1', thumbClassName,
+            'focus-visible:outline-offset-1',
           )}
         />
       ))}

@@ -32,7 +32,7 @@ function fail(error: unknown) {
 }
 
 function stop(title: string, text: string, canReload = true) {
-  setStore({ problem: { title, text, canReload }, isConnected: false });
+  setStore({ problem: { title, text, canReload } });
 }
 
 // ── Frames ──────────────────────────────────────────────────────────────────
@@ -74,13 +74,14 @@ function onMessage(message: Record<string, any>) {
   const { type, ...rest } = message;
   switch (type) {
     case 'state': {
-      const ids = new Set(rest.layers.map((l: { id: string }) => l.id));
-      const { thumbnails } = getStore();
-      const kept = Object.entries(thumbnails).filter(([id]) => ids.has(id));
-      setStore({
-        viewer: rest as any,
-        ...(kept.length < Object.keys(thumbnails).length && { thumbnails: Object.fromEntries(kept) }),
-      });
+      // only has what changed, so that the rest stays the same objects and isn't drawn again
+      const { viewer, thumbnails } = getStore();
+      setStore({ viewer: { ...viewer, ...rest } as any });
+      if (rest.layers) {
+        const ids = new Set(rest.layers.map((l: { id: string }) => l.id));
+        const kept = Object.entries(thumbnails).filter(([id]) => ids.has(id));
+        if (kept.length < Object.keys(thumbnails).length) setStore({ thumbnails: Object.fromEntries(kept) });
+      }
       break;
     }
     case 'thumbnail':
@@ -132,7 +133,6 @@ async function start(canvas: HTMLCanvasElement) {
   socket = new WebSocket(new URL('socket', document.baseURI).href.replace(/^http/, 'ws'));
   socket.binaryType = 'arraybuffer';
   socket.onopen = () => {
-    setStore({ isConnected: true });
     send({ type: 'hello', ...sizeOf(canvas) });
     new ResizeObserver(() => send({ type: 'resize', ...sizeOf(canvas) })).observe(canvas.parentElement!);
   };

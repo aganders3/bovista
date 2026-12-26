@@ -60,9 +60,14 @@ class Page:
     def last(self, kind):
         return next((m for m in reversed(self.messages) if m['type'] == kind), None)
 
+    @property
+    def state(self):
+        """What the page has been told, in one or more messages."""
+        return {k: v for m in self.messages if m['type'] == 'state' for k, v in m.items()}
+
     def control(self, name):
         self.session._send_state()
-        return next((c for c in self.last('state')['active']['controls'] if c['name'] == name), None)
+        return next((c for c in self.state['active']['controls'] if c['name'] == name), None)
 
     def command(self, name, /, **arguments):
         self.session.receive({'type': 'command', 'name': name, 'arguments': arguments})
@@ -178,8 +183,8 @@ def test_mouse_paints_labels(show, qtbot):
     page.mouse('release', 150, 100)
     assert layer.data[10, 15] == 1
     page.next_frame(qtbot)
-    assert page.last('state')['active']['mode'] == 'paint'
-    assert page.last('state')['active']['canUndo']
+    assert page.state['active']['mode'] == 'paint'
+    assert page.state['active']['canUndo']
     page.command('undo', layer=str(id(layer)))
     assert not layer.data.any()
 
@@ -223,14 +228,14 @@ def test_dimensions(show, qtbot):
     viewer.add_image(np.zeros((5, 20, 30)), name='image')
     page = show(viewer)
     page.next_frame(qtbot)
-    assert [(s['axis'], s['steps']) for s in page.last('state')['sliders']] == [(0, 5)]
+    assert [(s['axis'], s['steps']) for s in page.state['sliders']] == [(0, 5)]
     page.command('step', axis=0, value=4)
     assert viewer.dims.current_step[0] == 4
     page.command('thickness', axis=0, value=3)
     assert viewer.dims.thickness == (3, 0, 0)
     page.command('ndisplay', value=3)
     page.next_frame(qtbot)
-    assert page.last('state')['sliders'] == []
+    assert page.state['sliders'] == []
 
 
 def test_units(show, qtbot):
@@ -238,11 +243,11 @@ def test_units(show, qtbot):
     viewer.add_image(np.zeros((5, 20, 30)), units='um')
     page = show(viewer)
     page.next_frame(qtbot)
-    assert page.last('state')['sliders'][0]['unit'] == 'μm'
+    assert page.state['sliders'][0]['unit'] == 'μm'
     viewer.add_image(np.zeros((5, 20, 30)), units='s')  # now there's no common unit
     assert viewer.dims.units is None
     page.session._send_state()
-    assert page.last('state')['sliders'][0]['unit'] == ''
+    assert page.state['sliders'][0]['unit'] == ''
 
 
 def make_layers():
@@ -287,7 +292,7 @@ def test_every_control_works(show, qtbot, kind, ndisplay, recwarn):
     viewer.dims.ndisplay = ndisplay
     page = show(viewer)
     page.next_frame(qtbot)
-    names = [c['name'] for c in page.last('state')['active']['controls']]
+    names = [c['name'] for c in page.state['active']['controls']]
     assert len(names) == len(set(names)) > 3
     for name in names:
         control = page.control(name)
@@ -391,7 +396,7 @@ def test_layer_list(show):
     page.command('remove')
     assert order() == 'zz copy'
     page.session._send_state()
-    assert [layer['name'] for layer in page.last('state')['layers']] == ['z copy', 'z']
+    assert [layer['name'] for layer in page.state['layers']] == ['z copy', 'z']
     with pytest.raises(ValueError, match='gone'):
         page.command('rename', layer=ids['b'], name='b')
 
@@ -419,12 +424,12 @@ def test_labels_commands(show):
     viewer = ViewerModel()
     layer = viewer.add_labels(np.full((20, 30), 6))
     page = show(viewer)
-    before = page.control('selected_label')['color']
+    before = layer.colormap.colors.copy()
     page.command('new_label', layer=str(id(layer)))
     assert layer.selected_label == 7
     layer.selected_label = 1
     page.command('shuffle_colors', layer=str(id(layer)))
-    assert page.control('selected_label')['color'] != before
+    assert not np.array_equal(layer.colormap.colors[: len(before)], before)  # one label may keep its color
 
 
 def test_contrast_commands(show):
@@ -453,10 +458,10 @@ def test_view_commands(show, qtbot):
     for overlay in page.last('catalog')['overlays']:
         page.command('overlay', name=overlay['name'], visible=True)
         page.session._send_state()
-        assert page.last('state')['overlays'][overlay['name']]
+        assert page.state['overlays'][overlay['name']]
     page.command('grid', enabled=True, spacing=0.1, shape=[2, -1])
     page.session._send_state()
-    assert page.last('state')['grid'] == {'enabled': True, 'stride': 1, 'shape': [2, -1], 'spacing': 0.1}
+    assert page.state['grid'] == {'enabled': True, 'stride': 1, 'shape': [2, -1], 'spacing': 0.1}
     page.command('grid', enabled=False)
     page.command('roll_axes')
     page.command('transpose_axes')
@@ -489,7 +494,7 @@ def test_playback(show, qtbot, mode):
     viewer.dims.events.current_step.connect(lambda e: steps.append(viewer.dims.current_step[0]))
     page.command('play', axis=0, fps=100, mode=mode)
     page.session._send_state()
-    assert page.last('state')['playing'] == {'axis': 0, 'fps': 100, 'mode': mode}
+    assert page.state['playing'] == {'axis': 0, 'fps': 100, 'mode': mode}
 
     def drawn():
         page.session.receive({'type': 'drawn', 'wanted': {}})
@@ -629,6 +634,31 @@ def test_server(qtbot, server):
     assert 'no command' in result['notice']['message']
     assert '403' in result['foreign']
     assert '403' in result['no token']
+
+
+@pytest.mark.parametrize('render', ['browser', 'server'])
+def test_closing_frees_the_gpu(qtbot, render):
+    viewer = ViewerModel()
+    viewer.add_image(np.zeros((4, 5)))
+    session = Session(viewer, lambda message: None, SIZE, render)
+    widget = session.canvas.native
+    qtbot.waitUntil(lambda: widget._gpu is not None, timeout=2000)
+    session.canvas.update()
+    session.close()
+    qtbot.wait(50)
+    assert widget._gpu is None
+
+
+def test_only_what_changed_is_sent(show, qtbot):
+    viewer = ViewerModel()
+    viewer.add_image(np.zeros((4, 5)))
+    page = show(viewer)
+    page.next_frame(qtbot)
+    page.messages.clear()
+    viewer.scene.camera.zoom *= 2
+    page.next_frame(qtbot)
+    (message,) = [m for m in page.messages if m['type'] == 'state']
+    assert set(message) == {'type', 'camera'}
 
 
 def test_opening_keeps_the_angles(server):

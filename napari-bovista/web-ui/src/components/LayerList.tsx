@@ -8,11 +8,11 @@ import { cn } from '@/lib/utils';
 import { useStore, type Layer } from '@/store';
 import { ShortcutFor } from './Keys';
 import { Button } from './ui/button';
+import { IconButton } from './ui/icon-button';
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuTrigger, Menu,
   MenuContent, MenuItem, MenuTrigger,
 } from './ui/menu';
-import { Tooltip } from './ui/tooltip';
 
 const ICONS: Record<string, LucideIcon> = {
   Image, Labels: Tags, Points: CircleDot, Shapes, Surface: Triangle, Vectors: MoveUpRight, Tracks: Route,
@@ -57,11 +57,12 @@ export function LayerList() {
     <section aria-label="Layers" className="flex max-h-[45%] min-h-32 shrink-0 flex-col border-b">
       <div className="flex h-9 items-center gap-0.5 pr-1.5 pl-3">
         <h2 className="flex-1 font-semibold">Layers</h2>
-        <Tooltip text="Delete selected layers" keys={<ShortcutFor action="delete_selected_layers" />}>
-          <Button size="tiny" aria-label="Delete selected layers" disabled={!selected.length} onClick={() => command('remove')}>
-            <Trash2 />
-          </Button>
-        </Tooltip>
+        <IconButton
+          size="tiny" text="Delete selected layers" keys={<ShortcutFor action="delete_selected_layers" />}
+          disabled={!selected.length} onClick={() => command('remove')}
+        >
+          <Trash2 />
+        </IconButton>
         <Menu>
           <MenuTrigger asChild>
             <Button size="tiny" aria-label="New layer" className="w-auto px-1"><Plus /><ChevronDown className="size-3!" /></Button>

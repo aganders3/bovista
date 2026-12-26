@@ -6,6 +6,7 @@ import { command, openFiles, savePicture } from '@/connection';
 import { useStore } from '@/store';
 import { ShortcutFor } from './Keys';
 import { Button } from './ui/button';
+import { IconButton } from './ui/icon-button';
 import { NumberInput, Slider, Switch, useDraft } from './ui/inputs';
 import { Menu, MenuCheckbox, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from './ui/menu';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
@@ -14,7 +15,8 @@ import { Tooltip } from './ui/tooltip';
 export type DialogName = 'open' | 'save' | 'shortcuts';
 
 export function TopBar({ onDialog }: { onDialog: (name: DialogName) => void }) {
-  const viewer = useStore((s) => s.viewer);
+  const ndisplay = useStore((s) => s.viewer?.ndisplay);
+  const hasLayers = useStore((s) => !!s.viewer?.layers.length);
   const picker = useRef<HTMLInputElement>(null);
   const [isDark, setIsDark] = useState(() => document.documentElement.classList.contains('dark'));
   const changeTheme = () => {
@@ -38,20 +40,20 @@ export function TopBar({ onDialog }: { onDialog: (name: DialogName) => void }) {
           <MenuItem icon={<FolderOpen />} onSelect={() => onDialog('open')}>Open…</MenuItem>
           <MenuItem icon={<Upload />} onSelect={() => picker.current!.click()}>Open from this computer…</MenuItem>
           <MenuSeparator />
-          <MenuItem icon={<Save />} disabled={!viewer?.layers.length} onSelect={() => onDialog('save')}>Save layers…</MenuItem>
+          <MenuItem icon={<Save />} disabled={!hasLayers} onSelect={() => onDialog('save')}>Save layers…</MenuItem>
           <MenuItem icon={<Download />} onSelect={savePicture}>Download picture</MenuItem>
         </MenuContent>
       </Menu>
-      {viewer && <ViewMenu />}
-      {viewer && (
+      {ndisplay && <ViewMenu />}
+      {ndisplay && (
         <>
           <span className="bg-border mx-1.5 h-5 w-px" />
           <div className="bg-muted mr-1 flex rounded-md p-0.5" role="group" aria-label="Dimensions">
             {([2, 3] as const).map((n) => (
               <Tooltip key={n} text={`Show in ${n}D`} keys={<ShortcutFor action="toggle_ndisplay" />}>
                 <button
-                  type="button" aria-pressed={viewer.ndisplay === n}
-                  onClick={() => viewer.ndisplay !== n && command('ndisplay', { value: n })}
+                  type="button" aria-pressed={ndisplay === n}
+                  onClick={() => ndisplay !== n && command('ndisplay', { value: n })}
                   className="text-muted-foreground aria-pressed:bg-panel aria-pressed:text-foreground dark:aria-pressed:bg-input flex h-7 items-center gap-1.5 rounded-[5px] px-2.5 aria-pressed:shadow-sm"
                 >
                   {n === 2 ? <Square className="size-3.5" /> : <Box className="size-3.5" />}
@@ -60,28 +62,24 @@ export function TopBar({ onDialog }: { onDialog: (name: DialogName) => void }) {
               </Tooltip>
             ))}
           </div>
-          <Tooltip text="Fit everything in view" keys={<ShortcutFor action="reset_view" />}>
-            <Button size="icon" aria-label="Fit everything in view" onClick={() => command('home')}><Maximize /></Button>
-          </Tooltip>
+          <IconButton text="Fit everything in view" keys={<ShortcutFor action="reset_view" />} onClick={() => command('home')}>
+            <Maximize />
+          </IconButton>
           <GridControls />
-          {viewer.ndisplay === 3 && <CameraControls />}
+          {ndisplay === 3 && <CameraControls />}
         </>
       )}
       <div className="flex-1" />
-      <Tooltip text="Keyboard shortcuts">
-        <Button size="icon" aria-label="Keyboard shortcuts" onClick={() => onDialog('shortcuts')}><Keyboard /></Button>
-      </Tooltip>
-      <Tooltip text={isDark ? 'Light theme' : 'Dark theme'}>
-        <Button size="icon" aria-label={isDark ? 'Light theme' : 'Dark theme'} onClick={changeTheme}>
-          {isDark ? <Sun /> : <Moon />}
-        </Button>
-      </Tooltip>
+      <IconButton text="Keyboard shortcuts" onClick={() => onDialog('shortcuts')}><Keyboard /></IconButton>
+      <IconButton text={isDark ? 'Light theme' : 'Dark theme'} onClick={changeTheme}>{isDark ? <Sun /> : <Moon />}</IconButton>
     </header>
   );
 }
 
 function ViewMenu() {
-  const viewer = useStore((s) => s.viewer!);
+  const ndisplay = useStore((s) => s.viewer!.ndisplay);
+  const axes = useStore((s) => s.viewer!.axes);
+  const isVisible = useStore((s) => s.viewer!.overlays);
   const overlays = useStore((s) => s.catalog.overlays);
   return (
     <Menu>
@@ -90,10 +88,10 @@ function ViewMenu() {
         <MenuItem keys={<ShortcutFor action="reset_view" />} onSelect={() => command('home')}>Fit everything</MenuItem>
         <MenuItem keys={<ShortcutFor action="roll_axes" />} onSelect={() => command('roll_axes')}>Change the axes shown</MenuItem>
         <MenuItem keys={<ShortcutFor action="transpose_axes" />} onSelect={() => command('transpose_axes')}>Swap the axes</MenuItem>
-        {viewer.ndisplay === 3 && (
+        {ndisplay === 3 && (
           <>
             <MenuSeparator />
-            {viewer.axes.map((axis, i) => (
+            {axes.map((axis, i) => (
               <MenuItem key={i} onSelect={() => command('look_along', { axis: i })}>Look along {axis.replace(/^Axis/, 'axis')}</MenuItem>
             ))}
           </>
@@ -102,7 +100,7 @@ function ViewMenu() {
         <MenuLabel>Show</MenuLabel>
         {overlays.map(({ name, label }) => (
           <MenuCheckbox
-            key={name} checked={viewer.overlays[name] ?? false}
+            key={name} checked={isVisible[name] ?? false}
             onCheckedChange={(visible) => command('overlay', { name, visible })}
           >
             {label}
