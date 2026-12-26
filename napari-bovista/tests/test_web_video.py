@@ -198,6 +198,6 @@ def test_server_says_what_draws(qtbot):
     thread.start()
     thread.join(5)
     server.close()
-    assert json.loads(result[0]) == {'render': 'server'}
+    assert json.loads(result[0])['render'] == 'server'
     with pytest.raises(ValueError, match='render must be'):
         serve(ViewerModel(), port=0, render='elsewhere')

@@ -41,7 +41,20 @@ export interface ViewerState {
 
 export interface Shortcut { layer: string | null; keys: string[][] }
 
+export interface ConsoleOutput { kind: 'text' | 'error' | 'image'; text: string }
+export interface ConsoleCell { id: number; number: number; code: string; outputs: ConsoleOutput[]; isRunning: boolean }
+
+/** What web/console.py last sent. */
+export interface ConsoleState {
+  cells: ConsoleCell[];
+  /** That what was entered isn't finished. */
+  incomplete?: { indent: number };
+  completions?: { request: number; start: number; matches: string[] };
+}
+
 export interface Store {
+  /** Null if napari was started without. */
+  console: ConsoleState | null;
   viewer: ViewerState | null;
   catalog: { colormaps: Colormap[]; shortcuts: Shortcut[]; overlays: { name: string; label: string }[] };
   thumbnails: Record<string, string>;
@@ -52,6 +65,7 @@ export interface Store {
 }
 
 let store: Store = {
+  console: null,
   viewer: null,
   catalog: { colormaps: [], shortcuts: [], overlays: [] },
   thumbnails: {},

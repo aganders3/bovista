@@ -3,7 +3,7 @@ import { toast } from 'sonner';
 // @ts-ignore: plain JavaScript
 import { decode } from './render/messages.js';
 import { startRenderer, type Renderer } from './render';
-import { getStore, setStore } from './store';
+import { getStore, setStore, type ConsoleCell, type ConsoleOutput, type ConsoleState } from './store';
 
 declare global {
   interface Window { framesDrawn?: number }
@@ -70,6 +70,21 @@ setInterval(() => {
 
 // ── Messages ────────────────────────────────────────────────────────────────
 
+function setConsole(change: Partial<ConsoleState>) {
+  setStore({ console: { ...getStore().console!, ...change } });
+}
+
+function changeCell(id: number, change: (cell: ConsoleCell) => Partial<ConsoleCell>) {
+  setConsole({ cells: getStore().console!.cells.map((cell) => (cell.id === id ? { ...cell, ...change(cell) } : cell)) });
+}
+
+/** Text that follows text is one output, as in Python. */
+function join(outputs: ConsoleOutput[], more: ConsoleOutput[]) {
+  const last = outputs.at(-1);
+  if (last?.kind !== 'text' || more[0]?.kind !== 'text') return [...outputs, ...more];
+  return [...outputs.slice(0, -1), { ...last, text: last.text + more[0].text }, ...more.slice(1)];
+}
+
 function onMessage(message: Record<string, any>) {
   const { type, ...rest } = message;
   switch (type) {
@@ -90,6 +105,24 @@ function onMessage(message: Record<string, any>) {
     case 'catalog':
     case 'status':
       setStore({ [type]: rest });
+      break;
+    case 'console':
+      setConsole({ cells: rest.cells });
+      break;
+    case 'console_cell':
+      setConsole({ cells: [...getStore().console!.cells, rest.cell] });
+      break;
+    case 'console_output':
+      changeCell(rest.id, ({ outputs }) => ({ outputs: join(outputs, rest.outputs) }));
+      break;
+    case 'console_done':
+      changeCell(rest.id, () => ({ isRunning: false }));
+      break;
+    case 'console_incomplete':
+      setConsole({ incomplete: rest as { indent: number } });
+      break;
+    case 'console_completions':
+      setConsole({ completions: rest as ConsoleState['completions'] });
       break;
     case 'notice': {
       const show = { error: toast.error, warning: toast.warning }[rest.severity as string] ?? toast.message;
@@ -119,7 +152,8 @@ async function start(canvas: HTMLCanvasElement) {
     return;
   }
   if (!response.ok) throw new Error(`The server answered with ${response.status}.`);
-  const { render } = await response.json();
+  const { render, console: hasConsole } = await response.json();
+  if (hasConsole) setStore({ console: { cells: [] } });
   const { width, height, ratio } = sizeOf(canvas);
   canvas.width = Math.round(width * ratio);
   canvas.height = Math.round(height * ratio);

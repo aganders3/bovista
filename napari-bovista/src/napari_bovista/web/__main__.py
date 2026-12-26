@@ -34,6 +34,10 @@ def main() -> None:
         '--render', choices=['browser', 'server'], default='browser',
         help='what draws: the browser (default), or this computer, which then sends video',
     )
+    parser.add_argument(
+        '--console', action='store_true',
+        help='have a Python console in the page. Whoever has its address can then run anything on this computer',
+    )
     parser.add_argument('--no-browser', action='store_true', help="don't open the page")
     args = parser.parse_args()
 
@@ -54,7 +58,7 @@ def main() -> None:
         viewer.open(args.files)
     else:
         add_sample(viewer)
-    server = serve(viewer, port=args.port, render=args.render)
+    server = serve(viewer, port=args.port, render=args.render, console=args.console)
     print(f'napari is at {server.url} (Ctrl+C to stop)', flush=True)
     if not args.no_browser:
         webbrowser.open(server.url)

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Toaster } from 'sonner';
+import { Console } from './components/Console';
 import { Dims } from './components/Dims';
 import { LayerList } from './components/LayerList';
 import { Properties } from './components/Properties';
@@ -16,6 +17,17 @@ export function App() {
   const canvas = useRef<HTMLCanvasElement>(null);
   // on a phone, the picture first
   const [isPanelOpen, setIsPanelOpen] = useState(() => innerWidth >= 768);
+  const [isConsoleOpen, setIsConsoleOpen] = useState(false);
+  // without much room, one at a time
+  const isWide = () => matchMedia('(min-width: 768px), (min-width: 560px) and (orientation: landscape)').matches;
+  const openPanel = (isOpen: boolean) => {
+    setIsPanelOpen(isOpen);
+    if (isOpen && !isWide()) setIsConsoleOpen(false);
+  };
+  const openConsole = (isOpen: boolean) => {
+    setIsConsoleOpen(isOpen);
+    if (isOpen && !isWide()) setIsPanelOpen(false);
+  };
   const cursor = useStore((s) => s.viewer?.cursor);
   const problem = useStore((s) => s.problem);
   const isReady = useStore((s) => s.viewer !== null);
@@ -25,7 +37,7 @@ export function App() {
   return (
     <TooltipProvider delayDuration={500}>
       <div className="page bg-panel grid h-dvh grid-rows-[auto_minmax(0,1fr)_auto]">
-        <TopBar isPanelOpen={isPanelOpen} onPanel={setIsPanelOpen} />
+        <TopBar isPanelOpen={isPanelOpen} onPanel={openPanel} isConsoleOpen={isConsoleOpen} onConsole={openConsole} />
         <div className="flex min-h-0 flex-col-reverse wide:flex-row">
           {isPanelOpen && (
             <aside className="bg-panel flex h-[45%] shrink-0 flex-col overflow-y-auto border-t wide:h-auto wide:w-[300px] wide:border-t-0 wide:border-r">
@@ -48,6 +60,7 @@ export function App() {
               )}
             </main>
             <Dims />
+            {isConsoleOpen && <Console />}
           </div>
         </div>
         <StatusBar />

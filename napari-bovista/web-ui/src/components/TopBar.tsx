@@ -1,11 +1,15 @@
-import { Box, Grid2x2, Maximize, SlidersHorizontal, Square } from 'lucide-react';
+import { Box, Grid2x2, Maximize, SlidersHorizontal, Square, SquareTerminal } from 'lucide-react';
 import { command } from '@/connection';
 import { useStore } from '@/store';
 import { Button } from './ui/button';
 import { IconButton } from './ui/icon-button';
 import { Menu, MenuCheckbox, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from './ui/menu';
 
-export function TopBar({ isPanelOpen, onPanel }: { isPanelOpen: boolean; onPanel: (isOpen: boolean) => void }) {
+export function TopBar({ isPanelOpen, onPanel, isConsoleOpen, onConsole }: {
+  isPanelOpen: boolean; onPanel: (isOpen: boolean) => void;
+  isConsoleOpen: boolean; onConsole: (isOpen: boolean) => void;
+}) {
+  const hasConsole = useStore((s) => s.console !== null);
   const ndisplay = useStore((s) => s.viewer?.ndisplay);
   const grid = useStore((s) => s.viewer?.grid);
   return (
@@ -30,9 +34,17 @@ export function TopBar({ isPanelOpen, onPanel }: { isPanelOpen: boolean; onPanel
             ))}
           </div>
           <IconButton text="Fit everything in view" onClick={() => command('home')}><Maximize /></IconButton>
-          <IconButton text="Show layers side by side" aria-pressed={grid} onClick={() => command('grid', { enabled: !grid })}>
+          <IconButton
+            text="Show layers side by side" aria-pressed={grid} onClick={() => command('grid', { enabled: !grid })}
+            className={hasConsole ? 'max-[359px]:hidden' : ''} // there's no room for both
+          >
             <Grid2x2 />
           </IconButton>
+          {hasConsole && (
+            <IconButton text="Python console" aria-pressed={isConsoleOpen} onClick={() => onConsole(!isConsoleOpen)}>
+              <SquareTerminal />
+            </IconButton>
+          )}
         </>
       )}
     </header>
