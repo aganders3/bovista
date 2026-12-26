@@ -28,7 +28,7 @@ export function App() {
 
   return (
     <TooltipProvider delayDuration={500}>
-      <div className="grid h-dvh grid-rows-[auto_minmax(0,1fr)_auto]">
+      <div className="page bg-panel grid h-dvh grid-rows-[auto_minmax(0,1fr)_auto]">
         <TopBar onDialog={setDialog} />
         <div className="grid min-h-0 grid-cols-[300px_minmax(0,1fr)]">
           <aside className="bg-panel flex min-h-0 flex-col border-r">
@@ -69,7 +69,7 @@ export function App() {
       {dialog === 'shortcuts' && <ShortcutsDialog onClose={close} />}
       <Confirm />
       <Toaster
-        position="top-right" offset={{ top: 56, right: 12 }} closeButton
+        position="top-right" offset={{ top: 'calc(56px + var(--inset-top))', right: 'calc(12px + var(--inset-right))' }} closeButton
         toastOptions={{ style: { background: 'var(--popover)', color: 'var(--foreground)', borderColor: 'var(--border)' } }}
       />
     </TooltipProvider>
