@@ -28,7 +28,7 @@ export function App() {
 
   return (
     <TooltipProvider delayDuration={500}>
-      <div className="grid h-screen grid-rows-[auto_minmax(0,1fr)_auto]">
+      <div className="grid h-dvh grid-rows-[auto_minmax(0,1fr)_auto]">
         <TopBar onDialog={setDialog} />
         <div className="grid min-h-0 grid-cols-[300px_minmax(0,1fr)]">
           <aside className="bg-panel flex min-h-0 flex-col border-r">

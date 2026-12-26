@@ -15,7 +15,7 @@ export function Dialog({ open, onOpenChange, title, description, className, chil
         <Primitive.Content
           {...(description ? {} : { 'aria-describedby': undefined })}
           className={cn(
-            'bg-popover fixed top-1/2 left-1/2 z-50 flex max-h-[85vh] w-[min(34rem,calc(100vw-2rem))] -translate-1/2',
+            'bg-popover fixed top-1/2 left-1/2 z-50 flex max-h-[85dvh] w-[min(34rem,calc(100vw-2rem))] -translate-1/2',
             'flex-col gap-3 rounded-lg border p-4 shadow-xl outline-none', className,
           )}
         >
