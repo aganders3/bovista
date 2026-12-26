@@ -102,6 +102,10 @@ or `https`, so use the tunnel rather than the node's address.
 | Sends | the chunks in view, once | video, whenever the picture changes |
 | Suits | small data | large data, slow connections, weak laptops |
 
+That's what a page starts with. Its View menu switches between the two without a restart:
+the page reloads, and the viewer stays as it is. Each browser tab remembers its choice. The
+menu only has this if both are possible, so if PyAV is installed and `build_wasm.sh` has run.
+
 The video is H.264 (x264, through PyAV; it takes a few milliseconds of CPU time per
 frame). It blurs text and thin lines a little, so when the view stops changing, the
 last frame is sent again without loss. If the page falls behind, frames are skipped

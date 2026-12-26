@@ -3,7 +3,7 @@ import { toast } from 'sonner';
 // @ts-ignore: plain JavaScript
 import { decode } from './render/messages.js';
 import { startRenderer, type Renderer } from './render';
-import { getStore, setStore, type ConsoleCell, type ConsoleOutput, type ConsoleState } from './store';
+import { getStore, setStore, type ConsoleCell, type ConsoleOutput, type ConsoleState, type Render } from './store';
 
 declare global {
   interface Window { framesDrawn?: number }
@@ -31,8 +31,16 @@ function fail(error: unknown) {
   send({ type: 'error', message: stack.startsWith(message) ? stack : `${message}\n${stack}` });
 }
 
-function stop(title: string, text: string, canReload = true) {
-  setStore({ problem: { title, text, canReload } });
+function stop(title: string, text: string, { canReload = true, isDrawing = false } = {}) {
+  setStore({ problem: { title, text, canReload, isDrawing } });
+}
+
+const RENDER_KEY = 'napari-render'; // for this tab
+
+/** Starts again, as a canvas can't change what draws on it. The viewer itself is in Python. */
+export function changeRender(render: Render) {
+  sessionStorage.setItem(RENDER_KEY, render);
+  location.reload();
 }
 
 // ── Frames ──────────────────────────────────────────────────────────────────
@@ -51,7 +59,7 @@ function onFrame(buffer: ArrayBuffer) {
       fail(error);
       if ((error as { isFinal?: boolean }).isFinal) {
         hasStopped = true;
-        stop("The picture can't be shown", (error as Error).message);
+        stop("The picture can't be shown", (error as Error).message, { isDrawing: true });
         return;
       }
     }
@@ -148,21 +156,30 @@ function sizeOf(canvas: HTMLCanvasElement) {
 async function start(canvas: HTMLCanvasElement) {
   const response = await fetch('settings.json');
   if (response.status === 403) {
-    stop('This page needs its full address', 'Open the link that napari printed when it started. It has a token at the end.', false);
+    stop('This page needs its full address', 'Open the link that napari printed when it started. It has a token at the end.', { canReload: false });
     return;
   }
   if (!response.ok) throw new Error(`The server answered with ${response.status}.`);
-  const { render, console: hasConsole } = await response.json();
+  const { render: initial, renders, console: hasConsole } = await response.json();
+  const chosen = sessionStorage.getItem(RENDER_KEY) as Render;
+  const render: Render = renders.includes(chosen) ? chosen : initial;
+  setStore({ render, renders });
   if (hasConsole) setStore({ console: { cells: [] } });
   const { width, height, ratio } = sizeOf(canvas);
   canvas.width = Math.round(width * ratio);
   canvas.height = Math.round(height * ratio);
-  renderer = await startRenderer(render, canvas, fail);
+  try {
+    renderer = await startRenderer(render, canvas, fail);
+  } catch (error) {
+    stop("The picture can't be shown", String((error as Error).message ?? error), { isDrawing: true });
+    console.error(error);
+    return;
+  }
 
   socket = new WebSocket(new URL('socket', document.baseURI).href.replace(/^http/, 'ws'));
   socket.binaryType = 'arraybuffer';
   socket.onopen = () => {
-    send({ type: 'hello', ...sizeOf(canvas) });
+    send({ type: 'hello', render, ...sizeOf(canvas) });
     new ResizeObserver(() => send({ type: 'resize', ...sizeOf(canvas) })).observe(canvas.parentElement!);
   };
   socket.onmessage = ({ data }) => (typeof data === 'string' ? onMessage(JSON.parse(data)) : onFrame(data));

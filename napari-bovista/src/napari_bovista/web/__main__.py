@@ -32,7 +32,7 @@ def main() -> None:
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument(
         '--render', choices=['browser', 'server'], default='browser',
-        help='what draws: the browser (default), or this computer, which then sends video',
+        help='what draws: the browser (default), or this computer, which then sends video. The page can change it',
     )
     parser.add_argument(
         '--console', action='store_true',

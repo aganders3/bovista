@@ -199,5 +199,44 @@ def test_server_says_what_draws(qtbot):
     thread.join(5)
     server.close()
     assert json.loads(result[0])['render'] == 'server'
+    assert 'server' in json.loads(result[0])['renders']
     with pytest.raises(ValueError, match='render must be'):
         serve(ViewerModel(), port=0, render='elsewhere')
+
+
+def test_a_page_chooses_what_draws(qtbot, monkeypatch):
+    from napari_bovista.web import serve, server as server_module
+    from napari_bovista.web.widgets import RemoteWidget, VideoWidget
+
+    monkeypatch.setattr(server_module, '_why_not', lambda render: None)
+    server = serve(make_viewer(), port=0)
+    try:
+        for asked, widget in [
+            ({}, RemoteWidget), ({'render': 'server'}, VideoWidget), ({'render': 'browser'}, RemoteWidget),
+            ({'render': 'elsewhere'}, RemoteWidget),
+        ]:
+            server.viewer.camera.zoom = 3
+            server._on_message(object(), {'type': 'hello', **SIZE, **asked})
+            assert isinstance(server.session.canvas.native, widget)
+        assert server.viewer.camera.zoom == 3  # only the first page fits the view
+        server.renders = ['browser']
+        server._on_message(object(), {'type': 'hello', **SIZE, 'render': 'server'})
+        assert isinstance(server.session.canvas.native, RemoteWidget)
+    finally:
+        server.close()
+
+
+def test_the_page_hears_when_nothing_can_be_drawn(show, qtbot, monkeypatch):
+    from napari_bovista.web.widgets import VideoWidget
+
+    def fail(self):
+        raise RuntimeError('no GPU')
+
+    monkeypatch.setattr(VideoWidget, '_ready_gpu', fail)
+    notices = []
+    monkeypatch.setattr(Session, '_on_notification', lambda self, notification: notices.append(notification.message))
+    page = show(make_viewer())
+    qtbot.waitUntil(lambda: bool(page.states))  # so it has its controls
+    page.session.canvas.update()
+    qtbot.wait(50)
+    assert notices == ["Couldn't draw the picture: no GPU"]
