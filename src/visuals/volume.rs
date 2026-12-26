@@ -1038,3 +1038,42 @@ impl LabelVolume {
 
 impl_common_volume_methods!(LabelVolume);
 impl_volume_visual!(LabelVolume, |_me| VolumeUniformExtras::default());
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{HashMap, HashSet};
+
+    /// Safari 26 refuses a pipeline that sets an override its entry point doesn't use.
+    #[test]
+    fn every_entry_point_uses_every_override() {
+        let source: String = include_str!("../shaders/volume_raymarch.wgsl")
+            .lines()
+            .map(|line| line.split("//").next().unwrap().to_owned() + "\n")
+            .collect();
+        let words = |text: &str| -> HashSet<String> {
+            text.split(|c: char| !c.is_alphanumeric() && c != '_').map(str::to_owned).collect()
+        };
+        let overrides: Vec<&str> =
+            source.split("\noverride ").skip(1).map(|rest| rest.split(':').next().unwrap()).collect();
+        assert_eq!(overrides.len(), 4);
+        let functions: HashMap<&str, HashSet<String>> = source
+            .split("\nfn ")
+            .skip(1)
+            .map(|rest| (rest.split('(').next().unwrap(), words(rest.split("\n}").next().unwrap())))
+            .collect();
+
+        let entries: Vec<&str> = functions.keys().copied().filter(|name| name.starts_with("fs_")).collect();
+        assert!(entries.len() > 10);
+        for entry in entries {
+            let (mut used, mut reached, mut next) = (HashSet::new(), HashSet::new(), vec![entry]);
+            while let Some(name) = next.pop() {
+                if !reached.insert(name) { continue; }
+                used.extend(&functions[name]);
+                next.extend(functions.keys().filter(|other| functions[name].contains(**other)));
+            }
+            for name in &overrides {
+                assert!(used.contains(&name.to_string()), "{entry} doesn't use {name}");
+            }
+        }
+    }
+}

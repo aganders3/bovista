@@ -22,7 +22,13 @@ export const command = (name: string, args: Record<string, unknown> = {}) =>
 
 function fail(error: unknown) {
   console.error(error);
-  send({ type: 'error', message: String((error as Error)?.stack ?? error) });
+  // the stack begins with the message, but not in Safari
+  const message = String(error);
+  const stack = (error as Error)?.stack ?? '';
+  if ((error as { isFromGPU?: boolean })?.isFromGPU) {
+    toast.error("This browser couldn't draw part of the picture", { id: 'gpu', description: message, duration: 15_000 });
+  }
+  send({ type: 'error', message: stack.startsWith(message) ? stack : `${message}\n${stack}` });
 }
 
 function stop(title: string, text: string, canReload = true) {

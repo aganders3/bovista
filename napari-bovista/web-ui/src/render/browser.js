@@ -64,8 +64,27 @@ function draw(canvas, fail, { operations: list, scene }) {
   return { wanted };
 }
 
+/** The GPU doesn't throw, it says later what went wrong. bovista keeps the device to itself. */
+function reportErrors(fail) {
+  const { requestDevice } = GPUAdapter.prototype;
+  const seen = new Set();
+  GPUAdapter.prototype.requestDevice = async function (...args) {
+    const device = await requestDevice.apply(this, args);
+    device.addEventListener('uncapturederror', ({ error }) => {
+      if (seen.has(error.message) || seen.size >= 20) return; // most would come with every frame
+      seen.add(error.message);
+      fail(Object.assign(new Error(error.message), { isFromGPU: true }));
+    });
+    device.lost.then(({ reason, message }) => fail(
+      Object.assign(new Error(`The GPU was lost (${reason}): ${message}`), { isFromGPU: true }),
+    ));
+    return device;
+  };
+}
+
 export async function start(canvas, fail) {
   if (!navigator.gpu) throw new Error("This browser doesn't support WebGPU.");
+  reportErrors(fail);
   bovista = await import(/* @vite-ignore */ new URL('pkg/bovista.js', document.baseURI).href);
   await bovista.default();
   viewer = await bovista.Viewer.new(canvas.id);

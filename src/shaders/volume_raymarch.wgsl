@@ -390,6 +390,9 @@ struct RaySetup {
 
 fn setup_ray(exit_pos: vec3f) -> RaySetup {
     var s: RaySetup;
+    // Never so. Safari 26 refuses pipelines that set an override their entry point
+    // doesn't use, and all of them come through here.
+    if ATLAS_COUNT == 0u && LINEAR && FILTERABLE && COLORMAP_ALPHA { return s; }
     if vol.orthographic != 0u {
         // Parallel rays: start far enough back to be outside the box.
         s.ray_dir    = vol.view_dir;
