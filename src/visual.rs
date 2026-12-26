@@ -216,13 +216,16 @@ pub enum BlendMode {
 /// transparent background, and any other ID is hashed to a stable colormap
 /// coordinate. `LabelTable` uses the raw value as an index into the colormap,
 /// so the host owns the exact ID → color mapping; entries with alpha 0 are
-/// treated as background. Contrast limits are ignored in both label modes.
+/// treated as background. `Rgba` tiles hold colors, packed by
+/// [`pack_rgba8`](crate::bindings_common::pack_rgba8). Contrast limits and the
+/// colormap only apply to `Intensity`, the colormap also to the label modes.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
 pub enum ColorMode {
     #[default]
     Intensity,
     LabelHash,
     LabelTable,
+    Rgba,
 }
 
 impl ColorMode {
@@ -232,6 +235,7 @@ impl ColorMode {
             ColorMode::Intensity => 0,
             ColorMode::LabelHash => 1,
             ColorMode::LabelTable => 2,
+            ColorMode::Rgba => 3,
         }
     }
 }

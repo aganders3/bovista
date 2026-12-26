@@ -5,7 +5,7 @@
 // does an AABB slab test to find the entry/exit points, then marches forward.
 //
 // Tile data is looked up via the same virtual-texture page table as the slice shader.
-// try_lod / sample_vvt are duplicated verbatim from virtual_tile.wgsl.
+// It also remembers the last tile, which speeds up marching.
 //
 // Bind groups:
 //   0 — camera (view_proj matrix; shared with all other visuals)
@@ -61,7 +61,13 @@ struct VTUniforms {
     label_seed: f32,
     // 0: colormap is linear light, encode on output. 1: display values.
     display_colors: u32,
+    // 1: blend neighboring voxels instead of showing the nearest one.
+    interpolate: u32,
+    clip_count: u32,
+    _pad: vec2<u32>,
     lods: array<VTLodInfo, 16>,
+    // The visible side of plane i is where dot(xyz, uv) + w >= 0.
+    clip_planes: array<vec4<f32>, 8>,
 }
 
 struct VolumeUniforms {
@@ -196,46 +202,162 @@ fn lookup_label(id: u32) -> vec4f {
     return textureLoad(colormap, vec2u(id % 256u, row), 0);
 }
 
-// ── Page-table sampling (mirrored from virtual_tile.wgsl) ─────────────────────
+// ── Page-table sampling (see also virtual_tile.wgsl) ─────────────────────
 
-fn try_lod(vol_uv: vec3f, lod: i32) -> vec2f {
-    let info = vt.lods[lod];
-    let grid = info.grid_dims;
-    let voxel = min(vec3u(max(vol_uv, vec3f(0.0)) * info.uv_to_voxel), info.volume_dims - vec3u(1u));
-    let tc = voxel / info.tile_dims;
+// Page-table entry of tile `tc`, or 0 if it isn't resident at the displayed t.
+fn page_entry(tc: vec3u, lod: i32) -> u32 {
+    let grid = vt.lods[lod].grid_dims;
     let linear = tc.z * grid.y * grid.x + tc.y * grid.x + tc.x;
     let pt_x = i32(linear % vt.page_table_width);
     let pt_y = i32(linear / vt.page_table_width);
     let entry = textureLoad(page_table, vec2i(pt_x, pt_y), lod, 0).r;
     // bit 31 = resident; 29-30 = atlas_id (2 bits); 16-28 = t (13 bits); 0-15 = slot.
-    // Not-resident OR wrong-t → tell caller to walk to another LOD.
     let resident = (entry >> 31u) & 1u;
-    let atlas_id = (entry >> 29u) & 0x3u;
     let slot_t   = (entry >> 16u) & 0x1FFFu;
-    if resident == 0u || slot_t != vt.desired_t { return vec2f(0.0, -1.0); }
-    let slot = entry & 0xFFFFu;
-    let slot_pos = vec3u(slot % vt.atlas_cols,
-                         (slot / vt.atlas_cols) % vt.atlas_rows,
-                         slot / (vt.atlas_cols * vt.atlas_rows));
-
-    // Every slot has LOD 0's tile dimensions.
-    let texel = slot_pos * vt.lods[0].tile_dims + (voxel - tc * info.tile_dims);
-    return vec2f(load_atlas(atlas_id, texel), f32(lod));
+    if resident == 0u || slot_t != vt.desired_t { return 0u; }
+    return entry;
 }
 
-fn sample_vvt(vol_uv: vec3f) -> vec2f {
-    let ideal_lod = i32(vt.target_lod);
-    let max_lod   = i32(vt.lod_count) - 1;
+// First texel of a tile in its atlas, given its page-table entry. Every slot has
+// LOD 0's tile dimensions.
+fn slot_origin(entry: u32) -> vec3u {
+    let slot = entry & 0xFFFFu;
+    return vt.lods[0].tile_dims * vec3u(slot % vt.atlas_cols,
+                                        (slot / vt.atlas_cols) % vt.atlas_rows,
+                                        slot / (vt.atlas_cols * vt.atlas_rows));
+}
 
-    for (var lod = ideal_lod; lod <= max_lod; lod++) {
-        let r = try_lod(vol_uv, lod);
-        if r.y >= 0.0 { return r; }
+// The voxel of `lod` that contains `vol_uv`.
+fn voxel_at(vol_uv: vec3f, lod: i32) -> vec3u {
+    let info = vt.lods[lod];
+    return min(vec3u(max(vol_uv, vec3f(0.0)) * info.uv_to_voxel), info.volume_dims - vec3u(1u));
+}
+
+// A tile: its voxels, from `low` up to but excluding `high`, start at texel
+// `origin` of an atlas if it's resident.
+struct Tile {
+    low: vec3u,
+    lod: i32,
+    high: vec3u,
+    atlas_id: u32,
+    origin: vec3u,
+    resident: bool,
+}
+
+// The tile that was sampled last. The next sample along a ray is nearly always
+// in the same one, which saves looking it up. Starts out empty.
+var<private> tile: Tile;
+// The same for the other tile that's involved near a border.
+var<private> neighbor: Tile;
+
+fn look_up_tile(voxel: vec3u, lod: i32) -> Tile {
+    let tile_dims = vt.lods[lod].tile_dims;
+    let tc = voxel / tile_dims;
+    let low = tc * tile_dims;
+    let entry = page_entry(tc, lod);
+    return Tile(low, lod, low + tile_dims, (entry >> 29u) & 0x3u, slot_origin(entry), entry != 0u);
+}
+
+fn is_inside(voxel: vec3u, low: vec3u, high: vec3u) -> bool {
+    return all(voxel >= low) && all(voxel < high);
+}
+
+// Point `tile` at the best resident LOD for `vol_uv`: the ideal one, else
+// coarser ones, else finer ones. Returns false if there is none.
+fn find_tile(vol_uv: vec3f) -> bool {
+    let ideal_lod = i32(vt.target_lod);
+    let lod_count = i32(vt.lod_count);
+    for (var i = 0; i < lod_count; i++) {
+        var lod = ideal_lod + i;
+        if lod >= lod_count { lod = lod_count - 1 - i; }
+        let voxel = voxel_at(vol_uv, lod);
+        if lod == tile.lod && is_inside(voxel, tile.low, tile.high) { return true; }
+        let found = look_up_tile(voxel, lod);
+        if found.resident {
+            tile = found;
+            return true;
+        }
     }
-    for (var lod = ideal_lod - 1; lod >= 0; lod--) {
-        let r = try_lod(vol_uv, lod);
-        if r.y >= 0.0 { return r; }
+    return false;
+}
+
+// Returns (value, lod), or lod = -1 if nothing is resident.
+fn sample_vvt(vol_uv: vec3f) -> vec2f {
+    if !find_tile(vol_uv) { return vec2f(0.0, -1.0); }
+    let texel = tile.origin + voxel_at(vol_uv, tile.lod) - tile.low;
+    return vec2f(load_atlas(tile.atlas_id, texel), f32(tile.lod));
+}
+
+// Blend of eight neighboring texels. `step` is 1 in every direction, or 0 where
+// there's no neighbor.
+fn blend_texels(atlas: texture_3d<f32>, low: vec3u, step: vec3u, f: vec3f) -> f32 {
+    let high = low + step;
+    let front = mix(
+        mix(textureLoad(atlas, low, 0).r, textureLoad(atlas, vec3u(high.x, low.yz), 0).r, f.x),
+        mix(textureLoad(atlas, vec3u(low.x, high.y, low.z), 0).r, textureLoad(atlas, vec3u(high.xy, low.z), 0).r, f.x),
+        f.y,
+    );
+    let back = mix(
+        mix(textureLoad(atlas, vec3u(low.xy, high.z), 0).r, textureLoad(atlas, vec3u(high.x, low.y, high.z), 0).r, f.x),
+        mix(textureLoad(atlas, vec3u(low.x, high.yz), 0).r, textureLoad(atlas, high, 0).r, f.x),
+        f.y,
+    );
+    return mix(front, back, f.z);
+}
+
+// Trilinear blend of the voxels around `vol_uv`, in the form of sample_vvt.
+fn sample_linear(vol_uv: vec3f) -> vec2f {
+    if !find_tile(vol_uv) { return vec2f(0.0, -1.0); }
+    let lod = tile.lod;
+    let info = vt.lods[lod];
+    let last = info.volume_dims - vec3u(1u);
+    let p = clamp(vol_uv * info.uv_to_voxel - 0.5, vec3f(0.0), vec3f(last));
+    let low = vec3u(p);
+    let high = min(low + vec3u(1u), last);
+    let fraction = p - vec3f(low);
+
+    // Nearly always, all eight are in the tile that was found.
+    if all(low >= tile.low) && all(high < tile.high) {
+        let texel = tile.origin + low - tile.low;
+        let step = high - low;
+        switch tile.atlas_id {
+            case 1u: { return vec2f(blend_texels(atlas1, texel, step, fraction), f32(lod)); }
+            case 2u: { return vec2f(blend_texels(atlas2, texel, step, fraction), f32(lod)); }
+            case 3u: { return vec2f(blend_texels(atlas3, texel, step, fraction), f32(lod)); }
+            default: { return vec2f(blend_texels(atlas0, texel, step, fraction), f32(lod)); }
+        }
     }
-    return vec2f(0.0, -1.0);
+
+    // Voxels of neighboring tiles aren't next to each other in the atlas. The
+    // ones that aren't resident are left out.
+    var sum = 0.0;
+    var total = 0.0;
+    for (var i = 0u; i < 8u; i++) {
+        let up = vec3<bool>((i & 1u) != 0u, (i & 2u) != 0u, (i & 4u) != 0u);
+        let w = select(1.0 - fraction, fraction, up);
+        let weight = w.x * w.y * w.z;
+        if weight <= 0.0 { continue; }
+        let voxel = select(low, high, up);
+        var atlas_id = tile.atlas_id;
+        var texel = tile.origin + voxel - tile.low;
+        if !is_inside(voxel, tile.low, tile.high) {
+            if lod != neighbor.lod || !is_inside(voxel, neighbor.low, neighbor.high) {
+                neighbor = look_up_tile(voxel, lod);
+            }
+            if !neighbor.resident { continue; }
+            atlas_id = neighbor.atlas_id;
+            texel = neighbor.origin + voxel - neighbor.low;
+        }
+        sum += weight * load_atlas(atlas_id, texel);
+        total += weight;
+    }
+    return vec2f(sum / max(total, 1e-6), f32(lod));
+}
+
+// What the intensity modes show at `vol_uv`.
+fn sample_field(vol_uv: vec3f) -> vec2f {
+    if vt.interpolate != 0u { return sample_linear(vol_uv); }
+    return sample_vvt(vol_uv);
 }
 
 // ── Shared ray-setup helpers ──────────────────────────────────────────────────
@@ -273,8 +395,24 @@ fn setup_ray(exit_pos: vec3f) -> RaySetup {
     let t_max_v = (vol.vol_max - s.ray_origin) * inv_dir;
     let t1 = min(t_min_v, t_max_v);
     let t2 = max(t_min_v, t_max_v);
-    let t_enter = max(max(t1.x, t1.y), t1.z);
-    let t_exit  = min(min(t2.x, t2.y), t2.z);
+    var t_enter = max(max(t1.x, t1.y), t1.z);
+    var t_exit  = min(min(t2.x, t2.y), t2.z);
+
+    // Clip planes cut the ray shorter. They're in volume UV.
+    let origin_uv = (s.ray_origin - vol.vol_min) / (vol.vol_max - vol.vol_min);
+    let dir_uv = s.ray_dir / (vol.vol_max - vol.vol_min);
+    for (var i = 0u; i < vt.clip_count; i++) {
+        let plane = vt.clip_planes[i];
+        let distance = dot(plane.xyz, origin_uv) + plane.w;
+        let speed = dot(plane.xyz, dir_uv);
+        if abs(speed) < 1e-6 {
+            if distance < 0.0 { return s; }
+        } else if speed > 0.0 {
+            t_enter = max(t_enter, -distance / speed);
+        } else {
+            t_exit = min(t_exit, -distance / speed);
+        }
+    }
 
     s.hit = t_exit > max(t_enter, 0.0);
     s.t_enter = max(t_enter, 0.0);
@@ -361,7 +499,7 @@ fn fs_translucent(in: VertexOutput) -> @location(0) vec4<f32> {
             continue;
         }
 
-        let result  = sample_vvt(vol_uv);
+        let result  = sample_field(vol_uv);
         let raw     = result.x;
         let lod_f   = result.y;
         let advance = compute_advance(lod_f, s.step_size, vol_uv, s.ray_dir,
@@ -444,7 +582,7 @@ fn fs_mip(in: VertexOutput) -> @location(0) vec4<f32> {
         if t >= s.t_exit { break; }
         let world_p = s.ray_origin + s.ray_dir * t;
         let vol_uv  = clamp((world_p - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
-        let result  = sample_vvt(vol_uv);
+        let result  = sample_field(vol_uv);
         let raw     = result.x;
         let lod_f   = result.y;
         let advance = compute_advance(lod_f, s.step_size, vol_uv, s.ray_dir,
@@ -488,7 +626,7 @@ fn fs_minip(in: VertexOutput) -> @location(0) vec4<f32> {
         if t >= s.t_exit { break; }
         let world_p = s.ray_origin + s.ray_dir * t;
         let vol_uv  = clamp((world_p - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
-        let result  = sample_vvt(vol_uv);
+        let result  = sample_field(vol_uv);
         let raw     = result.x;
         let lod_f   = result.y;
         let advance = compute_advance(lod_f, s.step_size, vol_uv, s.ray_dir,
@@ -521,7 +659,7 @@ fn fs_average(in: VertexOutput) -> @location(0) vec4<f32> {
         if t >= s.t_exit { break; }
         let world_p = s.ray_origin + s.ray_dir * t;
         let vol_uv  = clamp((world_p - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
-        let result  = sample_vvt(vol_uv);
+        let result  = sample_field(vol_uv);
         let raw     = result.x;
         let lod_f   = result.y;
         let advance = compute_advance(lod_f, s.step_size, vol_uv, s.ray_dir,
@@ -546,7 +684,7 @@ fn fs_average(in: VertexOutput) -> @location(0) vec4<f32> {
 // the normal via a 3³ Sobel-Feldman kernel.
 
 fn sample_adjusted(vol_uv: vec3f) -> f32 {
-    let r = sample_vvt(vol_uv);
+    let r = sample_field(vol_uv);
     if r.y < 0.0 { return 0.0; }
     return contrast_normalise(r.x);
 }
@@ -603,7 +741,7 @@ fn fs_iso(in: VertexOutput) -> @location(0) vec4<f32> {
         if t >= s.t_exit { break; }
         let world_p = s.ray_origin + s.ray_dir * t;
         let vol_uv  = clamp((world_p - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
-        let result  = sample_vvt(vol_uv);
+        let result  = sample_field(vol_uv);
         let raw     = result.x;
         let lod_f   = result.y;
         let advance = compute_advance(lod_f, s.step_size, vol_uv, s.ray_dir,
@@ -650,7 +788,7 @@ fn fs_iso(in: VertexOutput) -> @location(0) vec4<f32> {
     // sobel_gradient uses napari's `-i` formulation, so the result IS the
     // outward-pointing normal (= −∇f, pointing from high-density interior
     // toward low-density exterior) — used directly without another flip.
-    let surface_center = sample_vvt(surface_uv);
+    let surface_center = sample_field(surface_uv);
     let lod_i = max(i32(surface_center.y), 0);
     let voxel = lod_voxel_size_uv(lod_i);
     let grad = sobel_gradient(surface_uv, voxel);
