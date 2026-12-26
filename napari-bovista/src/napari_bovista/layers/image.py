@@ -8,14 +8,15 @@ import numpy as np
 
 from napari_bovista.layers.scalar_field import BovistaScalarFieldLayer
 
-_VOLUME_CLASSES = {
-    'mip': 'MipVolume',
-    'attenuated_mip': 'MipVolume',
-    'minip': 'MinipVolume',
-    'average': 'AverageVolume',
-    'iso': 'IsosurfaceVolume',
-    'translucent': 'DirectVolume',
-    'additive': 'DirectVolume',
+# What bovista calls napari's ways to draw volumes.
+_RENDERINGS = {
+    'mip': 'mip',
+    'attenuated_mip': 'mip',
+    'minip': 'minip',
+    'average': 'average',
+    'iso': 'iso',
+    'translucent': 'translucent',
+    'additive': 'translucent',
 }
 
 
@@ -55,9 +56,7 @@ class BovistaImageLayer(BovistaScalarFieldLayer):
 
     def _visual_class(self) -> str:
         in_3d = self._is_volume() if self.layer.rgb else self.layer._slice_input.ndisplay == 3
-        if not in_3d or str(self.layer.depiction) == 'plane':
-            return 'Image'
-        return _VOLUME_CLASSES[str(self.layer.rendering)]
+        return 'Image' if not in_3d or str(self.layer.depiction) == 'plane' else 'Volume'
 
     def _is_volume(self) -> bool:
         return len(self.layer._slice_input.displayed) == 3
@@ -80,8 +79,8 @@ class BovistaImageLayer(BovistaScalarFieldLayer):
 
     def _apply_colors(self, visual: Any) -> None:
         layer = self.layer
-        rendering = str(layer.rendering)
-        class_name = self._visual_class()
+        is_volume = self._visual_class() == 'Volume'
+        rendering = _RENDERINGS[str(layer.rendering)] if is_volume else None
         low, high = (float(c) for c in layer.contrast_limits)
         if high <= low:
             high = low + np.finfo(np.float32).eps * max(1.0, abs(low))
@@ -95,7 +94,7 @@ class BovistaImageLayer(BovistaScalarFieldLayer):
         visual.set_interpolation(str(layer.interpolation3d if in_3d else layer.interpolation2d) != 'nearest')
 
         colors = tone_table(layer) if layer.rgb else colormap_table(layer.colormap, layer.gamma)
-        if class_name == 'DirectVolume':
+        if rendering == 'translucent':
             levels = np.linspace(0, 1, 256)
             if not layer.rgb:
                 colors[:, 3] = np.round(colors[:, 3] * levels)  # brighter is denser
@@ -107,22 +106,25 @@ class BovistaImageLayer(BovistaScalarFieldLayer):
             # where rays stop shows as rings in smooth data if it's any earlier
             visual.set_early_exit_alpha(0.995)
         visual.set_colormap(colors.reshape(256, 1, 4))
-        if class_name not in {'Image', 'DirectVolume'} and not layer.rgb:
-            visual.set_colormap_alpha(bool((colors[:, 3] < 255).any()))
 
-        if class_name == 'Image':
+        if is_volume:
+            visual.set_rendering(rendering)
+            visual.set_colormap_alpha(
+                rendering != 'translucent' and not layer.rgb and bool((colors[:, 3] < 255).any())
+            )
+        else:
             if self._is_volume():
                 position = np.asarray(layer.plane.position, float)[-3:][::-1]
                 normal = np.asarray(layer.plane.normal, float)[-3:][::-1]
                 visual.set_slice_plane(*position.tolist(), *normal.tolist())
             else:
                 visual.set_slice_z(0.0)
-        elif class_name == 'IsosurfaceVolume':
+        if rendering == 'iso':
             visual.set_use_colormap(True)
             visual.set_iso_threshold((float(layer.iso_threshold) - low) / (high - low))
-        elif class_name == 'MipVolume':
+        elif rendering == 'mip':
             attenuation = 0.0
-            if rendering == 'attenuated_mip':
+            if str(layer.rendering) == 'attenuated_mip':
                 # napari attenuates per voxel passed, bovista per fraction of
                 # the ray; this makes them agree for an average ray
                 attenuation = float(layer.attenuation) * float(

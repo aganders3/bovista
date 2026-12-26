@@ -16,6 +16,10 @@ are volumes one voxel deep.
 
 from __future__ import annotations
 
+import itertools
+import threading
+from collections import OrderedDict
+from concurrent.futures import Future
 from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -29,15 +33,20 @@ TILE_2D = (1, 256, 256)
 TILE_3D = (64, 64, 64)
 MAX_LEVELS = 16  # bovista's VT_MAX_LODS
 
-# Values these hold exactly fit in a half float.
-_HALF_FLOAT_DTYPES = {np.dtype(t) for t in (bool, np.uint8, np.int8, np.float16)}
+# How much a multiscale layer keeps of the stored chunks it read last, see PyramidSource.
+BLOCK_CACHE_BYTES = 2**28
+
+_ATLAS_FORMATS = {
+    np.dtype(dtype): name for dtype, name in (
+        (bool, 'r8unorm'), (np.uint8, 'r8unorm'), (np.uint16, 'r16unorm'),
+        (np.int8, 'r16float'), (np.float16, 'r16float'),
+    )
+}
 
 
 def _atlas_format(dtype: Any) -> str:
     """The smallest of bovista's voxel formats that's exact, or 32-bit floats."""
-    if dtype in _HALF_FLOAT_DTYPES:
-        return 'r16float'
-    return 'r16unorm' if dtype == np.uint16 else 'r32float'
+    return _ATLAS_FORMATS.get(np.dtype(dtype), 'r32float')
 
 
 def _color_format(dtype: Any) -> str:
@@ -144,8 +153,63 @@ class SliceSource:
         return keys
 
 
+def _stored_chunks(array: Any) -> tuple[int, ...] | None:
+    """The shape of the pieces an array is read in, if they're all the same."""
+    layout = getattr(array, 'chunk_layout', None)  # tensorstore
+    chunks = getattr(array, 'chunks', None) if layout is None else layout.read_chunk.shape
+    if not chunks:
+        return None
+    shape = []
+    for sizes in chunks:
+        if isinstance(sizes, tuple):  # dask lists the size of each
+            if any(size != sizes[0] for size in sizes[:-1]) or sizes[-1] > sizes[0]:
+                return None
+            sizes = sizes[0]
+        shape.append(int(sizes))
+    return tuple(shape)
+
+
+class _BlockCache:
+    """Blocks that were read last, for several threads: each is only read once."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._blocks: OrderedDict[tuple, Future] = OrderedDict()
+        self._bytes = 0
+
+    def get(self, key: tuple, read: Callable[[], np.ndarray]) -> np.ndarray:
+        with self._lock:
+            block = self._blocks.get(key)
+            is_new = block is None
+            if is_new:
+                block = self._blocks[key] = Future()
+            self._blocks.move_to_end(key)
+        if not is_new:
+            return block.result()  # maybe once another thread has read it
+        try:
+            data = read()
+        except BaseException as e:
+            with self._lock:
+                del self._blocks[key]
+            block.set_exception(e)
+            raise
+        with self._lock:
+            block.set_result(data)
+            self._bytes += data.nbytes
+            for old in list(self._blocks):
+                if self._bytes <= BLOCK_CACHE_BYTES:
+                    break
+                if self._blocks[old].done():
+                    self._bytes -= self._blocks.pop(old).result().nbytes
+        return data
+
+
 class PyramidSource:
     """Loads chunks of a multiscale layer at the current slice.
+
+    What's stored in larger chunks, or in ones that don't line up with bovista's, is
+    read in blocks that do line up, so that nothing is decompressed for each chunk again.
+    ``group`` tells which chunks to read together.
 
     ``convert`` turns raw loaded data into the values to draw. Instances are
     immutable snapshots, so chunks can be read from any thread while the layer
@@ -181,22 +245,67 @@ class PyramidSource:
             tile=_tile_for(shapes[0], state._slice_input.ndisplay),
             atlas_format=(_color_format if self._channels else _atlas_format)(np.dtype(layer.dtype)),
         )
+        self._blocks = _BlockCache()
+        self._block_shapes = [
+            self._block_shape(layer.data[i], shape, np.dtype(layer.dtype).itemsize)
+            for i, shape in zip(self._level_indices, shapes, strict=True)
+        ]
         self.position = tuple(
             repr(self._request._indices(self._request._thick_slice_at_level(i)))
             for i in self._level_indices
         )
         """Identifies the slice: equal positions load equal data."""
 
+    def _block_shape(self, array: Any, level_shape: tuple[int, ...], voxel_bytes: int) -> tuple[int, int, int]:
+        """The shape to read a level in. That's bovista's, except along axes where
+        several of its chunks would need the same stored one."""
+        tile, stored = self.geometry.tile, _stored_chunks(array)
+        if stored is None:
+            return tile
+        stored = _pad_to_3d((stored[d] for d in self._displayed), 1)
+        shape = tuple(
+            t if t % c == 0 or n <= t else c for t, c, n in zip(tile, stored, level_shape, strict=True)
+        )
+        channels = array.shape[-1] if self._channels else 1
+        # a block that's too large to keep would be read again anyway
+        return shape if np.prod(shape, dtype=float) * channels * voxel_bytes <= BLOCK_CACHE_BYTES / 2 else tile
+
+    def group(self, level: int, z: int, y: int, x: int) -> tuple[int, ...]:
+        """The same for chunks that start in the same block."""
+        block = self._block_shapes[level]
+        return level, *(i * t // b for i, t, b in zip((z, y, x), self.geometry.tile, block, strict=True))
+
     def read(self, level: int, z: int, y: int, x: int) -> np.ndarray:
+        shape, tile, block = self.geometry.levels[level].shape, self.geometry.tile, self._block_shapes[level]
+        start = tuple(i * t for i, t in zip((z, y, x), tile, strict=True))
+        stop = tuple(min(a + t, n) for a, t, n in zip(start, tile, shape, strict=True))
+        if block == tile:
+            return self._read_region(level, start, stop)
+
+        chunk = None
+        blocks = [range(a // b, (e - 1) // b + 1) for a, e, b in zip(start, stop, block, strict=True)]
+        for index in itertools.product(*blocks):
+            low = tuple(i * b for i, b in zip(index, block, strict=True))
+            high = tuple(min(o + b, n) for o, b, n in zip(low, block, shape, strict=True))
+            data = self._blocks.get((level, *index), lambda low=low, high=high: self._read_region(level, low, high))
+            begin = tuple(map(max, start, low))
+            end = tuple(map(min, stop, high))
+            part = data[tuple(slice(a - o, e - o) for a, e, o in zip(begin, end, low, strict=True))]
+            if part.shape[:3] == tuple(e - a for a, e in zip(start, stop, strict=True)):
+                return part
+            if chunk is None:
+                chunk = np.empty((*(e - a for a, e in zip(start, stop, strict=True)), *part.shape[3:]), part.dtype)
+            chunk[tuple(slice(a - o, e - o) for a, e, o in zip(begin, end, start, strict=True))] = part
+        return chunk
+
+    def _read_region(self, level: int, start: tuple[int, ...], stop: tuple[int, ...]) -> np.ndarray:
         request, i = self._request, self._level_indices[level]
         crop = [slice(None)] * request.slice_input.ndim
-        shape, tile = self.geometry.levels[level].shape, self.geometry.tile
         first = 3 - len(self._displayed)
         for axis, d in enumerate(self._displayed, start=first):
-            start = (z, y, x)[axis] * tile[axis]
-            crop[d] = slice(start, min(start + tile[axis], shape[axis]))
+            crop[d] = slice(start[axis], stop[axis])
         data = request._project_thick_slice(request.data[i], request._thick_slice_at_level(i), crop)
         data = np.transpose(data, request._get_order())
         if self._convert is not None:
             data = self._convert(data)
-        return _reshape_to_3d(data, self._channels)
+        return _reshape_to_3d(np.asarray(data), self._channels)

@@ -92,7 +92,7 @@ use crate::{
     bindings_common::{self, VisualRef},
     BlendMode, Camera, Image, Labels, Lines, Markers, Mesh, Points, Renderer, Scene, Segments,
     SlicePlane, Sprites, Visual,
-    AverageVolume, DirectVolume, IsosurfaceVolume, LabelVolume, MinipVolume, MipVolume,
+    AverageVolume, DirectVolume, IsosurfaceVolume, LabelVolume, MinipVolume, MipVolume, Volume,
     visuals::virtual_texture::{LodLevelConfig, PendingChunks},
     visuals::geometry::{Marker, MeshVertex, Segment, Sprite, Symbol},
     visuals::gpu_structs::TileKey,
@@ -399,6 +399,11 @@ impl JsViewer {
         self.scene.add(visual.get_inner())
     }
 
+    #[wasm_bindgen(js_name = addVolume)]
+    pub fn add_volume(&mut self, visual: &JsVolume) -> usize {
+        self.scene.add(visual.get_inner())
+    }
+
     #[wasm_bindgen(js_name = addLabelVolume)]
     pub fn add_label_volume(&mut self, visual: &JsLabelVolume) -> usize {
         self.scene.add(visual.get_inner())
@@ -622,12 +627,14 @@ macro_rules! js_vt_visual {
         #[visual_methods($rust_ty)]
         #[wasm_bindgen]
         impl $wrapper {
-            /// `atlas_format` is "r16float" (default), "r32float" or "r16unorm" for
+            /// `atlas_format` is "r16float" (default), "r32float", "r16unorm" or "r8unorm" for
             /// values, "rgba8unorm" or "rgba16float" for colors.
             /// r32float holds uint16 and float32 data exactly at twice the
             /// memory. r16unorm holds uint16 data exactly at no extra memory;
             /// where the device or visual doesn't support it, it means r32float.
             /// Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
+            /// r8unorm holds uint8 data exactly at half the memory, and takes it through
+            /// `setChunkDataU8` too; for labels, it means r16float.
             /// rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
             /// through `setChunkDataRgbaF32`. Contrast limits and the colormap then
             /// apply to each channel. Labels can't be colors.
@@ -866,7 +873,8 @@ macro_rules! js_vt_visual {
                 Ok(())
             }
 
-            /// Provide uint8 tile data (full u8 range maps to [0, 1]).
+            /// Provide uint8 tile data. In an r16float atlas, the full u8 range maps to
+            /// [0, 1]. An r8unorm one stores it as is.
             #[wasm_bindgen(js_name = setChunkDataU8)]
             #[allow(clippy::too_many_arguments)]
             pub fn set_chunk_data_u8(
@@ -875,14 +883,18 @@ macro_rules! js_vt_visual {
                 data: &js_sys::Uint8Array,
                 z_shape: u32, y_shape: u32, x_shape: u32,
             ) -> Result<(), JsValue> {
-                if self.atlas_format != wgpu::TextureFormat::R16Float {
-                    return Err(js_error("only r16float atlases take uint8 tiles; use setChunkDataF32"));
+                if !matches!(self.atlas_format, wgpu::TextureFormat::R16Float | wgpu::TextureFormat::R8Unorm) {
+                    return Err(js_error("only r16float and r8unorm atlases take uint8 tiles; use setChunkDataF32"));
                 }
                 if !check_chunk_len(data.length(), lod, t, z, y, x, z_shape, y_shape, x_shape) {
                     return Ok(());
                 }
                 if let Some(ref pending_chunks) = self.pending_chunks {
-                    let tile = $pack8(data.to_vec(), z_shape, y_shape, x_shape);
+                    let tile = if self.atlas_format == wgpu::TextureFormat::R8Unorm {
+                        bindings_common::pack_exact_u8_tile(data.to_vec(), z_shape, y_shape, x_shape)
+                    } else {
+                        $pack8(data.to_vec(), z_shape, y_shape, x_shape)
+                    };
                     pending_chunks.lock().unwrap()
                         .insert(TileKey { lod_level: lod, t, z, y, x }, tile);
                 }
@@ -1061,6 +1073,29 @@ js_vt_visual!(JsIsosurfaceVolume, "IsosurfaceVolume", IsosurfaceVolume, extra: {
     pub fn set_relative_step_size(&self, step: f32) -> Result<(), JsValue> {}
     pub fn set_iso_threshold(&self, threshold: f32) -> Result<(), JsValue> {}
     /// Color the surface by its value through the colormap (default: white).
+    #[wasm_bindgen(js_name = setUseColormap)]
+    pub fn set_use_colormap(&self, enabled: bool) -> Result<(), JsValue> {}
+});
+
+// Volume: any of the above, switching between them without loading tiles again.
+js_vt_visual!(JsVolume, "Volume", Volume, extra: {
+    /// "translucent", "mip" (default), "minip", "average" or "iso", like the classes for
+    /// each. Tiles stay loaded. The settings below only matter to one rendering.
+    #[wasm_bindgen(js_name = setRendering)]
+    pub fn set_rendering(&self, name: &str) -> Result<(), JsValue> {
+        bindings_common::with_visual_mut::<Volume, _, _>(&self.inner, |v| v.set_rendering(name))
+            .map_err(js_error)?
+            .map_err(js_error)
+    }
+    /// Whether the colormap's alpha counts; if not, the volume is opaque (the default).
+    #[wasm_bindgen(js_name = setColormapAlpha)]
+    pub fn set_colormap_alpha(&self, enabled: bool) -> Result<(), JsValue> {}
+    pub fn set_relative_step_size(&self, step: f32) -> Result<(), JsValue> {}
+    pub fn set_density_scale(&self, scale: f32) -> Result<(), JsValue> {}
+    pub fn set_early_exit_alpha(&self, alpha: f32) -> Result<(), JsValue> {}
+    pub fn set_attenuation(&self, attenuation: f32) -> Result<(), JsValue> {}
+    pub fn set_iso_threshold(&self, threshold: f32) -> Result<(), JsValue> {}
+    /// iso: color the surface by its value through the colormap (default: white).
     #[wasm_bindgen(js_name = setUseColormap)]
     pub fn set_use_colormap(&self, enabled: bool) -> Result<(), JsValue> {}
 });

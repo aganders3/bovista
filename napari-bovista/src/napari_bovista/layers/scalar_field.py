@@ -57,7 +57,7 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
 
     # -- subclass hooks --------------------------------------------------------
     def _visual_class(self) -> str:
-        """Name of the bovista class for the current rendering mode."""
+        """Name of the bovista class to draw with."""
         raise NotImplementedError
 
     def _slice_values(self) -> np.ndarray:
@@ -200,7 +200,9 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         """Hand over a chunk. Also called from worker threads."""
         level, _, z, y, x = key
         data = source.read(level, z, y, x)
-        if source.geometry.atlas_format == 'r16unorm':
+        if source.geometry.atlas_format == 'r8unorm':
+            visual.set_chunk_data_u8(*key, np.ascontiguousarray(data, dtype=np.uint8))
+        elif source.geometry.atlas_format == 'r16unorm':
             visual.set_chunk_data_u16(*key, np.ascontiguousarray(data, dtype=np.uint16))
         else:
             visual.set_chunk_data_f32(*key, np.ascontiguousarray(data, dtype=np.float32))
@@ -209,31 +211,37 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         """Start loading chunks in worker threads, most urgent first."""
         if self._canvas is None:
             return
-        still_wanted = set(wanted)
+        needed = {self._loading[key] for key in wanted if key in self._loading}
         for key, future in list(self._loading.items()):
             # only drops chunks no worker has started on
-            if future.done() or (key not in still_wanted and future.cancel()):
+            if future.done() or (future not in needed and future.cancel()):
                 del self._loading[key]
+        groups: dict[tuple, list[ChunkKey]] = {}
         for key in wanted:
             if key not in self._loading and key not in self._failed:
-                self._loading[key] = self._canvas.executor.submit(
-                    self._load_chunk, self._visual, self._source, key, self._canvas.redraw_soon
-                )
-
-    def _load_chunk(self, visual: Any, source: PyramidSource, key: ChunkKey, redraw: Any) -> None:
-        """Runs in a worker thread."""
-        level, _, z, y, x = key
-        try:
-            self._push(visual, source, key)
-        except Exception as e:  # noqa: BLE001 - whatever the data source raises
-            # Don't ask again every frame; coarser data stays visible instead.
-            self._failed.add(key)
-            warnings.warn(
-                f"Loading a chunk of layer '{self.layer.name}' failed "
-                f'(level {level}, chunk {(z, y, x)}): {e!r}',
-                stacklevel=2,
+                level, _, z, y, x = key
+                groups.setdefault(self._source.group(level, z, y, x), []).append(key)
+        for keys in groups.values():
+            future = self._canvas.executor.submit(
+                self._load_chunks, self._visual, self._source, keys, self._canvas.redraw_soon
             )
-        redraw()
+            self._loading.update(dict.fromkeys(keys, future))
+
+    def _load_chunks(self, visual: Any, source: PyramidSource, keys: list[ChunkKey], redraw: Any) -> None:
+        """Runs in a worker thread."""
+        for key in keys:
+            level, _, z, y, x = key
+            try:
+                self._push(visual, source, key)
+            except Exception as e:  # noqa: BLE001 - whatever the data source raises
+                # Don't ask again every frame; coarser data stays visible instead.
+                self._failed.add(key)
+                warnings.warn(
+                    f"Loading a chunk of layer '{self.layer.name}' failed "
+                    f'(level {level}, chunk {(z, y, x)}): {e!r}',
+                    stacklevel=2,
+                )
+            redraw()
 
     def _cancel_loading(self) -> None:
         for future in self._loading.values():
