@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import napari
 import numpy as np
 import pytest
 from napari.components import ViewerModel
@@ -511,6 +512,33 @@ def server(qtbot, monkeypatch, tmp_path):
     server = module.serve(viewer, port=0)
     yield server
     server.close()
+
+
+def test_script(qtbot, tmp_path):
+    from napari_bovista.web.script import run_script
+
+    original = napari.Viewer
+    (tmp_path / 'helper.py').write_text('NAME = "from a script"')
+    script = tmp_path / 'script.py'
+    script.write_text(
+        'import napari, numpy as np\n'
+        'from helper import NAME\n'
+        'viewer, layer = napari.imshow(np.zeros((4, 5, 6)), name=NAME, ndisplay=3)\n'
+        'assert napari.current_viewer() is viewer\n'
+        'if __name__ == "__main__":\n'
+        '    napari.run()\n'
+    )
+    viewer = run_script(str(script))
+    assert [layer.name for layer in viewer.layers] == ['from a script']
+    assert viewer.dims.ndisplay == 3
+    assert napari.Viewer is original
+
+    script.write_text('import napari\nnapari.Viewer().window.add_dock_widget(None)')
+    with pytest.raises(RuntimeError, match='no napari window'):
+        run_script(str(script))
+    script.write_text('')
+    with pytest.raises(ValueError, match="didn't make"):
+        run_script(str(script))
 
 
 def in_a_browser(qtbot, browse):

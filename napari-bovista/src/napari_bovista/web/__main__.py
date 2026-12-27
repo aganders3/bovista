@@ -28,7 +28,7 @@ def add_sample(viewer) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog='python -m napari_bovista.web', description=__doc__)
-    parser.add_argument('files', nargs='*', help='files to open; a sample if there are none')
+    parser.add_argument('files', nargs='*', help='files to open, or a Python script that makes a viewer; a sample if there are none')
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument(
         '--render', choices=['browser', 'server'], default='browser',
@@ -40,6 +40,9 @@ def main() -> None:
     )
     parser.add_argument('--no-browser', action='store_true', help="don't open the page")
     args = parser.parse_args()
+    is_script = any(file.endswith('.py') for file in args.files)
+    if is_script and len(args.files) > 1:
+        parser.error('a script has to be the only file')
 
     # Qt draws text and dispatches events, but nothing needs a display
     os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
@@ -48,10 +51,13 @@ def main() -> None:
     from qtpy.QtWidgets import QApplication
 
     from napari_bovista.web import serve
+    from napari_bovista.web.script import run_script
 
     app = QApplication.instance() or QApplication([])
-    viewer = ViewerModel()
-    if args.files:
+    viewer = run_script(args.files[0]) if is_script else ViewerModel()
+    if is_script:
+        pass  # it has added what it wants
+    elif args.files:
         from napari.plugins import _initialize_plugins
 
         _initialize_plugins()  # they read the files

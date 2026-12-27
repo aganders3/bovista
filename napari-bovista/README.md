@@ -38,6 +38,10 @@ uvx --python 3.12 --find-links https://github.com/aganders3/bovista/releases/exp
   --from 'napari-bovista[web]' python -m napari_bovista.web [files...]
 ```
 
+It also runs a script that makes a `napari.Viewer`, like
+[everything.py](https://github.com/napari/napari/blob/main/examples/everything.py) from napari's
+gallery: give it as the only file. There's no window, so scripts that add widgets to it fail.
+
 Pushing a tag that starts with `v` makes a release (`.github/workflows/wheels.yml`). To build it
 yourself:
 
