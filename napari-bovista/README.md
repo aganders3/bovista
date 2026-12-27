@@ -29,6 +29,18 @@ later versions.
 An experiment: napari runs in Python, without a window. A browser shows its controls, and
 bovista draws the canvas there with WebGPU.
 
+With [uv](https://docs.astral.sh/uv/) and a browser that has WebGPU, this runs the wheels of a
+[release](https://github.com/aganders3/bovista/releases); replace `TAG` with its name. Without
+files it opens a sample:
+
+```sh
+uvx --python 3.12 --find-links https://github.com/aganders3/bovista/releases/expanded_assets/TAG \
+  --from 'napari-bovista[web]' python -m napari_bovista.web [files...]
+```
+
+Pushing a tag that starts with `v` makes a release (`.github/workflows/wheels.yml`). To build it
+yourself:
+
 ```sh
 ./build_wasm.sh napari-bovista/src/napari_bovista/web/static/pkg   # from the repository root
 (cd napari-bovista/web-ui && npm ci && npm run build)              # needs Node 20.19+ or 22.12+
