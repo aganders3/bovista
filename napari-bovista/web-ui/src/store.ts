@@ -61,6 +61,8 @@ export interface Store {
   renders: Render[];
   /** Null if napari was started without. */
   console: ConsoleState | null;
+  /** The one the page asked for. */
+  script: { isRunning: boolean; error?: string };
   viewer: ViewerState | null;
   catalog: { colormaps: Colormap[]; shortcuts: Shortcut[]; overlays: { name: string; label: string }[] };
   thumbnails: Record<string, string>;
@@ -74,6 +76,7 @@ let store: Store = {
   render: null,
   renders: [],
   console: null,
+  script: { isRunning: false },
   viewer: null,
   catalog: { colormaps: [], shortcuts: [], overlays: [] },
   thumbnails: {},

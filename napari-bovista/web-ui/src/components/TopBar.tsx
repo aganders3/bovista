@@ -1,9 +1,12 @@
-import { Box, Grid2x2, Maximize, SlidersHorizontal, Square, SquareTerminal } from 'lucide-react';
-import { changeRender, command } from '@/connection';
+import { useState } from 'react';
+import { Box, FileCode2, Grid2x2, Maximize, SlidersHorizontal, Square, SquareTerminal } from 'lucide-react';
+import { changeRender, command, runScript } from '@/connection';
 import { useStore } from '@/store';
 import { Button } from './ui/button';
 import { IconButton } from './ui/icon-button';
+import { Input } from './ui/inputs';
 import { Menu, MenuCheckbox, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from './ui/menu';
+import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 
 export function TopBar({ isPanelOpen, onPanel, isConsoleOpen, onConsole }: {
   isPanelOpen: boolean; onPanel: (isOpen: boolean) => void;
@@ -36,10 +39,11 @@ export function TopBar({ isPanelOpen, onPanel, isConsoleOpen, onConsole }: {
           <IconButton text="Fit everything in view" onClick={() => command('home')}><Maximize /></IconButton>
           <IconButton
             text="Show layers side by side" aria-pressed={grid} onClick={() => command('grid', { enabled: !grid })}
-            className={hasConsole ? 'max-[359px]:hidden' : ''} // there's no room for both
+            className={hasConsole ? 'max-[429px]:hidden' : ''} // there's no room for both
           >
             <Grid2x2 />
           </IconButton>
+          {hasConsole && <ScriptBox />}
           {hasConsole && (
             <IconButton text="Python console" aria-pressed={isConsoleOpen} onClick={() => onConsole(!isConsoleOpen)}>
               <SquareTerminal />
@@ -48,6 +52,39 @@ export function TopBar({ isPanelOpen, onPanel, isConsoleOpen, onConsole }: {
         </>
       )}
     </header>
+  );
+}
+
+function ScriptBox() {
+  const { isRunning, error } = useStore((s) => s.script);
+  const [url, setUrl] = useState('');
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button size="icon" aria-label="Run a script" title="Run a script"><FileCode2 /></Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-96 max-w-[calc(100vw-16px)]">
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            runScript(url.trim());
+          }}
+        >
+          <label htmlFor="script-url" className="font-medium">Run a script from the web</label>
+          <p className="text-muted-foreground mt-1 mb-2">
+            It runs on napari's computer with full access to it, and its viewer replaces this one.
+          </p>
+          <div className="flex gap-2">
+            <Input
+              id="script-url" type="url" required placeholder="https://…/everything.py" value={url}
+              disabled={isRunning} onChange={(event) => setUrl(event.target.value)} className="h-8 min-w-0 pointer-coarse:h-10"
+            />
+            <Button type="submit" variant="primary" disabled={isRunning || !url.trim()}>{isRunning ? 'Running…' : 'Run'}</Button>
+          </div>
+          {error && <p role="alert" className="text-destructive mt-2 max-h-40 overflow-y-auto break-words whitespace-pre-wrap">{error}</p>}
+        </form>
+      </PopoverContent>
+    </Popover>
   );
 }
 

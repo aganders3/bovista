@@ -28,7 +28,7 @@ def add_sample(viewer) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog='python -m napari_bovista.web', description=__doc__)
-    parser.add_argument('files', nargs='*', help='files to open, or a Python script that makes a viewer; a sample if there are none')
+    parser.add_argument('files', nargs='*', help='files to open, or a Python script (or its URL) that makes a viewer; a sample if there are none')
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument(
         '--render', choices=['browser', 'server'], default='browser',
@@ -36,7 +36,7 @@ def main() -> None:
     )
     parser.add_argument(
         '--console', action='store_true',
-        help='have a Python console in the page. Whoever has its address can then run anything on this computer',
+        help='have a Python console in the page, and a box to run a script from a URL. Whoever has its address can then run anything on this computer',
     )
     parser.add_argument('--no-browser', action='store_true', help="don't open the page")
     args = parser.parse_args()

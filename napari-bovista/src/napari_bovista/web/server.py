@@ -7,6 +7,7 @@ import hmac
 import json
 import logging
 import secrets
+import tempfile
 import threading
 import urllib.parse
 from pathlib import Path
@@ -17,6 +18,7 @@ import tornado.web
 import tornado.websocket
 from qtpy import QtCore
 
+from napari_bovista.web.script import download, run_script
 from napari_bovista.web.session import Session
 
 if TYPE_CHECKING:
@@ -123,6 +125,7 @@ class WebServer(QtCore.QObject):
     """
 
     _received = QtCore.Signal(object, object)
+    _downloaded = QtCore.Signal(object, object, object)
 
     def __init__(
         self, viewer: ViewerModel, port: int = 8765, address: str = '127.0.0.1', render: str = 'browser',
@@ -148,7 +151,9 @@ class WebServer(QtCore.QObject):
             from napari_bovista.web.console import Console
 
             self.console = Console(viewer, self._send_to_page)
+        self._is_running_script = False
         self._received.connect(self._on_message, QtCore.Qt.ConnectionType.QueuedConnection)
+        self._downloaded.connect(self._on_script, QtCore.Qt.ConnectionType.QueuedConnection)
 
         started: Any = threading.Event()
         self._error: BaseException | None = None
@@ -245,11 +250,52 @@ class WebServer(QtCore.QObject):
                     if self.console is None:
                         raise RuntimeError('There is no console. Start napari_bovista.web with --console to have one.')
                     self.console.receive(message)
+                elif message['type'] == 'run_script':
+                    self._run_script(socket, message['url'])
                 else:
                     self.session.receive(message)
             except Exception as e:
                 logger.exception('Could not handle %s', json.dumps(message))
                 self._send(socket, {'type': 'notice', 'severity': 'error', 'message': str(e) or type(e).__name__})
+
+    def _run_script(self, socket: _Socket, url: str) -> None:
+        """Show the viewer that the script at ``url`` makes, in place of this one."""
+        if self.console is None:  # the same permission
+            raise RuntimeError('The page may not run scripts. Start napari_bovista.web with --console to allow that.')
+        if self._is_running_script:
+            raise RuntimeError('A script is still running')
+        self._is_running_script = True
+
+        def fetch() -> None:
+            folder = tempfile.TemporaryDirectory()
+            try:
+                result = download(url, folder.name)
+            except Exception as e:  # noqa: BLE001 - the page shows it
+                result = e
+            self._downloaded.emit(socket, folder, result)
+
+        threading.Thread(target=fetch, name='napari-bovista-script', daemon=True).start()
+
+    def _on_script(self, socket: _Socket, folder: tempfile.TemporaryDirectory, result: str | Exception) -> None:
+        try:
+            if socket is not self._socket:
+                return  # that page is gone
+            if isinstance(result, Exception):
+                raise result
+            viewer = run_script(result)
+        except Exception as e:
+            logger.exception('Could not run the script')
+            self._send(socket, {'type': 'script_failed', 'message': f'{type(e).__name__}: {e}'})
+        else:
+            self._end_session()
+            self.viewer = viewer
+            self._was_shown = False
+            if self.console is not None:
+                self.console.set_viewer(viewer)
+            self._send(socket, {'type': 'reload'})
+        finally:
+            self._is_running_script = False
+            folder.cleanup()
 
     def _end_session(self) -> None:
         if self.session is not None:
