@@ -27,7 +27,7 @@ jobs:
           - { name: linux-x86_64, os: ubuntu-latest, target: x86_64 }
           - { name: linux-aarch64, os: ubuntu-24.04-arm, target: aarch64 }
           # Apple Silicon and Intel in one, since Mac runners can be hard to get
-          - { name: macos, os: macos-latest, target: universal2-apple-darwin }
+          - { name: macos, os: macos-15, target: universal2-apple-darwin }
           - { name: windows-x86_64, os: windows-latest, target: x64 }
     runs-on: ${{ matrix.os }}
     steps:
@@ -90,10 +90,12 @@ jobs:
   try:
     name: try (${{ matrix.os }}, Python ${{ matrix.python }})
     needs: [bovista, napari-bovista]
+    # if one system's wheel is missing, still try the others; a release needs them all
+    if: ${{ !cancelled() && needs.napari-bovista.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, windows-latest]
         python: ['3.12']
         include:
           - { os: ubuntu-latest, python: '3.11' }
