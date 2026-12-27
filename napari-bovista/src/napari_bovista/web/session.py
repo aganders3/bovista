@@ -63,6 +63,13 @@ _MOUSE_EVENTS = {
 }
 
 
+def has_window(viewer: ViewerModel) -> bool:
+    """Whether napari also shows this viewer in a window of its own."""
+    from napari.viewer import Viewer
+
+    return isinstance(viewer, Viewer)
+
+
 def _bind_shortcuts() -> None:
     """Connect the shortcuts in napari's settings to its actions, as its window does."""
     for action, shortcuts in get_settings().shortcuts.shortcuts.items():
@@ -123,6 +130,9 @@ class Session:
     """Connects a viewer to a browser. ``send`` takes bytes (frames) or a dict (state).
 
     ``render`` is where frames are drawn: in the 'browser', or here, on the 'server'.
+
+    A viewer only has one canvas size, which its zoom and mouse positions depend on. If it
+    also has a window, that decides the size, and the page scales the canvas to fit.
     """
 
     def __init__(
@@ -131,17 +141,23 @@ class Session:
         self.viewer = viewer
         self._send = send
         self._sent_state: dict[str, Any] = {}
-        _bind_shortcuts()
+        self._has_window = has_window(viewer)
+        self._page_size = size  # the room there is for the canvas
+        if not self._has_window:
+            _bind_shortcuts()
         self._keys = KeymapHandler()
         self.canvas = BovistaCanvas(
             viewer,
             self._keys,
-            size=(size['height'], size['width']),
+            size=tuple(viewer.canvas.size) if self._has_window else (size['height'], size['width']),
             widget_class=functools.partial(
-                {'browser': RemoteWidget, 'server': VideoWidget}[render], send=self._send_frame, ratio=size['ratio']
+                {'browser': RemoteWidget, 'server': VideoWidget}[render], send=self._send_frame, ratio=self._pixel_ratio()
             ),
         )
-        self.canvas._on_widget_resize()
+        if self._has_window:
+            viewer.canvas.events.size.connect(self._on_window_resize)
+        else:
+            self.canvas._on_widget_resize()
         self.commands = commands.Commands(viewer)
         self._thumbnails: dict[str, bytes] = {}
         self._playing: int | None = None  # the axis
@@ -189,6 +205,8 @@ class Session:
         notification_manager.notification_ready.disconnect(self._on_notification)
         for emitter in self._emitters:
             emitter.disconnect(self._on_model_change)
+        if self._has_window:
+            self.viewer.canvas.events.size.disconnect(self._on_window_resize)
         self.viewer.layers.events.inserted.disconnect(self._on_layer_inserted)
         self.viewer.layers.selection.events.active.disconnect(self._on_active_layer)
         self.canvas.delete()
@@ -200,6 +218,18 @@ class Session:
     def _on_active_layer(self, event: Any = None) -> None:
         active = self.viewer.layers.selection.active
         self._keys.keymap_providers = [self.viewer] if active is None else [active, self.viewer]
+        self.canvas.update()
+
+    def _pixel_ratio(self) -> float:
+        """The page's pixels for each of the canvas."""
+        page = self._page_size
+        if not self._has_window:
+            return page['ratio']
+        height, width = self.viewer.canvas.size
+        return page['ratio'] * min(page['width'] / max(width, 1), page['height'] / max(height, 1))
+
+    def _on_window_resize(self, event: Any = None) -> None:
+        self.canvas.native._ratio = self._pixel_ratio()
         self.canvas.update()
 
     def _on_model_change(self, event: Any = None) -> None:
@@ -270,6 +300,7 @@ class Session:
         dims, layers = viewer.dims, viewer.layers
         active = layers.selection.active
         return {
+            'size': [int(s) for s in viewer.canvas.size] if self._has_window else None,
             'ndisplay': dims.ndisplay,
             'grid': viewer.canvas.grid.enabled,
             'zoom': float(viewer.scene.camera.zoom),
@@ -341,8 +372,12 @@ class Session:
         logger.error('In the browser: %s', message['message'])
 
     def _receive_resize(self, message: dict) -> None:
-        self.canvas.native._ratio = message['ratio']
-        self.canvas.size = message['height'], message['width']
+        self._page_size = message
+        self.canvas.native._ratio = self._pixel_ratio()
+        if self._has_window:
+            self.canvas.update()
+        else:
+            self.canvas.size = message['height'], message['width']
 
     def _receive_mouse(self, message: dict) -> None:
         position = QtCore.QPointF(message['x'], message['y'])

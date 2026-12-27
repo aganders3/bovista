@@ -40,6 +40,7 @@ _ADAPTERS: dict[type, type[BovistaOverlay]] = {
         'LabelsPolygonOverlay': labels.LabelsPolygonOverlay,
         'LabelsBrushStrokeOverlay': labels.LabelsBrushStrokeOverlay,
     }.items()
+    if hasattr(models, name)  # napari 0.10.0 doesn't have all
 }
 
 

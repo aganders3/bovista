@@ -269,7 +269,7 @@ class BovistaCanvas:
 
     def _tell_layers_whats_in_view(self) -> None:
         """Let napari pick what to load, for layers that leave that to it."""
-        if self.viewer._slicing_deferred:
+        if getattr(self.viewer, '_slicing_deferred', False):  # new in napari 0.10.1
             return
         zoom = self.viewer.scene.camera.zoom
         viewbox = self.viewer.canvas.viewbox_size(self.viewer.layers)

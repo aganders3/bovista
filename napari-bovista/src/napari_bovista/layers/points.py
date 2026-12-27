@@ -58,7 +58,10 @@ class BovistaPointsLayer(BovistaTextLayer):
         if len(layer._highlight_index) > 0:
             in_view = layer._highlight_index
             indices = layer._view_indices[in_view]
-            size = np.asarray(layer._view_size_with_border[in_view]) * self._world_size_scale()
+            size = np.asarray(layer._view_size[in_view], float)
+            border = layer.border_width[indices]
+            size = size + (border * size if layer.border_width_is_relative else np.minimum(border, size))
+            size = size * self._world_size_scale()
             visuals.append(
                 self._set_markers(
                     gpu, 'selected', layer.data[np.ix_(indices, layer._slice_input.displayed)], size,

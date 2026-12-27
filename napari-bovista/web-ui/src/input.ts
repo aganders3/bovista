@@ -50,10 +50,18 @@ export function useInput(ref: RefObject<HTMLCanvasElement | null>) {
     const stop = new AbortController();
     const options = { signal: stop.signal };
 
-    const sendMouse = (event: MouseEvent, name: string, extra = {}) => {
+    /** From the page to napari's canvas, which is scaled if napari has a window too. */
+    const locate = (x: number, y: number) => {
       const box = canvas.getBoundingClientRect();
+      const width = getStore().viewer?.size?.[1];
+      const scale = width ? width / box.width : 1;
+      return { x: (x - box.left) * scale, y: (y - box.top) * scale, scale };
+    };
+
+    const sendMouse = (event: MouseEvent, name: string, extra = {}) => {
+      const { x, y } = locate(event.clientX, event.clientY);
       send({
-        type: 'mouse', event: name, x: event.clientX - box.left, y: event.clientY - box.top,
+        type: 'mouse', event: name, x, y,
         button: event.button, buttons: event.buttons, modifiers: modifiers(event), ...extra,
       });
     };
@@ -99,11 +107,11 @@ export function useInput(ref: RefObject<HTMLCanvasElement | null>) {
       } else if (fingers.size === 2 && fingers.has(event.pointerId)) {
         const before = measure();
         fingers.set(event.pointerId, event);
-        const { x, y, size } = measure();
-        const box = canvas.getBoundingClientRect();
+        const after = measure();
+        const { x, y, scale } = locate(after.x, after.y);
         send({
-          type: 'pinch', x: x - box.left, y: y - box.top, dx: x - before.x, dy: y - before.y,
-          scale: size / before.size,
+          type: 'pinch', x, y, dx: (after.x - before.x) * scale, dy: (after.y - before.y) * scale,
+          scale: after.size / before.size,
         });
       } else if (fingers.has(event.pointerId)) {
         fingers.set(event.pointerId, event);

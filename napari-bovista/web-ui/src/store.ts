@@ -27,6 +27,8 @@ export interface ActiveLayer {
 export interface DimSlider { axis: number; label: string; step: number; steps: number; point: number; unit: string }
 
 export interface ViewerState {
+  /** The canvas's height and width, if napari has a window too. That decides them, rather than the page. */
+  size: [number, number] | null;
   ndisplay: 2 | 3;
   grid: boolean;
   zoom: number;

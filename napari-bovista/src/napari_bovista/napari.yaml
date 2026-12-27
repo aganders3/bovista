@@ -1,0 +1,10 @@
+name: napari-bovista
+display_name: Bovista
+contributions:
+  commands:
+    - id: napari-bovista.browser_panel
+      title: Open in browser
+      python_name: napari_bovista.web.panel:BrowserPanel
+  widgets:
+    - command: napari-bovista.browser_panel
+      display_name: Open in browser
