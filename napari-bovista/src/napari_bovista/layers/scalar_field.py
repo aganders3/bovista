@@ -18,6 +18,8 @@ CHUNK_BUDGET_BYTES = 2**30
 MAX_CHUNKS_2D = 512
 # Multiscale 2D: leave room for the chunks of this many recently viewed slices.
 CACHED_SLICES = 8
+# The same for volumes, which need room for the next while showing one.
+CACHED_VOLUMES = 3
 
 # bovista tags chunks with a "timepoint" and shows one at a time. Here each
 # distinct slice of the data gets its own, so stale chunks are never shown.
@@ -35,6 +37,10 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         self._visual_key: tuple[str, Geometry] | None = None
         self._source: SliceSource | PyramidSource | None = None
         self._source_data: Any = None
+        self._next_source: PyramidSource | None = None
+        self._sources: dict[int, PyramidSource] = {}
+        """By slice id: this one, and the next if we load that already."""
+        self._is_new_slice = False
         self._slice_id = 0
         self._next_slice_id = 0
         self._slice_ids: dict[tuple, int] = {}
@@ -98,6 +104,8 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
 
         visual = self._visual
         visual.set_desired_timepoint(self._slice_id)
+        if not self._source.in_memory:
+            visual.set_prefetch_timepoints([i for i in self._sources if i != self._slice_id])
         visual.set_transform(self._model_matrix())
         mode, opacity = self._blend_mode_and_opacity()
         visual.set_blend_mode(mode)
@@ -120,6 +128,7 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
 
         previous = self._source
         source = PyramidSource(layer, self._convert_chunk())
+        upcoming, self._next_source = self._next_source, None
         reloading = (
             isinstance(previous, PyramidSource)
             and layer.data is self._source_data
@@ -130,17 +139,52 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
             # Same slice again means the layer was refreshed: chunks loaded so
             # far may be out of date, for every slice.
             self._slice_ids.clear()
+        elif upcoming is not None and (source.position, source.geometry) == (upcoming.position, upcoming.geometry):
+            source = upcoming  # which has read some of it
         self._source, self._source_data = source, layer.data
-        cache_key = (source.position, source.geometry)
-        if cache_key not in self._slice_ids:
-            self._slice_ids[cache_key] = self._new_slice_id()
-        self._slice_id = self._slice_ids[cache_key]
+        slice_id = self._id_of(source)
+        if not reloading and isinstance(previous, PyramidSource):
+            self._is_new_slice = True
+            self._next_source = self._predict_next(previous, source)
+        self._slice_id = slice_id
+        self._sources = {slice_id: source}
+        if self._next_source is not None:
+            self._sources[self._id_of(self._next_source)] = self._next_source
+
+    def _id_of(self, source: PyramidSource) -> int:
+        key = (source.position, source.geometry)
+        if key not in self._slice_ids:
+            self._slice_ids[key] = self._new_slice_id()
+        return self._slice_ids[key]
+
+    def _predict_next(self, previous: PyramidSource, current: PyramidSource) -> PyramidSource | None:
+        """The slice after this one, if the last step was one that playing or dragging a slider makes."""
+        layer = self.layer
+        axes = layer._slice_input.not_displayed
+        moved = [d for d in axes if previous.point[d] != current.point[d]]
+        if len(moved) != 1 or current.geometry != previous.geometry:
+            return None
+        (axis,) = moved
+        size = layer.level_shapes[0][axis]
+        here, before = current.point[axis], previous.point[axis]
+        there = here + (here - before)
+        if there > size - 0.5:
+            there = 0.0  # playing starts over
+        elif there < -0.5:
+            return None
+        if abs(here - before) > size / 2:  # it just did
+            there = here + 1
+        source = PyramidSource(
+            layer, self._convert_chunk(), (*current.point[:axis], there, *current.point[axis + 1 :])
+        )
+        return None if source.position == current.position else source
 
     def _new_slice_id(self) -> int:
         if self._next_slice_id == MAX_SLICE_IDS:
             # start over with an empty visual, so no old chunk can match a reused id
             self._next_slice_id = 0
             self._slice_ids.clear()
+            self._next_source = None
             self._visual_key = None
         self._next_slice_id += 1
         return self._next_slice_id - 1
@@ -165,10 +209,11 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         chunk_bytes = int(np.prod(geometry.tile)) * voxel_bytes(gpu, class_name, geometry.atlas_format)
         limit = CHUNK_BUDGET_BYTES // chunk_bytes
         useful = geometry.tile_count
-        if geometry.tile[0] == 1:
+        is_flat = geometry.tile[0] == 1
+        if is_flat:
             limit = min(limit, MAX_CHUNKS_2D)
-            if self.layer.multiscale:
-                useful *= CACHED_SLICES
+        if self.layer.multiscale and any(self.layer.level_shapes[0][d] > 1 for d in self.layer._slice_input.not_displayed):
+            useful *= CACHED_SLICES if is_flat else CACHED_VOLUMES
         self._visual = new_visual(
             gpu,
             class_name,
@@ -182,19 +227,37 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
             self._visual.set_max_tiles_per_frame(2**31)
 
     # -- chunks ----------------------------------------------------------------------
-    def serve(self) -> bool:
+    @property
+    def is_waiting_for_slice(self) -> bool:
+        return self._is_new_slice
+
+    @property
+    def is_loading(self) -> bool:
+        if self._visual is None or self._source is None or self._source.in_memory or not self.layer.visible:
+            return False
+        return self._data_changed or bool(self._visual.pending_count() or self._missing())
+
+    def _missing(self) -> list[tuple]:
+        """What bovista wants that isn't known to fail."""
+        return [key for key in self._visual.wanted_keys() if key[:5] not in self._failed]
+
+    def serve(self, has_time: bool = True) -> bool:
         if self._visual is None or self._source is None:
             return False
-        wanted = [key[:5] for key in self._visual.wanted_keys()]
         if self._source.in_memory:
-            for level, slice_id, z, y, x in wanted:
-                self._push(self._visual, self._source, (level, slice_id, z, y, x))
+            wanted = [key[:5] for key in self._visual.wanted_keys()]
+            for key in wanted:
+                self._push(self._visual, self._source, key)
             return bool(wanted)
-        self._load(wanted)
-        if self._visual.pending_count():
-            # more chunks arrived than bovista uploads per frame
-            self.update()
-        return False
+        missing = self._missing()
+        self._load([key[:5] for key in missing])
+        # more chunks may have arrived than bovista uploads at a time
+        has_more = self._visual.pending_count() > 0
+        self._is_new_slice = self._is_new_slice and (has_more or any(key[5] == 0 for key in missing))
+        if has_more and not has_time and self._canvas is not None:
+            resident, visible = self._visual.load_status()
+            (self._canvas.update if resident < visible else self._canvas.keep_loading)()
+        return has_more and has_time
 
     def _push(self, visual: Any, source: SliceSource | PyramidSource, key: ChunkKey) -> None:
         """Hand over a chunk. Also called from worker threads."""
@@ -218,16 +281,17 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
                 del self._loading[key]
         groups: dict[tuple, list[ChunkKey]] = {}
         for key in wanted:
-            if key not in self._loading and key not in self._failed:
-                level, _, z, y, x = key
-                groups.setdefault(self._source.group(level, z, y, x), []).append(key)
-        for keys in groups.values():
+            level, slice_id, z, y, x = key
+            if key not in self._loading and slice_id in self._sources:
+                group = self._sources[slice_id].group(level, z, y, x)
+                groups.setdefault((slice_id, *group), []).append(key)
+        for (slice_id, *_), keys in groups.items():
             future = self._canvas.executor.submit(
-                self._load_chunks, self._visual, self._source, keys, self._canvas.redraw_soon
+                self._load_chunks, self._visual, self._sources[slice_id], keys, self._canvas
             )
             self._loading.update(dict.fromkeys(keys, future))
 
-    def _load_chunks(self, visual: Any, source: PyramidSource, keys: list[ChunkKey], redraw: Any) -> None:
+    def _load_chunks(self, visual: Any, source: PyramidSource, keys: list[ChunkKey], canvas: Any) -> None:
         """Runs in a worker thread."""
         for key in keys:
             level, _, z, y, x = key
@@ -241,7 +305,8 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
                     f'(level {level}, chunk {(z, y, x)}): {e!r}',
                     stacklevel=2,
                 )
-            redraw()
+            # the next slice can become the current one meanwhile, but that draws a frame anyway
+            (canvas.redraw_soon if key[1] == self._slice_id else canvas.keep_loading_soon)()
 
     def _cancel_loading(self) -> None:
         for future in self._loading.values():
@@ -251,4 +316,5 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
     def close(self) -> None:
         self._cancel_loading()
         super().close()
-        self._visual = self._source = self._source_data = None
+        self._visual = self._source = self._source_data = self._next_source = None
+        self._sources = {}

@@ -122,6 +122,14 @@ fn runtime_error(message: impl std::fmt::Display) -> PyErr {
 }
 
 impl PyViewer {
+    fn prepare_scene(&mut self) -> PyResult<()> {
+        let renderer = self.renderer.as_ref().ok_or_else(|| runtime_error("Viewer not initialized"))?;
+        renderer.update_camera(&self.camera);
+        let camera_info = crate::visual::CameraInfo::new(&self.camera, self.width, self.height);
+        self.scene.prepare(renderer.device(), renderer.queue(), &camera_info);
+        Ok(())
+    }
+
     fn initialized_renderer(&self) -> PyResult<&Renderer> {
         self.renderer.as_ref().ok_or_else(|| {
             runtime_error("Viewer not initialized. Call initialize_with_window() or initialize_offscreen() first.")
@@ -432,18 +440,15 @@ impl PyViewer {
     /// pushed, and work out which ones are needed next. `render_frame()` and
     /// `render_to_array()` do this themselves. Call it first when tiles are at
     /// hand, to push what `wanted_keys()` returns and have it in this frame.
-    fn prepare(&mut self) -> PyResult<()> {
-        let renderer = self.renderer.as_ref().ok_or_else(|| runtime_error("Viewer not initialized"))?;
-        renderer.update_camera(&self.camera);
-        let camera_info = crate::visual::CameraInfo::new(&self.camera, self.width, self.height);
-        self.scene.prepare(renderer.device(), renderer.queue(), &camera_info);
-        Ok(())
+    fn prepare(&mut self, py: Python<'_>) -> PyResult<()> {
+        // so that other threads can load chunks meanwhile
+        py.allow_threads(|| self.prepare_scene())
     }
 
     /// Render a single frame (for use with external event loops like Qt/Tk)
     /// Must call initialize_with_window() first
-    fn render_frame(&mut self) -> PyResult<()> {
-        self.prepare()?;
+    fn render_frame(&mut self, py: Python<'_>) -> PyResult<()> {
+        self.prepare(py)?;
 
         let (Some(surface), Some(config)) = (&self.surface, &self.config) else {
             return Err(runtime_error("No surface available. Call initialize_with_window() first."));
@@ -466,7 +471,7 @@ impl PyViewer {
     /// Render a frame offscreen and return it as a (height, width, 4) uint8
     /// RGBA array. Works with or without a window.
     fn render_to_array<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyArray3<u8>>> {
-        self.prepare()?;
+        self.prepare(py)?;
         let renderer = self.initialized_renderer()?;
         let (device, queue) = (renderer.device(), renderer.queue());
         // Pipelines are built for the surface's format, so draw in that format.
@@ -515,24 +520,29 @@ impl PyViewer {
         staging.slice(..).map_async(wgpu::MapMode::Read, move |result| {
             let _ = tx.send(result);
         });
-        // Not PollType::Wait, which on Metal only checks every millisecond.
-        let mapped = loop {
-            device.poll(wgpu::PollType::Poll).map_err(runtime_error)?;
-            match rx.recv_timeout(std::time::Duration::from_micros(50)) {
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                result => break result,
-            }
-        };
-        mapped.map_err(runtime_error)?.map_err(runtime_error)?;
+        let height = self.height as usize;
+        let device = device.clone();
+        let pixels = py.allow_threads(move || -> PyResult<Vec<u8>> {
+            // Not PollType::Wait, which on Metal only checks every millisecond.
+            let mapped = loop {
+                device.poll(wgpu::PollType::Poll).map_err(runtime_error)?;
+                match rx.recv_timeout(std::time::Duration::from_micros(50)) {
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    result => break result,
+                }
+            };
+            mapped.map_err(runtime_error)?.map_err(runtime_error)?;
 
-        let mapped = staging.slice(..).get_mapped_range();
-        let mut pixels = Vec::with_capacity(row_bytes * self.height as usize);
-        for row in mapped.chunks_exact(stride) {
-            pixels.extend_from_slice(&row[..row_bytes]);
-        }
-        if swap_red_blue {
-            pixels.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
-        }
+            let mapped = staging.slice(..).get_mapped_range();
+            let mut pixels = Vec::with_capacity(row_bytes * height);
+            for row in mapped.chunks_exact(stride) {
+                pixels.extend_from_slice(&row[..row_bytes]);
+            }
+            if swap_red_blue {
+                pixels.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+            }
+            Ok(pixels)
+        })?;
         PyArray1::from_vec_bound(py, pixels)
             .reshape([self.height as usize, self.width as usize, 4])
     }
@@ -1021,6 +1031,13 @@ macro_rules! py_vt_visual {
                 crate::visuals::virtual_texture::wanted_sorted(&self.wanted)
             }
 
+            /// How many of the tiles in view are there for the desired timepoint, and how
+            /// many there should be.
+            fn load_status(&self) -> PyResult<(usize, usize)> {
+                bindings_common::with_visual_mut::<$rust_ty, _, _>(&self.inner, |v| v.current_t_load_status())
+                    .map_err(pyo3::exceptions::PyTypeError::new_err)
+            }
+
             /// Number of tiles that were pushed but not uploaded yet. If this is
             /// nonzero after a frame, draw another one to show more of them.
             fn pending_count(&self) -> usize {
@@ -1095,6 +1112,10 @@ macro_rules! py_vt_visual {
             /// Show timepoint `t` (0..=8191), the `t` of `wanted_keys()` and
             /// `set_chunk_data_*`. Tiles of other timepoints stay cached.
             fn set_desired_timepoint(&self, t: u32) -> PyResult<()> {}
+
+            /// Timepoints to ask for in `wanted_keys()` once the desired one is there,
+            /// in this order. Those that don't fit in memory with it are left out.
+            fn set_prefetch_timepoints(&self, timepoints: Vec<u32>) -> PyResult<()> {}
 
             /// Provide float32 tile data, stored as is (rounded to half floats
             /// in an r16float atlas): contrast limits are in the data's units.

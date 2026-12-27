@@ -184,9 +184,9 @@ def test_failing_chunks_dont_break_the_viewer(qtbot, viewer):
     fine = da.ones((512, 512), chunks=256, dtype='f4').map_blocks(fail, dtype='f4', meta=np.empty((0, 0), 'f4'))
     viewer.add_image([fine, da.ones((128, 128), dtype='f4')], multiscale=True, contrast_limits=(0, 1))
     viewer.scene.camera.zoom = 2
-    shoot(viewer)
     adapter = next(iter(canvas_of(viewer).layer_to_visual.values()))
     with pytest.warns(UserWarning, match='disk on fire'):
+        shoot(viewer)
         qtbot.waitUntil(lambda: bool(adapter._failed) and all(f.done() for f in adapter._loading.values()))
     assert shoot(viewer)[100, 150].tolist() == [255, 255, 255]  # from the coarse level
 

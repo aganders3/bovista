@@ -240,3 +240,101 @@ def test_the_page_hears_when_nothing_can_be_drawn(show, qtbot, monkeypatch):
     page.session.canvas.update()
     qtbot.wait(50)
     assert notices == ["Couldn't draw the picture: no GPU"]
+
+
+class Slices:
+    """A level of a time series that logs what's read, and can be made to wait."""
+
+    dtype, ndim = np.dtype(np.uint8), 4
+
+    def __init__(self, size, gate):
+        self.shape, self.gate, self.read = (6, size, size, size), gate, []
+
+    @property
+    def size(self):
+        return int(np.prod(self.shape))
+
+    def __getitem__(self, index):
+        if self.shape[1] > 16:
+            self.read += np.arange(6)[index[0]].ravel().tolist()
+            self.gate.wait(5)
+        values = np.arange(40, 280, 40, np.uint8).reshape(6, 1, 1, 1)
+        return np.broadcast_to(values, self.shape)[index]
+
+
+@pytest.fixture
+def series():
+    import threading
+
+    gate = threading.Event()
+    gate.set()
+    viewer = ViewerModel()
+    viewer.dims.ndisplay = 3
+    levels = [Slices(64, gate), Slices(16, gate)]
+    viewer.add_image(levels, multiscale=True, contrast_limits=(0, 255), rendering='mip', interpolation3d='nearest')
+    viewer.dims.set_point(0, 0)
+    viewer.camera.zoom = 4
+    yield viewer, levels[0], gate
+    gate.set()
+
+
+def brightest(page):
+    frame = page.native()._frame
+    return None if frame is None else int(frame[..., :3].max())
+
+
+def test_a_slice_is_shown_once_its_all_there(show, qtbot, series):
+    viewer, level, gate = series
+    page = show(viewer)
+    qtbot.waitUntil(lambda: not page.session.canvas.is_loading and brightest(page) == 40)
+    gate.clear()
+    page.session._playing = 0  # so it waits longer
+    viewer.dims.set_current_step(0, 3)
+    qtbot.waitUntil(lambda: 3 in level.read)
+    qtbot.wait(700)
+    assert brightest(page) == 40
+    assert page.session.canvas.is_waiting_for_slice
+    gate.set()
+    qtbot.waitUntil(lambda: brightest(page) == 160)
+    assert not page.session.canvas.is_waiting_for_slice
+
+    # without playing, there's something to see sooner
+    page.session._playing = None
+    gate.clear()
+    viewer.dims.set_current_step(0, 5)
+    qtbot.waitUntil(lambda: brightest(page) == 240, timeout=2000)  # the coarse level
+    assert page.session.canvas.is_waiting_for_slice
+
+
+def test_playing_loads_ahead_and_never_shows_parts(show, qtbot, series):
+    viewer, level, gate = series
+    page = show(viewer)
+    qtbot.waitUntil(lambda: not page.session.canvas.is_loading)
+    page.session.receive({'type': 'command', 'name': 'play', 'arguments': {'axis': 0}})
+    qtbot.waitUntil(lambda: viewer.dims.current_step[0] == 2, timeout=5000)
+    qtbot.waitUntil(lambda: 3 in level.read)
+    assert viewer.dims.current_step[0] == 2  # before it's time for that
+    gate.clear()
+    qtbot.wait(500)
+    stuck = viewer.dims.current_step[0]
+    qtbot.wait(300)
+    assert viewer.dims.current_step[0] == stuck  # waits for the one after
+    assert not page.session.canvas.is_waiting_for_slice
+    gate.set()
+    qtbot.waitUntil(lambda: viewer.dims.current_step[0] == 0, timeout=5000)
+    qtbot.waitUntil(lambda: viewer.dims.current_step[0] == 2, timeout=5000)
+    assert sorted(set(level.read)) == list(range(6))
+
+
+def test_what_cant_be_loaded_doesnt_stop_playing(show, qtbot, series, monkeypatch):
+    viewer, level, gate = series
+    page = show(viewer)
+    qtbot.waitUntil(lambda: not page.session.canvas.is_loading)
+
+    def fail(self, index):
+        raise OSError('broken')
+
+    monkeypatch.setattr(level.gate, 'wait', lambda timeout: fail(None, None))
+    with pytest.warns(UserWarning, match='failed'):
+        page.session.receive({'type': 'command', 'name': 'play', 'arguments': {'axis': 0}})
+        qtbot.waitUntil(lambda: viewer.dims.current_step[0] == 4, timeout=5000)

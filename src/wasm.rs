@@ -764,6 +764,11 @@ macro_rules! js_vt_visual {
             #[wasm_bindgen(js_name = setDesiredTimepoint)]
             pub fn set_desired_timepoint(&self, t: u32) -> Result<(), JsValue> {}
 
+            /// Timepoints to ask for in `wantedKeys()` once the desired one is there,
+            /// in this order. Those that don't fit in memory with it are left out.
+            #[wasm_bindgen(js_name = setPrefetchTimepoints)]
+            pub fn set_prefetch_timepoints(&self, timepoints: Vec<u32>) -> Result<(), JsValue> {}
+
             /// Number of tiles that were pushed but not uploaded yet. If this is
             /// nonzero after a frame, draw another one to show more of them.
             #[wasm_bindgen(js_name = pendingCount)]

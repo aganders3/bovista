@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -31,8 +32,13 @@ class PageWidget(CanvasWidget):
     max_unanswered = 1
     """How many messages can be on their way before the page has answered."""
 
-    def __init__(self, *args: Any, send: Callable[[bytes | None], None], ratio: float) -> None:
+    def __init__(
+        self, *args: Any, send: Callable[[bytes | None], None], ratio: float,
+        max_wait: Callable[[], float] = lambda: 0,
+    ) -> None:
+        """``max_wait`` says, before a frame is shown, how many seconds the last one may stay instead."""
         self._send = send
+        self._max_wait = max_wait
         self._ratio = ratio
         self._needs_frame = False
         self._unanswered = 0
@@ -122,17 +128,41 @@ class VideoWidget(PageWidget):
 
         self._encoder = VideoEncoder()
         self._frame: np.ndarray | None = None
+        self._shown_at = 0.0
         self._next_row: int | None = None  # to send without loss
         super().__init__(*args, **kwargs)
+        self._wait_timer = QtCore.QTimer(self)
+        self._wait_timer.setSingleShot(True)
+        self._wait_timer.timeout.connect(self.update)
+        self._loading_timer = QtCore.QTimer(self)
+        self._loading_timer.setSingleShot(True)
+        self._loading_timer.timeout.connect(self._keep_loading)
         self._sharpen_timer = QtCore.QTimer(self)
         self._sharpen_timer.setSingleShot(True)
         self._sharpen_timer.timeout.connect(self._sharpen)
+
+    def keep_loading(self) -> None:
+        self._loading_timer.start(0)
+
+    def _keep_loading(self) -> None:
+        if self._needs_frame:
+            return  # that does it
+        try:
+            self._draw_scene(self._ready_gpu())
+        except Exception:  # PyQt would end the process
+            logger.exception('Could not load the next slice')
 
     def _next_message(self) -> bytes | None:
         if self._needs_frame:
             self._needs_frame = False
             gpu = self._ready_gpu()
             self._draw_scene(gpu)
+            now = time.perf_counter()
+            left = self._shown_at + self._max_wait() - now
+            if self._frame is not None and left > 0:
+                self._wait_timer.start(round(1000 * left))  # in case nothing else happens
+                return None
+            self._shown_at = now
             frame = gpu.render_to_array()
             if self._frame is None or not np.array_equal(frame, self._frame):
                 self._frame = frame
@@ -143,6 +173,8 @@ class VideoWidget(PageWidget):
 
     def release_gpu(self) -> None:
         self._sharpen_timer.stop()
+        self._wait_timer.stop()
+        self._loading_timer.stop()
         super().release_gpu()
 
     def _sharpen(self) -> None:

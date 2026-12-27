@@ -218,13 +218,18 @@ class PyramidSource:
 
     in_memory = False
 
-    def __init__(self, layer: Any, convert: Callable[[np.ndarray], np.ndarray] | None = None) -> None:
+    def __init__(
+        self, layer: Any, convert: Callable[[np.ndarray], np.ndarray] | None = None, point: tuple | None = None
+    ) -> None:
+        """With ``point``, for the slice there instead (in data coordinates)."""
         state = layer._slicing_state
+        data_slice = state.data_slice if point is None else state.data_slice.copy_with(point=point)
         self._request = state._make_slice_request_internal(
             slice_input=state._slice_input,
-            data_slice=state.data_slice,
+            data_slice=data_slice,
             dask_indexer=nullcontext,
         )
+        self.point = data_slice.point
         self._convert = convert
         self._channels = getattr(layer, 'rgb', False)
         self._displayed = tuple(state._slice_input.displayed)

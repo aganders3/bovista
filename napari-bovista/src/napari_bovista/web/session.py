@@ -83,6 +83,9 @@ _HIDDEN_SHORTCUTS = {  # they need napari's own window
     'napari:toggle_console_visibility', 'napari:show_shortcuts', 'napari:toggle_theme',
 }
 _PLAY_INTERVAL_MS = 100
+_PLAY_RETRY_MS = 5
+_MAX_WAIT_SECONDS = 0.5
+_MAX_WAIT_SECONDS_PLAYING = 5  # parts would flicker
 _STATE_INTERVAL_MS = 30
 
 
@@ -138,7 +141,8 @@ class Session:
             self._keys,
             size=(size['height'], size['width']),
             widget_class=functools.partial(
-                {'browser': RemoteWidget, 'server': VideoWidget}[render], send=self._send_frame, ratio=size['ratio']
+                {'browser': RemoteWidget, 'server': VideoWidget}[render], send=self._send_frame, ratio=size['ratio'],
+                max_wait=self._max_wait,
             ),
         )
         self.canvas._on_widget_resize()
@@ -168,6 +172,12 @@ class Session:
             self.canvas.add_visual_for_layer(layer)
         self._on_active_layer()
         self.canvas.update()
+
+    def _max_wait(self) -> float:
+        """How long to show the last slice while the next one loads, before showing that in parts."""
+        if not self.canvas.is_waiting_for_slice:
+            return 0
+        return _MAX_WAIT_SECONDS if self._playing is None else _MAX_WAIT_SECONDS_PLAYING
 
     def _make_timer(self, callback: Callable[[], None], repeats: bool = False) -> QtCore.QTimer:
         @functools.wraps(callback)
@@ -327,7 +337,10 @@ class Session:
         if axis not in dims.not_displayed:
             self._stop()
             self._send_state()
-        elif not self.canvas.native.is_behind:  # rather than skip steps
+        elif self.canvas.native.is_behind or self.canvas.is_loading:  # rather than skip steps
+            self._play_timer.start(_PLAY_RETRY_MS)
+        else:
+            self._play_timer.start(_PLAY_INTERVAL_MS)
             dims.set_current_step(axis, (dims.current_step[axis] + 1) % dims.nsteps[axis])
 
     # -- from the browser ----------------------------------------------------------------

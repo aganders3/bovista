@@ -62,11 +62,22 @@ class BovistaBaseLayer:
         """
         return []
 
-    def serve(self) -> bool:
+    def serve(self, has_time: bool = True) -> bool:
         """Supply data the visuals asked for in the last ``gpu.prepare()``.
 
-        Returns True if anything was supplied right away.
+        Returns True if preparing again would show more. Without ``has_time``, what can
+        wait should be left for another frame.
         """
+        return False
+
+    @property
+    def is_waiting_for_slice(self) -> bool:
+        """Whether another slice was chosen, and not all of it that's in view is there."""
+        return False
+
+    @property
+    def is_loading(self) -> bool:
+        """Whether anything is missing, including of the slice that's probably next."""
         return False
 
     def close(self) -> None:

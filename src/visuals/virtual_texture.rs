@@ -266,6 +266,9 @@ pub struct VirtualTextureData {
     /// truth — already-resident tiles cost a HashMap lookup, never a
     /// re-decode. 0 disables.
     prefetch_lookahead: u32,
+    /// Timepoints to load after the desired one, in this order. For callers whose
+    /// next timepoint isn't always `desired_t + 1`.
+    prefetch_timepoints: Vec<u32>,
     /// Total number of timepoints in the dataset. Used to clamp the
     /// prefetch range; otherwise the strategy has no way to know it.
     t_count: u32,
@@ -469,6 +472,7 @@ impl VirtualTextureData {
             levels: lod_levels,
             desired_t: 0,
             prefetch_lookahead: 0,
+            prefetch_timepoints: Vec::new(),
             t_count: 1,
         }
     }
@@ -479,6 +483,24 @@ impl VirtualTextureData {
     pub fn set_prefetch(&mut self, lookahead: u32, t_count: u32) {
         self.prefetch_lookahead = lookahead;
         self.t_count = t_count.max(1);
+    }
+
+    /// Load these timepoints too, once the desired one is there: as many of them as fit
+    /// in the atlas along with it.
+    pub fn set_prefetch_timepoints(&mut self, timepoints: Vec<u32>) {
+        self.prefetch_timepoints = timepoints;
+    }
+
+    /// How far a timepoint is from being shown: 0 for the desired one, then those to
+    /// prefetch, then the others. Tiles are installed in this order and evicted in reverse.
+    fn distance(&self, t: u32) -> u64 {
+        if t == self.desired_t {
+            return 0;
+        }
+        match self.prefetch_timepoints.iter().position(|&p| p == t) {
+            Some(i) => i as u64 + 1,
+            None => self.prefetch_timepoints.len() as u64 + (t as i64 - self.desired_t as i64).unsigned_abs(),
+        }
     }
 
     /// Caller-facing knob: request that the displayed timepoint be `t`.
@@ -579,12 +601,11 @@ impl VirtualTextureData {
 
         // Build the eviction candidate list ONCE
         // (single O(N log N) sort vs O(N) scan per tile).
-        let current_t = self.desired_t;
         let frame_counter = self.frame_counter;
         let mut candidates: Vec<(u64, u64, TileKey, (u32, u32))> = self.slot_map.iter()
             .map(|(k, &id_slot)| {
                 let eff = if self.visible_tile_keys.contains(&k.spatial()) {
-                    (k.t as i64 - current_t as i64).unsigned_abs()
+                    self.distance(k.t)
                 } else {
                     u64::MAX
                 };
@@ -605,7 +626,7 @@ impl VirtualTextureData {
         let mut pending = pending;
         pending.sort_by_key(|(k, _)| {
             let eff = if self.visible_tile_keys.contains(&k.spatial()) {
-                (k.t as i64 - current_t as i64).unsigned_abs()
+                self.distance(k.t)
             } else {
                 u64::MAX
             };
@@ -935,6 +956,17 @@ impl VirtualTextureData {
             }
         }
 
+        // More than fit would only evict each other.
+        let fitting = (self.atlas_capacity / visible.max(1)).saturating_sub(1);
+        for (i, &t) in self.prefetch_timepoints.iter().take(fitting).enumerate() {
+            candidates.extend(
+                self.visible_tile_keys.iter()
+                    .map(|spatial| TileKey { t, ..*spatial })
+                    .filter(|key| t != self.desired_t && !self.slot_map.contains_key(key) && !pending_keys.contains(key))
+                    .map(|key| (key, i as i32 + 1)),
+            );
+        }
+
         // Bound the wanted set so pending doesn't accumulate to host
         // RAM OOM. The earlier `atlas_capacity - pending` cap kept
         // pending bounded but it plateaued near atlas_capacity (~4 GB+
@@ -998,9 +1030,9 @@ impl VirtualTextureData {
     ///
     /// Effective distance per slot:
     ///   non-visible spatial → u64::MAX (always evictable)
-    ///   visible spatial     → |slot.t - desired_t|
+    ///   visible spatial     → `distance(slot.t)`
     /// Within a tier, oldest LRU loses. The incoming tile claims the slot
-    /// iff `eff > |tile_t - desired_t|`, so a current-t arrival (dist 0)
+    /// iff `eff > distance(tile_t)`, so a current-t arrival (dist 0)
     /// can claim any non-current slot; a prefetch at distance D can only
     /// claim slots at distance > D.
     /// Return a slot for a tile at `tile_t`. Free-list first; if
@@ -1019,8 +1051,7 @@ impl VirtualTextureData {
                 return Some((id as u32, slot));
             }
         }
-        let current = self.desired_t;
-        let incoming_dist = (tile_t as i64 - current as i64).unsigned_abs();
+        let incoming_dist = self.distance(tile_t);
         // Pop from the prebuilt sorted list (tail is most-evictable).
         // Skip entries whose slot already changed hands earlier in
         // this same batch (e.g. another iteration already evicted

@@ -116,6 +116,10 @@ rather than queued.
 napari layers are the chunk servers. For every frame, bovista lists the chunks
 it's missing for the current view, and the layer's adapter supplies them:
 
+Playing a multiscale time series loads the next step while showing this one, and waits until
+that's all there. It needs GPU memory for both. Without that, video still shows no half-loaded
+steps, but takes longer for each.
+
 - **Single-scale layers**: napari loads the slice as always (also
   asynchronously), and the adapter cuts it into chunks.
 - **Multiscale layers**: chunks are read one at a time through napari's own

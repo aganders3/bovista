@@ -600,6 +600,10 @@ impl VolumeCore {
     }
     pub fn clear_atlas(&mut self, queue: &wgpu::Queue) { self.vt.clear_atlas(queue); }
     pub fn set_desired_timepoint(&mut self, t: u32) { self.vt.set_desired_timepoint(t); }
+    /// See [`crate::Image::set_prefetch_timepoints`].
+    pub fn set_prefetch_timepoints(&mut self, timepoints: Vec<u32>) {
+        self.vt.set_prefetch_timepoints(timepoints);
+    }
     pub fn set_prefetch(&mut self, lookahead: u32, t_count: u32) {
         self.vt.set_prefetch(lookahead, t_count);
     }
@@ -665,6 +669,7 @@ macro_rules! impl_common_volume_methods {
             pub fn clear_atlas(&mut self, queue: &wgpu::Queue) { self.core.clear_atlas(queue); }
             pub fn set_desired_timepoint(&mut self, t: u32) { self.core.set_desired_timepoint(t); }
             pub fn set_prefetch(&mut self, lookahead: u32, t_count: u32) { self.core.set_prefetch(lookahead, t_count); }
+            pub fn set_prefetch_timepoints(&mut self, timepoints: Vec<u32>) { self.core.set_prefetch_timepoints(timepoints); }
             pub fn desired_t(&self) -> u32 { self.core.desired_t() }
             pub fn current_t_load_status(&self) -> (usize, usize) { self.core.current_t_load_status() }
             pub fn visible_spatial_keys(&self) -> Vec<crate::visuals::gpu_structs::TileKey> {

@@ -50,6 +50,7 @@ class CanvasWidget(QtWidgets.QWidget):
     can_draw_to_screen = True
     resized = QtCore.Signal()
     _redraw_requested = QtCore.Signal()
+    _loading_requested = QtCore.Signal()
 
     def __init__(
         self,
@@ -74,6 +75,7 @@ class CanvasWidget(QtWidgets.QWidget):
             self.setAttribute(_Attribute.WA_NativeWindow)
             self.setAttribute(_Attribute.WA_DontCreateNativeAncestors)
         self._redraw_requested.connect(self.update, QtCore.Qt.ConnectionType.QueuedConnection)
+        self._loading_requested.connect(self.keep_loading, QtCore.Qt.ConnectionType.QueuedConnection)
 
     def redraw_soon(self) -> None:
         """Like ``update()``, but can be called from any thread."""
@@ -81,6 +83,17 @@ class CanvasWidget(QtWidgets.QWidget):
             self._redraw_requested.emit()
         except RuntimeError:  # the widget is gone
             pass
+
+    def keep_loading_soon(self) -> None:
+        """Like ``keep_loading()``, but can be called from any thread."""
+        try:
+            self._loading_requested.emit()
+        except RuntimeError:  # the widget is gone
+            pass
+
+    def keep_loading(self) -> None:
+        """Take in data that isn't in view yet, so nothing looks different."""
+        self.update()
 
     # -- drawing -----------------------------------------------------------
     def physical_size(self) -> tuple[int, int]:

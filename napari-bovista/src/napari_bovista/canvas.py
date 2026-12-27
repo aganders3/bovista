@@ -10,6 +10,7 @@ order and every layer adapter's state from the napari model.
 
 from __future__ import annotations
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -41,11 +42,14 @@ if TYPE_CHECKING:
 
     from napari_bovista.layers.base import BovistaBaseLayer
 
-LOADER_THREADS = 8
+# Mostly they wait for storage, so there are more than most computers have cores.
+LOADER_THREADS = 32
 
 # Supplying the coarse chunks that are missing can make bovista ask for others,
 # so ask again until it's satisfied. Bounded in case a layer can't fit its atlas.
 MAX_SERVE_ROUNDS = 16
+# How long a frame may take to upload chunks that arrived. The rest wait for the next one.
+MAX_UPLOAD_SECONDS = 0.012
 
 
 class _SceneCanvasShim:
@@ -85,6 +89,7 @@ class BovistaCanvas:
         self._world_units_changed = True
         self._font_info = SimpleNamespace(face=font_family, font_manager=font_manager)
         self._executor: ThreadPoolExecutor | None = None
+        self._drawn: list[BovistaBaseLayer] = []
 
         self._translator = QtEventTranslator()
         h, w = size
@@ -202,6 +207,16 @@ class BovistaCanvas:
         """Like :meth:`update`, but can be called from any thread."""
         return self._native.redraw_soon
 
+    def keep_loading(self) -> None:
+        """Take in data that isn't in view yet."""
+        if not self._closing:
+            self._native.keep_loading()
+
+    @property
+    def keep_loading_soon(self) -> Any:
+        """Like :meth:`keep_loading`, but can be called from any thread."""
+        return self._native.keep_loading_soon
+
     @property
     def executor(self) -> ThreadPoolExecutor:
         """Threads for loading chunks."""
@@ -228,7 +243,7 @@ class BovistaCanvas:
     # -- drawing ------------------------------------------------------------------
     def _draw_scene(self, gpu: Any) -> None:
         """Bring ``gpu``'s scene up to date with the model. Called for each frame."""
-        self.viewer.dims._play_ready = True
+        self.viewer.dims._play_ready = True  # unless it turns out that something is missing
         gpu.clear_visuals()
         gpu.set_background_color(*(float(c) for c in self._bgcolor[:3]))
         if self._closing:
@@ -261,11 +276,26 @@ class BovistaCanvas:
         for visual, viewport in self.overlays.draw(gpu, boxes):
             gpu.add(visual, viewport)
 
-        for _ in range(MAX_SERVE_ROUNDS):
+        start = time.perf_counter()
+        for i in range(1, MAX_SERVE_ROUNDS + 1):
             gpu.prepare()
+            has_time = i < MAX_SERVE_ROUNDS and time.perf_counter() - start < MAX_UPLOAD_SECONDS
             # a list, so that every layer gets its turn
-            if not any([adapter.serve() for adapter in drawn]):
+            if not any([adapter.serve(has_time) for adapter in drawn]):
                 break
+        self._drawn = drawn
+        # napari waits for this before it plays the next step
+        self.viewer.dims._play_ready = not self.is_loading
+
+    @property
+    def is_waiting_for_slice(self) -> bool:
+        """Whether a layer in view moved to a slice that isn't all there."""
+        return any(adapter.is_waiting_for_slice for adapter in self._drawn)
+
+    @property
+    def is_loading(self) -> bool:
+        """Whether anything in view is missing, or of the slices that are probably next."""
+        return any(adapter.is_loading for adapter in self._drawn)
 
     def _tell_layers_whats_in_view(self) -> None:
         """Let napari pick what to load, for layers that leave that to it."""

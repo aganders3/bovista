@@ -482,6 +482,16 @@ impl Image {
         self.vt.set_desired_timepoint(t);
     }
 
+    /// Load these timepoints once the desired one is there, in this order: as many
+    /// as fit in the atlas along with it.
+    pub fn set_prefetch_timepoints(&mut self, timepoints: Vec<u32>) {
+        self.vt.set_prefetch_timepoints(timepoints);
+    }
+
+    /// How many of the tiles in view are there for the desired timepoint, and how many
+    /// there should be.
+    pub fn current_t_load_status(&self) -> (usize, usize) { self.vt.current_t_load_status() }
+
     pub fn desired_t(&self) -> u32 { self.vt.desired_t() }
 
     /// Enable look-ahead prefetching of the next `lookahead` timepoints.
