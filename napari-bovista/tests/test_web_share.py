@@ -81,11 +81,13 @@ def test_share_in_the_network(server, qtbot, tmp_path):
 
 
 FAKE = """#!{python}
-import json, sys, time
+import json, os, sys, time
 if sys.argv[1] == 'status':
     print(json.dumps({status}))
 else:
-    print({says!r}, sys.argv[1:], flush=True)
+    if os.fork():  # as on a Mac, where a script starts the real one
+        os.wait()
+    print({says!r}, os.getpid(), flush=True)
     time.sleep(60 if {stays} else 0)
 """
 STATUS = {'BackendState': 'Running', 'CertDomains': ['me.tail.ts.net'], 'Self': {'DNSName': 'me.tail.ts.net.'}}
@@ -105,13 +107,22 @@ def tailscale(monkeypatch, tmp_path):
     return make
 
 
-def test_share_with_tailscale(server, tailscale):
+def is_group_alive(pid):
+    try:
+        os.killpg(pid, 0)
+    except (ProcessLookupError, PermissionError):  # the latter for zombies on a Mac
+        return False
+    return True
+
+
+def test_share_with_tailscale(server, tailscale, qtbot):
     tailscale()
     assert server.share('tailscale') == f'https://me.tail.ts.net:{server.port}/?token={server.token}'
     process = server._tailscale._process
     assert process.args[1:] == ['serve', f'--https={server.port}', f'http://127.0.0.1:{server.port}']
     server.stop_sharing()
     assert process.poll() is not None
+    qtbot.waitUntil(lambda: not is_group_alive(process.pid))
 
 
 @pytest.mark.parametrize(('options', 'message'), [

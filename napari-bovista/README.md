@@ -106,7 +106,8 @@ won't do. There are three ways. The first two are in the panel of napari's windo
   Its certificate is made here, so each browser warns about it the first time.
 - `--share tailscale` runs [`tailscale serve`](https://tailscale.com/kb/1312/serve), which opens it
   to your tailnet with a certificate that browsers trust. Tailscale has to be installed and
-  connected, and HTTPS certificates turned on for the tailnet.
+  connected, and HTTPS certificates turned on for the tailnet. The first page a computer ever
+  shares this way can take a minute, or need a reload, as its certificate is made then.
 - An SSH tunnel needs neither. Started over SSH or in a cluster's job (Slurm, LSF or PBS), the
   command prints what to run on your own computer.
 

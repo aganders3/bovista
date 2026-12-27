@@ -13,6 +13,7 @@ import json
 import os
 import queue
 import shutil
+import signal
 import socket
 import ssl
 import subprocess
@@ -125,6 +126,7 @@ class Tailscale:
         self._process = subprocess.Popen(
             [command, 'serve', f'--https={port}', f'http://127.0.0.1:{port}'],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            start_new_session=True,  # see close
         )
         try:
             self._wait()
@@ -156,11 +158,17 @@ class Tailscale:
 
     def close(self) -> None:
         if self._process.poll() is None:
-            self._process.terminate()
+            self._signal('SIGTERM')
             try:
                 self._process.wait(5)
             except subprocess.TimeoutExpired:
-                self._process.kill()
+                self._signal('SIGKILL')
+
+    def _signal(self, name: str) -> None:
+        if os.name == 'nt':
+            self._process.kill()
+        else:  # on a Mac, the command is a shell script that starts the real one
+            os.killpg(self._process.pid, getattr(signal, name))
 
 
 # -- SSH -----------------------------------------------------------------------------
