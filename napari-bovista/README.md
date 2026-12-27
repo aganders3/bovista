@@ -94,8 +94,26 @@ themselves.
 
 Whoever can use the page can see and change your data. So its address has a random token
 (like Jupyter's), and nothing works without it. The server only listens to this computer
-unless told otherwise, and shows one page at a time. It doesn't encrypt anything: from
-another computer, use an SSH tunnel.
+unless told otherwise, and shows one page at a time.
+
+### From another computer
+
+Browsers only draw on pages from `https` or `localhost`, so `http` and this computer's address
+won't do. There are three ways. The first two are in the panel of napari's window too, where
+*Copy link* then copies the link for others.
+
+- `--share network` (or `server.share('network')`) opens an `https` address for the local network.
+  Its certificate is made here, so each browser warns about it the first time.
+- `--share tailscale` runs [`tailscale serve`](https://tailscale.com/kb/1312/serve), which opens it
+  to your tailnet with a certificate that browsers trust. Tailscale has to be installed and
+  connected, and HTTPS certificates turned on for the tailnet.
+- An SSH tunnel needs neither. Started over SSH or in a cluster's job (Slurm, LSF or PBS), the
+  command prints what to run on your own computer.
+
+Sharing is handing over the controls: whoever has the link can change the viewer, or run
+anything on this computer if there's a console. A new page takes over from the last.
+
+### Python in the page
 
 With `--console` (or `serve(viewer, console=True)`), the page also has a Python console, with
 `viewer` in it. It's IPython, so completion, `?`, `%` commands and plots work. It's off by

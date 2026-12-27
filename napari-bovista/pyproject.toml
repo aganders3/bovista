@@ -19,6 +19,7 @@ classifiers = [
 dependencies = [
     "av>=14",
     "bovista>=0.1.0a1",
+    "cryptography>=42",
     "ipython>=8",
     "napari>=0.10",
     "numpy",

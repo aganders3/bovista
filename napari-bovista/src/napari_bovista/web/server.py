@@ -7,6 +7,7 @@ import hmac
 import json
 import logging
 import secrets
+import ssl
 import tempfile
 import threading
 import urllib.parse
@@ -18,6 +19,7 @@ import tornado.web
 import tornado.websocket
 from qtpy import QtCore
 
+from napari_bovista.web import share
 from napari_bovista.web.script import download, run_script
 from napari_bovista.web.session import Session, has_window
 
@@ -73,6 +75,11 @@ class _Socket(tornado.websocket.WebSocketHandler):
         if not _is_allowed(self, self._server):
             raise tornado.web.HTTPError(403)
         await super().get(*args, **kwargs)
+
+    @property
+    def is_shared(self) -> bool:
+        """Whether it came through what :meth:`WebServer.share` opened, itself or Tailscale's proxy."""
+        return self.request.protocol == 'https' or 'X-Forwarded-For' in self.request.headers
 
     def open(self) -> None:
         self.set_nodelay(True)
@@ -146,6 +153,11 @@ class WebServer(QtCore.QObject):
         self.session: Session | None = None
         self._socket: _Socket | None = None
         self._was_shown = False
+        self.shared: str | None = None
+        """How others can open it, see :meth:`share`."""
+        self.shared_url: str | None = None
+        self._shared_server: tornado.httpserver.HTTPServer | None = None
+        self._tailscale: share.Tailscale | None = None
         self.console: Console | None = None
         if console:
             from napari_bovista.web.console import Console
@@ -169,10 +181,57 @@ class WebServer(QtCore.QObject):
     def close(self) -> None:
         if not self._thread.is_alive():
             return
+        self.stop_sharing()
         self._end_session()
         self._loop.call_soon_threadsafe(self._stop.set)
         self._thread.join(5)
         self._close_console()
+
+    def share(self, way: str) -> str:
+        """Let other computers open the page too, and return the link for them.
+
+        ``way`` is 'network', for the local one, with a certificate that browsers warn about the
+        first time, or 'tailscale', for your tailnet. Whoever has the link controls the viewer.
+        """
+        if way not in share.WAYS:
+            raise ValueError(f"way must be 'network' or 'tailscale', not {way!r}")
+        self.stop_sharing()
+        if way == 'tailscale':
+            self._tailscale = share.Tailscale(self.port)
+            origin = self._tailscale.origin
+        else:
+            address = share.network_address()
+            certificate = share.certificate_for(address)
+            port = asyncio.run_coroutine_threadsafe(self._listen(address, certificate), self._loop).result(10)
+            origin = f'https://{address}:{port}'
+        self.shared, self.shared_url = way, f'{origin}/{self._query}'
+        return self.shared_url
+
+    async def _listen(self, address: str, certificate: ssl.SSLContext) -> int:
+        server = tornado.httpserver.HTTPServer(self._app, ssl_options=certificate)
+        try:
+            server.listen(self.port, address)
+        except OSError:  # in use there
+            server.listen(0, address)
+        self._shared_server = server
+        return next(iter(server._sockets.values())).getsockname()[1]
+
+    def stop_sharing(self) -> None:
+        """Only this computer can open the page again. Pages that are open elsewhere stop."""
+        if self.shared is not None and self._socket is not None and self._socket.is_shared:
+            self._loop.call_soon_threadsafe(self._socket.close)
+        if self._tailscale is not None:
+            self._tailscale.close()
+            self._tailscale = None
+        if (server := self._shared_server) is not None:
+            self._shared_server = None
+
+            async def stop() -> None:
+                server.stop()
+                await server.close_all_connections()
+
+            asyncio.run_coroutine_threadsafe(stop(), self._loop).result(10)
+        self.shared = self.shared_url = None
 
     def _close_console(self) -> None:
         if self.console is not None:
@@ -183,7 +242,7 @@ class WebServer(QtCore.QObject):
     def _run(self, port: int, address: str, started: threading.Event) -> None:
         async def main() -> None:
             self._loop, self._stop = asyncio.get_running_loop(), asyncio.Event()
-            app = tornado.web.Application(
+            app = self._app = tornado.web.Application(
                 [
                     ('/socket', _Socket, {'server': self}),
                     ('/settings.json', _Settings, {'server': self}),
@@ -193,9 +252,11 @@ class WebServer(QtCore.QObject):
             )
             server = tornado.httpserver.HTTPServer(app)
             server.listen(port, address)
-            actual = next(iter(server._sockets.values())).getsockname()[1]
+            actual = self.port = next(iter(server._sockets.values())).getsockname()[1]
             self._cookie = f'napari-bovista-{actual}'  # cookies are shared between ports
-            self.url = f'http://{address}:{actual}/?token={urllib.parse.quote(self.token)}'
+            self._query = f'?token={urllib.parse.quote(self.token)}'
+            host = 'localhost' if address in ('', '0.0.0.0') else address  # those are all addresses
+            self.url = f'http://{host}:{actual}/{self._query}'
             started.set()
             await self._stop.wait()
             server.stop()
@@ -317,7 +378,8 @@ def serve(
 
     Whoever has the ``url`` can see and change the viewer. So it
     has a ``token``, a random one by default, and nobody can connect without that. It
-    isn't encrypted: to use another computer, prefer an SSH tunnel to opening ``address``.
+    isn't encrypted: for another computer, use the server's ``share()`` or an SSH tunnel
+    rather than ``address``.
 
     With ``console``, the page has a Python console. Whoever has the ``url`` can then run
     anything on this computer, as you.
