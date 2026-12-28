@@ -1,8 +1,10 @@
 import * as zarr from 'https://cdn.jsdelivr.net/npm/zarrita@0.7.8/+esm';
+import { autoContrast } from './auto_contrast.js';
 
 // Tiles have the size of the chunks of the finest level, so that most tiles take one
 // request. All levels must have the same tile size, and larger tiles upload slowly.
 const MAX_TILE = 128;
+const MAX_SAMPLES = 8;
 
 // The largest value of the types that these examples read. bovista maps it to 1.
 const TYPE_MAX = { uint8: 255, uint16: 65535 };
@@ -35,16 +37,17 @@ export async function openOmeZarr({ url, zarrVersion }) {
         level.scaleFactor = Math.max(...level.voxelSize.map((size, axis) => size / levels[0].voxelSize[axis]));
     }
 
-    const read = (array, channel, t, ranges, signal) => {
+    const readVoxels = (array, channel, t, ranges, signal) => {
         const index = { t, c: channel, z: ranges[0], y: ranges[1], x: ranges[2] };
         return zarr.get(array, names.map(name => index[name]), { signal });
     };
 
+    const channels = names.includes('c') ? arrays[0].shape[names.indexOf('c')] : 1;
     const world = levels[0].volumeSize.map((size, axis) => size * levels[0].voxelSize[axis]);
     return {
         levels,
         tileSize,
-        channels: names.includes('c') ? arrays[0].shape[names.indexOf('c')] : 1,
+        channels,
         /** Center, in x, y, z, and largest side, in the units of the voxel size. */
         center: world.map((size, axis) => levels[0].translation[axis] + size / 2).reverse(),
         extent: Math.max(...world),
@@ -55,20 +58,28 @@ export async function openOmeZarr({ url, zarrVersion }) {
                 const start = index * tileSize[axis];
                 return zarr.slice(start, Math.min(start + tileSize[axis], levels[lod].volumeSize[axis]));
             });
-            return read(arrays[lod], channel, t, ranges, signal);
+            return readVoxels(arrays[lod], channel, t, ranges, signal);
         },
 
-        /** Contrast limits that suit the middle of the coarsest level, from 0 to 1. */
-        async sampleContrast() {
+        /**
+         * Contrast limits for each channel, from 0 to 1, from up to 8 chunks of the coarsest
+         * level. That's often all of it, and bovista loads it anyway.
+         */
+        sampleContrast() {
             const array = arrays.at(-1);
-            const chunk = spatial(array.chunks);
-            const ranges = spatial(array.shape).map((size, axis) => {
-                const start = Math.floor(size / 2 / chunk[axis]) * chunk[axis];
-                return zarr.slice(start, Math.min(start + chunk[axis], size));
+            const shape = spatial(array.shape), chunk = spatial(array.chunks);
+            const [, rows, columns] = shape.map((size, axis) => Math.ceil(size / chunk[axis]));
+            const count = Math.ceil(shape[0] / chunk[0]) * rows * columns;
+            const samples = Math.min(count, MAX_SAMPLES);
+            const chunks = Array.from({ length: samples }, (_, i) => {
+                const index = Math.floor((i + 0.5) * count / samples); // evenly spread
+                return [Math.floor(index / (rows * columns)), Math.floor(index / columns) % rows, index % columns]
+                    .map((position, axis) => zarr.slice(position * chunk[axis], Math.min((position + 1) * chunk[axis], shape[axis])));
             });
-            const values = (await read(array, 0, 0, ranges)).data.sort();
-            const quantile = q => values[Math.floor(q * (values.length - 1))] / TYPE_MAX[array.dtype];
-            return [quantile(0.01), quantile(0.999)];
+            return Promise.all(Array.from({ length: channels }, async (_, channel) => {
+                const read = await Promise.all(chunks.map(ranges => readVoxels(array, channel, 0, ranges)));
+                return autoContrast(read.map(({ data }) => data), TYPE_MAX[array.dtype]);
+            }));
         },
     };
 }

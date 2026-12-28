@@ -49,7 +49,12 @@ class DatasetPicker(QWidget):
         # Signals from this thread arrive on the one of the window.
         try:
             dataset = OmeZarr(DATASETS[name])
-            self.opened.emit(dataset, dataset.sample_contrast())
+            try:
+                contrast = dataset.sample_contrast()
+            except Exception as error:
+                print(f"No sample for the contrast, so showing the full range: {error}")
+                contrast = (0.0, 1.0)
+            self.opened.emit(dataset, contrast)
         except Exception as error:
             traceback.print_exc()
             self.status.emit(f"Couldn't load {name}: {error}")

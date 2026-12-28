@@ -7,6 +7,11 @@ import zarr
 # Tiles have the size of the chunks of the finest level, so that most tiles take one
 # request. All levels must have the same tile size, and larger tiles upload slowly.
 MAX_TILE = 128
+MAX_SAMPLES = 8
+
+# How wide the background is at least, of the range above its peak. Samples are of a coarse
+# level, where averaging has removed noise that finer ones have.
+MIN_NOISE = 0.1
 
 
 class OmeZarr:
@@ -61,15 +66,39 @@ class OmeZarr:
         return self._read(array, [slice(i * n, (i + 1) * n) for i, n in zip((z, y, x), self.tile_size)])
 
     def sample_contrast(self):
-        """Contrast limits that suit the middle of the coarsest level, from 0 to 1."""
+        """Contrast limits, from 0 to 1, from up to 8 chunks of the coarsest level.
+
+        That's often all of it, and bovista loads it anyway.
+        """
         array = self._arrays[-1]
-        ranges = []
-        for size, chunk in zip(self._zyx(array.shape), self._zyx(array.chunks)):
-            start = size // 2 // chunk * chunk
-            ranges.append(slice(start, start + chunk))
-        low, high = np.quantile(self._read(array, ranges), [0.01, 0.999]) / np.iinfo(array.dtype).max
-        return float(low), float(high)
+        chunk = self._zyx(array.chunks)
+        grid = [-(-size // n) for size, n in zip(self._zyx(array.shape), chunk)]
+        count = int(np.prod(grid))
+        samples = min(count, MAX_SAMPLES)
+        spread = ((np.arange(samples) + 0.5) * count / samples).astype(int)
+        voxels = [
+            self._read(array, [slice(i * n, (i + 1) * n) for i, n in zip(position, chunk)]).ravel()
+            for position in zip(*(axis.tolist() for axis in np.unravel_index(spread, grid)))
+        ]
+        return auto_contrast(np.concatenate(voxels))
 
     def tiles_that_fit(self, size_bytes):
         """How many tiles fit in this much memory of the GPU, where voxels have 16 bits."""
         return max(size_bytes // (int(np.prod(self.tile_size)) * 2), 1)
+
+
+def auto_contrast(sample):
+    """Contrast limits, from 0 to 1, that suit a sample of the data, which is integers.
+
+    The upper limit is the 99.9th percentile. The lower one is the end of the background, so
+    that it's black in slices and clear in volumes. The background is the most common value
+    and the noise around it. Its darker half shows how wide it is, as there's nothing else there.
+    """
+    dark, bright = np.quantile(sample, [0.01, 0.999])
+    # In bins, as single values are too noisy to find a peak
+    counts, edges = np.histogram(sample, int(np.clip(bright - dark, 1, 256)), (dark, max(bright, dark + 1)))
+    peak = edges[counts.argmax()]
+    # If the most common values are bright, they aren't the background.
+    low = peak + max(peak - dark, MIN_NOISE * (bright - peak)) if peak < (dark + bright) / 2 else dark
+    type_max = np.iinfo(sample.dtype).max
+    return float(low / type_max), float(max(bright, low + 1) / type_max)

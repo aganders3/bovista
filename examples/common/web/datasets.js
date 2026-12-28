@@ -15,7 +15,6 @@ export const DATASETS = {
         url: 'https://ome-zarr-scivis.s3.us-east-1.amazonaws.com/v0.5/96x2/marmoset_neurons.ome.zarr',
         zarrVersion: 3,
     },
-    // These use a small part of the uint16 range, so they're dark until you press Auto.
     exaspim_844958: {
         name: 'Mouse brain: exaSPIM 844958, tile 0',
         url: 'https://aind-open-data.s3.amazonaws.com/exaSPIM_844958_2026-04-13_12-25-27/SPIM.ome.zarr/tile_000000_ch_561.zarr',

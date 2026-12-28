@@ -53,7 +53,7 @@ export class App {
     dataset = null;
     /** One per channel of the dataset. */
     visuals = [];
-    contrast = new Contrast(() => this.#applyContrast(), () => this.#sampleContrast());
+    contrast = new Contrast(() => this.#applyContrast());
 
     #example;
     #canvas = element('canvas');
@@ -97,11 +97,15 @@ export class App {
         setStatus(`Loading ${name}…`, 'loading');
         try {
             const dataset = await openOmeZarr(source);
+            const contrast = await dataset.sampleContrast().catch(error => {
+                console.warn('No sample for the contrast, so showing the full range:', error);
+                return Array(dataset.channels).fill([0, 1]);
+            });
             if (load !== this.#newestLoad) return;
             this.dataset = dataset;
             this.#frameCamera();
             document.querySelectorAll('[data-needs-dataset]').forEach(control => { control.disabled = false; });
-            this.contrast.reset();
+            this.contrast.reset(contrast);
             this.#example.onDataset?.(this);
             this.#createVisuals();
             setStatus(name, 'ready');
@@ -150,18 +154,10 @@ export class App {
     }
 
     #applyContrast() {
-        this.visuals.forEach(visual => visual.setContrast(this.contrast.min, this.contrast.max));
-    }
-
-    async #sampleContrast() {
-        const { dataset } = this;
-        try {
-            const limits = await dataset.sampleContrast();
-            return dataset === this.dataset ? limits : null;
-        } catch (error) {
-            console.warn('No sample for the contrast:', error);
-            return null;
-        }
+        this.visuals.forEach((visual, channel) => {
+            const { min, max } = this.contrast.limits[channel];
+            visual.setContrast(min, max);
+        });
     }
 
     #resizeCanvas() {

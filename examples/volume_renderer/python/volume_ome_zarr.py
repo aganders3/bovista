@@ -141,8 +141,7 @@ class MainWindow(QMainWindow):
         # Density is per unit of length. This makes it 0.5 per voxel.
         self.voxel_density = 0.5 * max(dataset.finest_size) / dataset.extent
         self.suggested_contrast = contrast
-        self.low.set_value(0)
-        self.high.set_value(1)
+        self.auto_contrast()
         self.viewer_widget.frame(dataset.center, dataset.extent)
         self.apply_settings()
         self.status_label.setText(f"{len(dataset.levels)} levels, finest {dataset.finest_size}")
