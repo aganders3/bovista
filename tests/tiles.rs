@@ -4,7 +4,7 @@
 //! except in CI, which has a software one.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use bovista::visual::CameraInfo;
 use bovista::visuals::gpu_structs::{TileData, TileKey};
@@ -15,7 +15,10 @@ use glam::Vec3;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 fn renderer() -> Option<Renderer> {
-    let adapter = match pollster::block_on(wgpu::Instance::default().request_adapter(&Default::default())) {
+    // One for all tests, which run in parallel: with one each, the Vulkan loader crashes
+    // now and then.
+    static INSTANCE: LazyLock<wgpu::Instance> = LazyLock::new(Default::default);
+    let adapter = match pollster::block_on(INSTANCE.request_adapter(&Default::default())) {
         Ok(adapter) => adapter,
         Err(error) if std::env::var_os("CI").is_some() => panic!("nothing was tested: {error}"),
         Err(_) => return None,
