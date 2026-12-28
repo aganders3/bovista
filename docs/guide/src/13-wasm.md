@@ -188,7 +188,7 @@ requestAnimationFrame(frame);
 
 ## Binding structure
 
-The WASM bindings live in `src/wasm.rs`. As with Python, `#[visual_methods(VisualType)]` generates the downcast + error-mapping boilerplate for empty-body methods. `bindings_common.rs` provides `with_visual_ref` / `with_visual_mut` helpers that work with either `Arc<Mutex<>>` (native) or `Rc<RefCell<>>` (WASM) via a conditional type alias.
+The WASM bindings live in `bovista-wasm/src/lib.rs`. As with Python, `#[visual_methods(VisualType)]` generates the downcast + error-mapping boilerplate for empty-body methods. The core's `scene` module provides `with_visual_ref` / `with_visual_mut` helpers that work with either `Arc<Mutex<>>` (native) or `Rc<RefCell<>>` (WASM) via a conditional type alias, `VisualRef`.
 
 ## Browser requirements
 

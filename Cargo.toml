@@ -1,85 +1,20 @@
 [workspace]
-members = [".", "bovista-codegen"]
+members = ["bovista-core", "bovista-py", "bovista-wasm", "bovista-codegen"]
+# the others need maturin or build_wasm.sh
+default-members = ["bovista-core"]
 resolver = "2"
 
-[package]
-name = "bovista"
-version = "0.1.0"
+[workspace.package]
+# also the version of the Python package `bovista`; bovista-wasm/package.json has its own copy
+version = "0.1.0-alpha.1"
 edition = "2021"
 license = "Apache-2.0"
+repository = "https://github.com/aganders3/bovista"
 
-[dependencies]
+[workspace.dependencies]
 bovista-codegen = { path = "bovista-codegen" }
-wgpu = "26"
-bytemuck = { version = "1.14", features = ["derive"] }
 glam = "0.29"
-pollster = "0.3"
-raw-window-handle = "0.6"
-pyo3 = { version = "0.22", features = ["extension-module", "abi3-py311"], optional = true }
-numpy = { version = "0.22", optional = true }
-
-half = "2"
-log = "0.4"
-# std::time::Instant panics on wasm32; web-time is a drop-in that delegates
-# to performance.now() in the browser and to std on native.
-web-time = "1"
-
-[dev-dependencies]
-env_logger = "0.11"
-winit = "0.30"
-# OME-Zarr loading for the remote_volume_renderer example. zarrs default features cover
-# filesystem + common codecs (blosc, gzip, zstd, sharding, crc32c); zarrs_http
-# adds a synchronous HTTP store so we can stream remote datasets directly.
-#
-# Note: zarrs_http → reqwest → openssl-sys. On hosts that don't ship
-# libssl-dev, point the build at a prebuilt OpenSSL via env vars, e.g.:
-#
-#   export OPENSSL_DIR=$HOME/.pixi/envs/openssl
-#
-# or set features = ["vendored"] on openssl-sys to build OpenSSL from source.
-zarrs = "0.23"
-zarrs_http = "0.3"
-serde_json = "1"
-# zarrs uses the global rayon pool internally for chunked reads. We init
-# it explicitly at startup so we can cap the pool size (default 8) and
-# compute MAX_INFLIGHT against a known budget.
-rayon = "1"
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-console_error_panic_hook = "0.1"
-console_log = "1.0"
-wasm-bindgen = "0.2"
-wasm-bindgen-futures = "0.4"
-js-sys = "0.3"
-web-sys = { version = "0.3", features = [
-    "Document",
-    "Window",
-    "Element",
-    "HtmlCanvasElement",
-    "console",
-] }
-
-[lib]
-crate-type = ["cdylib", "rlib"]
-
-[features]
-default = []
-python = ["pyo3", "numpy"]
-
-[[example]]
-name = "slice_renderer"
-path = "examples/slice_renderer/rust/main.rs"
-required-features = []
-
-[[example]]
-name = "volume_renderer"
-path = "examples/volume_renderer/rust/main.rs"
-required-features = []
-
-[[example]]
-name = "remote_volume_renderer"
-path = "examples/remote_volume_renderer/rust/main.rs"
-required-features = []
+wgpu = "26"
 
 # Pin wgpu-hal to a forked branch that adds EGL_CONTEXT_OPENGL_PROFILE_MASK_KHR
 # to the existing GL 3.3 context-creation request. On NVIDIA Linux this
@@ -88,6 +23,8 @@ required-features = []
 # required for our shaders to render correctly on HPC.
 #
 # Branch: https://github.com/aganders3/wgpu/tree/add-gl-profile-mask
-# (Two-line minimal fix — the upstream PR candidate.)
+#
+# This only applies to what's built here, like the Python wheels. Projects that use the
+# crate from crates.io get wgpu-hal as published, unless they have the same patch.
 [patch.crates-io]
 wgpu-hal = { git = "https://github.com/aganders3/wgpu", branch = "add-gl-profile-mask" }

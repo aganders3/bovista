@@ -35,15 +35,7 @@ jobs:
           cargo install wasm-bindgen-cli --version "$VERSION" --locked
 
       - name: Build WASM
-        run: |
-          cargo build --lib --target wasm32-unknown-unknown --release
-          mkdir -p examples/pkg
-          wasm-bindgen \
-            --out-dir examples/pkg \
-            --out-name bovista \
-            --target web \
-            --no-typescript \
-            target/wasm32-unknown-unknown/release/bovista.wasm
+        run: ./build_wasm.sh examples/pkg
 
       - name: Build docs
         run: mdbook build docs/guide

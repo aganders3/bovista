@@ -1,20 +1,12 @@
-//! Shared utilities for Python and WASM bindings
+//! Turns arrays into tiles for the virtual-texture visuals.
 //!
-//! This module provides common functionality to reduce duplication between
-//! the Python (PyO3) and WASM (wasm-bindgen) bindings.
+//! A tile has to be in its atlas's format, and labels need their exact integers back from
+//! it, so this is here once rather than in each language's bindings.
 
-use std::any::Any;
-
-pub use crate::scene::VisualRef;
-use crate::scene::{borrow, borrow_mut};
-use crate::visual::Visual;
-use crate::visuals::gpu_structs::{ClipPlanes, TileData, MAX_CLIP_PLANES};
+use crate::visuals::gpu_structs::TileData;
 
 /// Pack a uint16 tile into `TileData`, normalizing the full u16 range to
 /// [0, 1] and storing as R16Float (the atlas format).
-///
-/// Shared by both bindings so the half-float packing — which is
-/// correctness-sensitive — lives in exactly one place.
 pub fn pack_u16_tile(
     data: impl IntoIterator<Item = u16>,
     z_shape: u32,
@@ -47,8 +39,7 @@ pub fn pack_u8_tile(
 /// Pack a label tile: store the raw integer ID *by magnitude* into R16Float
 /// (no normalization), so the shader's LabelHash mode can recover the exact
 /// ID. f16 is integer-exact up to 2048 — dense IDs beyond that must be
-/// relabelled loader-side (see the labels roadmap). Shared by both bindings
-/// and by `pack_u16_label_tile`.
+/// relabelled loader-side.
 pub fn pack_u16_label_tile(
     data: impl IntoIterator<Item = u16>,
     z_shape: u32,
@@ -119,7 +110,7 @@ pub fn pack_exact_u8_tile(data: Vec<u8>, z_shape: u32, y_shape: u32, x_shape: u3
     TileData { data, z_shape, y_shape, x_shape, format: wgpu::TextureFormat::R8Unorm }
 }
 
-/// The atlas format with this name in the bindings.
+/// The atlas format with this name in the Python and JavaScript packages.
 pub fn atlas_format(name: &str) -> Result<wgpu::TextureFormat, String> {
     match name {
         "r16float" => Ok(wgpu::TextureFormat::R16Float),
@@ -185,37 +176,6 @@ pub fn check_color_tile(
         wgpu::TextureFormat::Rgba8Unorm => Err("uint8 colors need an rgba8unorm atlas"),
         _ => Err("float32 colors need an rgba16float atlas"),
     }
-}
-
-/// Clip planes from positions and normals, or why there can't be that many.
-pub fn clip_planes(planes: &[[[f32; 3]; 2]]) -> Result<ClipPlanes, String> {
-    if planes.len() > MAX_CLIP_PLANES {
-        return Err(format!("at most {MAX_CLIP_PLANES} clip planes are supported, got {}", planes.len()));
-    }
-    Ok(ClipPlanes::new(planes))
-}
-
-/// Whether an array has a row for each element. If not, says so.
-pub fn check_length(name: &str, length: usize, expected: usize) -> Result<(), String> {
-    if length == expected {
-        Ok(())
-    } else {
-        Err(format!("{name} has {length} rows, expected {expected}"))
-    }
-}
-
-/// Apply `f` to a visual, if it's a `T`.
-pub fn with_visual_mut<T: Visual, F: FnOnce(&mut T) -> R, R>(visual: &VisualRef, f: F) -> Result<R, String> {
-    let mut visual = borrow_mut(visual)?;
-    let visual: &mut dyn Any = &mut *visual;
-    visual.downcast_mut().map(f).ok_or_else(|| format!("Failed to downcast to {}", std::any::type_name::<T>()))
-}
-
-/// Apply `f` to a visual, if it's a `T`, without changing it.
-pub fn with_visual_ref<T: Visual, F: FnOnce(&T) -> R, R>(visual: &VisualRef, f: F) -> Result<R, String> {
-    let visual = borrow(visual)?;
-    let visual: &dyn Any = &*visual;
-    visual.downcast_ref().map(f).ok_or_else(|| format!("Failed to downcast to {}", std::any::type_name::<T>()))
 }
 
 #[cfg(test)]

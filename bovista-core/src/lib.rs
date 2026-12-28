@@ -59,57 +59,17 @@
 //! renderer.render(&scene, &view, &depth_view, clear_color);
 //! ```
 //!
-//! ## Python bindings
+//! ## Other languages
 //!
-//! With the `python` feature, Bovista exposes PyO3 bindings. The host toolkit owns
-//! the window and event loop; bovista renders one frame per `render_frame()` call.
-//!
-//! ```python
-//! import bovista as bv
-//! import numpy as np
-//!
-//! viewer = bv.Viewer(800, 600)
-//! viewer.initialize_with_window(handle, width, height)  # e.g. int(widget.winId())
-//!
-//! positions = np.random.rand(1000, 1, 3).astype(np.float32)
-//! colors = np.random.rand(1000, 1, 3).astype(np.float32)
-//! points = bv.Points.from_numpy(viewer, positions, colors)
-//! viewer.add(points)
-//! viewer.render_frame()
-//! ```
-//!
-//! ## Streaming OME-Zarr (pull-based loader)
-//!
-//! ```python
-//! import bovista as bv
-//!
-//! # lod_levels: a list of bv.LevelMetadata, finest first.
-//! image = bv.Image(viewer, lod_levels, max_tiles=500)
-//! viewer.add(image)
-//!
-//! # A worker thread polls the wanted set, fetches tiles, and pushes them back.
-//! # wanted_keys() returns [(lod, t, z, y, x, priority), ...] sorted by priority.
-//! for lod, t, z, y, x, priority in image.wanted_keys():
-//!     data = fetch_tile(lod, t, z, y, x)          # your fetch (zarr / S3 / HTTP)
-//!     image.set_chunk_data_u16(lod, t, z, y, x, data)
-//! ```
-//!
-//! See `examples/*/python/` for complete Qt integrations.
+//! The same renderer is the `bovista` package for Python, on PyPI, and for browsers, on npm.
+//! Both are thin wrappers around this crate, in the same repository.
 
 pub mod camera;
+pub mod packing;
 pub mod renderer;
 pub mod scene;
 pub mod visual;
 pub mod visuals;
-
-// Shared utilities for bindings
-pub mod bindings_common;
-
-#[cfg(feature = "python")]
-pub mod python;
-
-#[cfg(target_arch = "wasm32")]
-pub mod wasm;
 
 pub use camera::{Camera, FrustumPlanes, ProjectionMode};
 pub use renderer::{CameraUniforms, Renderer};

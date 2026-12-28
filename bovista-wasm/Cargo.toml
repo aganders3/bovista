@@ -1,0 +1,31 @@
+[package]
+name = "bovista-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The JavaScript package of bovista"
+publish = false  # it goes to npm, as WebAssembly
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+bovista_core = { package = "bovista", path = "../bovista-core" }
+bovista-codegen.workspace = true
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "Document",
+    "Window",
+    "Element",
+    "HtmlCanvasElement",
+    "console",
+] }
+console_error_panic_hook = "0.1"
+console_log = "1.0"
+glam.workspace = true
+wgpu.workspace = true
+
+[lib]
+# not `bovista`, which is the core's. build_wasm.sh gives the output its name
+name = "bovista_wasm"
+crate-type = ["cdylib"]

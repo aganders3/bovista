@@ -5,6 +5,7 @@
 //! (`Arc<Mutex>` on native, `Rc<RefCell>` on WASM).
 
 use crate::visual::{CameraInfo, DepthUse, Visual};
+use std::any::Any;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
@@ -31,22 +32,36 @@ type WeakVisualRef = std::rc::Weak<RefCell<dyn Visual>>;
 
 /// Access to a visual, unless a panic or, on WASM, a caller further up prevents it.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn borrow_mut(visual: &VisualRef) -> Result<impl DerefMut<Target = dyn Visual> + '_, String> {
+fn borrow_mut(visual: &VisualRef) -> Result<impl DerefMut<Target = dyn Visual> + '_, String> {
     visual.lock().map_err(|e| format!("Lock error: {e}"))
 }
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn borrow_mut(visual: &VisualRef) -> Result<impl DerefMut<Target = dyn Visual> + '_, String> {
+fn borrow_mut(visual: &VisualRef) -> Result<impl DerefMut<Target = dyn Visual> + '_, String> {
     visual.try_borrow_mut().map_err(|e| format!("Borrow error: {e}"))
 }
 
 /// The same, only to read.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn borrow(visual: &VisualRef) -> Result<impl Deref<Target = dyn Visual> + '_, String> {
+fn borrow(visual: &VisualRef) -> Result<impl Deref<Target = dyn Visual> + '_, String> {
     borrow_mut(visual)
 }
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn borrow(visual: &VisualRef) -> Result<impl Deref<Target = dyn Visual> + '_, String> {
+fn borrow(visual: &VisualRef) -> Result<impl Deref<Target = dyn Visual> + '_, String> {
     visual.try_borrow().map_err(|e| format!("Borrow error: {e}"))
+}
+
+/// Apply `f` to a visual, if it's a `T`.
+pub fn with_visual_mut<T: Visual, F: FnOnce(&mut T) -> R, R>(visual: &VisualRef, f: F) -> Result<R, String> {
+    let mut visual = borrow_mut(visual)?;
+    let visual: &mut dyn Any = &mut *visual;
+    visual.downcast_mut().map(f).ok_or_else(|| format!("Failed to downcast to {}", std::any::type_name::<T>()))
+}
+
+/// Apply `f` to a visual, if it's a `T`, without changing it.
+pub fn with_visual_ref<T: Visual, F: FnOnce(&T) -> R, R>(visual: &VisualRef, f: F) -> Result<R, String> {
+    let visual = borrow(visual)?;
+    let visual: &dyn Any = &*visual;
+    visual.downcast_ref().map(f).ok_or_else(|| format!("Failed to downcast to {}", std::any::type_name::<T>()))
 }
 
 /// Tells visuals apart.

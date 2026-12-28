@@ -196,13 +196,13 @@ fn expand_visual_method(method: &ImplItemFn, visual_type: &Type, binding_type: &
 
     let body: TokenStream2 = match binding_type {
         BindingType::Python => quote! {
-            bindings_common::#helper_fn::<#visual_type, _, _>(
+            bovista_core::scene::#helper_fn::<#visual_type, _, _>(
                 &#self_tok.inner,
                 |visual| visual.#method_name(#(#arg_names),*)
             ).map_err(pyo3::exceptions::PyTypeError::new_err)
         },
         BindingType::Wasm => quote! {
-            bindings_common::#helper_fn::<#visual_type, _, _>(
+            bovista_core::scene::#helper_fn::<#visual_type, _, _>(
                 &#self_tok.inner,
                 |visual| visual.#method_name(#(#arg_names),*)
             ).map_err(|e| JsValue::from_str(&e))

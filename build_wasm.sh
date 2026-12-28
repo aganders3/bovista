@@ -1,8 +1,9 @@
 #!/bin/bash
 set -e
 
-# Build WASM library for browser deployment
+# Build the JavaScript package: WebAssembly, and the code and types to use it
 # Usage: ./build_wasm.sh [output directory]
+# For npm, the directory is bovista-wasm/pkg. Then run `npm pack` or `npm publish` in bovista-wasm.
 
 OUTPUT_DIR="${1:-examples/pkg}"
 OUTPUT_NAME="bovista"
@@ -26,7 +27,7 @@ fi
 
 # Build for wasm32
 echo "📦 Compiling to WebAssembly..."
-cargo build --lib --target wasm32-unknown-unknown --release
+cargo build -p bovista-wasm --target wasm32-unknown-unknown --release
 
 # Generate JS bindings
 echo "🔗 Generating JavaScript bindings..."
@@ -34,8 +35,7 @@ $WASM_BINDGEN \
     --out-dir $OUTPUT_DIR \
     --out-name $OUTPUT_NAME \
     --target web \
-    --no-typescript \
-    target/wasm32-unknown-unknown/release/bovista.wasm
+    target/wasm32-unknown-unknown/release/bovista_wasm.wasm
 
 echo ""
 echo "✅ Build complete!"

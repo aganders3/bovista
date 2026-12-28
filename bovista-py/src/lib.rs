@@ -1,6 +1,6 @@
-//! Python bindings for Bovista
+//! Python bindings for bovista
 //!
-//! This module provides Python bindings using PyO3 for the Bovista visualization library.
+//! The `bovista` package on PyPI: thin wrappers around the `bovista` crate, made with PyO3.
 
 // PyO3's #[pymethods] expansion runs each return value through `.into()`. For
 // methods returning `PyResult<()>` (or any `Result<_, PyErr>`), that produces
@@ -12,8 +12,9 @@ use pyo3::prelude::*;
 use numpy::{PyArray1, PyArray3, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3, PyReadonlyArray4, PyUntypedArrayMethods};
 use std::sync::{Arc, Mutex};
 
-use crate::{
-    bindings_common::{self, VisualRef},
+use bovista_core::{
+    packing,
+    scene::{self, VisualRef},
     BlendMode, Camera, Custom, Image, Labels, Lines, Markers, Mesh, Points, Segments, Sprites, Renderer, Scene, SlicePlane,
     LabelVolume, SurfaceColor, Volume, VolumeDebug, VolumeRendering,
     VertexBufferLayout, Visual,
@@ -32,20 +33,20 @@ pub enum PyProjectionMode {
     Orthographic = 1,
 }
 
-impl From<PyProjectionMode> for crate::ProjectionMode {
+impl From<PyProjectionMode> for bovista_core::ProjectionMode {
     fn from(mode: PyProjectionMode) -> Self {
         match mode {
-            PyProjectionMode::Perspective => crate::ProjectionMode::Perspective,
-            PyProjectionMode::Orthographic => crate::ProjectionMode::Orthographic,
+            PyProjectionMode::Perspective => bovista_core::ProjectionMode::Perspective,
+            PyProjectionMode::Orthographic => bovista_core::ProjectionMode::Orthographic,
         }
     }
 }
 
-impl From<crate::ProjectionMode> for PyProjectionMode {
-    fn from(mode: crate::ProjectionMode) -> Self {
+impl From<bovista_core::ProjectionMode> for PyProjectionMode {
+    fn from(mode: bovista_core::ProjectionMode) -> Self {
         match mode {
-            crate::ProjectionMode::Perspective => PyProjectionMode::Perspective,
-            crate::ProjectionMode::Orthographic => PyProjectionMode::Orthographic,
+            bovista_core::ProjectionMode::Perspective => PyProjectionMode::Perspective,
+            bovista_core::ProjectionMode::Orthographic => PyProjectionMode::Orthographic,
         }
     }
 }
@@ -141,7 +142,7 @@ impl PyViewer {
     ) -> PyResult<()> {
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("Bovista Device"),
-            required_features: adapter.features() & crate::visuals::OPTIONAL_FEATURES,
+            required_features: adapter.features() & bovista_core::visuals::OPTIONAL_FEATURES,
             required_limits: wgpu::Limits::default(),
             memory_hints: Default::default(),
             trace: wgpu::Trace::Off,
@@ -405,7 +406,7 @@ impl PyViewer {
         Ok(match viewport {
             None => self.scene.add(inner),
             Some((x, y, width, height)) => {
-                self.scene.add_in_viewport(inner, crate::Viewport { x, y, width, height })
+                self.scene.add_in_viewport(inner, bovista_core::Viewport { x, y, width, height })
             }
         })
     }
@@ -436,7 +437,7 @@ impl PyViewer {
     fn prepare(&mut self) -> PyResult<()> {
         let renderer = self.renderer.as_ref().ok_or_else(|| runtime_error("Viewer not initialized"))?;
         renderer.update_camera(&self.camera);
-        let camera_info = crate::visual::CameraInfo::new(&self.camera, self.width, self.height);
+        let camera_info = bovista_core::visual::CameraInfo::new(&self.camera, self.width, self.height);
         self.scene.prepare(renderer.device(), renderer.queue(), &camera_info);
         Ok(())
     }
@@ -594,7 +595,7 @@ impl PyPoints {
         let mut vertices = Vec::with_capacity(n_points);
 
         for i in 0..n_points {
-            vertices.push(crate::visuals::primitives::ColorVertex {
+            vertices.push(bovista_core::visuals::primitives::ColorVertex {
                 position: [pos_array[[i, 0, 0]], pos_array[[i, 0, 1]], pos_array[[i, 0, 2]]],
                 color: [col_array[[i, 0, 0]], col_array[[i, 0, 1]], col_array[[i, 0, 2]]],
             });
@@ -714,8 +715,8 @@ impl PyLevelMetadata {
 }
 
 impl PyLevelMetadata {
-    fn to_lod_level_config(&self) -> crate::visuals::virtual_texture::LodLevelConfig {
-        crate::visuals::virtual_texture::LodLevelConfig {
+    fn to_lod_level_config(&self) -> bovista_core::visuals::virtual_texture::LodLevelConfig {
+        bovista_core::visuals::virtual_texture::LodLevelConfig {
             volume_size: self.volume_size,
             tile_size: self.chunk_size,
             voxel_size: self.voxel_size,
@@ -840,7 +841,7 @@ impl PyVertexBufferLayout {
 
 impl PyVertexBufferLayout {
     fn into_rust(self) -> VertexBufferLayout {
-        use crate::visual::VertexFormat;
+        use bovista_core::visual::VertexFormat;
 
         let attributes = self.attributes.into_iter().map(|(location, format_str, _offset)| {
             let format = match format_str.to_lowercase().as_str() {
@@ -850,7 +851,7 @@ impl PyVertexBufferLayout {
                 "float32x4" => VertexFormat::Float32x4,
                 _ => panic!("Unknown vertex format: {}", format_str),
             };
-            crate::visual::VertexAttribute {
+            bovista_core::visual::VertexAttribute {
                 name: format!("attr_{}", location),
                 format,
                 location,
@@ -872,8 +873,8 @@ impl PyVertexBufferLayout {
 // pushes tile data via `set_chunk_data_u8/u16(...)`. The shared machinery
 // lives in the macro; per-type knobs go in each invocation's `extra` block.
 
-fn clip_planes(planes: &[[[f32; 3]; 2]]) -> PyResult<crate::ClipPlanes> {
-    bindings_common::clip_planes(planes).map_err(pyo3::exceptions::PyValueError::new_err)
+fn clip_planes(planes: &[[[f32; 3]; 2]]) -> PyResult<bovista_core::ClipPlanes> {
+    bovista_core::ClipPlanes::try_new(planes).map_err(pyo3::exceptions::PyValueError::new_err)
 }
 
 /// Check and pack a (z, y, x, 3 or 4) tile for an atlas of colors.
@@ -885,7 +886,7 @@ fn color_tile<T: numpy::Element>(
 ) -> PyResult<TileData> {
     let value_error = pyo3::exceptions::PyValueError::new_err::<&str>;
     let shape = data.shape();
-    bindings_common::check_color_tile(atlas_format, tile_format, shape[3]).map_err(value_error)?;
+    packing::check_color_tile(atlas_format, tile_format, shape[3]).map_err(value_error)?;
     let values = data.as_slice().map_err(|_| value_error("data must be C-contiguous"))?;
     Ok(pack(values, shape[3], shape[0] as u32, shape[1] as u32, shape[2] as u32))
 }
@@ -909,13 +910,13 @@ macro_rules! py_vt_visual {
     ) => {
         py_vt_visual!(
             @full $wrapper, $py_name, $rust_ty,
-            bindings_common::pack_u16_tile, bindings_common::pack_u8_tile
+            packing::pack_u16_tile, packing::pack_u8_tile
             $(, extra: { $($extra)* })?
         );
     };
     // Full arm: caller supplies the tile packers. Labels pass the
     // raw-magnitude variants so integer IDs survive the R16Float atlas
-    // (see bindings_common::pack_u16_label_tile).
+    // (see packing::pack_u16_label_tile).
     (
         @full
         $wrapper:ident,
@@ -928,8 +929,8 @@ macro_rules! py_vt_visual {
         #[pyclass(name = $py_name)]
         pub struct $wrapper {
             pub(crate) inner: VisualRef,
-            pending_chunks: crate::visuals::virtual_texture::PendingChunks,
-            wanted: crate::visuals::virtual_texture::Wanted,
+            pending_chunks: bovista_core::visuals::virtual_texture::PendingChunks,
+            wanted: bovista_core::visuals::virtual_texture::Wanted,
             atlas_format: wgpu::TextureFormat,
         }
 
@@ -962,7 +963,7 @@ macro_rules! py_vt_visual {
                 atlas_count: usize,
                 atlas_format: &str,
             ) -> PyResult<Self> {
-                let atlas_format = bindings_common::atlas_format(atlas_format)
+                let atlas_format = packing::atlas_format(atlas_format)
                     .map_err(pyo3::exceptions::PyValueError::new_err)?;
                 let renderer = viewer.renderer.as_ref()
                     .ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("Viewer not initialized"))?;
@@ -996,7 +997,7 @@ macro_rules! py_vt_visual {
             /// Returned as `[(lod, t, z, y, x, priority), ...]` sorted by
             /// priority (lower = more urgent; 0 = current t, positive = prefetch).
             fn wanted_keys(&self) -> Vec<(usize, u32, u32, u32, u32, i32)> {
-                crate::visuals::virtual_texture::wanted_sorted(&self.wanted)
+                bovista_core::visuals::virtual_texture::wanted_sorted(&self.wanted)
             }
 
             /// Number of tiles that were pushed but not uploaded yet. If this is
@@ -1006,7 +1007,7 @@ macro_rules! py_vt_visual {
             }
 
             fn set_contrast(&self, min: f32, max: f32) -> PyResult<()> {
-                bindings_common::with_visual_mut::<$rust_ty, _, _>(
+                scene::with_visual_mut::<$rust_ty, _, _>(
                     &self.inner, |v| v.set_contrast_limits(min, max)
                 ).map_err(pyo3::exceptions::PyTypeError::new_err)
             }
@@ -1019,7 +1020,7 @@ macro_rules! py_vt_visual {
                     Some(arr) => arr.as_array().iter().copied().collect(),
                     None => Vec::new(),
                 };
-                bindings_common::with_visual_mut::<$rust_ty, _, _>(
+                scene::with_visual_mut::<$rust_ty, _, _>(
                     &self.inner, |v| v.set_colormap(&bytes)
                 ).map_err(pyo3::exceptions::PyTypeError::new_err)
             }
@@ -1030,13 +1031,13 @@ macro_rules! py_vt_visual {
             /// Set the blend mode (Normal or Additive). Additive enables
             /// order-independent multi-channel compositing.
             fn set_blend_mode(&self, mode: PyBlendMode) -> PyResult<()> {
-                bindings_common::with_visual_mut::<$rust_ty, _, _>(&self.inner, |v| v.set_blend_mode(mode.into()))
+                scene::with_visual_mut::<$rust_ty, _, _>(&self.inner, |v| v.set_blend_mode(mode.into()))
                     .map_err(pyo3::exceptions::PyTypeError::new_err)
             }
 
             /// Set per-visual opacity in [0, 1].
             fn set_opacity(&self, opacity: f32) -> PyResult<()> {
-                bindings_common::with_visual_mut::<$rust_ty, _, _>(&self.inner, |v| v.set_opacity(opacity))
+                scene::with_visual_mut::<$rust_ty, _, _>(&self.inner, |v| v.set_opacity(opacity))
                     .map_err(pyo3::exceptions::PyTypeError::new_err)
             }
 
@@ -1044,8 +1045,8 @@ macro_rules! py_vt_visual {
             /// (x, y, z, 1) in the space of `LevelMetadata` to world space.
             fn set_transform(&self, matrix: [[f32; 4]; 4]) -> PyResult<()> {
                 let matrix = glam::Mat4::from_cols_array_2d(&matrix).transpose();
-                bindings_common::with_visual_mut::<$rust_ty, _, _>(
-                    &self.inner, |v| v.set_transform(crate::Transform::from_matrix(matrix))
+                scene::with_visual_mut::<$rust_ty, _, _>(
+                    &self.inner, |v| v.set_transform(bovista_core::Transform::from_matrix(matrix))
                 ).map_err(pyo3::exceptions::PyTypeError::new_err)
             }
 
@@ -1062,7 +1063,7 @@ macro_rules! py_vt_visual {
             /// transform. The side that the normal points to stays visible.
             fn set_clip_planes(&self, planes: Vec<[[f32; 3]; 2]>) -> PyResult<()> {
                 let planes = clip_planes(&planes)?;
-                bindings_common::with_visual_mut::<$rust_ty, _, _>(&self.inner, |v| v.set_clip_planes(planes))
+                scene::with_visual_mut::<$rust_ty, _, _>(&self.inner, |v| v.set_clip_planes(planes))
                     .map_err(pyo3::exceptions::PyTypeError::new_err)
             }
 
@@ -1086,7 +1087,7 @@ macro_rules! py_vt_visual {
                     pyo3::exceptions::PyValueError::new_err("data must be C-contiguous")
                 })?;
                 let (dz, dy, dx) = (data.shape()[0], data.shape()[1], data.shape()[2]);
-                let tile = bindings_common::pack_f32_tile(
+                let tile = packing::pack_f32_tile(
                     slice, dz as u32, dy as u32, dx as u32, self.atlas_format,
                 );
                 self.push_tile(lod_level, t, z, y, x, tile);
@@ -1110,7 +1111,7 @@ macro_rules! py_vt_visual {
                     let values = data.as_slice().map_err(|_| {
                         pyo3::exceptions::PyValueError::new_err("data must be C-contiguous")
                     })?;
-                    bindings_common::pack_exact_u16_tile(values, z_shape, y_shape, x_shape, self.atlas_format)
+                    packing::pack_exact_u16_tile(values, z_shape, y_shape, x_shape, self.atlas_format)
                 };
                 self.push_tile(lod_level, t, z, y, x, tile);
                 Ok(())
@@ -1125,7 +1126,7 @@ macro_rules! py_vt_visual {
                 data: PyReadonlyArray4<u8>,
             ) -> PyResult<()> {
                 let tile = color_tile(self.atlas_format, &data, wgpu::TextureFormat::Rgba8Unorm,
-                                      bindings_common::pack_rgba8_tile)?;
+                                      packing::pack_rgba8_tile)?;
                 self.push_tile(lod_level, t, z, y, x, tile);
                 Ok(())
             }
@@ -1139,7 +1140,7 @@ macro_rules! py_vt_visual {
                 data: PyReadonlyArray4<f32>,
             ) -> PyResult<()> {
                 let tile = color_tile(self.atlas_format, &data, wgpu::TextureFormat::Rgba16Float,
-                                      bindings_common::pack_rgba_f32_tile)?;
+                                      packing::pack_rgba_f32_tile)?;
                 self.push_tile(lod_level, t, z, y, x, tile);
                 Ok(())
             }
@@ -1156,7 +1157,7 @@ macro_rules! py_vt_visual {
                     wgpu::TextureFormat::R16Float => $pack8(a.iter().copied(), dz, dy, dx),
                     wgpu::TextureFormat::R8Unorm => {
                         let bytes = data.as_slice().map_or_else(|_| a.iter().copied().collect(), <[u8]>::to_vec);
-                        bindings_common::pack_exact_u8_tile(bytes, dz, dy, dx)
+                        packing::pack_exact_u8_tile(bytes, dz, dy, dx)
                     }
                     _ => return Err(pyo3::exceptions::PyValueError::new_err(
                         "only r16float and r8unorm atlases take uint8 tiles; use set_chunk_data_f32",
@@ -1184,7 +1185,7 @@ py_vt_visual!(PyImage, "Image", Image, extra: {
 
     /// Set an arbitrary slice plane from a point and normal.
     fn set_slice_plane(&self, px: f32, py: f32, pz: f32, nx: f32, ny: f32, nz: f32) -> PyResult<()> {
-        bindings_common::with_visual_mut::<Image, _, _>(
+        scene::with_visual_mut::<Image, _, _>(
             &self.inner,
             |v| v.set_slice_plane(SlicePlane::new([px, py, pz], [nx, ny, nz]))
         ).map_err(pyo3::exceptions::PyTypeError::new_err)
@@ -1197,7 +1198,7 @@ py_vt_visual!(PyImage, "Image", Image, extra: {
         &self, cx: f32, cy: f32, cz: f32, angle_x: f32, angle_y: f32, offset: f32,
     ) -> PyResult<(f32, f32, f32)> {
         let plane = SlicePlane::from_angles([cx, cy, cz], angle_x, angle_y, offset);
-        bindings_common::with_visual_mut::<Image, _, _>(
+        scene::with_visual_mut::<Image, _, _>(
             &self.inner,
             |v| { v.set_slice_plane(plane); (plane.normal[0], plane.normal[1], plane.normal[2]) }
         ).map_err(pyo3::exceptions::PyTypeError::new_err)
@@ -1212,7 +1213,7 @@ py_vt_visual!(PyImage, "Image", Image, extra: {
 // shader renders each ID as a flat hashed color (ID 0 transparent). `set_contrast`
 // is inherited from the shared macro but has no effect in label color mode.
 py_vt_visual!(@full PyLabels, "Labels", Labels,
-    bindings_common::pack_u16_label_tile, bindings_common::pack_u8_label_tile,
+    packing::pack_u16_label_tile, packing::pack_u8_label_tile,
     extra: {
         /// Set the slice plane position along the Z axis.
         fn set_slice_z(&self, z: f32) -> PyResult<()> {}
@@ -1223,7 +1224,7 @@ py_vt_visual!(@full PyLabels, "Labels", Labels,
 
         /// Set an arbitrary slice plane from a point and normal.
         fn set_slice_plane(&self, px: f32, py: f32, pz: f32, nx: f32, ny: f32, nz: f32) -> PyResult<()> {
-            bindings_common::with_visual_mut::<Labels, _, _>(
+            scene::with_visual_mut::<Labels, _, _>(
                 &self.inner,
                 |v| v.set_slice_plane(SlicePlane::new([px, py, pz], [nx, ny, nz]))
             ).map_err(pyo3::exceptions::PyTypeError::new_err)
@@ -1235,7 +1236,7 @@ py_vt_visual!(@full PyLabels, "Labels", Labels,
             &self, cx: f32, cy: f32, cz: f32, angle_x: f32, angle_y: f32, offset: f32,
         ) -> PyResult<(f32, f32, f32)> {
             let plane = SlicePlane::from_angles([cx, cy, cz], angle_x, angle_y, offset);
-            bindings_common::with_visual_mut::<Labels, _, _>(
+            scene::with_visual_mut::<Labels, _, _>(
                 &self.inner,
                 |v| { v.set_slice_plane(plane); (plane.normal[0], plane.normal[1], plane.normal[2]) }
             ).map_err(pyo3::exceptions::PyTypeError::new_err)
@@ -1244,7 +1245,7 @@ py_vt_visual!(@full PyLabels, "Labels", Labels,
         /// Color labels by exact lookup: `rgba` holds 4 bytes per entry, and
         /// ID `i` gets entry `i`. Alpha 0 makes a label background.
         fn set_label_table(&self, rgba: &[u8]) -> PyResult<()> {
-            bindings_common::with_visual_mut::<Labels, _, _>(&self.inner, |v| v.set_label_table(rgba))
+            scene::with_visual_mut::<Labels, _, _>(&self.inner, |v| v.set_label_table(rgba))
                 .map_err(pyo3::exceptions::PyTypeError::new_err)
         }
 
@@ -1403,7 +1404,7 @@ py_vt_visual!(PyVolume, "Volume", Volume, extra: {
     /// What it looks like: `Translucent(...)`, `Mip(...)` (the default), `Minip()`,
     /// `Average()` or `Iso(...)`. Tiles stay loaded.
     fn set_rendering(&self, rendering: PyVolumeRendering) -> PyResult<()> {
-        bindings_common::with_visual_mut::<Volume, _, _>(&self.inner, |v| v.set_rendering(rendering.into()))
+        scene::with_visual_mut::<Volume, _, _>(&self.inner, |v| v.set_rendering(rendering.into()))
             .map_err(pyo3::exceptions::PyTypeError::new_err)
     }
     /// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
@@ -1413,14 +1414,14 @@ py_vt_visual!(PyVolume, "Volume", Volume, extra: {
 // LabelVolume: 3D segmentation as a first-hit isosurface colored per label.
 // Tiles packed raw-magnitude (integer IDs); shares the volume common API.
 py_vt_visual!(@full PyLabelVolume, "LabelVolume", LabelVolume,
-    bindings_common::pack_u16_label_tile, bindings_common::pack_u8_label_tile,
+    packing::pack_u16_label_tile, packing::pack_u8_label_tile,
     extra: {
         /// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
         fn set_relative_step_size(&self, step: f32) -> PyResult<()> {}
         /// Color labels by exact lookup: `rgba` holds 4 bytes per entry, and
         /// ID `i` gets entry `i`. Alpha 0 makes a label background.
         fn set_label_table(&self, rgba: &[u8]) -> PyResult<()> {
-            bindings_common::with_visual_mut::<LabelVolume, _, _>(&self.inner, |v| v.set_label_table(rgba))
+            scene::with_visual_mut::<LabelVolume, _, _>(&self.inner, |v| v.set_label_table(rgba))
                 .map_err(pyo3::exceptions::PyTypeError::new_err)
         }
 
@@ -1462,7 +1463,10 @@ fn rows<const N: usize, T: numpy::Element + Copy>(
 }
 
 fn check_length(name: &str, length: usize, expected: usize) -> PyResult<()> {
-    bindings_common::check_length(name, length, expected).map_err(pyo3::exceptions::PyValueError::new_err)
+    if length != expected {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!("{name} has {length} rows, expected {expected}")));
+    }
+    Ok(())
 }
 
 /// Generate the Python wrapper struct + `#[pymethods]` impl for a geometry
@@ -1477,7 +1481,7 @@ macro_rules! py_geometry_visual {
 
         impl $wrapper {
             fn with_visual<R>(&self, f: impl FnOnce(&mut $rust_ty) -> R) -> PyResult<R> {
-                bindings_common::with_visual_mut::<$rust_ty, _, _>(&self.inner, f)
+                scene::with_visual_mut::<$rust_ty, _, _>(&self.inner, f)
                     .map_err(pyo3::exceptions::PyTypeError::new_err)
             }
         }
@@ -1521,7 +1525,7 @@ macro_rules! py_geometry_visual {
 
             /// Set the 4x4 row-major transform from data (x, y, z) to world space.
             fn set_transform(&self, matrix: [[f32; 4]; 4]) -> PyResult<()> {
-                self.with_visual(|v| v.set_transform(crate::Transform::from_matrix(
+                self.with_visual(|v| v.set_transform(bovista_core::Transform::from_matrix(
                     glam::Mat4::from_cols_array_2d(&matrix).transpose(),
                 )))
             }
@@ -1536,7 +1540,7 @@ py_geometry_visual!(
         /// Marker shapes, in the order `set_data` numbers them.
         #[staticmethod]
         fn symbols() -> Vec<&'static str> {
-            crate::visuals::geometry::Symbol::ALL.iter().map(|(name, _)| *name).collect()
+            bovista_core::visuals::geometry::Symbol::ALL.iter().map(|(name, _)| *name).collect()
         }
 
         /// Replace all markers. Later ones are drawn over earlier ones.
@@ -1568,7 +1572,7 @@ py_geometry_visual!(
             check_length("edge_widths", edge_widths.len(), n)?;
             check_length("symbols", symbols.len(), n)?;
             let markers: Vec<_> = (0..n)
-                .map(|i| crate::visuals::geometry::Marker {
+                .map(|i| bovista_core::visuals::geometry::Marker {
                     center: centers[i],
                     size: sizes[i],
                     face_color: face_colors[i],
@@ -1622,7 +1626,7 @@ py_geometry_visual!(
             check_length("start_colors", start_colors.len(), n)?;
             check_length("end_colors", end_colors.len(), n)?;
             let segments: Vec<_> = (0..n)
-                .map(|i| crate::visuals::geometry::Segment {
+                .map(|i| bovista_core::visuals::geometry::Segment {
                     start: starts[i],
                     end: ends[i],
                     start_color: start_colors[i],
@@ -1690,7 +1694,7 @@ py_geometry_visual!(
                 )));
             }
             let vertices: Vec<_> = (0..n)
-                .map(|i| crate::visuals::geometry::MeshVertex {
+                .map(|i| bovista_core::visuals::geometry::MeshVertex {
                     position: positions[i], normal: normals[i], color: colors[i], uv: uvs[i],
                 })
                 .collect();
@@ -1748,7 +1752,7 @@ py_geometry_visual!(
             check_length("colors", colors.len(), n)?;
             check_length("rotations", rotations.len(), n)?;
             let sprites: Vec<_> = (0..n)
-                .map(|i| crate::visuals::geometry::Sprite {
+                .map(|i| bovista_core::visuals::geometry::Sprite {
                     anchor: anchors[i], rect: rects[i], uv: uvs[i], color: colors[i], rotation: rotations[i],
                 })
                 .collect();

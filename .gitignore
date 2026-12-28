@@ -5,6 +5,9 @@ __pycache__/
 *.pyc
 .DS_Store
 web/pkg/
+bovista-wasm/pkg/
+bovista-wasm/LICENSE
+*.tgz
 napari-bovista/src/napari_bovista/web/static/
 node_modules/
 TODO.txt

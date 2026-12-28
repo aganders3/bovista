@@ -210,7 +210,7 @@ fn extremes<const N: usize, T: Copy + PartialOrd>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bindings_common::{pack_rgba8_tile, pack_rgba_f32_tile};
+    use crate::packing::{pack_rgba8_tile, pack_rgba_f32_tile};
     use wgpu::TextureFormat;
 
     /// The tile at `index` of a volume with these voxels: z * 100 + y * 10 + x.
