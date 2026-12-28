@@ -3,12 +3,12 @@
     <head>
         <!-- Book generated using mdBook -->
         <meta charset="UTF-8">
-        <title>Introduction - Bovista Architecture Guide</title>
+        <title>Introduction - Bovista</title>
 
 
         <!-- Custom HTML head -->
 
-        <meta name="description" content="Understanding Bovista&#x27;s GPU-accelerated volumetric visualization architecture built with WGPU">
+        <meta name="description" content="A WebGPU renderer for large volumes, images and annotations, and napari in a browser">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="theme-color" content="#ffffff">
 
@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-5b1e068a.js";
+            window.path_to_searchindex_js = "searchindex-b5ae3d9a.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-6532de03.js"></script>
+        <script src="toc-fcde852b.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -138,7 +138,7 @@
                         </button>
                     </div>
 
-                    <h1 class="menu-title">Bovista Architecture Guide</h1>
+                    <h1 class="menu-title">Bovista</h1>
 
                     <div class="right-buttons">
                         <a href="print.html" title="Print this book" aria-label="Print this book">
@@ -188,41 +188,53 @@
   </figcaption>
 </figure>
 <h1 id="introduction"><a class="header" href="#introduction">Introduction</a></h1>
-<p>Bovista is a visualization library for large 3D imaging datasets. The thesis: write the rendering engine once in Rust and run it anywhere — as a Python extension, a WebAssembly module in the browser, or a native binary.</p>
-<p>It provides:</p>
+<p>Bovista draws large 3D images: slices, volumes, segmentations, and points, lines and meshes with them. Data loads in tiles, at the resolution that’s needed, so it can be much larger than the GPU’s memory.</p>
+<p>The rendering engine is written once, in Rust, and runs anywhere: in native apps, in Python, and in browsers. There’s no separate port to keep up to date.</p>
+<p><label class="checkbox-label"><input class="checkbox-img" type="checkbox"><img src="./images/napari-web.jpg" alt="napari in a browser, showing a volume, labels and points in 3D"><span class="img-wrapper"><img src="./images/napari-web.jpg" alt="napari in a browser, showing a volume, labels and points in 3D"></span></label></p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Package</th><th>From</th><th>What it is</th></tr>
+</thead>
+<tbody>
+<tr><td><code>napari-bovista</code></td><td>PyPI</td><td>Shows <a href="https://napari.org">napari</a> in a browser, and can draw napari’s own window</td></tr>
+<tr><td><code>bovista</code></td><td>PyPI</td><td>The renderer for Python, in a window of your toolkit or offscreen</td></tr>
+<tr><td><code>bovista</code></td><td>npm</td><td>The renderer for browsers</td></tr>
+<tr><td><code>bovista</code></td><td>crates.io</td><td>The renderer for Rust</td></tr>
+</tbody>
+</table>
+</div>
+<p><a href="./getting-started.html">Getting Started</a> shows how to install each. To look at your data without writing code, start with <a href="./napari.html">napari in a Browser</a>.</p>
+<h2 id="what-it-can-do"><a class="header" href="#what-it-can-do">What it can do</a></h2>
 <ul>
-<li><strong>Slice rendering</strong> — arbitrary-orientation plane intersections through 3D volumes, via 3D texture sampling</li>
-<li><strong>Volume rendering</strong> — translucent, maximum, minimum, average or isosurface, via GPU ray casting</li>
-<li><strong>Virtual texture streaming</strong> — keeps only the visible tiles resident in VRAM, used in both slice
-and volume rendering</li>
-<li><strong>Multi-resolution LOD</strong> — coarse-to-fine pyramid; LOD selection by screen-space voxel error</li>
-<li><strong>Remote OME-Zarr</strong> — pull-based loading; Zarr chunking maps directly to atlas tiles</li>
-<li><strong>Points, lines, custom visuals</strong> — simple annotations and visuals with user-defined shaders</li>
+<li><strong>Slices</strong> in any orientation through a volume</li>
+<li><strong>Volumes</strong> as direct rendering, maximum, minimum or average projection, or isosurface</li>
+<li><strong>Label images</strong> in 2D and 3D, with a color for each label</li>
+<li><strong>Points, markers, lines, meshes and text</strong>, which hide and are hidden by volumes at the right depth</li>
+<li><strong>Your own visuals</strong>, from a WGSL shader</li>
+<li><strong>Several resolutions at once</strong>: each part of the view gets the level it needs, and coarser data shows until finer data arrives</li>
+<li><strong>Data from anywhere</strong>, since your app does the loading. The examples stream OME-Zarr over HTTP</li>
 </ul>
-<h2 id="key-concepts"><a class="header" href="#key-concepts">Key Concepts</a></h2>
-<h3 id="one-codebase-multiple-targets"><a class="header" href="#one-codebase-multiple-targets">One Codebase, Multiple Targets</a></h3>
-<p>The core library has no Python or browser dependencies. The Python and JavaScript packages are thin wrappers around it, in <code>bovista-py/</code> and <code>bovista-wasm/</code>.</p>
-<h3 id="pull-based-loading"><a class="header" href="#pull-based-loading">Pull-Based Loading</a></h3>
-<p>Loading is decoupled from rendering. Bovista visuals publish a <strong>wanted</strong> set — the tiles it needs, sorted by priority. The app polls that set and pushes arrived tiles back:</p>
-<pre><code class="language-python"># poll what's wanted, then load and push back.
-for lod, t, z, y, x, priority in volume.wanted_keys():
-    # priority: lower = more urgent, 0 = currently viewed
-    data = load_tile(lod, t, z, y, x)          # however you like
+<h2 id="key-concepts"><a class="header" href="#key-concepts">Key concepts</a></h2>
+<h3 id="you-load-the-data"><a class="header" href="#you-load-the-data">You load the data</a></h3>
+<p>Loading and drawing are separate. A visual publishes the tiles it <strong>wants</strong>, most urgent first. Your app looks at that list, gets the data however it likes, and pushes it back:</p>
+<pre><code class="language-python">for lod, t, z, y, x, priority in volume.wanted_keys():
+    data = load_tile(lod, t, z, y, x)          # threads, asyncio, a cache...
     volume.set_chunk_data_u16(lod, t, z, y, x, data)
 </code></pre>
-<p><code>wanted_keys()</code> returns <code>(lod, t, z, y, x, priority)</code> tuples sorted by priority — tile keys carry a timepoint <code>t</code>. Load them however you like (thread pools, <code>asyncio</code>, JS <code>fetch()</code>) and push results back via <code>set_chunk_data_u16()</code>, which queues the GPU upload for the next <code>prepare()</code>. Cancellation is implicit: tiles no longer needed simply drop out of the <code>wanted</code> set.</p>
-<p>In WASM the same set is <code>volume.wantedKeys()</code>, returning a flat <code>Uint32Array</code> of <code>[lod, t, z, y, x, priority, ...]</code> (6 ints per key); tiles go back via <code>volume.setChunkDataU16(lod, t, z, y, x, u16, zShape, yShape, xShape)</code>.</p>
-<p>This relies an assumption of TCZYX dimensions, though only single-channel data is currently supported.</p>
-<h3 id="virtual-texture-streaming"><a class="header" href="#virtual-texture-streaming">Virtual Texture Streaming</a></h3>
-<p>The <code>Image</code> and volume visuals share one streaming back-end. The volume is divided into uniform tiles. A 3D texture <strong>atlas</strong> holds the resident tiles; a <strong>page table</strong> (a small 2D-array texture indexed by LOD + tile grid coordinates) maps each virtual tile address to its atlas slot. The fragment shader looks up the page table at runtime; if a tile is missing it falls back to the nearest loaded coarser LOD. The entire volume renders in a <strong>single draw call</strong> — no per-tile state changes.</p>
-<p>Because only the visible tiles are ever resident, the addressable dataset is bounded by indexing rather than memory: up to ~4 billion voxels per axis and many teravoxels overall — ballpark a ~26,000³ volume in the browser and larger on desktop GPUs. This assumes the dataset ships a proper multiscale pyramid and sane chunking — bovista renders large volumes by streaming coarse LODs, so the coarse levels are what make it tractable. In practice you’ll hit your storage and network long before bovista’s limits; see <a href="./virtual-textures.html#limits">Virtual Textures</a> for the specifics.</p>
+<p>The renderer never calls your code. Nothing has to be cancelled either: tiles that aren’t needed anymore are no longer in the list. It works the same in JavaScript, with <code>wantedKeys()</code> and <code>setChunkDataU16()</code>.</p>
+<p>Tiles have a time point (<code>t</code>) and three spatial axes. Each visual shows one channel, or RGB(A) colors. For more channels, add a visual for each and blend them with <code>Additive</code>.</p>
+<h3 id="only-whats-visible-is-on-the-gpu"><a class="header" href="#only-whats-visible-is-on-the-gpu">Only what’s visible is on the GPU</a></h3>
+<p>Tiles go in a fixed-size texture, the <strong>atlas</strong>. A small <strong>page table</strong> says where each one is, or which coarser tile to use instead. So a volume is one draw call, and can have trillions of voxels, if the data has a proper multiscale pyramid. See <a href="./virtual-textures.html#limits">Virtual Textures</a>.</p>
+<h2 id="status"><a class="header" href="#status">Status</a></h2>
+<p>Bovista is an early, experimental project. Expect the APIs to change. It was built largely with AI coding tools, which the <a href="https://github.com/aganders3/bovista#a-note-on-project-goals-and-ai-usage">README</a> says more about.</p>
 
                     </main>
 
                     <nav class="nav-wrapper" aria-label="Page navigation">
                         <!-- Mobile navigation buttons -->
 
-                            <a rel="next prefetch" href="examples.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                            <a rel="next prefetch" href="getting-started.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
                                 <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
                             </a>
 
@@ -233,7 +245,7 @@ for lod, t, z, y, x, priority in volume.wanted_keys():
 
             <nav class="nav-wide-wrapper" aria-label="Page navigation">
 
-                    <a rel="next prefetch" href="examples.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                    <a rel="next prefetch" href="getting-started.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
                         <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
                     </a>
             </nav>

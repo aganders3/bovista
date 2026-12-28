@@ -3,12 +3,12 @@
     <head>
         <!-- Book generated using mdBook -->
         <meta charset="UTF-8">
-        <title>Virtual Textures - Bovista Architecture Guide</title>
+        <title>Virtual Textures - Bovista</title>
 
 
         <!-- Custom HTML head -->
 
-        <meta name="description" content="Understanding Bovista&#x27;s GPU-accelerated volumetric visualization architecture built with WGPU">
+        <meta name="description" content="A WebGPU renderer for large volumes, images and annotations, and napari in a browser">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="theme-color" content="#ffffff">
 
@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-5b1e068a.js";
+            window.path_to_searchindex_js = "searchindex-b5ae3d9a.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-6532de03.js"></script>
+        <script src="toc-fcde852b.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -138,7 +138,7 @@
                         </button>
                     </div>
 
-                    <h1 class="menu-title">Bovista Architecture Guide</h1>
+                    <h1 class="menu-title">Bovista</h1>
 
                     <div class="right-buttons">
                         <a href="print.html" title="Print this book" aria-label="Print this book">
@@ -179,13 +179,14 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="virtual-textures"><a class="header" href="#virtual-textures">Virtual Textures</a></h1>
-<p>Volumetric datasets routinely dwarf VRAM — light-sheet and whole-brain imaging reach tens of terabytes, and 4D time-series go further. Bovista renders them by streaming through a <strong>virtual texture</strong>: the volume is divided into tiles at multiple LOD levels, and only the visible ones — typically tens resident out of millions virtual — ever reach the GPU. VRAM stays fixed (a bounded atlas with LRU eviction) regardless of dataset size, so terabyte-scale data renders interactively straight from remote storage (S3 / Zarr / HTTP).</p>
-<p>This back-end (<code>bovista-core/src/visuals/virtual_texture.rs</code>) is shared by <code>Image</code> (slice rendering) and the volume visuals (<code>Volume</code>, <code>LabelVolume</code>). <code>Points</code>, <code>Lines</code>, and <code>Custom</code> visuals don’t use it.</p>
+<p>Volumetric datasets routinely dwarf VRAM — light-sheet and whole-brain imaging reach tens of terabytes, and 4D time-series go further. Bovista renders them by streaming through a <strong>virtual texture</strong>: the volume is divided into tiles at multiple LOD levels, and only the visible ones — typically hundreds out of millions — ever reach the GPU. The atlas has a fixed size, whatever that of the dataset, and evicts what was used the longest ago, so terabyte-scale data renders interactively straight from remote storage (S3 / Zarr / HTTP).</p>
+<p>Many virtual texture systems find out which tiles they need with a feedback pass on the GPU. Bovista doesn’t: it works that out on the CPU, from the camera and the sizes of the levels, before drawing. Nothing has to be read back, but tiles hidden behind others are loaded too.</p>
+<p>This back-end (<code>bovista-core/src/visuals/virtual_texture.rs</code>) is shared by <code>Image</code>, <code>Labels</code> and all the volume visuals. The others, such as <code>Points</code>, don’t use it.</p>
 <h2 id="atlas-and-page-table"><a class="header" href="#atlas-and-page-table">Atlas and Page Table</a></h2>
 <p>The full volume is logically a grid of uniform tiles at each LOD, but only resident tiles live on the GPU. Two textures implement the indirection:</p>
 <ul>
 <li><strong>Atlas</strong> (<code>AtlasAllocator</code> + 3D <code>wgpu::Texture</code>) — a fixed-size 3D texture holding all resident tiles in a uniform grid of slots, sized at creation from <code>max_tiles</code> and the finest LOD’s tile size. When it fills, the least-recently-used slot is evicted.</li>
-<li><strong>Page table</strong> (<code>PageTable</code> + 2D-array <code>wgpu::Texture</code>; <code>bovista-core/src/visuals/page_table.rs</code>) — a small integer texture with one layer per LOD. Each texel holds an atlas slot index (resident) or a sentinel (absent). The shader reads it at runtime to locate a tile — or learn it’s absent and fall back to a coarser LOD.</li>
+<li><strong>Page table</strong> (<code>PageTable</code> + 2D-array <code>wgpu::Texture</code>; <code>bovista-core/src/visuals/page_table.rs</code>) — an integer texture with one layer per LOD, and a texel for each tile. That says whether the tile is resident, in which atlas slot, for which timepoint, and what its lowest and highest values are. The shader reads it at runtime to locate a tile, or to learn that it’s absent and fall back to a coarser LOD. Ray marching also skips tiles whose values are all outside the contrast limits, where that can’t change the picture.</li>
 </ul>
 <pre><code>Virtual address:  (lod, z_tile, y_tile, x_tile)
            ↓
@@ -195,34 +196,48 @@ Atlas slot index → 3D atlas sample
 </code></pre>
 <p>Because the indirection is resolved in the shader, both <code>Image</code> and the volume visuals issue a <strong>single draw call per frame</strong> regardless of resident tile count — no per-tile state changes.</p>
 <h2 id="per-frame-streaming-loop"><a class="header" href="#per-frame-streaming-loop">Per-Frame Streaming Loop</a></h2>
-<p><code>VirtualTextureData::prepare()</code> runs every frame:</p>
+<p>This happens in every frame, in <code>VirtualTextureData</code>:</p>
 <ol>
-<li><strong>LOD selection</strong> — screen-space voxel error from the camera selects the ideal LOD (biased by <code>lod_bias</code>).</li>
-<li><strong>Tile visibility</strong> — finds which tile addresses at that LOD intersect the view (slice-plane footprint for <code>Image</code>, frustum for volumes).</li>
-<li><strong>Publish wanted tiles</strong> — adds each non-resident tile’s key <code>(lod, t, z, y, x)</code> to the published “wanted” set with a priority (lower = more urgent).</li>
-<li><strong>Upload arrived tiles</strong> — drains <code>PendingChunks</code> (tiles pushed since the last frame) into atlas slots and updates the page table.</li>
+<li><strong>LOD selection</strong> — the size of a voxel on screen selects the ideal LOD (biased by <code>lod_bias</code>): one for a whole slice, and one for each part of a volume.</li>
+<li><strong>Tile visibility</strong> — finds which tiles of those LODs are in view, and on the slice plane for slices. The coarsest tiles in view are always included, as a fallback. If all of them don’t fit in the atlas, coarser LODs are used.</li>
+<li><strong>Upload arrived tiles</strong> — moves tiles from <code>PendingChunks</code>, where they’re pushed, into atlas slots, and updates the page table. That’s 16 per frame, unless you change it.</li>
+<li><strong>Publish wanted tiles</strong> — lists the key <code>(lod, t, z, y, x)</code> of each tile that’s missing, with a priority (lower = more urgent).</li>
 </ol>
-<p>Loading is <strong>pull-based</strong>: the engine only publishes what it wants; the app polls that set and pushes tiles back, with no engine callback on the hot path and implicit cancellation (a tile that leaves the view simply drops out of the set). The poll-loop API — <code>wanted_keys()</code> / <code>wantedKeys()</code> and <code>set_chunk_data_u16()</code> / <code>setChunkDataU16()</code> — is covered in <a href="./12-python.html">Python Bindings</a> and <a href="./13-wasm.html">JavaScript Bindings</a>.</p>
+<p>Loading is <strong>pull-based</strong>: the engine only publishes what it wants; the app polls that set and pushes tiles back, with no engine callback on the hot path and implicit cancellation (a tile that leaves the view simply drops out of the set). The poll-loop API — <code>wanted_keys()</code> / <code>wantedKeys()</code> and <code>set_chunk_data_u16()</code> / <code>setChunkDataU16()</code> — is covered in the <a href="./12-python.html#tile-loading">Python API</a> and <a href="./13-wasm.html#tile-loading">JavaScript API</a>.</p>
 <h2 id="lod-selection-and-fallback"><a class="header" href="#lod-selection-and-fallback">LOD Selection and Fallback</a></h2>
-<p>A volume is described as an array of <code>LevelMetadata</code> (one per resolution level, level 0 finest; see the Bindings pages for the constructor). LOD selection is screen-space: Bovista picks the finest level whose voxel-to-pixel ratio at the current zoom is near 1:1.</p>
-<p>The page table records the LOD each tile was loaded at, so when a tile is absent at the ideal LOD the fragment shader climbs to the coarsest available ancestor:</p>
-<pre><code class="language-wgsl">// Simplified virtual texture lookup (virtual_tile.wgsl)
-var lod = ideal_lod;
-var slot = page_table_lookup(lod, tile_addr);
-while slot == ABSENT &amp;&amp; lod &lt; max_lod {
-    lod += 1u;
-    slot = page_table_lookup(lod, tile_addr &gt;&gt; lod_shift);
+<p>A volume is described as an array of <code>LevelMetadata</code> (one per resolution level, level 0 finest; see the API pages for the constructor). Bovista picks the finest level whose voxels are at least a pixel large on screen, or the coarsest if none are.</p>
+<p>When a tile is absent at the ideal LOD, the shader looks for the nearest coarser one that’s there:</p>
+<pre><code class="language-wgsl">// simplified from sample_vvt in virtual_tile.wgsl
+for (var lod = ideal_lod; lod &lt;= max_lod; lod++) {
+    let entry = page_entry(tile_at(position, lod), lod);
+    if entry != 0u { return load_voxel(entry, position_in_tile); }
 }
-// sample atlas at slot
+// then the same for finer levels
 </code></pre>
 <p>Coarse tiles fill in immediately while finer ones stream, giving smooth progressive refinement.</p>
 <h2 id="memory-budget"><a class="header" href="#memory-budget">Memory Budget</a></h2>
-<p><code>max_tiles</code> at construction sets the atlas size, and therefore VRAM use. Each tile is <code>tile_d × tile_h × tile_w × 2</code> bytes (R16Float) — a 64³ tile is 524 KB, so ~2000 tiles ≈ 1 GB:</p>
+<p><code>max_tiles</code> at construction sets the atlas size, and therefore VRAM use. Each tile takes <code>tile_d × tile_h × tile_w</code> times the bytes per voxel of the atlas’s format. With the default, <code>r16float</code>, a 64³ tile is 524 KB, so ~2000 tiles ≈ 1 GB:</p>
 <pre><code class="language-python">image = bv.Image(viewer, levels, max_tiles=2000)
 </code></pre>
-<p>The web examples convert a GB budget into a tile count (<code>floor(budgetBytes * 0.8 / tileVram)</code>).</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th><code>atlas_format</code></th><th>Bytes per voxel</th><th>Holds</th></tr>
+</thead>
+<tbody>
+<tr><td><code>r16float</code> (default)</td><td>2</td><td>Any values, rounded to half floats. Integers up to 2048 are exact</td></tr>
+<tr><td><code>r8unorm</code></td><td>1</td><td><code>uint8</code>, exactly</td></tr>
+<tr><td><code>r16unorm</code></td><td>2</td><td><code>uint16</code>, exactly. Where the GPU can’t, this becomes <code>r32float</code></td></tr>
+<tr><td><code>r32float</code></td><td>4</td><td><code>uint16</code> and <code>float32</code>, exactly. Slower to interpolate on some GPUs</td></tr>
+<tr><td><code>rgba8unorm</code></td><td>4</td><td><code>uint8</code> colors</td></tr>
+<tr><td><code>rgba16float</code></td><td>8</td><td><code>float32</code> colors, rounded to half floats</td></tr>
+</tbody>
+</table>
+</div>
+<p>In a <code>Volume</code>, each tile also has a border of one voxel for interpolation, which takes 5% more for 64³ tiles. The page table comes on top of that: see <a href="#limits">Limits</a>.</p>
+<p>The web examples have a budget in GB, and use the most tiles whose atlas fits in it.</p>
 <h2 id="debug-modes"><a class="header" href="#debug-modes">Debug Modes</a></h2>
-<p><code>Image</code> has the first of these, with <code>set_debug_mode(true)</code>. A translucent <code>Volume</code> has all of them, as the <code>debug</code> setting of its rendering:</p>
+<p><code>Image</code> and <code>Labels</code> have the first of these, with <code>set_debug_mode(true)</code>. A translucent <code>Volume</code> has all of them, as the <code>debug</code> setting of its rendering:</p>
 <ul>
 <li><strong>LOD tint</strong> (<code>VolumeDebug::LodTint</code>) — colors tiles by loaded LOD (green = finest, red = coarsest).</li>
 <li><strong>Atlas debug</strong> (<code>VolumeDebug::Atlas</code>) — bypasses the page table to sample the raw atlas, showing tile packing.</li>
@@ -245,7 +260,7 @@ while slot == ABSENT &amp;&amp; lod &lt; max_lod {
 </table>
 </div>
 <h2 id="limits"><a class="header" href="#limits">Limits</a></h2>
-<p>Because tiles stream on demand, dataset size is bounded by addressing, not VRAM. The ceilings and where they come from:</p>
+<p>Tiles stream on demand, so the atlas doesn’t limit the size of a dataset. These do:</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -253,18 +268,32 @@ while slot == ABSENT &amp;&amp; lod &lt; max_lod {
 </thead>
 <tbody>
 <tr><td>Voxels per axis</td><td>2³² ≈ 4.3 billion</td><td><code>volume_size</code> is <code>u32</code> per axis</td></tr>
-<tr><td>Tiles in the finest LOD</td><td>≤ <code>max_texture_dimension_2d²</code> (~67M in-browser, ~268M desktop)</td><td>the page table is a single 2D texture; exceeding it fails at texture creation</td></tr>
-<tr><td>Resident tiles (working set)</td><td>4 atlases × 65,536 = 262,144</td><td>page-table texel packs a 16-bit slot index + 2-bit atlas id</td></tr>
+<tr><td>Tiles in the finest LOD</td><td><code>max_texture_dimension_2d²</code>: 8192² ≈ 67 million in Python, and up to 16384² in browsers, depending on the GPU</td><td>they share a layer of the page table; with more, making the visual fails</td></tr>
+<tr><td>Resident tiles</td><td>4 atlases × 65,536 = 262,144</td><td>a page-table texel has 16 bits for the slot and 2 for the atlas. The size of a 3D texture usually limits it sooner</td></tr>
 <tr><td>Timepoints (4D)</td><td>8,192</td><td>13-bit <code>t</code> field in the page-table texel</td></tr>
 <tr><td>LOD levels</td><td>16</td><td><code>VT_MAX_LODS</code></td></tr>
 </tbody>
 </table>
 </div>
-<p>With the example loaders’ 64³ tiles, the finest-LOD cap works out to roughly a 26,000³ volume in the browser and ~41,000³ on desktop GPUs (~18–70 teravoxels).</p>
-<p>Two practical conditions matter more than the raw ceilings:</p>
+<p>In practice, the memory of the page table comes first. It takes 16 bytes for each tile of the finest level, times the number of levels. With 64³ tiles and 8 levels, that is:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Volume</th><th>Page table</th></tr>
+</thead>
+<tbody>
+<tr><td>4,000³</td><td>32 MB</td></tr>
+<tr><td>8,000³</td><td>250 MB</td></tr>
+<tr><td>12,000³</td><td>850 MB</td></tr>
+<tr><td>20,000³</td><td>3.9 GB</td></tr>
+</tbody>
+</table>
+</div>
+<p>Tiles of 128³ take an eighth of it.</p>
+<p>Two more things matter in practice:</p>
 <ul>
-<li><strong>Multiscale pyramid.</strong> bovista renders large volumes by streaming coarse LODs and refining toward the view. Without coarse levels it’s forced onto the full-resolution grid, where the resident-tile budget runs out almost immediately. The “handles a ton of data” story is really “handles a ton of <em>well-pyramided</em> data.”</li>
-<li><strong>Tile/chunk size.</strong> Bigger tiles raise the per-image ceiling (fewer tiles for the same voxels) but shrink the resident slot count (bigger atlas slots) — and the atlas is itself a 3D texture bounded by <code>max_texture_dimension_3d</code>, which is why up to four atlases exist.</li>
+<li><strong>Multiscale pyramid.</strong> bovista renders large volumes by streaming coarse LODs and refining toward the view. Without coarse levels it’s forced onto the full-resolution grid, where the resident-tile budget runs out almost immediately.</li>
+<li><strong>Tile size.</strong> Bigger tiles make for a smaller page table, but fewer of them fit in the atlas. That’s a 3D texture, whose size is limited by <code>max_texture_dimension_3d</code>, which is why there can be up to four.</li>
 </ul>
 
                     </main>

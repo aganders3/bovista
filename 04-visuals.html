@@ -3,12 +3,12 @@
     <head>
         <!-- Book generated using mdBook -->
         <meta charset="UTF-8">
-        <title>Visual System - Bovista Architecture Guide</title>
+        <title>Visual System - Bovista</title>
 
 
         <!-- Custom HTML head -->
 
-        <meta name="description" content="Understanding Bovista&#x27;s GPU-accelerated volumetric visualization architecture built with WGPU">
+        <meta name="description" content="A WebGPU renderer for large volumes, images and annotations, and napari in a browser">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="theme-color" content="#ffffff">
 
@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-5b1e068a.js";
+            window.path_to_searchindex_js = "searchindex-b5ae3d9a.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-6532de03.js"></script>
+        <script src="toc-fcde852b.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -138,7 +138,7 @@
                         </button>
                     </div>
 
-                    <h1 class="menu-title">Bovista Architecture Guide</h1>
+                    <h1 class="menu-title">Bovista</h1>
 
                     <div class="right-buttons">
                         <a href="print.html" title="Print this book" aria-label="Print this book">
@@ -181,22 +181,40 @@
                         <h1 id="visual-system"><a class="header" href="#visual-system">Visual System</a></h1>
 <p>Bovista renders all 3D content through one interface: the <code>Visual</code> trait, which defines the rendering lifecycle plus common handling of transforms, visibility, and naming.</p>
 <h2 id="the-visual-trait"><a class="header" href="#the-visual-trait">The Visual Trait</a></h2>
-<pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
-</span><span class="boring">fn main() {
-</span>pub trait Visual: Send {
-    fn prepare(&amp;mut self, device: &amp;wgpu::Device, queue: &amp;wgpu::Queue);
+<pre><code class="language-rust ignore">pub trait Visual: Any {  // and Send + Sync, except in browsers
+    fn prepare(&amp;mut self, device: &amp;wgpu::Device, queue: &amp;wgpu::Queue, camera_info: &amp;CameraInfo);
     fn render(&amp;self, render_pass: &amp;mut RenderPass);
 
     fn set_transform(&amp;mut self, transform: Transform);
     fn transform(&amp;self) -&gt; &amp;Transform;
-
     fn is_visible(&amp;self) -&gt; bool;
     fn set_visible(&amp;mut self, visible: bool);
 
+    // these have defaults
     fn name(&amp;self) -&gt; &amp;str;
-}
-<span class="boring">}</span></code></pre>
-<p>The <strong>prepare</strong> phase updates GPU resources (buffers, uniforms) before the frame. The <strong>render</strong> phase emits draw commands into the active render pass.</p>
+    fn stop_loading(&amp;mut self);  // when hidden or removed
+    fn set_blend_mode(&amp;mut self, mode: BlendMode);
+    fn blend_mode(&amp;self) -&gt; BlendMode;
+    fn depth_use(&amp;self) -&gt; DepthUse;
+    fn set_opacity(&amp;mut self, opacity: f32);
+    fn opacity(&amp;self) -&gt; f32;
+}</code></pre>
+<p><code>prepare</code> runs before each frame. It updates buffers and textures, and for tiled visuals, chooses resolutions and publishes the tiles they want. <code>render</code> then adds draw calls to the render pass.</p>
+<h2 id="order-blending-and-depth"><a class="header" href="#order-blending-and-depth">Order, blending and depth</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Blend mode</th><th>Mixes by</th><th>Depth</th></tr>
+</thead>
+<tbody>
+<tr><td><code>Normal</code></td><td>Opacity</td><td>Hides what’s behind it, and is hidden by what’s in front</td></tr>
+<tr><td><code>Opaque</code></td><td>Replacing</td><td>The same</td></tr>
+<tr><td><code>Additive</code></td><td>Adding, so the order doesn’t matter</td><td>Is hidden by what’s in front, but hides nothing</td></tr>
+<tr><td><code>NormalNoDepth</code>, <code>OpaqueNoDepth</code>, <code>AdditiveNoDepth</code></td><td>As above</td><td>None: strictly in order</td></tr>
+<tr><td><code>Minimum</code>, <code>Multiplicative</code></td><td>The lowest value, or the product, of each channel</td><td>None: strictly in order</td></tr>
+</tbody>
+</table>
+</div>
 <p>Visuals are drawn in the order they were added, with one exception. Translucent and average volumes fill space, so other visuals can be inside them. With <code>Normal</code> or <code>Additive</code> blending, they are moved to after the visuals that write depth, and only the part of the volume in front of those covers them. The same goes for a MIP with <code>Normal</code> blending and <code>colormap_alpha</code>, which makes it as opaque as its colormap says. Visuals that don’t write depth, such as those with a <code>...NoDepth</code> blend mode, keep their place, and nothing is moved past them. A visual says which kind it is with <code>Visual::depth_use</code>.</p>
 <h2 id="built-in-visual-types"><a class="header" href="#built-in-visual-types">Built-in Visual Types</a></h2>
 <div class="table-wrapper">
@@ -206,27 +224,28 @@
 </thead>
 <tbody>
 <tr><td><code>Points</code></td><td>Colored point cloud; vertices uploaded once at construction</td></tr>
+<tr><td><code>Lines</code></td><td>Line segments and wireframes, one pixel wide; same pattern as points</td></tr>
 <tr><td><code>Markers</code></td><td>Symbols with a size, border and color each</td></tr>
 <tr><td><code>Segments</code></td><td>Antialiased lines with a width in pixels</td></tr>
 <tr><td><code>Mesh</code></td><td>Triangles with optional lighting and texture</td></tr>
 <tr><td><code>Sprites</code></td><td>Pieces of a texture with a fixed size on screen, like labels</td></tr>
-<tr><td><code>Lines</code></td><td>Line segments and wireframes; same pattern as points</td></tr>
 <tr><td><code>Image</code></td><td>Arbitrary-orientation slice plane through a 3D volume; virtual texture streaming</td></tr>
+<tr><td><code>Labels</code></td><td>Slice of a label image, with a color for each ID; the same as <code>Image</code> otherwise</td></tr>
 <tr><td><code>Volume</code></td><td>Ray marching through a volume; same streaming back-end as <code>Image</code></td></tr>
-<tr><td><code>LabelVolume</code></td><td>The surface of a 3D segmentation, colored per label</td></tr>
+<tr><td><code>LabelVolume</code></td><td>The surfaces of a label image in 3D, with a color for each ID</td></tr>
 <tr><td><code>Custom</code></td><td>User-supplied WGSL shader; Bovista provides the camera bind group and depth buffer</td></tr>
 </tbody>
 </table>
 </div>
-<p>What a <code>Volume</code> looks like is a <code>VolumeRendering</code>: <code>Translucent</code>, <code>Mip</code>, <code>Minip</code>, <code>Average</code> or <code>Iso</code>. Each has only the settings that apply to it, and <code>Volume::set_rendering</code> switches between them without loading tiles again. <code>Image</code> and the volume visuals share the virtual texture system; see <a href="./virtual-textures.html">Virtual Textures</a>.</p>
+<p>What a <code>Volume</code> looks like is a <code>VolumeRendering</code>: <code>Translucent</code>, <code>Mip</code>, <code>Minip</code>, <code>Average</code> or <code>Iso</code>. Each has only the settings that apply to it, and <code>Volume::set_rendering</code> switches between them without loading tiles again. <code>Image</code>, <code>Labels</code> and the volume visuals share the virtual texture system; see <a href="./virtual-textures.html">Virtual Textures</a>.</p>
 <h2 id="adding-a-new-visual-type"><a class="header" href="#adding-a-new-visual-type">Adding a New Visual Type</a></h2>
-<p>Implement the <code>Visual</code> trait for your struct, constructing it with a <code>wgpu::Device</code> reference from <code>viewer.renderer()</code>. <code>bovista-core/src/visuals/points.rs</code> and <code>bovista-core/src/visuals/lines.rs</code> are the simplest examples; <code>bovista-core/src/visuals/image.rs</code> shows per-frame GPU updates. All visuals share the camera bind group (<code>@group(0)</code>), which <code>Renderer</code> sets once per frame before iterating the scene.</p>
+<p>For a single shader, <code>Custom</code> may be enough, from Rust or Python. Otherwise, implement the <code>Visual</code> trait in Rust. Construct your struct with what <code>Renderer::device()</code>, <code>surface_format()</code> and <code>camera_bind_group_layout()</code> return. <code>bovista-core/src/visuals/primitives.rs</code>, which <code>Points</code> and <code>Lines</code> share, is the simplest example; <code>bovista-core/src/visuals/image.rs</code> shows per-frame GPU updates. All visuals share the camera bind group (<code>@group(0)</code>), which <code>Renderer</code> sets once per frame before iterating the scene.</p>
 
                     </main>
 
                     <nav class="nav-wrapper" aria-label="Page navigation">
                         <!-- Mobile navigation buttons -->
-                            <a rel="prev" href="examples.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                            <a rel="prev" href="napari-backend.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
                                 <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
                             </a>
 
@@ -240,7 +259,7 @@
             </div>
 
             <nav class="nav-wide-wrapper" aria-label="Page navigation">
-                    <a rel="prev" href="examples.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                    <a rel="prev" href="napari-backend.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
                         <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
                     </a>
 

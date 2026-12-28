@@ -3,12 +3,12 @@
     <head>
         <!-- Book generated using mdBook -->
         <meta charset="UTF-8">
-        <title>Python Bindings - Bovista Architecture Guide</title>
+        <title>Python API - Bovista</title>
 
 
         <!-- Custom HTML head -->
 
-        <meta name="description" content="Understanding Bovista&#x27;s GPU-accelerated volumetric visualization architecture built with WGPU">
+        <meta name="description" content="A WebGPU renderer for large volumes, images and annotations, and napari in a browser">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="theme-color" content="#ffffff">
 
@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-5b1e068a.js";
+            window.path_to_searchindex_js = "searchindex-b5ae3d9a.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-6532de03.js"></script>
+        <script src="toc-fcde852b.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -138,7 +138,7 @@
                         </button>
                     </div>
 
-                    <h1 class="menu-title">Bovista Architecture Guide</h1>
+                    <h1 class="menu-title">Bovista</h1>
 
                     <div class="right-buttons">
                         <a href="print.html" title="Print this book" aria-label="Print this book">
@@ -178,23 +178,18 @@
 
                 <div id="mdbook-content" class="content">
                     <main>
-                        <h1 id="python-bindings"><a class="header" href="#python-bindings">Python Bindings</a></h1>
-<p>Bovista exposes a Python API via <a href="https://pyo3.rs/">PyO3</a>. The binding layer is thin: it converts Python types to Rust, exposes the pull-based tile-loading API, and delegates to the core library.</p>
-<h2 id="installation"><a class="header" href="#installation">Installation</a></h2>
-<pre><code class="language-bash">uv sync   # builds the Rust extension and installs Python dependencies
-</code></pre>
-<p>or with maturin directly:</p>
-<pre><code class="language-bash">maturin develop --release
-</code></pre>
+                        <h1 id="python-api"><a class="header" href="#python-api">Python API</a></h1>
+<p>The <code>bovista</code> package on PyPI is a thin wrapper around the Rust renderer. <a href="./getting-started.html#python">Getting Started</a> has a first example.</p>
 <pre><code class="language-python">import bovista as bv
 </code></pre>
+<p>Arrays are NumPy arrays. Sizes and tile indices are in <code>(z, y, x)</code> order, like the arrays. Positions, planes and matrices are in <code>(x, y, z)</code> order.</p>
 <h2 id="viewer"><a class="header" href="#viewer"><code>Viewer</code></a></h2>
 <p>The top-level object owns the GPU device, renderer, camera, and scene.</p>
 <pre><code class="language-python">viewer = bv.Viewer(width=800, height=600)
 </code></pre>
 <p>Initialization:</p>
 <ul>
-<li><code>viewer.initialize_with_window(handle, width, height)</code> — attach to a native window handle (NSView / HWND / X11 Window) for embedding in Qt or another toolkit, then drive rendering yourself via <code>render_frame()</code> (see the render loop below). The host toolkit owns the window and event loop.</li>
+<li><code>viewer.initialize_with_window(handle, width, height)</code> — attach to a native window handle (NSView or HWND) for embedding in Qt or another toolkit, then drive rendering yourself via <code>render_frame()</code> (see the render loop below). The host toolkit owns the window and event loop. This <a href="https://github.com/aganders3/bovista/issues/53">doesn’t work on Linux yet</a>: draw offscreen there.</li>
 <li><code>viewer.initialize_offscreen(width, height)</code> — no window; draw with <code>render_to_array()</code>.</li>
 </ul>
 <p>Camera:</p>
@@ -210,6 +205,10 @@ viewer.set_camera_projection_mode(bv.ProjectionMode.Orthographic)
 viewer.set_camera_ortho_height(height)
 viewer.get_camera_ortho_height() -&gt; float
 viewer.get_camera_distance() -&gt; float
+viewer.get_camera_projection_mode() -&gt; bv.ProjectionMode
+
+# face a slice plane head-on, from this far along its normal
+viewer.align_camera_to_slice(cx, cy, cz, nx, ny, nz, distance)
 
 # or everything at once, for applications with their own camera model
 viewer.set_camera(position, target, up, near, far, ortho_height=h)  # or fov_y=degrees
@@ -250,7 +249,7 @@ viewer.prepare()                 # update wanted_keys() without drawing
     levels,           # list[LevelMetadata], finest first
     max_tiles=500,    # VRAM budget in tiles
     atlas_count=1,    # optional; number of atlas pages
-    atlas_format="r16float",  # or "r32float", for values half floats can't hold
+    atlas_format="r16float",  # what the GPU keeps; see Atlas formats below
 )
 viewer.add(image)
 </code></pre>
@@ -259,13 +258,16 @@ viewer.add(image)
 image.set_slice_y(y)
 image.set_slice_x(x)
 image.set_slice_plane(px, py, pz, nx, ny, nz)     # arbitrary plane
+
+# or from two angles and an offset about a center; returns the plane's normal
+nx, ny, nz = image.set_slice_from_angles(cx, cy, cz, angle_x, angle_y, offset)
 </code></pre>
 <p>Appearance:</p>
-<pre><code class="language-python">image.set_contrast(min_val, max_val)              # 0.0–1.0 normalized
-image.set_colormap(rgba_array)                    # numpy (256, 4) uint8; None = grayscale
+<pre><code class="language-python">image.set_contrast(min_val, max_val)              # 0–1, or the data's units; see Atlas formats
+image.set_colormap(rgba_array)                    # numpy (1, 256, 4) uint8; None = grayscale
 image.set_lod_bias(bias)                          # positive = finer LOD
 image.set_opacity(opacity)
-image.set_blend_mode(bv.BlendMode.Additive)       # Normal, Opaque, Minimum, Multiplicative, ...NoDepth
+image.set_blend_mode(bv.BlendMode.Additive)       # see Visual System for all of them
 image.set_transform(matrix)                       # 4x4 row-major, data (x, y, z) -&gt; world
 image.set_display_colors(True)                    # colormap holds display (sRGB) values, not linear light
 image.set_interpolation(True)                     # blend neighboring voxels (labels never do)
@@ -275,19 +277,18 @@ image.set_clip_planes([[position, normal]])       # up to 8, (x, y, z) before th
 <pre><code class="language-python">image.set_debug_mode(True)                        # LOD tint visualization
 loaded, visible = image.get_stats()               # tile counts
 </code></pre>
-<p>Tile streaming (pull-based; see <a href="#tile-loading-pull-based">Tile loading</a>):</p>
-<pre><code class="language-python">for lod, t, z, y, x, priority in image.wanted_keys():
-    ...                                           # fetch + push
-image.set_chunk_data_u16(lod, t, z, y, x, array)  # numpy uint16 array
+<p>Then give it the tiles it wants: see <a href="#tile-loading">Tile loading</a>.</p>
+<h2 id="labels"><a class="header" href="#labels"><code>Labels</code></a></h2>
+<p>A slice of a label image. It’s an <code>Image</code> in every other way, but each ID has its own color, and 0 is transparent.</p>
+<pre><code class="language-python">labels = bv.Labels(viewer, levels, max_tiles=500)
+labels.set_label_data_u16(lod, t, z, y, x, array)  # or set_label_data_u8; the IDs themselves
+labels.set_label_seed(0.5)                         # shuffle the colors
+labels.set_label_table(rgba_bytes)                 # or choose them: 4 bytes per ID, from 0; alpha 0 hides one
 </code></pre>
+<p>IDs are exact up to 2048 in the default atlas format. For higher ones, use <code>atlas_format="r32float"</code> and push them with <code>set_chunk_data_f32</code>.</p>
 <h2 id="volume"><a class="header" href="#volume"><code>Volume</code></a></h2>
-<p>Volume rendering via GPU ray marching, sharing the same virtual-texture back-end as <code>Image</code>.</p>
-<pre><code class="language-python">volume = bv.Volume(
-    viewer,
-    levels,
-    max_tiles=2000,
-    atlas_count=1,    # optional
-)
+<p>Volumes are ray marched, with the same constructor and tile streaming as <code>Image</code>.</p>
+<pre><code class="language-python">volume = bv.Volume(viewer, levels, max_tiles=2000)
 volume.set_contrast(min_val, max_val)
 volume.set_colormap(rgba_array)
 volume.set_relative_step_size(step)      # 1.0 = Nyquist; larger = faster, coarser
@@ -313,17 +314,12 @@ viewer.add(volume)
 volume.set_rendering(bv.Mip(attenuation=0.5))
 volume.set_rendering(bv.Iso(threshold=0.3, color=bv.SurfaceColor.Solid(1.0, 0.5, 0.0)))
 </code></pre>
-<p>A solid color is taken like those of a colormap: as linear light, unless <code>set_display_colors</code> is on.</p>
 <p>Tiles stay loaded when it changes. A rendering is set as a whole: to change one setting, pass all of them again.</p>
 <p>Projections are opaque, unless <code>colormap_alpha</code> makes the colormap’s alpha count. A MIP is then drawn around what’s inside the volume.</p>
+<p>A solid color is taken like those of a colormap: as linear light, unless <code>set_display_colors</code> is on.</p>
 <p><code>debug</code> shows how a translucent volume is drawn: <code>bv.VolumeDebug.LodTint</code>, <code>.Atlas</code> (the raw atlas) or <code>.Steps</code> (a heatmap of steps per ray).</p>
-<p>For segmentations there’s <code>bv.LabelVolume</code>, which has no renderings.</p>
-<p>Stats / tile data:</p>
-<pre><code class="language-python">loaded, visible = volume.get_stats()
-for lod, t, z, y, x, priority in volume.wanted_keys():
-    ...
-volume.set_chunk_data_u16(lod, t, z, y, x, array)
-</code></pre>
+<p>For the surfaces of labels, there’s <code>bv.LabelVolume</code>. It has no renderings, but the methods for IDs and colors that <code>Labels</code> has.</p>
+<p>Opacity, blending, transforms, clip planes, interpolation, statistics and tile loading are the same as for <code>Image</code>.</p>
 <h2 id="points-lines"><a class="header" href="#points-lines"><code>Points</code>, <code>Lines</code></a></h2>
 <p><code>Points</code> renders a point cloud; <code>Lines</code> renders segments (each vertex pair is one segment). Both are static geometry — no streaming.</p>
 <pre><code class="language-python">points = bv.Points.from_numpy(viewer, positions, colors)
@@ -391,16 +387,34 @@ layout = bv.VertexBufferLayout(
 custom = bv.Custom.new(viewer, shader, vertices.tobytes(), layout, "triangle_list")
 viewer.add(custom)
 </code></pre>
-<h2 id="tile-loading-pull-based"><a class="header" href="#tile-loading-pull-based">Tile loading (pull-based)</a></h2>
+<h2 id="tile-loading"><a class="header" href="#tile-loading">Tile loading</a></h2>
 <p>Bovista uses a <strong>pull</strong> model: each frame it publishes the tiles it wants, sorted by priority, and the application polls that set and pushes data back. There is no loader callback and no hot-path FFI; cancellation is implicit, since keys that leave the wanted set are never re-fetched.</p>
 <ul>
-<li><code>image.wanted_keys()</code> (identical on every volume class) returns a list of <code>(lod, t, z, y, x, priority)</code> tuples sorted by priority (lower = more urgent; <code>0</code> = currently viewed). <code>t</code> is the timepoint.</li>
-<li><code>image.set_chunk_data_u16(lod, t, z, y, x, array)</code> pushes a fetched tile back in. <code>array</code> is a NumPy <code>uint16</code> array shaped <code>(z, y, x)</code>.</li>
-<li><code>image.set_chunk_data_f32(...)</code> does the same with <code>float32</code> data, stored as is: contrast limits are then in the data’s own units instead of 0–1. It’s the only way to fill an <code>r32float</code> atlas.</li>
-<li><code>image.set_chunk_data_rgba8(...)</code> takes color tiles: <code>uint8</code>, shaped <code>(z, y, x, 3 or 4)</code>, with straight alpha. It needs <code>atlas_format="rgba8unorm"</code>. <code>set_chunk_data_rgba_f32(...)</code> is the same for <code>float32</code> and <code>"rgba16float"</code>. The volume classes take both too. Contrast limits (0–1 for <code>uint8</code>) and the colormap apply to each channel.</li>
+<li><code>image.wanted_keys()</code> (the same on every tiled visual) returns a list of <code>(lod, t, z, y, x, priority)</code> tuples sorted by priority (lower = more urgent; <code>0</code> = currently viewed). <code>t</code> is the timepoint.</li>
+<li><code>image.set_chunk_data_u16(lod, t, z, y, x, array)</code> pushes a tile back. There’s one for each kind of data; see below.</li>
 <li><code>image.set_desired_timepoint(t)</code> chooses the timepoint to show. Tiles of others stay cached.</li>
 <li>At most 16 tiles are uploaded per frame (<code>image.set_max_tiles_per_frame(n)</code>). If <code>image.pending_count()</code> is nonzero after a frame, draw another.</li>
 </ul>
+<h3 id="atlas-formats"><a class="header" href="#atlas-formats">Atlas formats</a></h3>
+<p><code>atlas_format</code>, for the constructors, is how the GPU keeps tiles. It decides which data you can push, and the units of <code>set_contrast</code>:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th><code>atlas_format</code></th><th>Push with</th><th>Contrast limits</th></tr>
+</thead>
+<tbody>
+<tr><td><code>"r16float"</code> (default)</td><td><code>set_chunk_data_u16</code>, <code>set_chunk_data_u8</code></td><td>0–1 for the whole range of the type</td></tr>
+<tr><td></td><td><code>set_chunk_data_f32</code>, rounded to half floats</td><td>the data’s units</td></tr>
+<tr><td><code>"r8unorm"</code></td><td><code>set_chunk_data_u8</code>; exact, at half the memory</td><td>the data’s units</td></tr>
+<tr><td><code>"r16unorm"</code></td><td><code>set_chunk_data_u16</code>; exact</td><td>the data’s units</td></tr>
+<tr><td><code>"r32float"</code></td><td><code>set_chunk_data_f32</code>, <code>set_chunk_data_u16</code>; exact, at twice the memory</td><td>the data’s units</td></tr>
+<tr><td><code>"rgba8unorm"</code></td><td><code>set_chunk_data_rgba8</code>: <code>uint8</code>, <code>(z, y, x, 3 or 4)</code></td><td>0–1, for each channel</td></tr>
+<tr><td><code>"rgba16float"</code></td><td><code>set_chunk_data_rgba_f32</code>: <code>float32</code>, <code>(z, y, x, 3 or 4)</code></td><td>the data’s units, for each channel</td></tr>
+</tbody>
+</table>
+</div>
+<p>Colors have straight alpha, and the colormap applies to each channel. Color arrays have to be C-contiguous. On GPUs without 16-bit normalized textures, <code>"r16unorm"</code> becomes <code>"r32float"</code>.</p>
+<h3 id="tiles-in-memory"><a class="header" href="#tiles-in-memory">Tiles in memory</a></h3>
 <p>When tiles are already in memory, a frame can be completed before it’s drawn: call <code>viewer.prepare()</code>, push what <code>wanted_keys()</code> returns, and repeat until it’s empty. <a href="https://github.com/aganders3/bovista/tree/main/napari-bovista"><code>napari-bovista</code></a> works this way.</p>
 <pre><code class="language-python">import numpy as np
 
@@ -411,8 +425,7 @@ def poll_tiles():
         data = level[z*cd:(z+1)*cd, y*ch:(y+1)*ch, x*cw:(x+1)*cw]
         image.set_chunk_data_u16(lod, t, z, y, x, np.asarray(data, dtype=np.uint16))
 </code></pre>
-<p><code>ProjectionMode</code> values are <code>bv.ProjectionMode.Perspective</code> and <code>bv.ProjectionMode.Orthographic</code>.</p>
-<h3 id="loader-pattern-full-example"><a class="header" href="#loader-pattern-full-example">Loader pattern (full example)</a></h3>
+<h3 id="loading-in-the-background"><a class="header" href="#loading-in-the-background">Loading in the background</a></h3>
 <p>A background thread polls <code>wanted_keys()</code> and dispatches fetches via a thread pool; results are pushed back through <code>set_chunk_data_u16</code>. The loop tracks what is in flight to avoid double-fetching; keys that leave the wanted set are never re-submitted.</p>
 <pre><code class="language-python">from concurrent.futures import ThreadPoolExecutor
 import threading
@@ -454,9 +467,6 @@ def start_loader(volume):
 
     threading.Thread(target=poll, daemon=True).start()
 </code></pre>
-<h2 id="binding-structure"><a class="header" href="#binding-structure">Binding structure</a></h2>
-<p>The Python bindings live in <code>bovista-py/src/lib.rs</code>. The <code>#[visual_methods(VisualType)]</code> proc-macro (in <code>bovista-codegen/</code>) generates the downcast + error-mapping boilerplate for empty-body methods, keeping the binding file focused on constructors and type conversion.</p>
-<p>The <code>Arc&lt;Mutex&lt;dyn Visual&gt;&gt;</code> reference type (<code>VisualRef</code>) is shared between the Python wrapper and the <code>Scene</code>, so the viewer can call <code>prepare()</code> and <code>render()</code> without the wrapper holding the lock.</p>
 
                     </main>
 
