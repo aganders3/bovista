@@ -68,8 +68,8 @@ class BovistaCanvas:
     """Whether napari loads what this one shows, and plays as fast as it draws."""
     has_pointer = True
     """Whether what follows the mouse is drawn: the brush, and the box to zoom to."""
-    has_tools = True
-    """Whether this one runs the tools that layers share, which only one canvas of a viewer may do."""
+    acts_for_viewer = True
+    """Whether this does what only one canvas of a viewer may: run the layers' tools, zoom to a box, and warn."""
 
     def __init__(
         self,
@@ -315,7 +315,7 @@ class BovistaCanvas:
             return
         self._world_units_changed = False
         units = self.viewer.layers.extent.units
-        if units is None and len(self.viewer.layers) > 0:
+        if units is None and len(self.viewer.layers) > 0 and self.acts_for_viewer:
             show_warning('Inconsistent units across layers; units will not be used for rendering.')
         for adapter in self.layer_to_visual.values():
             adapter.set_world_units(units)
@@ -370,11 +370,15 @@ class BovistaCanvas:
             self.size = self.viewer.canvas.size
 
     def _on_boxzoom(self, zoom_area: Any) -> None:
+        if not self.acts_for_viewer:
+            return
+        # both are (height, width)
         box = np.abs(np.diff(self.viewer.canvas.overlays._zoom_box.position, axis=0))
-        h, w = self.viewer.canvas.viewbox_size(self.viewer.layers)
+        viewbox = np.array(self.viewer.canvas.viewbox_size(self.viewer.layers))
         camera = self.viewer.scene.camera
-        camera.zoom = camera.zoom * np.min(np.array([w, h]) / box)
-        camera.center = tuple(np.mean(zoom_area, axis=0))
+        camera.zoom = camera.zoom * np.min(viewbox / box)
+        # the area is only that of the last two axes
+        camera.center = (*camera.center[:-2], *np.mean(zoom_area, axis=0))
 
     def _on_cursor(self, event: Any = None) -> None:
         from napari._vispy.utils.cursor import QtCursorVisual  # pure Qt helper

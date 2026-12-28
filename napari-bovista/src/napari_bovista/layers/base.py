@@ -114,7 +114,7 @@ class BovistaBaseLayer:
     def _clipping_planes(self) -> list[Any]:
         """Position and normal of each enabled plane, in data coordinates (xyz)."""
         planes = self.layer.experimental_clipping_planes.as_array()[..., ::-1]
-        if len(planes) > MAX_CLIPPING_PLANES and not self._warned_about_clipping:
+        if len(planes) > MAX_CLIPPING_PLANES and not self._warned_about_clipping and self._canvas.acts_for_viewer:
             self._warned_about_clipping = True
             show_warning(
                 f"The bovista backend only uses the first {MAX_CLIPPING_PLANES} clipping planes of '{self.layer.name}'."
@@ -153,6 +153,7 @@ class UnsupportedLayer(BovistaBaseLayer):
 
     def attach(self, canvas: BovistaCanvas) -> None:
         super().attach(canvas)
-        show_warning(
-            f"The bovista backend can't draw {type(self.layer).__name__} layers yet; '{self.layer.name}' won't be visible."
-        )
+        if canvas.acts_for_viewer:
+            show_warning(
+                f"The bovista backend can't draw {type(self.layer).__name__} layers yet; '{self.layer.name}' won't be visible."
+            )

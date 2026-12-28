@@ -165,11 +165,15 @@ class PageSession:
 
     def _start(self) -> None:
         """Show the viewer, and keep up with it."""
-        self.viewer.layers.events.inserted.connect(self._on_layer_inserted)
-        for emitter in self._emitters:
-            emitter.connect(self._on_model_change)
-        for layer in self.viewer.layers:
-            self.canvas.add_visual_for_layer(layer)
+        try:
+            self.viewer.layers.events.inserted.connect(self._on_layer_inserted)
+            for emitter in self._emitters:
+                emitter.connect(self._on_model_change)
+            for layer in self.viewer.layers:
+                self.canvas.add_visual_for_layer(layer)
+        except BaseException:
+            self.close()  # or it would go on following the viewer
+            raise
         self.canvas.update()
 
     def _make_timer(self, callback: Callable[[], None], repeats: bool = False) -> QtCore.QTimer:
@@ -205,7 +209,10 @@ class PageSession:
     # -- to the browser ----------------------------------------------------------------
     def _send_frame(self, frame: bytes | None) -> None:
         """Send a frame, or None if it looks like the last."""
-        self._send_state()
+        try:
+            self._send_state()
+        except Exception:  # PyQt would end the process
+            logger.exception('Could not update the page')
         if frame is not None:
             self._send(frame)
 
@@ -298,7 +305,7 @@ class PageSession:
 class _SecondCanvas(BovistaCanvas):
     """Shows what napari's window does, which has the tools."""
 
-    has_tools = False
+    acts_for_viewer = False
 
 
 class Session(PageSession):
@@ -325,6 +332,7 @@ class Session(PageSession):
             self.canvas._on_widget_resize()
         self.commands = commands.Commands(viewer)
         self._spectators = 0
+        self._held_keys: set[str] = set()
         self._playing: int | None = None  # the axis
         self._status_seconds = 0.0
         self._status_timer = self._make_timer(self._send_status)
@@ -337,6 +345,11 @@ class Session(PageSession):
         self._on_active_layer()
 
     def close(self) -> None:
+        for key in list(self._held_keys):  # napari would wait for these forever
+            try:
+                self._receive_key({'event': 'release', 'key': key})
+            except Exception:  # what's below still has to happen
+                logger.exception('Could not release a key')
         notification_manager.notification_ready.disconnect(self._on_notification)
         if self._has_window:
             self.viewer.canvas.events.size.disconnect(self._on_window_resize)
@@ -464,12 +477,14 @@ class Session(PageSession):
     def _receive_key(self, message: dict) -> None:
         name = message['key']
         if len(name) == 1 and name != ' ':
-            key, text = ord(name.upper()), name
+            upper = name.upper()  # which can be longer, as for ß
+            key, text = ord(upper if len(upper) == 1 else name), name
         else:
             key, text = getattr(_Qt.Key, 'Key_' + _KEYS.get(name, name), None), ' ' if name == ' ' else ''
             if key is None:
                 return
         pressed = message['event'] == 'press'
+        (self._held_keys.add if pressed else self._held_keys.discard)(name)
         event_type = QtCore.QEvent.Type.KeyPress if pressed else QtCore.QEvent.Type.KeyRelease
         event = QtGui.QKeyEvent(event_type, int(key), _modifiers(message), text)
         (self.canvas.dispatch_key_press if pressed else self.canvas.dispatch_key_release)(event)

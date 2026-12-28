@@ -197,7 +197,7 @@ class CanvasAxesOverlay(CanvasOverlay):
         ndisplay = self.viewer.dims.ndisplay
         frame = camera_frame_xyz(self.viewer.scene.camera, ndisplay)
         basis = np.stack([frame['right'], -frame['up'], frame['back']], axis=1)  # to x, y down, towards the viewer
-        axes = np.eye(3)[:ndisplay] @ basis
+        axes = np.eye(3)[: len(self.viewer.dims.displayed)] @ basis  # 2D data has two, also in 3D
         middle = 0.65 * axes.sum(axis=0) if ndisplay == 2 else np.zeros(3)
 
         def project(points: Any) -> list[QPointF]:

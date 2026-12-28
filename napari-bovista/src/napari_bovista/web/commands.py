@@ -95,7 +95,12 @@ class Commands:
             viewer._new_labels()
             return
         add = {'points': viewer.add_points, 'shapes': viewer.add_shapes}[kind]
-        layer = add(ndim=max(viewer.dims.ndim, 2), scale=viewer.layers.extent.step)
+        # like napari's own buttons
+        if viewer.layers.selection:
+            scale = viewer.layers.get_extent(viewer.layers.selection).step
+        else:
+            scale = (1,) * max(viewer.dims.ndim, 2)
+        layer = add(ndim=len(scale), scale=scale, units=viewer.layers.extent.units)
         layer.mode = {'points': 'add', 'shapes': 'add_rectangle'}[kind]
 
     # -- one layer ---------------------------------------------------------------------

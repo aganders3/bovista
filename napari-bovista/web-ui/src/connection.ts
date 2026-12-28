@@ -144,6 +144,10 @@ function onMessage(message: Record<string, any>) {
     case 'reload':
       location.reload();
       break;
+    case 'failed':
+      hasStopped = true;
+      stop("napari can't be shown", rest.message);
+      break;
     case 'full':
       hasStopped = true;
       stop('Too many people are watching', 'Try again when someone has left.');

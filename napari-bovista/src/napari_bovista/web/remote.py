@@ -11,9 +11,12 @@ import hashlib
 import itertools
 import json
 import threading
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 # How much chunk data goes in one frame. More makes data appear in fewer frames,
 # but nothing else can happen until such a message is received and drawn.
@@ -109,15 +112,20 @@ def encode(message: dict[str, Any]) -> bytes:
 class RemoteVisual:
     """A visual in the browser. Any ``set_...`` method is passed on to it."""
 
-    def __init__(self, viewer: RemoteViewer, visual_id: int, chunk_bytes: int = 0) -> None:
+    def __init__(
+        self, viewer: RemoteViewer, visual_id: int, chunk_bytes: int = 0, grids: Sequence[tuple[int, ...]] = ()
+    ) -> None:
+        """``grids`` are how many chunks each level has along z, y and x."""
         self._viewer = viewer
         self._id = visual_id
         self._state: dict[str, tuple] = {}
         self._lock = threading.Lock()  # chunks are set from worker threads
         self._chunks_per_frame = max(1, CHUNK_BYTES_PER_FRAME // max(chunk_bytes, 1))
         self._wanted: list[tuple] = []
-        self._supplied: set[tuple] = set()
-        """Chunks sent since the browser last told us what it wants."""
+        self._grids = grids
+        self._supplied: dict[tuple, bool] = {}
+        """Chunks that the browser may still ask for, as it had to answer before it got them.
+        Whether each has been sent, as those from threads can be too late for a frame."""
 
     def __getattr__(self, name: str) -> Any:
         if not name.startswith('set_'):
@@ -146,7 +154,7 @@ class RemoteVisual:
     # -- chunks ------------------------------------------------------------------
     def _supply(self, method: str, *args: Any) -> None:
         with self._lock:
-            self._supplied.add(args[:5])
+            self._supplied[args[:5]] = False
         # copied, as the layer's data may change before this is sent
         self._viewer._record('call', self._id, method, [*map(int, args[:5]), np.array(args[5], order='C')])
 
@@ -160,13 +168,26 @@ class RemoteVisual:
     def pending_count(self) -> int:
         return 0  # the browser reports what's left
 
+    def _on_sent(self, key: tuple) -> None:
+        with self._lock:
+            self._supplied[key] = True
+
+    def _exists(self, key: tuple) -> bool:
+        level, _, *index = key[:5]
+        return (
+            all(type(i) is int for i in key) and 0 <= level < len(self._grids)
+            and all(0 <= i < n for i, n in zip(index, self._grids[level], strict=True))
+        )
+
     def _on_wanted(self, flat: list[int]) -> bool:
         """Takes the browser's answer to a frame. Returns True if it's news."""
         wanted = [tuple(flat[i : i + 6]) for i in range(0, len(flat), 6)]
+        # anyone who looks on can answer anything
+        wanted = [key for key in wanted if self._exists(key)]
         with self._lock:
             changed = {key[:5] for key in wanted} != {key[:5] for key in self._wanted}
             self._wanted = wanted
-            self._supplied.clear()
+            self._supplied = {key: False for key, is_sent in self._supplied.items() if not is_sent}
         return changed and bool(wanted)
 
     def __del__(self) -> None:
@@ -205,7 +226,12 @@ class RemoteViewer:
             int(max_tiles), 1, atlas_format,
         ])
         voxel_bytes = {'r8unorm': 1, 'r16unorm': 2, 'rgba16float': 16}.get(atlas_format, 4)  # as they're sent
-        visual = RemoteVisual(self, visual_id, voxel_bytes * int(np.prod(levels[0].chunk_size)))
+        visual = RemoteVisual(
+            self, visual_id, voxel_bytes * int(np.prod(levels[0].chunk_size)),
+            [tuple(-(-n // t) for n, t in zip(v.volume_size, v.chunk_size, strict=True)) for v in levels],
+        )
+        # A frame only has so many as it is. If bovista kept some for later ones, nothing would ask for those.
+        visual.set_max_tiles_per_frame(2**31)
         self._streaming[visual_id] = weakref.ref(visual)
         return visual
 
@@ -232,7 +258,12 @@ class RemoteViewer:
         """Everything since the last time, as a message."""
         operations = []
         for _ in range(len(self._operations)):  # leaves what threads add meanwhile
-            operations.append(self._operations.pop(0))
+            operation = self._operations.pop(0)
+            operations.append(operation)
+            if operation[0] == 'call' and operation[2].startswith('set_chunk_data_'):
+                visual = self._streaming[operation[1]]()
+                if visual is not None:
+                    visual._on_sent(tuple(operation[3][:5]))
         return encode({'operations': operations, 'scene': self._scene})
 
     def on_wanted(self, wanted: dict[str, list[int]]) -> bool:

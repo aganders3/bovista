@@ -175,6 +175,49 @@ def test_one_frame_has_a_limited_amount_of_chunks(show, qtbot, monkeypatch):
     assert sorted(sent) == sorted(list(k[:5]) for k in keys)
 
 
+def test_no_chunk_is_sent_twice(show, qtbot, monkeypatch):
+    """If it's read once a frame is on its way, the answer to that still asks for it."""
+    import threading
+
+    from napari_bovista.chunks import PyramidSource
+
+    is_sent, read = threading.Event(), PyramidSource.read
+
+    def read_late(self, *key):
+        is_sent.wait(5)
+        return read(self, *key)
+
+    monkeypatch.setattr(PyramidSource, 'read', read_late)
+    viewer = ViewerModel()
+    viewer.add_image([np.zeros((512, 512), np.uint8), np.zeros((256, 256), np.uint8)], multiscale=True)
+    page = show(viewer)
+    page.next_frame(qtbot)
+    ((visual_id, _),) = page.frames[-1]['scene']['visuals']
+    keys = [[0, 0, 0, y, x, 0] for y in range(2) for x in range(2)]
+    wanted = {str(visual_id): sum(keys, [])}
+    page.next_frame(qtbot, wanted)
+    assert not page.calls('set_chunk_data_u8')
+    is_sent.set()
+    (adapter,) = page.session.canvas.layer_to_visual.values()
+    qtbot.waitUntil(lambda: all(future.done() for future in adapter._loading.values()))
+    page.next_frame(qtbot, wanted)
+    qtbot.wait(100)
+    page.session.receive({'type': 'drawn', 'wanted': {}})
+    qtbot.wait(100)
+    sent = [op[-1][:5] for f in page.frames for op in f['operations'] if op[-2] == 'set_chunk_data_u8']
+    assert sorted(sent) == [key[:5] for key in keys]
+
+
+def test_the_page_uploads_all_it_gets(show, qtbot):
+    """Nothing would ask it to draw again for the rest."""
+    viewer = ViewerModel()
+    viewer.add_image([np.zeros((512, 512), np.uint8), np.zeros((256, 256), np.uint8)], multiscale=True)
+    page = show(viewer)
+    page.next_frame(qtbot)
+    ((*_, (limit,)),) = page.calls('set_max_tiles_per_frame')
+    assert limit * 256 * 256 > remote.CHUNK_BYTES_PER_FRAME
+
+
 def test_removed_layers_are_deleted_in_the_page(show, qtbot):
     viewer = ViewerModel()
     viewer.add_image(np.zeros((20, 20)))
@@ -215,6 +258,43 @@ def test_wheel_and_keys(show):
     for event in ('press', 'release'):
         page.session.receive({'type': 'key', 'event': event, 'key': 'v', 'modifiers': []})
     assert not layer.visible
+
+
+@pytest.mark.parametrize('key', ['ß', 'ŉ', 'é', '中', '😀', 'Dead', 'AltGraph', ''])
+def test_any_key_can_be_pressed(show, key):
+    page = show(ViewerModel())
+    for event in ('press', 'release'):
+        page.session.receive({'type': 'key', 'event': event, 'key': key, 'modifiers': []})
+
+
+def test_closing_the_page_releases_keys(qtbot):
+    viewer = ViewerModel()
+    layer = viewer.add_labels(np.zeros((20, 30), int))
+    layer.mode = 'paint'
+    page = Page(viewer)
+    page.session.receive({'type': 'key', 'event': 'press', 'key': ' ', 'modifiers': []})
+    assert layer.mode == 'pan_zoom'  # while it's held
+    page.session.close()
+    assert layer.mode == 'paint'
+
+
+@pytest.mark.parametrize('ndisplay', [2, 3])
+def test_zooming_to_a_box(show, qtbot, ndisplay):
+    """The box fits exactly, however many pages there are."""
+    from napari_bovista.web.spectator import SpectatorSession
+
+    viewer = ViewerModel(ndisplay=ndisplay)
+    viewer.add_image(np.zeros((5, 200, 300)))
+    page = show(viewer)
+    spectator = SpectatorSession(viewer, lambda message: None, SIZE)
+    try:
+        zoom, center = viewer.camera.zoom, viewer.camera.center
+        for event, x, y in (('press', 50, 50), ('move', 250, 90), ('release', 250, 90)):
+            page.mouse(event, x, y, modifiers=['Alt'])
+        assert viewer.camera.zoom == pytest.approx(zoom * 300 / 200)
+        assert viewer.camera.center[0] == center[0]
+    finally:
+        spectator.close()
 
 
 @pytest.mark.parametrize('ndisplay', [2, 3])
@@ -398,6 +478,16 @@ def test_new_layers(show):
     for kind in ('labels', 'points', 'shapes'):
         page.command('new_layer', kind=kind)
         assert type(viewer.layers[-1]).__name__.lower() == kind
+
+
+def test_new_layers_keep_the_units(show):
+    viewer = ViewerModel()
+    viewer.add_image(np.zeros((5, 20, 30)), scale=(2, 1, 1), units='um')
+    page = show(viewer)
+    for kind in ('labels', 'points', 'shapes'):
+        page.command('new_layer', kind=kind)
+        assert viewer.layers.extent.units == viewer.layers[0].units
+        np.testing.assert_array_equal(viewer.layers[-1].scale, (2, 1, 1))
 
 
 def test_labels_commands(show):
@@ -619,6 +709,39 @@ def test_only_what_changed_is_sent(show, qtbot):
     page.next_frame(qtbot)
     (message,) = [m for m in page.messages if m['type'] == 'state']
     assert set(message) == {'type', 'zoom'}
+
+
+def test_a_page_that_cannot_be_shown(server, monkeypatch):
+    """It's told why, nothing of it is left, and the next one works."""
+    from napari_bovista.canvas import BovistaCanvas
+
+    def fail(self, layer):
+        raise RuntimeError('no such layer')
+
+    sent = []
+    server._send = lambda socket, message, is_last=False: sent.append((message, is_last))
+    events = server.viewer.layers.events.inserted
+    before = len(events.callbacks)
+    page = SimpleNamespace(is_view=False, is_over=False)
+    server._on_message(page, {'type': 'hello'})  # without its size
+    assert sent[-1][0]['type'] == 'failed'
+    with monkeypatch.context() as patch:
+        patch.setattr(BovistaCanvas, 'add_visual_for_layer', fail)
+        server._on_message(page, {'type': 'hello', **SIZE})
+    assert sent[-1] == ({'type': 'failed', 'message': 'no such layer'}, True)
+    assert server.session is None
+    assert len(events.callbacks) == before
+    server._on_message(page, {'type': 'hello', **SIZE})
+    assert server.session is not None
+
+
+def test_errors_do_not_end_the_program(show, capsys):
+    from napari_bovista.web.__main__ import report
+
+    page = show(ViewerModel())
+    error = ValueError('something')
+    report(ValueError, error, None)
+    assert page.last('notice')['message'] == 'ValueError: something'
 
 
 def test_opening_keeps_the_angles(server):

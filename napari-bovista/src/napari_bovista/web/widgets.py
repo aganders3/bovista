@@ -84,9 +84,15 @@ class PageWidget(CanvasWidget):
 
     def on_drawn(self, answer: dict[str, Any]) -> None:
         """The page has shown a message."""
+        if not self._unanswered:
+            return  # it has only had one answer for each, so it's making this up
         self._unanswered -= 1
+        self._on_answer(answer)
         if self._needs_frame:
             self._continue()
+
+    def _on_answer(self, answer: dict[str, Any]) -> None:
+        """What else the page said."""
 
 
 class RemoteWidget(PageWidget):
@@ -104,11 +110,10 @@ class RemoteWidget(PageWidget):
         self._draw_scene(gpu)
         return gpu.flush()
 
-    def on_drawn(self, answer: dict[str, Any]) -> None:
+    def _on_answer(self, answer: dict[str, Any]) -> None:
         # it also says which chunks it's missing
         if self._ready_gpu().on_wanted(answer.get('wanted', {})):
             self._needs_frame = True
-        super().on_drawn(answer)
 
     def render_to_qimage(self) -> QtGui.QImage:
         raise NotImplementedError('the frames of a web canvas are only in the browser')
@@ -161,11 +166,10 @@ class VideoWidget(PageWidget):
         self._continue()  # with the next one, or a new frame if there is one by then
         return encode_strip(self._frame, top)
 
-    def on_drawn(self, answer: dict[str, Any]) -> None:
+    def _on_answer(self, answer: dict[str, Any]) -> None:
         if answer.get('failed'):  # so it can't show those that build on it either
             self._encoder.restart()
             self._frame = None
             self._needs_frame = True
-        super().on_drawn(answer)
         if self._next_row is not None:
             self._continue()

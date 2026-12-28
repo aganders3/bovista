@@ -22,7 +22,7 @@ _BLENDINGS = ['translucent', 'translucent_no_depth', 'additive', 'minimum', 'opa
 _RENDERINGS = ['mip', 'attenuated_mip', 'minip', 'average', 'translucent', 'additive', 'iso']
 _NAMES = {
     'mip': 'Maximum', 'attenuated_mip': 'Attenuated maximum', 'minip': 'Minimum', 'iso': 'Isosurface',
-    'translucent_no_depth': 'Translucent, no depth', 'iso_categorical': 'Isosurface',
+    'translucent_no_depth': 'Translucent, no depth',
     'rescale_linear': 'Shrink linearly', 'rescale_spherical': 'Shrink like spheres', 'none': 'None',
 }
 _OVERLAYS = {'bounding_box': 'Bounding box', 'name_overlay': 'Name', 'colorbar': 'Color bar'}
@@ -150,9 +150,7 @@ def _describe_image(panel: _Panel, in_3d: bool) -> None:
 def _describe_labels(panel: _Panel, in_3d: bool) -> None:
     layer = panel.layer
     dtype = np.dtype(layer.dtype)
-    if in_3d:
-        panel.select('rendering', 'Rendering', ['iso_categorical', 'translucent'])
-    else:
+    if not in_3d:  # there, bovista only has one way to draw them
         panel.range('contour', 'Outline', 0, 10, hint='Thickness in pixels; 0 fills labels.')
     panel.switch('show_selected_label', 'Only the selected label')
     panel.section = 'Drawing'
