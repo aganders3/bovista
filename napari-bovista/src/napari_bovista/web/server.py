@@ -40,6 +40,17 @@ class _Socket(tornado.websocket.WebSocketHandler):
         self._server._received.emit(self, {'type': 'closed'})
 
 
+class _Settings(tornado.web.RequestHandler):
+    """What the page needs to know before it connects."""
+
+    def initialize(self, server: WebServer) -> None:
+        self._server = server
+
+    def get(self) -> None:
+        self.set_header('Cache-Control', 'no-store')
+        self.write({'render': self._server.render})
+
+
 class _Files(tornado.web.StaticFileHandler):
     def set_extra_headers(self, path: str) -> None:
         self.set_header('Cache-Control', 'no-cache')
@@ -54,13 +65,20 @@ class WebServer(QtCore.QObject):
 
     _received = QtCore.Signal(object, object)
 
-    def __init__(self, viewer: ViewerModel, port: int = 8765, address: str = '127.0.0.1') -> None:
+    def __init__(
+        self, viewer: ViewerModel, port: int = 8765, address: str = '127.0.0.1', render: str = 'browser'
+    ) -> None:
         super().__init__()
-        if not (STATIC / 'pkg' / 'bovista.js').exists():
+        if render not in {'browser', 'server'}:
+            raise ValueError(f"render must be 'browser' or 'server', not {render!r}")
+        if render == 'server':
+            import napari_bovista.web.video  # noqa: F401 - fail now if PyAV isn't installed
+        elif not (STATIC / 'pkg' / 'bovista.js').exists():
             raise FileNotFoundError(
                 f"bovista isn't built for browsers. In its repository, run: ./build_wasm.sh {STATIC / 'pkg'}"
             )
         self.viewer = viewer
+        self.render = render
         self.session: Session | None = None
         self._socket: _Socket | None = None
         self._was_shown = False
@@ -88,6 +106,7 @@ class WebServer(QtCore.QObject):
             app = tornado.web.Application(
                 [
                     ('/socket', _Socket, {'server': self}),
+                    ('/settings.json', _Settings, {'server': self}),
                     ('/(.*)', _Files, {'path': str(STATIC), 'default_filename': 'index.html'}),
                 ],
                 websocket_max_message_size=2**24,  # of what the page sends
@@ -126,7 +145,7 @@ class WebServer(QtCore.QObject):
                 self._send(self._socket, {'type': 'replaced'})
             self._end_session()
             self._socket = socket
-            self.session = Session(self.viewer, lambda m: self._send(socket, m), message)
+            self.session = Session(self.viewer, lambda m: self._send(socket, m), message, self.render)
             if not self._was_shown:
                 self._was_shown = True
                 self.viewer.reset_view()  # the canvas has its real size now
@@ -146,10 +165,14 @@ class WebServer(QtCore.QObject):
         self.session = self._socket = None
 
 
-def serve(viewer: ViewerModel, port: int = 8765, address: str = '127.0.0.1') -> WebServer:
+def serve(
+    viewer: ViewerModel, port: int = 8765, address: str = '127.0.0.1', render: str = 'browser'
+) -> WebServer:
     """Show ``viewer`` at the returned server's ``url``, until its ``close()``.
 
     ``viewer`` is a ``ViewerModel``, without a window. Port 0 picks a free one. Anyone
-    who can reach ``address`` can see and change the viewer.
+    who can reach ``address`` can see and change the viewer. ``render`` is what draws
+    the frames: the page ('browser', which gets the data that's in view), or this
+    process ('server', which sends video).
     """
-    return WebServer(viewer, port, address)
+    return WebServer(viewer, port, address, render)

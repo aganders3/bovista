@@ -1,0 +1,79 @@
+// Draws the frames that Python describes with bovista. ../remote.py explains them.
+import init, * as bovista from './pkg/bovista.js';
+
+let viewer;
+const visuals = new Map(); // by the id Python gave them
+
+/** bovista has the same methods in both languages, in the usual style of each. */
+function findMethod(visual, name) {
+  const camel = name.replace(/_([a-z0-9])/g, (_, c) => c.toUpperCase());
+  const method = visual[camel] ?? visual[name];
+  if (!method) throw new Error(`${visual.constructor.name} has no ${camel}`);
+  return method.bind(visual);
+}
+
+const operations = {
+  create(id, className, args) {
+    const [levels, ...rest] = args;
+    if (levels) args = [levels.map((level) => new bovista.LevelMetadata(...level)), ...rest];
+    visuals.set(id, new bovista[className](viewer, ...args));
+  },
+  call(id, name, args) {
+    const last = args.at(-1);
+    // Python's arrays know their shape, those here need it as arguments
+    if (name.startsWith('set_chunk_data')) args = [...args, ...last.shape];
+    if (name === 'set_texture') args = last ? [last, last.shape[1], last.shape[0]] : [undefined, 0, 0];
+    findMethod(visuals.get(id), name)(...args);
+  },
+  delete(id) {
+    visuals.get(id)?.free();
+    visuals.delete(id);
+  },
+};
+
+function draw(canvas, fail, { operations: list, scene }) {
+  viewer.clearScene();
+  for (const [kind, ...args] of list) {
+    try {
+      operations[kind](...args);
+    } catch (error) {
+      fail(new Error(`${kind} ${args[1] ?? ''}: ${error}`));
+    }
+  }
+  const [width, height] = scene.size;
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+    viewer.resize(width, height);
+  }
+  viewer.setBackgroundColor(...scene.background);
+  if (scene.camera) {
+    const { args, ortho_height, fov_y, mirrored, aspect_ratio } = scene.camera;
+    viewer.setCamera(...args, ortho_height, fov_y, mirrored, aspect_ratio);
+  }
+  for (const [id, viewport] of scene.visuals) visuals.get(id)?.addTo(viewer, viewport ?? undefined);
+  viewer.renderFrame();
+
+  const wanted = {};
+  for (const [id] of scene.visuals) {
+    const keys = visuals.get(id)?.wantedKeys?.();
+    if (keys?.length) wanted[id] = Array.from(keys);
+  }
+  return { wanted };
+}
+
+export async function start(canvas, fail) {
+  if (!navigator.gpu) throw new Error("This browser doesn't support WebGPU.");
+  await init();
+  viewer = await bovista.Viewer.new(canvas.id);
+  return (message) => new Promise((resolve) => {
+    requestAnimationFrame(() => {
+      try {
+        resolve(draw(canvas, fail, message));
+      } catch (error) {
+        fail(error);
+        resolve({ wanted: {} });
+      }
+    });
+  });
+}
