@@ -67,7 +67,7 @@ function Entry({ cells, isRunning, onRun }: { cells: ConsoleCell[]; isRunning: b
   const input = useRef<HTMLTextAreaElement>(null);
   const [lines, setLines] = useState(1);
   const [choice, setChoice] = useState<{ start: number; matches: string[]; at: number }>();
-  const asked = useRef<{ request: number; text: string }>(undefined);
+  const asked = useRef<number>(undefined); // the latest request for completions
   const entered = useRef<string>(undefined); // sent, but not yet running
   const recalled = useRef<{ index: number; draft: string }>(undefined);
   const incomplete = useStore((s) => s.console!.incomplete);
@@ -108,7 +108,7 @@ function Entry({ cells, isRunning, onRun }: { cells: ConsoleCell[]; isRunning: b
     entered.current = undefined;
   }, [incomplete]); // eslint-disable-line
   useEffect(() => {
-    if (!completions || completions.request !== asked.current?.request) return;
+    if (!completions || completions.request !== asked.current) return;
     const { start, matches } = completions;
     if (matches.length === 1) insert(matches[0], start);
     else if (matches.length) setChoice({ start, matches, at: 0 });
@@ -147,7 +147,7 @@ function Entry({ cells, isRunning, onRun }: { cells: ConsoleCell[]; isRunning: b
         const before = value.slice(0, start);
         if (!before.slice(before.lastIndexOf('\n') + 1).trim()) return insert('    ');
         if (isRunning) return;
-        asked.current = { request: ++lastRequest, text: value };
+        asked.current = ++lastRequest;
         send({ type: 'console_complete', code: before, request: lastRequest });
       });
     }

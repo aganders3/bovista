@@ -57,7 +57,7 @@ pub fn push_tile(pending: &PendingChunks, wanted: &Wanted, key: TileKey, data: T
 }
 
 /// Per-prepare timing + counts. Refreshed by every `prepare` /
-/// `prepare_volume` call, exposed via `VolumeVisual::stats()` /
+/// `prepare_volume` call, exposed via `Volume::stats()` /
 /// `Image::stats()` for performance diagnostics. Read it from
 /// the render loop after `scene.prepare` returns; it reflects the
 /// most recent prepare.
@@ -557,29 +557,6 @@ impl VirtualTextureData {
     /// Ask for nothing until the next prepare.
     pub fn stop_loading(&mut self) {
         self.wanted.lock().unwrap().clear();
-    }
-
-    /// Drop all resident tiles. Now that `TileKey` includes `t`, the
-    /// preferred way to switch timepoints is `set_desired_timepoint(t)` —
-    /// adjacent t's stay resident in the atlas as cache and the page table
-    /// flips atomically once the new t is fully loaded (no flicker).
-    /// `clear_atlas` is retained for unusual cases where the underlying
-    /// data shape itself has changed.
-    pub fn clear_atlas(&mut self, queue: &Queue) {
-        // Clear every page-table entry that's been written.
-        for spatial in self.last_written_slot.keys() {
-            self.page_table.clear(queue, spatial.lod_level, spatial.z, spatial.y, spatial.x);
-        }
-        self.last_written_slot.clear();
-        self.slot_map.clear();
-        self.tile_info.clear();
-        self.lru_map.clear();
-        self.rejected.clear();
-        self.wanted.lock().unwrap().clear();
-        self.pending_chunks.lock().unwrap().clear();
-        for alloc in &mut self.atlas_allocators {
-            alloc.reset();
-        }
     }
 
     fn process_pending_chunks(&mut self, queue: &Queue) {

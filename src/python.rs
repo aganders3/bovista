@@ -557,22 +557,10 @@ impl PyViewer {
     }
 }
 
-/// Base trait for Python visual wrappers (currently unused but kept for potential future use)
-#[allow(dead_code)]
-trait PyVisualWrapper {
-    fn get_inner(&self) -> VisualRef;
-}
-
 /// Python wrapper for Points
 #[pyclass(name = "Points")]
 pub struct PyPoints {
     inner: VisualRef,
-}
-
-impl PyVisualWrapper for PyPoints {
-    fn get_inner(&self) -> VisualRef {
-        self.inner.clone()
-    }
 }
 
 #[pymethods]
@@ -606,7 +594,7 @@ impl PyPoints {
         let mut vertices = Vec::with_capacity(n_points);
 
         for i in 0..n_points {
-            vertices.push(crate::visuals::points::PointVertex {
+            vertices.push(crate::visuals::primitives::ColorVertex {
                 position: [pos_array[[i, 0, 0]], pos_array[[i, 0, 1]], pos_array[[i, 0, 2]]],
                 color: [col_array[[i, 0, 0]], col_array[[i, 0, 1]], col_array[[i, 0, 2]]],
             });
@@ -647,12 +635,6 @@ impl PyPoints {
 #[pyclass(name = "Lines")]
 pub struct PyLines {
     inner: VisualRef,
-}
-
-impl PyVisualWrapper for PyLines {
-    fn get_inner(&self) -> VisualRef {
-        self.inner.clone()
-    }
 }
 
 #[pymethods]
@@ -747,12 +729,6 @@ impl PyLevelMetadata {
 #[pyclass(name = "Custom")]
 pub struct PyCustom {
     inner: VisualRef,
-}
-
-impl PyVisualWrapper for PyCustom {
-    fn get_inner(&self) -> VisualRef {
-        self.inner.clone()
-    }
 }
 
 #[pymethods]
@@ -957,10 +933,6 @@ macro_rules! py_vt_visual {
             atlas_format: wgpu::TextureFormat,
         }
 
-        impl PyVisualWrapper for $wrapper {
-            fn get_inner(&self) -> VisualRef { self.inner.clone() }
-        }
-
         impl $wrapper {
             fn push_tile(&self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, tile: TileData) {
                 push_tile(&self.pending_chunks, &self.wanted, TileKey { lod_level, t, z, y, x }, tile);
@@ -1005,7 +977,6 @@ macro_rules! py_vt_visual {
 
                 let visual = $rust_ty::with_format(
                     renderer.device(),
-                    renderer.queue(),
                     renderer.surface_format(),
                     renderer.camera_bind_group_layout(),
                     rust_levels,
@@ -1015,7 +986,7 @@ macro_rules! py_vt_visual {
                 );
 
                 let atlas_format = visual.atlas_format();
-                let pending_chunks = visual.pending_chunks().unwrap();
+                let pending_chunks = visual.pending_chunks();
                 let wanted = visual.wanted_handle();
                 let inner = Arc::new(Mutex::new(visual));
                 Ok(Self { inner, pending_chunks, wanted, atlas_format })

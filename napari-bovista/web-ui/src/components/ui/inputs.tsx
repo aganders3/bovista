@@ -83,14 +83,14 @@ export function Switch(props: ComponentProps<typeof SwitchPrimitive.Root>) {
   );
 }
 
-export function Select({ value, onChange, options, label, className }: {
-  value: string; onChange: (value: string) => void; options: [string, string][]; label: string; className?: string;
+export function Select({ value, onChange, options, label }: {
+  value: string; onChange: (value: string) => void; options: [string, string][]; label: string;
 }) {
   return (
     <SelectPrimitive.Root value={value} onValueChange={onChange}>
       <SelectPrimitive.Trigger
         aria-label={label}
-        className={cn(FIELD, 'flex w-full min-w-0 items-center justify-between gap-1 text-left', className)}
+        className={cn(FIELD, 'flex w-full min-w-0 items-center justify-between gap-1 text-left')}
       >
         <span className="truncate"><SelectPrimitive.Value /></span>
         <ChevronDown className="text-muted-foreground size-3.5 shrink-0" />

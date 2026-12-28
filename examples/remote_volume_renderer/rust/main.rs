@@ -210,11 +210,8 @@ fn main() {
     ));
     let flush_diag = Arc::new(FlushDiag::new());
 
-    // Current timepoint handle for the shared loader (parity slot; tile reads
-    // use key.t). The per-tile diagnostics hook bridges to this binary's
-    // FlushDiag, using view_state's clock so flush_t0_ns and arrival times
-    // share an origin.
-    let current_t = Arc::new(AtomicU32::new(0));
+    // The per-tile diagnostics hook bridges to this binary's FlushDiag, using
+    // view_state's clock so flush_t0_ns and arrival times share an origin.
     let tile_hook: ome_zarr::TileHook = {
         let flush_diag = flush_diag.clone();
         let view_state = view_state.clone();
@@ -223,7 +220,7 @@ fn main() {
         })
     };
 
-    let setup = match ome_zarr::open(&zarr_arg, current_t.clone(), tile_hook,
+    let setup = match ome_zarr::open(&zarr_arg, tile_hook,
                                        max_inflight) {
         Ok(s) => s,
         Err(e) => {
@@ -236,7 +233,7 @@ fn main() {
     let queue_count_at = setup.queue_count_at.clone();
 
     let mut volume = Volume::new(
-        renderer.device(), renderer.queue(), renderer.surface_format(),
+        renderer.device(), renderer.surface_format(),
         renderer.camera_bind_group_layout(),
         setup.lods.clone(), cache_capacity as usize, atlas_count,
     );
@@ -253,7 +250,7 @@ fn main() {
         "[orbit] render mode: {:?} (--attenuation={} --iso-threshold={})",
         mode, mip_attenuation, iso_threshold,
     );
-    *setup.pending_slot.lock().unwrap() = Some(volume.pending_chunks().unwrap());
+    *setup.pending_slot.lock().unwrap() = Some(volume.pending_chunks());
     *setup.wanted_slot.lock().unwrap() = Some(volume.wanted_handle());
     // Background-prefetch the next `--prefetch` timepoints. Workers
     // pull current-t first (priority 0) and only fetch prefetch keys
@@ -398,7 +395,6 @@ fn main() {
                 // No clear, no flicker — adjacent timepoints stay resident
                 // in the atlas as a free cache.
                 v.set_desired_timepoint(view_state.timepoint());
-                current_t.store(view_state.timepoint(), Ordering::Relaxed);
                 last_t_gen = gen;
                 let t_ns = view_state.ns_since_start();
                 flush_diag.start(t_ns);
@@ -501,19 +497,16 @@ fn main() {
             let elapsed_ms = (now_ns.saturating_sub(flush_started_ns)) / 1_000_000;
 
             // One-shot [loaded] snapshot 150 ms after flush start: this is
-            // long enough for the initial visible-set load to complete (cache
-            // hits + GPU upload) but short enough that camera-orbit-driven
+            // long enough for the initial visible-set load to complete, but short enough that camera-orbit-driven
             // discoveries haven't polluted the count yet. Captures the
             // "how snappy did t-change feel?" answer.
             let tiles = flush_diag.tiles_loaded.load(Ordering::Relaxed);
             if !printed_loaded_snapshot && elapsed_ms >= 150 {
-                let hits   = flush_diag.cache_hits.load(Ordering::Relaxed);
-                let misses = flush_diag.cache_misses.load(Ordering::Relaxed);
                 let dec_ns = flush_diag.decode_ns_total.load(Ordering::Relaxed);
                 let up_ns  = flush_diag.upload_ns_total.load(Ordering::Relaxed);
                 println!(
-                    "[loaded] @{} ms: {} tiles ({} hit / {} miss) | decode {:.0} ms | upload {:.0} ms",
-                    elapsed_ms, tiles, hits, misses,
+                    "[loaded] @{} ms: {} tiles | decode {:.0} ms | upload {:.0} ms",
+                    elapsed_ms, tiles,
                     dec_ns as f64 / 1e6,
                     up_ns as f64 / 1e6,
                 );
@@ -560,14 +553,11 @@ fn print_flush_summary(diag: &FlushDiag, reason: &str) {
     let last   = diag.last_arrival_ns.load(Ordering::Relaxed);
     let dec_ns = diag.decode_ns_total.load(Ordering::Relaxed);
     let up_ns  = diag.upload_ns_total.load(Ordering::Relaxed);
-    let hits   = diag.cache_hits.load(Ordering::Relaxed);
-    let misses = diag.cache_misses.load(Ordering::Relaxed);
     println!(
-        "[flush:{}] {} tiles ({} hit / {} miss = {:.0}%) | first {:.0} ms last {:.0} ms | \
+        "[flush:{}] {} tiles | first {:.0} ms last {:.0} ms | \
          decode {:.0} ms ({:.1} ms/tile) | upload {:.0} ms",
         reason,
-        tiles, hits, misses,
-        100.0 * hits as f64 / tiles as f64,
+        tiles,
         first as f64 / 1e6,
         last as f64 / 1e6,
         dec_ns as f64 / 1e6,
@@ -762,8 +752,8 @@ struct ViewState {
     /// loader reads this for every tile request; the render loop watches
     /// `t_generation` and flushes the atlas when it bumps.
     timepoint:    AtomicU32,
-    /// Increments whenever `timepoint` changes so the render loop can call
-    /// VolumeVisual::clear_atlas() once per change (rather than every frame).
+    /// Increments whenever `timepoint` changes, so that the render loop only handles each
+    /// change once.
     t_generation: AtomicU32,
     /// Wall-clock origin for relative timestamps used by FlushDiag.
     program_start: Instant,
@@ -885,10 +875,6 @@ struct FlushDiag {
     first_arrival_ns: AtomicU64,
     /// ns of GPU upload time accrued in scene.prepare() since flush.
     upload_ns_total: AtomicU64,
-    /// Tile arrivals that came from the prefetch cache (decode_ns = 0).
-    cache_hits:   AtomicU32,
-    /// Tile arrivals from a real worker decode.
-    cache_misses: AtomicU32,
 }
 
 impl FlushDiag {
@@ -900,8 +886,6 @@ impl FlushDiag {
             last_arrival_ns:  AtomicU64::new(0),
             first_arrival_ns: AtomicU64::new(0),
             upload_ns_total:  AtomicU64::new(0),
-            cache_hits:       AtomicU32::new(0),
-            cache_misses:     AtomicU32::new(0),
         }
     }
 
@@ -911,8 +895,6 @@ impl FlushDiag {
         self.last_arrival_ns.store(0, Ordering::Relaxed);
         self.first_arrival_ns.store(0, Ordering::Relaxed);
         self.upload_ns_total.store(0, Ordering::Relaxed);
-        self.cache_hits.store(0, Ordering::Relaxed);
-        self.cache_misses.store(0, Ordering::Relaxed);
         self.flush_t0_ns.store(t_ns, Ordering::Relaxed);
     }
 
@@ -921,11 +903,6 @@ impl FlushDiag {
         if t0 == 0 { return; }
         self.tiles_loaded.fetch_add(1, Ordering::Relaxed);
         self.decode_ns_total.fetch_add(decode_ns, Ordering::Relaxed);
-        if decode_ns == 0 {
-            self.cache_hits.fetch_add(1, Ordering::Relaxed);
-        } else {
-            self.cache_misses.fetch_add(1, Ordering::Relaxed);
-        }
         let since = now_ns.saturating_sub(t0);
         self.last_arrival_ns.store(since, Ordering::Relaxed);
         let _ = self.first_arrival_ns.compare_exchange(

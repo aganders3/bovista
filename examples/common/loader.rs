@@ -17,7 +17,6 @@
 #![allow(dead_code)]
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -36,9 +35,6 @@ pub struct LoaderHandles {
     pub pending_slot: Arc<Mutex<Option<PendingChunks>>>,
     /// Filled in by the example after its visual is constructed.
     pub wanted_slot: Arc<Mutex<Option<Wanted>>>,
-    /// Current displayed timepoint. Kept for parity / future per-tile use;
-    /// the read path uses `key.t` (each wanted key already carries its t).
-    pub current_t: Arc<AtomicU32>,
     /// Per-tile diagnostics callback.
     pub tile_hook: TileHook,
 }
@@ -61,7 +57,6 @@ pub fn spawn_workers(handles: LoaderHandles, n_workers: usize) {
         lods,
         pending_slot,
         wanted_slot,
-        current_t,
         tile_hook,
     } = handles;
 
@@ -71,7 +66,6 @@ pub fn spawn_workers(handles: LoaderHandles, n_workers: usize) {
         let pending_slot = pending_slot.clone();
         let levels = levels.clone();
         let lods = lods.clone();
-        let current_t = current_t.clone();
         let tile_hook = tile_hook.clone();
 
         thread::spawn(move || loop {
@@ -107,10 +101,6 @@ pub fn spawn_workers(handles: LoaderHandles, n_workers: usize) {
                 claimed.lock().unwrap().remove(&key);
                 continue;
             }
-
-            // Each wanted key already carries the timepoint it wants; touch
-            // `current_t` so the handle is observably used.
-            let _ = current_t.load(Ordering::Relaxed);
 
             let lod_cfg = &lods[key.lod_level];
             let decode_start = Instant::now();

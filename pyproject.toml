@@ -30,7 +30,6 @@ examples = [
     "aiohttp>=3.10.11",
     "fsspec>=2025.3.0",
     "PyQt6>=6.6",
-    "requests>=2.32.4",
     "zarr>=3.0.8",  # v3 required for OME-Zarr 0.5 support
 ]
 
@@ -39,7 +38,6 @@ default-groups = ["dev", "examples"]
 # Cache keys for automatic Rust rebuilds — include shaders so uv rebuilds on .wgsl changes too
 cache-keys = [
     {file = "Cargo.toml"},
-    {file = "build.rs"},
     {file = "src/**/*.rs"},
     {file = "src/**/*.wgsl"},
 ]

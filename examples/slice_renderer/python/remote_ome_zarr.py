@@ -271,7 +271,7 @@ class MainWindow(QMainWindow):
             print(f"\n{'='*60}")
             print(f"Loading: {url}")
             print('='*60)
-            self.status_label.setText(f"Loading...")
+            self.status_label.setText("Loading...")
             self.load_button.setEnabled(False)
 
             # Open zarr store (try zarr v3 format first, fallback to v2)
@@ -315,7 +315,6 @@ class MainWindow(QMainWindow):
                 spatial_map = {"z": ndim-3, "y": ndim-2, "x": ndim-1}
 
             z_idx, y_idx, x_idx = spatial_map["z"], spatial_map["y"], spatial_map["x"]
-            spatial_indices = (z_idx, y_idx, x_idx)
 
             # Parse LOD levels
             lod_levels = []
@@ -496,7 +495,7 @@ class MainWindow(QMainWindow):
                 viewer.add(bv.Lines.axis_helper(viewer, max(lod0.volume_size) * 0.3))
 
                 self.status_label.setText("Loaded! Use mouse to navigate.")
-                print(f"✓ Ready")
+                print("✓ Ready")
 
             self.viewer_widget.on_ready(setup_scene)
 
