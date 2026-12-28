@@ -37,15 +37,9 @@ export class AverageVolume {
         return v1;
     }
     /**
-     * `atlas_format` is "r16float" (default), "r32float" or "r16unorm" for
-     * values, "rgba8unorm" or "rgba16float" for colors.
-     * r32float holds uint16 and float32 data exactly at twice the
-     * memory. r16unorm holds uint16 data exactly at no extra memory;
-     * where the device or visual doesn't support it, it means r32float.
-     * Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
-     * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
-     * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
-     * apply to each channel. Labels can't be colors.
+     * `atlas_format` is "r16float" (default) or "r32float". r32float
+     * holds uint16 and float32 data exactly at twice the memory; it
+     * only accepts tiles through `setChunkDataF32`.
      * @param {Viewer} viewer
      * @param {LevelMetadata[]} levels
      * @param {number} max_chunks
@@ -105,55 +99,7 @@ export class AverageVolume {
         wasm.jsaveragevolume_setChunkDataF32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
     }
     /**
-     * Provide color tile data for an rgba8unorm atlas: `channels` (3 or 4) bytes
-     * per voxel, with straight alpha. For the contrast limits, 0 to 255 maps to
-     * [0, 1].
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Uint8Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     * @param {number} channels
-     */
-    setChunkDataRgba8(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
-        const ptr0 = passArray8ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsaveragevolume_setChunkDataRgba8(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape, channels);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide color tile data for an rgba16float atlas: `channels` (3 or 4) values
-     * per voxel, with straight alpha in 0 to 1. They're rounded to half floats,
-     * and contrast limits are in the data's units.
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Float32Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     * @param {number} channels
-     */
-    setChunkDataRgbaF32(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
-        const ptr0 = passArrayF32ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsaveragevolume_setChunkDataRgbaF32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape, channels);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide uint16 tile data. In an r16float atlas, the full u16 range
-     * maps to [0, 1]. Others store it as is, so that contrast limits are
-     * in the data's units.
+     * Provide uint16 tile data (full u16 range maps to [0, 1]).
      *
      * TODO: switch to `({ lod, t, z, y, x, shape, channel }, data)` object-args
      * when multi-channel support lands.
@@ -212,16 +158,6 @@ export class AverageVolume {
      */
     setColormap(rgba) {
         const ret = wasm.jsaveragevolume_setColormap(this.__wbg_ptr, rgba);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * r" Whether the colormap's alpha counts; if not, the volume is opaque (the default).
-     * @param {boolean} enabled
-     */
-    setColormapAlpha(enabled) {
-        const ret = wasm.jsaveragevolume_setColormapAlpha(this.__wbg_ptr, enabled);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -336,7 +272,7 @@ if (Symbol.dispose) AverageVolume.prototype[Symbol.dispose] = AverageVolume.prot
 /**
  * How a visual composites with the framebuffer. `Additive` (order-independent)
  * is the basis for multi-channel compositing.
- * @enum {0 | 1 | 2 | 3 | 4 | 5 | 6 | 7}
+ * @enum {0 | 1 | 2 | 3 | 4 | 5}
  */
 export const BlendMode = Object.freeze({
     Normal: 0, "0": "Normal",
@@ -357,14 +293,6 @@ export const BlendMode = Object.freeze({
      * Per-channel product with what's already drawn.
      */
     Multiplicative: 5, "5": "Multiplicative",
-    /**
-     * Like Additive but ignores depth.
-     */
-    AdditiveNoDepth: 6, "6": "AdditiveNoDepth",
-    /**
-     * Like Opaque but ignores depth.
-     */
-    OpaqueNoDepth: 7, "7": "OpaqueNoDepth",
 });
 
 export class DirectVolume {
@@ -406,15 +334,9 @@ export class DirectVolume {
         return v1;
     }
     /**
-     * `atlas_format` is "r16float" (default), "r32float" or "r16unorm" for
-     * values, "rgba8unorm" or "rgba16float" for colors.
-     * r32float holds uint16 and float32 data exactly at twice the
-     * memory. r16unorm holds uint16 data exactly at no extra memory;
-     * where the device or visual doesn't support it, it means r32float.
-     * Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
-     * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
-     * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
-     * apply to each channel. Labels can't be colors.
+     * `atlas_format` is "r16float" (default) or "r32float". r32float
+     * holds uint16 and float32 data exactly at twice the memory; it
+     * only accepts tiles through `setChunkDataF32`.
      * @param {Viewer} viewer
      * @param {LevelMetadata[]} levels
      * @param {number} max_chunks
@@ -483,55 +405,7 @@ export class DirectVolume {
         wasm.jsdirectvolume_setChunkDataF32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
     }
     /**
-     * Provide color tile data for an rgba8unorm atlas: `channels` (3 or 4) bytes
-     * per voxel, with straight alpha. For the contrast limits, 0 to 255 maps to
-     * [0, 1].
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Uint8Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     * @param {number} channels
-     */
-    setChunkDataRgba8(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
-        const ptr0 = passArray8ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsdirectvolume_setChunkDataRgba8(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape, channels);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide color tile data for an rgba16float atlas: `channels` (3 or 4) values
-     * per voxel, with straight alpha in 0 to 1. They're rounded to half floats,
-     * and contrast limits are in the data's units.
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Float32Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     * @param {number} channels
-     */
-    setChunkDataRgbaF32(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
-        const ptr0 = passArrayF32ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsdirectvolume_setChunkDataRgbaF32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape, channels);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide uint16 tile data. In an r16float atlas, the full u16 range
-     * maps to [0, 1]. Others store it as is, so that contrast limits are
-     * in the data's units.
+     * Provide uint16 tile data (full u16 range maps to [0, 1]).
      *
      * TODO: switch to `({ lod, t, z, y, x, shape, channel }, data)` object-args
      * when multi-channel support lands.
@@ -776,15 +650,9 @@ export class Image {
         return v1;
     }
     /**
-     * `atlas_format` is "r16float" (default), "r32float" or "r16unorm" for
-     * values, "rgba8unorm" or "rgba16float" for colors.
-     * r32float holds uint16 and float32 data exactly at twice the
-     * memory. r16unorm holds uint16 data exactly at no extra memory;
-     * where the device or visual doesn't support it, it means r32float.
-     * Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
-     * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
-     * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
-     * apply to each channel. Labels can't be colors.
+     * `atlas_format` is "r16float" (default) or "r32float". r32float
+     * holds uint16 and float32 data exactly at twice the memory; it
+     * only accepts tiles through `setChunkDataF32`.
      * @param {Viewer} viewer
      * @param {LevelMetadata[]} levels
      * @param {number} max_chunks
@@ -844,9 +712,8 @@ export class Image {
         wasm.jsimage_setChunkDataF32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
     }
     /**
-     * Provide color tile data for an rgba8unorm atlas: `channels` (3 or 4) bytes
-     * per voxel, with straight alpha. For the contrast limits, 0 to 255 maps to
-     * [0, 1].
+     * r" Provide color tile data: `channels` (3 or 4) bytes per voxel, with
+     * r" unpremultiplied alpha. Only shown correctly after `setRgba(true)`.
      * @param {number} lod
      * @param {number} t
      * @param {number} z
@@ -867,32 +734,7 @@ export class Image {
         }
     }
     /**
-     * Provide color tile data for an rgba16float atlas: `channels` (3 or 4) values
-     * per voxel, with straight alpha in 0 to 1. They're rounded to half floats,
-     * and contrast limits are in the data's units.
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Float32Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     * @param {number} channels
-     */
-    setChunkDataRgbaF32(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
-        const ptr0 = passArrayF32ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsimage_setChunkDataRgbaF32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape, channels);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide uint16 tile data. In an r16float atlas, the full u16 range
-     * maps to [0, 1]. Others store it as is, so that contrast limits are
-     * in the data's units.
+     * Provide uint16 tile data (full u16 range maps to [0, 1]).
      *
      * TODO: switch to `({ lod, t, z, y, x, shape, channel }, data)` object-args
      * when multi-channel support lands.
@@ -1038,6 +880,17 @@ export class Image {
         }
     }
     /**
+     * r" Whether tiles hold colors, pushed with `setChunkDataRgba8`. Needs an
+     * r" r32float atlas.
+     * @param {boolean} enabled
+     */
+    setRgba(enabled) {
+        const ret = wasm.jsimage_setRgba(this.__wbg_ptr, enabled);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * r" Set an oblique slice plane from two angles + an offset about `center`,
      * r" returning the resulting unit normal `[nx, ny, nz]` — pass it to
      * r" `Viewer.alignCameraToSlice` to face the slice head-on.
@@ -1165,15 +1018,9 @@ export class IsosurfaceVolume {
         return v1;
     }
     /**
-     * `atlas_format` is "r16float" (default), "r32float" or "r16unorm" for
-     * values, "rgba8unorm" or "rgba16float" for colors.
-     * r32float holds uint16 and float32 data exactly at twice the
-     * memory. r16unorm holds uint16 data exactly at no extra memory;
-     * where the device or visual doesn't support it, it means r32float.
-     * Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
-     * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
-     * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
-     * apply to each channel. Labels can't be colors.
+     * `atlas_format` is "r16float" (default) or "r32float". r32float
+     * holds uint16 and float32 data exactly at twice the memory; it
+     * only accepts tiles through `setChunkDataF32`.
      * @param {Viewer} viewer
      * @param {LevelMetadata[]} levels
      * @param {number} max_chunks
@@ -1233,55 +1080,7 @@ export class IsosurfaceVolume {
         wasm.jsisosurfacevolume_setChunkDataF32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
     }
     /**
-     * Provide color tile data for an rgba8unorm atlas: `channels` (3 or 4) bytes
-     * per voxel, with straight alpha. For the contrast limits, 0 to 255 maps to
-     * [0, 1].
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Uint8Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     * @param {number} channels
-     */
-    setChunkDataRgba8(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
-        const ptr0 = passArray8ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsisosurfacevolume_setChunkDataRgba8(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape, channels);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide color tile data for an rgba16float atlas: `channels` (3 or 4) values
-     * per voxel, with straight alpha in 0 to 1. They're rounded to half floats,
-     * and contrast limits are in the data's units.
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Float32Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     * @param {number} channels
-     */
-    setChunkDataRgbaF32(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
-        const ptr0 = passArrayF32ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsisosurfacevolume_setChunkDataRgbaF32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape, channels);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide uint16 tile data. In an r16float atlas, the full u16 range
-     * maps to [0, 1]. Others store it as is, so that contrast limits are
-     * in the data's units.
+     * Provide uint16 tile data (full u16 range maps to [0, 1]).
      *
      * TODO: switch to `({ lod, t, z, y, x, shape, channel }, data)` object-args
      * when multi-channel support lands.
@@ -1340,16 +1139,6 @@ export class IsosurfaceVolume {
      */
     setColormap(rgba) {
         const ret = wasm.jsisosurfacevolume_setColormap(this.__wbg_ptr, rgba);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * r" Whether the colormap's alpha counts; if not, the volume is opaque (the default).
-     * @param {boolean} enabled
-     */
-    setColormapAlpha(enabled) {
-        const ret = wasm.jsisosurfacevolume_setColormapAlpha(this.__wbg_ptr, enabled);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -1519,15 +1308,9 @@ export class LabelVolume {
         return v1;
     }
     /**
-     * `atlas_format` is "r16float" (default), "r32float" or "r16unorm" for
-     * values, "rgba8unorm" or "rgba16float" for colors.
-     * r32float holds uint16 and float32 data exactly at twice the
-     * memory. r16unorm holds uint16 data exactly at no extra memory;
-     * where the device or visual doesn't support it, it means r32float.
-     * Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
-     * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
-     * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
-     * apply to each channel. Labels can't be colors.
+     * `atlas_format` is "r16float" (default) or "r32float". r32float
+     * holds uint16 and float32 data exactly at twice the memory; it
+     * only accepts tiles through `setChunkDataF32`.
      * @param {Viewer} viewer
      * @param {LevelMetadata[]} levels
      * @param {number} max_chunks
@@ -1587,55 +1370,7 @@ export class LabelVolume {
         wasm.jslabelvolume_setChunkDataF32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
     }
     /**
-     * Provide color tile data for an rgba8unorm atlas: `channels` (3 or 4) bytes
-     * per voxel, with straight alpha. For the contrast limits, 0 to 255 maps to
-     * [0, 1].
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Uint8Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     * @param {number} channels
-     */
-    setChunkDataRgba8(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
-        const ptr0 = passArray8ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jslabelvolume_setChunkDataRgba8(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape, channels);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide color tile data for an rgba16float atlas: `channels` (3 or 4) values
-     * per voxel, with straight alpha in 0 to 1. They're rounded to half floats,
-     * and contrast limits are in the data's units.
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Float32Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     * @param {number} channels
-     */
-    setChunkDataRgbaF32(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
-        const ptr0 = passArrayF32ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jslabelvolume_setChunkDataRgbaF32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape, channels);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide uint16 tile data. In an r16float atlas, the full u16 range
-     * maps to [0, 1]. Others store it as is, so that contrast limits are
-     * in the data's units.
+     * Provide uint16 tile data (full u16 range maps to [0, 1]).
      *
      * TODO: switch to `({ lod, t, z, y, x, shape, channel }, data)` object-args
      * when multi-channel support lands.
@@ -1903,15 +1638,9 @@ export class Labels {
         return v1;
     }
     /**
-     * `atlas_format` is "r16float" (default), "r32float" or "r16unorm" for
-     * values, "rgba8unorm" or "rgba16float" for colors.
-     * r32float holds uint16 and float32 data exactly at twice the
-     * memory. r16unorm holds uint16 data exactly at no extra memory;
-     * where the device or visual doesn't support it, it means r32float.
-     * Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
-     * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
-     * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
-     * apply to each channel. Labels can't be colors.
+     * `atlas_format` is "r16float" (default) or "r32float". r32float
+     * holds uint16 and float32 data exactly at twice the memory; it
+     * only accepts tiles through `setChunkDataF32`.
      * @param {Viewer} viewer
      * @param {LevelMetadata[]} levels
      * @param {number} max_chunks
@@ -1971,55 +1700,7 @@ export class Labels {
         wasm.jslabels_setChunkDataF32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
     }
     /**
-     * Provide color tile data for an rgba8unorm atlas: `channels` (3 or 4) bytes
-     * per voxel, with straight alpha. For the contrast limits, 0 to 255 maps to
-     * [0, 1].
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Uint8Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     * @param {number} channels
-     */
-    setChunkDataRgba8(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
-        const ptr0 = passArray8ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jslabels_setChunkDataRgba8(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape, channels);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide color tile data for an rgba16float atlas: `channels` (3 or 4) values
-     * per voxel, with straight alpha in 0 to 1. They're rounded to half floats,
-     * and contrast limits are in the data's units.
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Float32Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     * @param {number} channels
-     */
-    setChunkDataRgbaF32(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
-        const ptr0 = passArrayF32ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jslabels_setChunkDataRgbaF32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape, channels);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide uint16 tile data. In an r16float atlas, the full u16 range
-     * maps to [0, 1]. Others store it as is, so that contrast limits are
-     * in the data's units.
+     * Provide uint16 tile data (full u16 range maps to [0, 1]).
      *
      * TODO: switch to `({ lod, t, z, y, x, shape, channel }, data)` object-args
      * when multi-channel support lands.
@@ -2837,15 +2518,9 @@ export class MinipVolume {
         return v1;
     }
     /**
-     * `atlas_format` is "r16float" (default), "r32float" or "r16unorm" for
-     * values, "rgba8unorm" or "rgba16float" for colors.
-     * r32float holds uint16 and float32 data exactly at twice the
-     * memory. r16unorm holds uint16 data exactly at no extra memory;
-     * where the device or visual doesn't support it, it means r32float.
-     * Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
-     * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
-     * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
-     * apply to each channel. Labels can't be colors.
+     * `atlas_format` is "r16float" (default) or "r32float". r32float
+     * holds uint16 and float32 data exactly at twice the memory; it
+     * only accepts tiles through `setChunkDataF32`.
      * @param {Viewer} viewer
      * @param {LevelMetadata[]} levels
      * @param {number} max_chunks
@@ -2905,55 +2580,7 @@ export class MinipVolume {
         wasm.jsminipvolume_setChunkDataF32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
     }
     /**
-     * Provide color tile data for an rgba8unorm atlas: `channels` (3 or 4) bytes
-     * per voxel, with straight alpha. For the contrast limits, 0 to 255 maps to
-     * [0, 1].
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Uint8Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     * @param {number} channels
-     */
-    setChunkDataRgba8(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
-        const ptr0 = passArray8ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsminipvolume_setChunkDataRgba8(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape, channels);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide color tile data for an rgba16float atlas: `channels` (3 or 4) values
-     * per voxel, with straight alpha in 0 to 1. They're rounded to half floats,
-     * and contrast limits are in the data's units.
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Float32Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     * @param {number} channels
-     */
-    setChunkDataRgbaF32(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
-        const ptr0 = passArrayF32ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsminipvolume_setChunkDataRgbaF32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape, channels);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide uint16 tile data. In an r16float atlas, the full u16 range
-     * maps to [0, 1]. Others store it as is, so that contrast limits are
-     * in the data's units.
+     * Provide uint16 tile data (full u16 range maps to [0, 1]).
      *
      * TODO: switch to `({ lod, t, z, y, x, shape, channel }, data)` object-args
      * when multi-channel support lands.
@@ -3012,16 +2639,6 @@ export class MinipVolume {
      */
     setColormap(rgba) {
         const ret = wasm.jsminipvolume_setColormap(this.__wbg_ptr, rgba);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * r" Whether the colormap's alpha counts; if not, the volume is opaque (the default).
-     * @param {boolean} enabled
-     */
-    setColormapAlpha(enabled) {
-        const ret = wasm.jsminipvolume_setColormapAlpha(this.__wbg_ptr, enabled);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -3172,15 +2789,9 @@ export class MipVolume {
         return v1;
     }
     /**
-     * `atlas_format` is "r16float" (default), "r32float" or "r16unorm" for
-     * values, "rgba8unorm" or "rgba16float" for colors.
-     * r32float holds uint16 and float32 data exactly at twice the
-     * memory. r16unorm holds uint16 data exactly at no extra memory;
-     * where the device or visual doesn't support it, it means r32float.
-     * Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
-     * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
-     * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
-     * apply to each channel. Labels can't be colors.
+     * `atlas_format` is "r16float" (default) or "r32float". r32float
+     * holds uint16 and float32 data exactly at twice the memory; it
+     * only accepts tiles through `setChunkDataF32`.
      * @param {Viewer} viewer
      * @param {LevelMetadata[]} levels
      * @param {number} max_chunks
@@ -3249,55 +2860,7 @@ export class MipVolume {
         wasm.jsmipvolume_setChunkDataF32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
     }
     /**
-     * Provide color tile data for an rgba8unorm atlas: `channels` (3 or 4) bytes
-     * per voxel, with straight alpha. For the contrast limits, 0 to 255 maps to
-     * [0, 1].
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Uint8Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     * @param {number} channels
-     */
-    setChunkDataRgba8(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
-        const ptr0 = passArray8ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsmipvolume_setChunkDataRgba8(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape, channels);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide color tile data for an rgba16float atlas: `channels` (3 or 4) values
-     * per voxel, with straight alpha in 0 to 1. They're rounded to half floats,
-     * and contrast limits are in the data's units.
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Float32Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     * @param {number} channels
-     */
-    setChunkDataRgbaF32(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
-        const ptr0 = passArrayF32ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsmipvolume_setChunkDataRgbaF32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape, channels);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide uint16 tile data. In an r16float atlas, the full u16 range
-     * maps to [0, 1]. Others store it as is, so that contrast limits are
-     * in the data's units.
+     * Provide uint16 tile data (full u16 range maps to [0, 1]).
      *
      * TODO: switch to `({ lod, t, z, y, x, shape, channel }, data)` object-args
      * when multi-channel support lands.
@@ -3356,17 +2919,6 @@ export class MipVolume {
      */
     setColormap(rgba) {
         const ret = wasm.jsmipvolume_setColormap(this.__wbg_ptr, rgba);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * r" Whether the colormap's alpha counts; if not, the volume is opaque (the default).
-     * r" If it does, a MIP is drawn around what's inside it.
-     * @param {boolean} enabled
-     */
-    setColormapAlpha(enabled) {
-        const ret = wasm.jsmipvolume_setColormapAlpha(this.__wbg_ptr, enabled);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -4144,14 +3696,6 @@ function __wbg_get_imports() {
             const ret = arg0 === undefined;
             return ret;
         },
-        __wbg___wbindgen_string_get_d109740c0d18f4d7: function(arg0, arg1) {
-            const obj = arg1;
-            const ret = typeof(obj) === 'string' ? obj : undefined;
-            var ptr1 = isLikeNone(ret) ? 0 : passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            var len1 = WASM_VECTOR_LEN;
-            getDataViewMemory0().setInt32(arg0 + 4 * 1, len1, true);
-            getDataViewMemory0().setInt32(arg0 + 4 * 0, ptr1, true);
-        },
         __wbg___wbindgen_throw_9c31b086c2b26051: function(arg0, arg1) {
             throw new Error(getStringFromWasm0(arg0, arg1));
         },
@@ -4237,14 +3781,6 @@ function __wbg_get_imports() {
                 wasm.__wbindgen_free(deferred0_0, deferred0_1, 1);
             }
         },
-        __wbg_features_139b41635cafee99: function(arg0) {
-            const ret = arg0.features;
-            return ret;
-        },
-        __wbg_features_3fa0fe4fc37163a7: function(arg0) {
-            const ret = arg0.features;
-            return ret;
-        },
         __wbg_finish_7370ad1c0e62b448: function(arg0) {
             const ret = arg0.finish();
             return ret;
@@ -4283,10 +3819,6 @@ function __wbg_get_imports() {
         },
         __wbg_gpu_ac6dc8fb638a26c3: function(arg0) {
             const ret = arg0.gpu;
-            return ret;
-        },
-        __wbg_has_ffcf0ac839d1b8fb: function(arg0, arg1, arg2) {
-            const ret = arg0.has(getStringFromWasm0(arg1, arg2));
             return ret;
         },
         __wbg_height_aef2a2eb10d0d530: function(arg0) {
