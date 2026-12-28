@@ -1,6 +1,6 @@
 //! Virtual-texture rendering data: atlas, page table, LOD selection, tile streaming.
 
-use crate::visuals::gpu_structs::{TileData, TileKey, AABB};
+use crate::visuals::gpu_structs::{TileData, TileKey, VTLodInfo, AABB, VT_MAX_LODS};
 use crate::visuals::image::SlicePlane;
 use crate::visuals::atlas::AtlasAllocator;
 use crate::visuals::page_table::PageTable;
@@ -15,6 +15,11 @@ use wgpu::{Device, Queue};
 /// slots. The page-table encoding reserves 2 bits for `atlas_id`, so bumping
 /// this above 4 requires widening that field (see page_table.rs).
 pub const MAX_ATLAS_COUNT: usize = 4;
+
+/// Tiles installed per prepare unless [`VirtualTextureData::max_tiles_per_frame`]
+/// says otherwise. Each `queue.write_texture` on the GL backend is ~3 ms, so 16
+/// tiles is ~48 ms: enough to keep the render thread responsive while streaming.
+pub const DEFAULT_TILES_PER_FRAME: usize = 16;
 
 /// Type alias for pending chunks queue (can be shared across threads)
 pub type PendingChunks = Arc<Mutex<HashMap<TileKey, TileData>>>;
@@ -49,8 +54,7 @@ pub struct PrepareStats {
     pub frame: u64,
     /// Tiles drained from `pending_chunks` and successfully written.
     pub tiles_installed: usize,
-    /// Tiles drained from `pending_chunks` but dropped (slot_map
-    /// already had them, no longer visible, or `alloc_or_evict` returned
+    /// Tiles drained from `pending_chunks` but dropped (no longer visible, or `alloc_or_evict` returned
     /// None because no resident slot was lower-priority).
     pub tiles_dropped: usize,
     /// Wallclock time spent in `process_pending_chunks`.
@@ -101,6 +105,42 @@ impl LodLevelConfig {
             vx.div_ceil(tx),
         )
     }
+
+    /// Tiles of the finer level `child` that overlap `tile` of this one. Levels
+    /// needn't differ by a factor of two, nor do their tiles have to line up.
+    fn child_tiles(&self, child: &Self, tile: (u32, u32, u32)) -> Vec<(u32, u32, u32)> {
+        // Tolerate rounding in the voxel sizes.
+        const TOLERANCE: f32 = 1e-3;
+        let range = |tile: u32, grid: u32, child_grid: u32, size: f32, child_size: f32| {
+            let ratio = size / child_size;
+            let first = (tile as f32 * ratio + TOLERANCE).floor() as u32;
+            // Coarser levels are often rounded down, so their last tile stands
+            // for everything that's left.
+            let end = if tile + 1 == grid {
+                child_grid
+            } else {
+                (((tile + 1) as f32 * ratio - TOLERANCE).ceil() as u32).min(child_grid)
+            };
+            first.min(child_grid - 1)..end
+        };
+        let (grid, child_grid) = (self.grid_size(), child.grid_size());
+        let size = |l: &Self| (
+            l.tile_size.0 as f32 * l.voxel_size.0,
+            l.tile_size.1 as f32 * l.voxel_size.1,
+            l.tile_size.2 as f32 * l.voxel_size.2,
+        );
+        let (s, c) = (size(self), size(child));
+        let zs = range(tile.0, grid.0, child_grid.0, s.0, c.0);
+        let ys = range(tile.1, grid.1, child_grid.1, s.1, c.1);
+        let xs = range(tile.2, grid.2, child_grid.2, s.2, c.2);
+        let mut tiles = Vec::with_capacity(zs.len() * ys.len() * xs.len());
+        for z in zs {
+            for y in ys.clone() {
+                tiles.extend(xs.clone().map(|x| (z, y, x)));
+            }
+        }
+        tiles
+    }
 }
 
 /// Virtual-texture rendering strategy.
@@ -136,6 +176,10 @@ pub struct VirtualTextureData {
     pub atlas_textures: Vec<wgpu::Texture>,
     pub atlas_views: Vec<wgpu::TextureView>,
     pub atlas_count: usize,
+    /// Voxel format of the atlas; incoming tiles must match it.
+    /// `R16Float` (2 bytes/voxel) or `R32Float` (exact for u16 and for
+    /// integers up to 2^24, at twice the memory).
+    pub atlas_format: wgpu::TextureFormat,
     pub atlas_cols: u32,
     pub atlas_rows: u32,
     pub atlas_layers: u32,
@@ -190,6 +234,12 @@ pub struct VirtualTextureData {
     /// instead of spamming every prepare.
     over_capacity_warned: bool,
     pub lod_bias: f32,
+    /// Extra (negative) LOD bias applied when the ideal tiles don't fit in the
+    /// atlas. Recomputed every prepare; see `fit_visible_to_atlas`.
+    fit_bias: f32,
+    /// Upload budget: tiles moved from `pending_chunks` into the atlas per
+    /// prepare. Excess tiles wait for the next one.
+    pub max_tiles_per_frame: usize,
     target_pixels_per_voxel: f32,
     pub cached_ideal_lod: usize,
     /// Timepoint the caller wants to display. Missing tiles at this t
@@ -212,12 +262,13 @@ pub struct VirtualTextureData {
 impl VirtualTextureData {
     /// `max_tiles` is the *total* slot budget across all atlases; it's split
     /// evenly into `atlas_count` per-atlas capacities. `atlas_count` is clamped
-    /// to `[1, MAX_ATLAS_COUNT]`.
+    /// to `[1, MAX_ATLAS_COUNT]`. `atlas_format` is `R16Float` or `R32Float`.
     pub fn new(
         device: &Device,
         lod_levels: Vec<LodLevelConfig>,
         max_tiles: usize,
         atlas_count: usize,
+        atlas_format: wgpu::TextureFormat,
     ) -> Self {
         assert!(!lod_levels.is_empty(), "VirtualTextureData requires at least one LOD level");
 
@@ -278,7 +329,7 @@ impl VirtualTextureData {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D3,
-                format: wgpu::TextureFormat::R16Float,
+                format: atlas_format,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             });
@@ -298,6 +349,7 @@ impl VirtualTextureData {
             atlas_textures,
             atlas_views,
             atlas_count,
+            atlas_format,
             atlas_cols: cols,
             atlas_rows: rows,
             atlas_layers: layers,
@@ -314,6 +366,8 @@ impl VirtualTextureData {
             visible_tile_keys: HashSet::new(),
             over_capacity_warned: false,
             lod_bias: 0.0,
+            fit_bias: 0.0,
+            max_tiles_per_frame: DEFAULT_TILES_PER_FRAME,
             target_pixels_per_voxel: 1.0,
             cached_ideal_lod: 0,
             levels: lod_levels,
@@ -391,14 +445,10 @@ impl VirtualTextureData {
             return;
         }
 
-        // Cap how many tiles we install per frame. Each
-        // queue.write_texture on the GL backend is ~3 ms; 16 tiles is
-        // ~48 ms — enough headroom inside a 33 ms frame budget for
-        // render-thread work to stay responsive. Excess pending tiles
+        // Cap how many tiles we install per frame. Excess pending tiles
         // get pushed back into `pending` (HashMap, no dedup needed
         // since publish_wanted skips pending entries so workers won't
         // re-fetch them).
-        const MAX_TILES_PER_FRAME: usize = 16;
 
         // Build the eviction candidate list ONCE
         // (single O(N log N) sort vs O(N) scan per tile).
@@ -441,14 +491,19 @@ impl VirtualTextureData {
         let mut deferred: Vec<(TileKey, TileData)> = Vec::new();
 
         for (key, data) in pending {
-            if installed >= MAX_TILES_PER_FRAME {
+            if installed >= self.max_tiles_per_frame {
                 // Frame budget spent — defer the rest. Lower-priority
                 // tiles fall to the back of next frame's sort.
                 deferred.push((key, data));
                 continue;
             }
-            if self.slot_map.contains_key(&key) {
-                dropped += 1;
+            // New data for a resident tile replaces it in place, so edits
+            // (e.g. painting labels) show without a gap. Loaders are never
+            // asked for resident tiles, so this isn't duplicate work.
+            if let Some(&(atlas_id, slot)) = self.slot_map.get(&key) {
+                self.write_tile_to_atlas(queue, atlas_id, slot, &data);
+                self.lru_map.insert(key, self.frame_counter);
+                installed += 1;
                 continue;
             }
             if !self.visible_tile_keys.contains(&key.spatial()) {
@@ -516,15 +571,18 @@ impl VirtualTextureData {
             * data.y_shape as usize
             * data.x_shape as usize
             * bpv;
-        if data.data.len() != expected
+        if data.format != self.atlas_format
+            || data.data.len() != expected
             || data.x_shape > tile_w
             || data.y_shape > tile_h
             || data.z_shape > tile_d
         {
             log::warn!(
                 "write_tile_to_atlas: skipping malformed tile — {} bytes, shape \
-                 z={} y={} x={} (expected {expected} bytes, slot {tile_d}x{tile_h}x{tile_w})",
+                 z={} y={} x={}, {:?} (expected {expected} bytes, slot \
+                 {tile_d}x{tile_h}x{tile_w}, {:?})",
                 data.data.len(), data.z_shape, data.y_shape, data.x_shape,
+                data.format, self.atlas_format,
             );
             return;
         }
@@ -785,15 +843,62 @@ impl VirtualTextureData {
 
     // ── Visibility / LOD selection ────────────────────────────────────────────
 
+    /// Per-LOD uniforms for the shaders. All levels are addressed through
+    /// volume UV, which spans the LOD-0 extent.
+    pub fn lod_infos(&self) -> [VTLodInfo; VT_MAX_LODS] {
+        fn xyz<T: Copy>((z, y, x): (T, T, T)) -> [T; 3] { [x, y, z] }
+        let base_dims = xyz(self.levels[0].volume_size);
+        let base_voxel = xyz(self.levels[0].voxel_size);
+        let mut lods = [VTLodInfo::default(); VT_MAX_LODS];
+        for (info, level) in lods.iter_mut().zip(&self.levels) {
+            let voxel = xyz(level.voxel_size);
+            info.grid_dims = xyz(level.grid_size());
+            info.volume_dims = xyz(level.volume_size);
+            info.tile_dims = xyz(level.tile_size);
+            for a in 0..3 {
+                info.uv_to_voxel[a] = base_dims[a] as f32 * base_voxel[a] / voxel[a];
+                info.tile_scale[a] = info.tile_dims[a] as f32 / info.uv_to_voxel[a];
+            }
+        }
+        lods
+    }
+
+    /// Run `update` (which fills `visible_tile_keys`), coarsening the LOD until
+    /// the visible tiles fit in the atlas. Otherwise they'd evict each other
+    /// and be re-requested every frame.
+    fn fit_visible_to_atlas(&mut self, update: impl Fn(&mut Self)) {
+        // 16 halvings of resolution; beyond that the pyramid is simply too shallow.
+        const MAX_STEPS: i32 = 16;
+        self.fit_bias = 0.0;
+        update(self);
+        if self.levels.len() == 1 {
+            return;
+        }
+        for step in 1..=MAX_STEPS {
+            if self.visible_tile_keys.len() <= self.atlas_capacity {
+                break;
+            }
+            self.fit_bias = -step as f32;
+            update(self);
+        }
+    }
+
     fn select_lod_for_tile(
         &self,
         tile_center: Vec3,
         tile_world_size: f32,
         camera_info: &crate::visual::CameraInfo,
     ) -> usize {
+        // Tile geometry and camera are in the visual's local space; sizes on
+        // screen depend on world units.
+        let tile_world_size =
+            camera_info.model.transform_vector3(Vec3::X * tile_world_size).length();
         let screen_pixels = match camera_info.projection_mode {
             crate::ProjectionMode::Perspective => {
-                let distance = (tile_center - camera_info.position).length();
+                let distance = camera_info
+                    .model
+                    .transform_vector3(tile_center - camera_info.position)
+                    .length();
                 let min_distance = tile_world_size * 0.1;
                 if distance < min_distance {
                     return 0;
@@ -810,7 +915,7 @@ impl VirtualTextureData {
         let lod0 = &self.levels[0];
         let voxels_per_tile = lod0.tile_size.2 as f32;
         let pixels_per_voxel = screen_pixels / voxels_per_tile;
-        let target = self.target_pixels_per_voxel * 2.0_f32.powf(-self.lod_bias);
+        let target = self.target_pixels_per_voxel * 2.0_f32.powf(-(self.lod_bias + self.fit_bias));
 
         for (lod, level) in self.levels.iter().enumerate() {
             if pixels_per_voxel * level.scale_factor >= target {
@@ -894,17 +999,8 @@ impl VirtualTextureData {
         let ideal_lod = self.select_lod_for_tile(center_point, typical_tile_size, camera_info);
         self.cached_ideal_lod = ideal_lod;
 
-        // Hierarchical traversal from a manageable coarse LOD down to ideal_lod.
-        let mut start_lod = ideal_lod;
-        for lod in ideal_lod..self.levels.len() {
-            let level = &self.levels[lod];
-            let grid = level.grid_size();
-            if (grid.0 as usize) * (grid.1 as usize) * (grid.2 as usize) <= 1000 {
-                start_lod = lod;
-                break;
-            }
-        }
-
+        // Hierarchical traversal from the coarsest LOD down to ideal_lod.
+        let start_lod = self.levels.len() - 1;
         let start_level = &self.levels[start_lod];
         let start_grid = start_level.grid_size();
         let mut active_regions: Vec<(usize, u32, u32, u32)> = Vec::new();
@@ -924,48 +1020,32 @@ impl VirtualTextureData {
             }
         }
 
-        // Add start_lod tiles as fallback coverage.  Only start_lod and ideal_lod
-        // go into visible_tile_keys — adding every intermediate LOD was inflating the
-        // visible count far above max_tiles and causing constant eviction/reload churn.
+        // Coarsest tiles as fallback coverage, so there's something to show
+        // until the ideal ones arrive. Intermediate LODs are left out: they'd
+        // inflate the visible count far above max_tiles.
         for &(lod, tz, ty, tx) in &active_regions {
             self.visible_tile_keys.insert(TileKey::new(lod, 0, tz, ty, tx));
         }
 
         for current_lod in (ideal_lod..start_lod).rev() {
-            let mut next_regions = Vec::new();
-            for (parent_lod, pz, py, px) in &active_regions {
-                if *parent_lod != current_lod + 1 {
-                    next_regions.push((*parent_lod, *pz, *py, *px));
-                    continue;
-                }
-                let parent_grid_dims = self.levels[*parent_lod].grid_size();
-                let child_grid = self.levels[current_lod].grid_size();
-                // Children-per-parent per axis: derived from grid sizes so floating-point
-                // scale_factor imprecision can't cause tiles to be silently skipped.
-                let cpp_z = child_grid.0.div_ceil(parent_grid_dims.0).max(1);
-                let cpp_y = child_grid.1.div_ceil(parent_grid_dims.1).max(1);
-                let cpp_x = child_grid.2.div_ceil(parent_grid_dims.2).max(1);
-
-                for dz in 0..cpp_z {
-                    for dy in 0..cpp_y {
-                        for dx in 0..cpp_x {
-                            let (cz, cy, cx) = (pz * cpp_z + dz, py * cpp_y + dy, px * cpp_x + dx);
-                            if cz >= child_grid.0 || cy >= child_grid.1 || cx >= child_grid.2 {
-                                continue;
-                            }
-                            let aabb = self.compute_tile_aabb(current_lod, (cz, cy, cx));
-                            let margin = (aabb.max - aabb.min) * 0.05;
-                            if !camera_info.frustum.contains_aabb_xy(aabb.min - margin, aabb.max + margin) {
-                                continue;
-                            }
-                            if Self::plane_aabb_intersection(slice_plane, &aabb) {
-                                next_regions.push((current_lod, cz, cy, cx));
-                            }
-                        }
+            // Children on a parent's edge can belong to two parents.
+            let mut next_regions = HashSet::new();
+            for &(parent_lod, pz, py, px) in &active_regions {
+                for child in self.levels[parent_lod].child_tiles(&self.levels[current_lod], (pz, py, px)) {
+                    let region = (current_lod, child.0, child.1, child.2);
+                    if next_regions.contains(&region) {
+                        continue;
+                    }
+                    let aabb = self.compute_tile_aabb(current_lod, child);
+                    let margin = (aabb.max - aabb.min) * 0.05;
+                    if camera_info.frustum.contains_aabb_xy(aabb.min - margin, aabb.max + margin)
+                        && Self::plane_aabb_intersection(slice_plane, &aabb)
+                    {
+                        next_regions.insert(region);
                     }
                 }
             }
-            active_regions = next_regions;
+            active_regions = next_regions.into_iter().collect();
         }
 
         // Add the ideal_lod tiles — these are the ones we actually want to display.
@@ -995,25 +1075,15 @@ impl VirtualTextureData {
             }
         }
 
-        // cached_ideal_lod from the volume centre — used as the shader's target_lod starting
-        // point so the page-table walk is efficient on average.
-        {
-            let lod0 = &self.levels[0];
-            let (vz, vy, vx) = lod0.volume_size;
-            let (sz, sy, sx) = lod0.voxel_size;
-            let (tz0, ty0, tx0) = lod0.translation;
-            let vol_center = Vec3::new(
-                tx0 + vx as f32 * sx * 0.5,
-                ty0 + vy as f32 * sy * 0.5,
-                tz0 + vz as f32 * sz * 0.5,
-            );
-            let typical = lod0.tile_size.2 as f32 * lod0.voxel_size.2;
-            self.cached_ideal_lod = self.select_lod_for_tile(vol_center, typical, camera_info);
-        }
-
         // Per-tile LOD selection: refine a tile only when its ideal LOD is finer than its
         // current LOD. Tiles close to the camera get refined; distant tiles stay coarse.
+        // The coarsest tiles are always kept, to show until finer ones arrive.
+        let mut seen = HashSet::new();
         while let Some((lod, tz, ty, tx)) = stack.pop() {
+            // Children on a parent's edge can belong to two parents.
+            if !seen.insert((lod, tz, ty, tx)) {
+                continue;
+            }
             let aabb = self.compute_tile_aabb(lod, (tz, ty, tx));
 
             // Frustum cull — skip tiles the camera cannot see.
@@ -1022,15 +1092,20 @@ impl VirtualTextureData {
                 continue;
             }
 
+            if lod == coarsest {
+                self.visible_tile_keys.insert(TileKey::new(lod, 0, tz, ty, tx));
+            }
+
             if lod == 0 {
                 // Already at finest LOD — just mark it.
                 self.visible_tile_keys.insert(TileKey::new(lod, 0, tz, ty, tx));
                 continue;
             }
 
-            // How fine does the camera need this tile? Use the tile's own centre + X-extent.
+            // How fine does the camera need this tile? Use the tile's own centre
+            // and full X-extent, even if the volume ends partway through it.
             let tile_center = (aabb.min + aabb.max) * 0.5;
-            let tile_size   = aabb.max.x - aabb.min.x;
+            let tile_size   = self.levels[lod].tile_size.2 as f32 * self.levels[lod].voxel_size.2;
             let ideal_for_tile = self.select_lod_for_tile(tile_center, tile_size, camera_info);
 
             if lod <= ideal_for_tile {
@@ -1038,24 +1113,19 @@ impl VirtualTextureData {
                 self.visible_tile_keys.insert(TileKey::new(lod, 0, tz, ty, tx));
             } else {
                 // Need finer data — push children of the next finer LOD.
-                let child_lod    = lod - 1;
-                let parent_grid  = self.levels[lod].grid_size();
-                let child_grid   = self.levels[child_lod].grid_size();
-                let cpp_z = child_grid.0.div_ceil(parent_grid.0).max(1);
-                let cpp_y = child_grid.1.div_ceil(parent_grid.1).max(1);
-                let cpp_x = child_grid.2.div_ceil(parent_grid.2).max(1);
-                for dz in 0..cpp_z {
-                    for dy in 0..cpp_y {
-                        for dx in 0..cpp_x {
-                            let (cz, cy, cx) = (tz * cpp_z + dz, ty * cpp_y + dy, tx * cpp_x + dx);
-                            if cz < child_grid.0 && cy < child_grid.1 && cx < child_grid.2 {
-                                stack.push((child_lod, cz, cy, cx));
-                            }
-                        }
-                    }
-                }
+                stack.extend(
+                    self.levels[lod]
+                        .child_tiles(&self.levels[lod - 1], (tz, ty, tx))
+                        .into_iter()
+                        .map(|(z, y, x)| (lod - 1, z, y, x)),
+                );
             }
         }
+
+        // The shader looks from here to coarser LODs first. Starting at the
+        // finest one in use keeps the coarse fallback from hiding finer tiles.
+        self.cached_ideal_lod =
+            self.visible_tile_keys.iter().map(|k| k.lod_level).min().unwrap_or(coarsest);
     }
 
     pub(crate) fn prepare_volume(
@@ -1066,7 +1136,7 @@ impl VirtualTextureData {
     ) {
         self.stats = PrepareStats { frame: frame_number, ..Default::default() };
         self.frame_counter = frame_number;
-        self.update_visible_tiles_volume(camera_info);
+        self.fit_visible_to_atlas(|vt| vt.update_visible_tiles_volume(camera_info));
         // Touch LRU for displayed slots (at desired_t — anything else
         // is shader-filtered out by the page-table t-compare).
         let target = self.desired_t;
@@ -1097,7 +1167,7 @@ impl VirtualTextureData {
     ) {
         self.stats = PrepareStats { frame: frame_number, ..Default::default() };
         self.frame_counter = frame_number;
-        self.update_visible_tiles(slice_plane, camera_info);
+        self.fit_visible_to_atlas(|vt| vt.update_visible_tiles(slice_plane, camera_info));
 
         // Touch LRU for displayed slots (at desired_t — anything else
         // is shader-filtered).
@@ -1115,5 +1185,42 @@ impl VirtualTextureData {
         self.publish_wanted();
         self.stats.slot_map_len = self.slot_map.len();
         self.stats.pending_len = self.pending_chunks.lock().unwrap().len();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LodLevelConfig;
+
+    fn level(size: u32, voxel: f32) -> LodLevelConfig {
+        LodLevelConfig {
+            volume_size: (1, 1, size),
+            tile_size: (1, 1, 256),
+            voxel_size: (1.0, 1.0, voxel),
+            scale_factor: voxel,
+            translation: (0.0, 0.0, 0.0),
+        }
+    }
+
+    fn children(coarse: &LodLevelConfig, fine: &LodLevelConfig, x: u32) -> Vec<u32> {
+        coarse.child_tiles(fine, (0, 0, x)).into_iter().map(|t| t.2).collect()
+    }
+
+    #[test]
+    fn child_tiles_follow_position_not_grid_ratio() {
+        // factor 3: four fine tiles, two coarse ones
+        let (fine, coarse) = (level(800, 1.0), level(267, 800.0 / 267.0));
+        assert_eq!(children(&coarse, &fine, 0), [0, 1, 2]);
+        assert_eq!(children(&coarse, &fine, 1), [2, 3]);
+        // factor 2
+        let (fine, coarse) = (level(1024, 1.0), level(512, 2.0));
+        assert_eq!(children(&coarse, &fine, 0), [0, 1]);
+        assert_eq!(children(&coarse, &fine, 1), [2, 3]);
+    }
+
+    #[test]
+    fn child_tiles_reach_the_end_of_a_rounded_down_level() {
+        let (fine, coarse) = (level(513, 1.0), level(256, 2.0));
+        assert_eq!(children(&coarse, &fine, 0), [0, 1, 2]);
     }
 }

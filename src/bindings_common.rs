@@ -82,6 +82,23 @@ pub fn pack_u8_label_tile(
     TileData { data: bytes, z_shape, y_shape, x_shape, format: wgpu::TextureFormat::R16Float }
 }
 
+/// Pack a float tile without any normalization, in the atlas's own format
+/// (`R32Float`, or `R16Float` with rounding). Contrast limits and label IDs are
+/// then in the data's own units.
+pub fn pack_f32_tile(
+    data: &[f32],
+    z_shape: u32,
+    y_shape: u32,
+    x_shape: u32,
+    format: wgpu::TextureFormat,
+) -> TileData {
+    let bytes = match format {
+        wgpu::TextureFormat::R32Float => bytemuck::cast_slice(data).to_vec(),
+        _ => data.iter().flat_map(|&v| half::f16::from_f32(v).to_le_bytes()).collect(),
+    };
+    TileData { data: bytes, z_shape, y_shape, x_shape, format }
+}
+
 // Type alias that works for both platforms
 #[cfg(not(target_arch = "wasm32"))]
 pub type VisualRef = Arc<Mutex<dyn Visual>>;

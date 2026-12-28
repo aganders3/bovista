@@ -9,7 +9,7 @@
 //
 // Bind groups:
 //   0 — camera (view_proj matrix; shared with all other visuals)
-//   1 — atlas, atlas_sampler, page_table, vt_uniforms, vol_uniforms
+//   1 — atlas[0..=3], page_table, vt_uniforms, vol_uniforms
 //   2 — colormap, colormap_sampler
 //
 // Multiple fragment entry points, one render pipeline per mode:
@@ -24,14 +24,20 @@
 //                       field; gradient stencil sized to the resident LOD.
 
 struct VTLodInfo {
+    // Number of tiles (ceil) in (x, y, z) at this LOD — used for page-table index.
     grid_dims: vec3<u32>,
     _pad: u32,
+    // Extent of one tile in volume UV.
     tile_scale: vec3<f32>,
     _pad2: f32,
-    data_scale: vec3<f32>,
+    // Voxels of this LOD per unit of volume UV.
+    uv_to_voxel: vec3<f32>,
     _pad3: f32,
-    data_offset: vec3<f32>,
-    _pad4: f32,
+    // Voxel counts of this LOD, and of one of its tiles.
+    volume_dims: vec3<u32>,
+    _pad4: u32,
+    tile_dims: vec3<u32>,
+    _pad5: u32,
 }
 
 struct VTUniforms {
@@ -48,12 +54,13 @@ struct VTUniforms {
     target_lod: u32,
     desired_t: u32,
     // Mirror of the Rust VTUniforms: opacity + color_mode + label_seed + 1 pad
-    // keep `lods` 16-byte aligned. color_mode/label_seed are Image/Labels-only
-    // and unused by the volume shader.
+    // keep `lods` 16-byte aligned. color_mode/label_seed are used by
+    // fs_label_iso only.
     opacity: f32,
     color_mode: u32,
     label_seed: f32,
-    _pad_op2: f32,
+    // 0: colormap is linear light, encode on output. 1: display values.
+    display_colors: u32,
     lods: array<VTLodInfo, 16>,
 }
 
@@ -82,7 +89,15 @@ struct VolumeUniforms {
     attenuation: f32,
     /// Per-visual opacity multiplier in [0, 1], applied to the final output.
     opacity: f32,
-    _pad1: f32,
+    /// 1 = orthographic: rays run along view_dir instead of from camera_pos.
+    orthographic: u32,
+    /// View direction (unit length). Like vol_min/vol_max and camera_pos, in
+    /// the volume's local space, where all of the ray marching happens.
+    view_dir: vec3<f32>,
+    /// fs_iso: 0 = white surface, 1 = colormap at the surface's value.
+    iso_colormap: u32,
+    /// Local → world transform.
+    model: mat4x4<f32>,
 }
 
 // ── Group 0: camera ──────────────────────────────────────────────────────────
@@ -105,17 +120,17 @@ struct CameraUniforms {
 @group(1) @binding(1) var atlas1: texture_3d<f32>;
 @group(1) @binding(2) var atlas2: texture_3d<f32>;
 @group(1) @binding(3) var atlas3: texture_3d<f32>;
-@group(1) @binding(4) var atlas_sampler: sampler;
 @group(1) @binding(5) var page_table: texture_2d_array<u32>;
 @group(1) @binding(6) var<uniform> vt: VTUniforms;
 @group(1) @binding(7) var<uniform> vol: VolumeUniforms;
 
-fn sample_atlas(atlas_id: u32, uv: vec3f) -> f32 {
+// Exact texel fetch: `texel` is an integer position in the atlas texture.
+fn load_atlas(atlas_id: u32, texel: vec3u) -> f32 {
     switch atlas_id {
-        case 1u: { return textureSampleLevel(atlas1, atlas_sampler, uv, 0.0).r; }
-        case 2u: { return textureSampleLevel(atlas2, atlas_sampler, uv, 0.0).r; }
-        case 3u: { return textureSampleLevel(atlas3, atlas_sampler, uv, 0.0).r; }
-        default: { return textureSampleLevel(atlas0, atlas_sampler, uv, 0.0).r; }
+        case 1u: { return textureLoad(atlas1, texel, 0).r; }
+        case 2u: { return textureLoad(atlas2, texel, 0).r; }
+        case 3u: { return textureLoad(atlas3, texel, 0).r; }
+        default: { return textureLoad(atlas0, texel, 0).r; }
     }
 }
 
@@ -135,15 +150,15 @@ struct VertexInput {
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
-    @location(0) world_pos: vec3<f32>,
+    @location(0) local_pos: vec3<f32>,
 }
 
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
-    let world = vol.vol_min + in.position * (vol.vol_max - vol.vol_min);
-    out.clip_position = camera.view_proj * vec4f(world, 1.0);
-    out.world_pos = world;
+    let local = vol.vol_min + in.position * (vol.vol_max - vol.vol_min);
+    out.clip_position = camera.view_proj * (vol.model * vec4f(local, 1.0));
+    out.local_pos = local;
     return out;
 }
 
@@ -160,43 +175,52 @@ fn encode_srgb(c: vec4f) -> vec4f {
                  c.a);
 }
 
+// Final output color. Colormaps hold linear light by default and get encoded
+// here; with vt.display_colors they are display values already.
+fn encode_output(c: vec4f) -> vec4f {
+    if vt.display_colors != 0u { return c; }
+    return encode_srgb(c);
+}
+
+// Colormap coordinate that puts 0 and 1 on the centers of the first and last
+// of the 256 entries, so the full range of the map is reachable exactly.
+fn lut_coord(x: f32) -> f32 {
+    return (x * 255.0 + 0.5) / 256.0;
+}
+
+// LabelTable mode: colormap entry `id`. The table is 256 texels wide and as
+// many rows as it needs; IDs past the end are background.
+fn lookup_label(id: u32) -> vec4f {
+    let row = id / 256u;
+    if row >= textureDimensions(colormap).y { return vec4f(0.0); }
+    return textureLoad(colormap, vec2u(id % 256u, row), 0);
+}
+
 // ── Page-table sampling (mirrored from virtual_tile.wgsl) ─────────────────────
 
 fn try_lod(vol_uv: vec3f, lod: i32) -> vec2f {
-    let grid = vt.lods[lod].grid_dims;
-    // Clamp to [0, grid - ε) before computing frac. Without this, when vol_uv = 1.0 and
-    // the volume dimension is an exact multiple of tile_w, vol_in_tiles lands on an integer
-    // N, frac(N) = 0, and the shader samples the START of the last tile instead of the END.
-    // The ε is well under one texel (tile_w ≥ 16, so one texel ≈ 0.06), no visible shift.
-    let vol_in_tiles = min(vol_uv / vt.lods[lod].tile_scale, vec3f(grid) - vec3f(1e-5));
-    let tc = clamp(vec3i(vol_in_tiles), vec3i(0), vec3i(grid) - vec3i(1));
-    let linear = u32(tc.z) * grid.y * grid.x + u32(tc.y) * grid.x + u32(tc.x);
+    let info = vt.lods[lod];
+    let grid = info.grid_dims;
+    let voxel = min(vec3u(max(vol_uv, vec3f(0.0)) * info.uv_to_voxel), info.volume_dims - vec3u(1u));
+    let tc = voxel / info.tile_dims;
+    let linear = tc.z * grid.y * grid.x + tc.y * grid.x + tc.x;
     let pt_x = i32(linear % vt.page_table_width);
     let pt_y = i32(linear / vt.page_table_width);
     let entry = textureLoad(page_table, vec2i(pt_x, pt_y), lod, 0).r;
     // bit 31 = resident; 29-30 = atlas_id (2 bits); 16-28 = t (13 bits); 0-15 = slot.
-    // Not-resident OR wrong-t → tell caller to walk to coarser LOD.
+    // Not-resident OR wrong-t → tell caller to walk to another LOD.
     let resident = (entry >> 31u) & 1u;
     let atlas_id = (entry >> 29u) & 0x3u;
     let slot_t   = (entry >> 16u) & 0x1FFFu;
     if resident == 0u || slot_t != vt.desired_t { return vec2f(0.0, -1.0); }
     let slot = entry & 0xFFFFu;
-    let atlas_col   = slot % vt.atlas_cols;
-    let atlas_row   = (slot / vt.atlas_cols) % vt.atlas_rows;
-    let atlas_layer = slot / (vt.atlas_cols * vt.atlas_rows);
+    let slot_pos = vec3u(slot % vt.atlas_cols,
+                         (slot / vt.atlas_cols) % vt.atlas_rows,
+                         slot / (vt.atlas_cols * vt.atlas_rows));
 
-    // voxel_frac in [0, 1] within the tile → atlas-slot UV in
-    // [0.5/slot, (slot - 0.5)/slot]. The 0.5 inset on both ends puts
-    // the sample at the centre of the first / last texels, avoiding
-    // Nearest-filter tie-breaks at the slot boundary.
-    let within_tile = vt.lods[lod].data_offset
-                    + (vol_in_tiles - floor(vol_in_tiles)) * vt.lods[lod].data_scale;
-
-    let u = (f32(atlas_col)   + within_tile.x) * vt.atlas_tile_pitch_x;
-    let v = (f32(atlas_row)   + within_tile.y) * vt.atlas_tile_pitch_y;
-    let w = (f32(atlas_layer) + within_tile.z) * vt.atlas_tile_pitch_z;
-
-    return vec2f(sample_atlas(atlas_id, vec3f(u, v, w)), f32(lod));
+    // Every slot has LOD 0's tile dimensions.
+    let texel = slot_pos * vt.lods[0].tile_dims + (voxel - tc * info.tile_dims);
+    return vec2f(load_atlas(atlas_id, texel), f32(lod));
 }
 
 fn sample_vvt(vol_uv: vec3f) -> vec2f {
@@ -217,6 +241,10 @@ fn sample_vvt(vol_uv: vec3f) -> vec2f {
 // ── Shared ray-setup helpers ──────────────────────────────────────────────────
 
 struct RaySetup {
+    /// Where the ray enters the volume.
+    t_enter: f32,
+    /// First sample: half a step in, so that samples of an axis-aligned ray
+    /// fall in the middle of each voxel, where rounding can't skip one.
     t_start: f32,
     t_exit: f32,
     ray_origin: vec3f,
@@ -227,12 +255,20 @@ struct RaySetup {
     hit: bool,
 }
 
-fn setup_ray(world_pos: vec3f) -> RaySetup {
+fn setup_ray(exit_pos: vec3f) -> RaySetup {
     var s: RaySetup;
-    s.ray_origin = vol.camera_pos;
-    s.ray_dir    = normalize(world_pos - vol.camera_pos);
+    if vol.orthographic != 0u {
+        // Parallel rays: start far enough back to be outside the box.
+        s.ray_dir    = vol.view_dir;
+        s.ray_origin = exit_pos - vol.view_dir * 2.0 * length(vol.vol_max - vol.vol_min);
+    } else {
+        s.ray_origin = vol.camera_pos;
+        s.ray_dir    = normalize(exit_pos - vol.camera_pos);
+    }
 
-    let inv_dir = 1.0 / s.ray_dir;
+    // Shader compilers may assume there are no infinities or NaNs, so keep
+    // axis-aligned rays from dividing by zero: a garbage t_exit never ends.
+    let inv_dir = 1.0 / select(s.ray_dir, vec3f(1e-9), abs(s.ray_dir) < vec3f(1e-9));
     let t_min_v = (vol.vol_min - s.ray_origin) * inv_dir;
     let t_max_v = (vol.vol_max - s.ray_origin) * inv_dir;
     let t1 = min(t_min_v, t_max_v);
@@ -241,12 +277,15 @@ fn setup_ray(world_pos: vec3f) -> RaySetup {
     let t_exit  = min(min(t2.x, t2.y), t2.z);
 
     s.hit = t_exit > max(t_enter, 0.0);
-    s.t_start = max(t_enter, 0.0);
+    s.t_enter = max(t_enter, 0.0);
     s.t_exit  = t_exit;
     s.vol_extent = vol.vol_max - vol.vol_min;
 
     let voxel_world = s.vol_extent / vec3f(vol.lod0_dims);
-    s.step_size = vol.relative_step_size / length(s.ray_dir / voxel_world);
+    // At least a few float increments, so that t advances however far away
+    // the camera is.
+    s.step_size = max(vol.relative_step_size / length(s.ray_dir / voxel_world), t_exit * 5e-7);
+    s.t_start = s.t_enter + 0.5 * min(s.step_size, s.t_exit - s.t_enter);
     s.inv_tile0_scale_x = 1.0 / vt.lods[0].tile_scale.x;
     return s;
 }
@@ -284,14 +323,14 @@ fn contrast_normalise(raw: f32) -> f32 {
 }
 
 fn sample_colormap(adjusted: f32) -> vec4f {
-    return textureSampleLevel(colormap, colormap_sampler, vec2f(adjusted, 0.5), 0.0);
+    return textureSampleLevel(colormap, colormap_sampler, vec2f(lut_coord(adjusted), 0.5), 0.0);
 }
 
 // ── Mode: translucent (also hosts debug modes 1/2/3) ─────────────────────────
 
 @fragment
 fn fs_translucent(in: VertexOutput) -> @location(0) vec4<f32> {
-    let s = setup_ray(in.world_pos);
+    let s = setup_ray(in.local_pos);
     if !s.hit { discard; }
 
     var accum_color = vec3f(0.0);
@@ -308,7 +347,8 @@ fn fs_translucent(in: VertexOutput) -> @location(0) vec4<f32> {
 
         // Mode 2: atlas direct — bypass page table, sample atlas 0 directly.
         if vol.debug_mode == 2u {
-            let raw      = sample_atlas(0u, vol_uv);
+            let atlas_dims = textureDimensions(atlas0);
+            let raw      = load_atlas(0u, min(vec3u(vol_uv * vec3f(atlas_dims)), atlas_dims - vec3u(1u)));
             let adjusted = contrast_normalise(raw);
             if adjusted > 0.01 {
                 let cs         = sample_colormap(adjusted);
@@ -379,7 +419,7 @@ fn fs_translucent(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     // accum_color is already premultiplied; scale both by per-visual opacity.
-    return encode_srgb(vec4f(accum_color * vol.opacity, accum_alpha * vol.opacity));
+    return encode_output(vec4f(accum_color * vol.opacity, accum_alpha * vol.opacity));
 }
 
 // ── Mode: attenuated MIP ─────────────────────────────────────────────────────
@@ -389,16 +429,15 @@ fn fs_translucent(in: VertexOutput) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_mip(in: VertexOutput) -> @location(0) vec4<f32> {
-    let s = setup_ray(in.world_pos);
+    let s = setup_ray(in.local_pos);
     if !s.hit { discard; }
 
     let ray_len        = max(s.t_exit - s.t_start, 1e-9);
     let inv_ray_len    = 1.0 / ray_len;
     let inv_clim_range = 1.0 / max(vt.contrast_max - vt.contrast_min, 1e-9);
 
-    var maxval = 0.0;
+    var maxval = -1.0e30;  // raw values may be negative
     var sumval = 0.0;
-    var any_hit = false;
     var t = s.t_start;
 
     loop {
@@ -422,22 +461,23 @@ fn fs_mip(in: VertexOutput) -> @location(0) vec4<f32> {
             let attenuated = raw * scale;
             if attenuated > maxval {
                 maxval = attenuated;
-                any_hit = true;
             }
         }
         t += advance;
     }
 
-    if !any_hit { discard; }
+    // Rays that never rise above the contrast floor show whatever is behind the
+    // volume instead of painting an opaque box.
+    if maxval <= vt.contrast_min { discard; }
     let cs = sample_colormap(contrast_normalise(maxval));
-    return encode_srgb(vec4f(cs.rgb * vol.opacity, vol.opacity));
+    return encode_output(vec4f(cs.rgb * vol.opacity, vol.opacity));
 }
 
 // ── Mode: minIP ──────────────────────────────────────────────────────────────
 
 @fragment
 fn fs_minip(in: VertexOutput) -> @location(0) vec4<f32> {
-    let s = setup_ray(in.world_pos);
+    let s = setup_ray(in.local_pos);
     if !s.hit { discard; }
 
     var min_val = 1.0e30;
@@ -460,16 +500,17 @@ fn fs_minip(in: VertexOutput) -> @location(0) vec4<f32> {
         t += advance;
     }
 
-    if !any_hit { discard; }
+    // Like MIP: rays that never drop below the contrast ceiling show nothing.
+    if !any_hit || min_val >= vt.contrast_max { discard; }
     let cs = sample_colormap(contrast_normalise(min_val));
-    return encode_srgb(vec4f(cs.rgb * vol.opacity, vol.opacity));
+    return encode_output(vec4f(cs.rgb * vol.opacity, vol.opacity));
 }
 
 // ── Mode: average ────────────────────────────────────────────────────────────
 
 @fragment
 fn fs_average(in: VertexOutput) -> @location(0) vec4<f32> {
-    let s = setup_ray(in.world_pos);
+    let s = setup_ray(in.local_pos);
     if !s.hit { discard; }
 
     var sum = 0.0;
@@ -496,7 +537,7 @@ fn fs_average(in: VertexOutput) -> @location(0) vec4<f32> {
     if n == 0u { discard; }
     let mean = sum / f32(n);
     let cs = sample_colormap(contrast_normalise(mean));
-    return encode_srgb(vec4f(cs.rgb * vol.opacity, vol.opacity));
+    return encode_output(vec4f(cs.rgb * vol.opacity, vol.opacity));
 }
 
 // ── Mode: isosurface ─────────────────────────────────────────────────────────
@@ -551,11 +592,11 @@ fn sobel_gradient(loc: vec3f, step: vec3f) -> vec3f {
 
 @fragment
 fn fs_iso(in: VertexOutput) -> @location(0) vec4<f32> {
-    let s = setup_ray(in.world_pos);
+    let s = setup_ray(in.local_pos);
     if !s.hit { discard; }
 
     var t = s.t_start;
-    var t_prev = t;
+    var t_prev = s.t_enter;
     var hit_t = -1.0;
 
     loop {
@@ -623,13 +664,16 @@ fn fs_iso(in: VertexOutput) -> @location(0) vec4<f32> {
     let refl  = reflect(-light, normal);
     let spec  = pow(max(dot(refl, view), 0.0), 32.0);
 
-    // Iso surface colour is fixed white — the colormap drives the DVR modes
-    // but doesn't make sense as a "surface tint" indexed by threshold value.
-    let base = vec3f(1.0);
+    // White unless asked to tint the surface by its value, which is at least
+    // the threshold.
+    var base = vec3f(1.0);
+    if vol.iso_colormap != 0u {
+        base = sample_colormap(contrast_normalise(surface_center.x)).rgb;
+    }
     let ambient  = 0.2 * base;
     let diffuse  = 0.7 * ndotl * base;
     let specular = 0.3 * spec * vec3f(1.0);
-    return encode_srgb(vec4f((ambient + diffuse + specular) * vol.opacity, vol.opacity));
+    return encode_output(vec4f((ambient + diffuse + specular) * vol.opacity, vol.opacity));
 }
 
 // ── Mode: label isosurface ───────────────────────────────────────────────────
@@ -647,12 +691,19 @@ fn hash01(id: u32, seed: u32) -> f32 {
     return f32(h) * (1.0 / 4294967296.0);
 }
 
-// 1.0 where a nonzero, resident label sits; 0.0 otherwise (background /
+// Whether a raw value is part of a segment: any nonzero label, or with a label
+// table, any label whose color isn't fully transparent.
+fn is_label(raw: f32) -> bool {
+    if vt.color_mode == 2u { return lookup_label(u32(round(max(raw, 0.0)))).a > 0.0; }
+    return raw >= 0.5;
+}
+
+// 1.0 where a visible, resident label sits; 0.0 otherwise (background /
 // not-resident). This binary mask is the field whose gradient is the segment's
 // surface normal.
 fn sample_foreground(vol_uv: vec3f) -> f32 {
     let r = sample_vvt(vol_uv);
-    return select(0.0, 1.0, r.y >= 0.0 && r.x >= 0.5);
+    return select(0.0, 1.0, r.y >= 0.0 && is_label(r.x));
 }
 
 // Sobel-Feldman gradient of the foreground mask (see sobel_gradient; same
@@ -683,11 +734,11 @@ fn sobel_gradient_mask(loc: vec3f, step: vec3f) -> vec3f {
 
 @fragment
 fn fs_label_iso(in: VertexOutput) -> @location(0) vec4<f32> {
-    let s = setup_ray(in.world_pos);
+    let s = setup_ray(in.local_pos);
     if !s.hit { discard; }
 
     var t = s.t_start;
-    var t_prev = t;
+    var t_prev = s.t_enter;
     var hit_t = -1.0;
 
     loop {
@@ -701,8 +752,7 @@ fn fs_label_iso(in: VertexOutput) -> @location(0) vec4<f32> {
                                        s.vol_extent, s.inv_tile0_scale_x);
 
         if lod_f >= 0.0 {
-            // Any nonzero label is a surface (labels are exact integers ≥ 1).
-            if raw >= 0.5 {
+            if is_label(raw) {
                 hit_t = t;
                 break;
             }
@@ -734,9 +784,10 @@ fn fs_label_iso(in: VertexOutput) -> @location(0) vec4<f32> {
     let glen   = length(grad);
     let normal = select(vec3f(0.0, 0.0, 1.0), grad / glen, glen > 1e-6);
 
-    // Color by the hit label's ID, hashed into the categorical colormap.
-    let id    = u32(round(max(surface_center.x, 0.0)));
-    let base  = sample_colormap(hash01(id, bitcast<u32>(vt.label_seed))).rgb;
+    // Color by the hit label's ID: its table entry, or a hash into the palette.
+    let id = u32(round(max(surface_center.x, 0.0)));
+    var base = lookup_label(id).rgb;
+    if vt.color_mode != 2u { base = sample_colormap(hash01(id, bitcast<u32>(vt.label_seed))).rgb; }
 
     // Phong: headlight + ambient (same as fs_iso, tinted by the label color).
     let view  = -s.ray_dir;
@@ -747,6 +798,7 @@ fn fs_label_iso(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let ambient  = 0.3 * base;
     let diffuse  = 0.7 * ndotl * base;
-    let specular = 0.2 * spec * vec3f(1.0);
-    return encode_srgb(vec4f((ambient + diffuse + specular) * vol.opacity, vol.opacity));
+    // No highlights on table colors: they'd wash out a color key.
+    let specular = select(0.2, 0.0, vt.color_mode == 2u) * spec * vec3f(1.0);
+    return encode_output(vec4f((ambient + diffuse + specular) * vol.opacity, vol.opacity));
 }

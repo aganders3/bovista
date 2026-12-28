@@ -9,7 +9,7 @@
 //
 // Bind groups:
 //   0 — camera (same as tile.wgsl)
-//   1 — atlas, atlas_sampler, page_table, vt_uniforms
+//   1 — atlas[0..=3], page_table, vt_uniforms
 //   2 — colormap LUT (same as tile.wgsl)
 
 // ── Group 0: camera ──────────────────────────────────────────────────────────
@@ -31,15 +31,15 @@ var<uniform> camera: CameraUniforms;
 @group(1) @binding(1) var atlas1: texture_3d<f32>;
 @group(1) @binding(2) var atlas2: texture_3d<f32>;
 @group(1) @binding(3) var atlas3: texture_3d<f32>;
-@group(1) @binding(4) var atlas_sampler: sampler;
 @group(1) @binding(5) var page_table: texture_2d_array<u32>;
 
-fn sample_atlas(atlas_id: u32, uv: vec3f) -> f32 {
+// Exact texel fetch: `texel` is an integer position in the atlas texture.
+fn load_atlas(atlas_id: u32, texel: vec3u) -> f32 {
     switch atlas_id {
-        case 1u: { return textureSampleLevel(atlas1, atlas_sampler, uv, 0.0).r; }
-        case 2u: { return textureSampleLevel(atlas2, atlas_sampler, uv, 0.0).r; }
-        case 3u: { return textureSampleLevel(atlas3, atlas_sampler, uv, 0.0).r; }
-        default: { return textureSampleLevel(atlas0, atlas_sampler, uv, 0.0).r; }
+        case 1u: { return textureLoad(atlas1, texel, 0).r; }
+        case 2u: { return textureLoad(atlas2, texel, 0).r; }
+        case 3u: { return textureLoad(atlas3, texel, 0).r; }
+        default: { return textureLoad(atlas0, texel, 0).r; }
     }
 }
 
@@ -47,17 +47,17 @@ struct VTLodInfo {
     // Number of tiles (ceil) in (x, y, z) at this LOD — used for page-table index.
     grid_dims: vec3<u32>,
     _pad: u32,
-    // tile_size / volume_size per axis (x, y, z) — used for exact sub-tile UV.
+    // Extent of one tile in volume UV.
     tile_scale: vec3<f32>,
     _pad2: f32,
-    // Multiplier on voxel_frac. = (tile - 1) / atlas. Paired with
-    // data_offset = 0.5 / atlas to land voxel_frac in [0, 1] on the
-    // *centres* of the first and last texels of the slot.
-    data_scale: vec3<f32>,
+    // Voxels of this LOD per unit of volume UV.
+    uv_to_voxel: vec3<f32>,
     _pad3: f32,
-    // Half-texel inset added before scaling. = 0.5 / atlas per axis.
-    data_offset: vec3<f32>,
-    _pad4: f32,
+    // Voxel counts of this LOD, and of one of its tiles.
+    volume_dims: vec3<u32>,
+    _pad4: u32,
+    tile_dims: vec3<u32>,
+    _pad5: u32,
 }
 
 struct VTUniforms {
@@ -84,13 +84,13 @@ struct VTUniforms {
     // Per-visual opacity multiplier in [0, 1], applied to the final output.
     opacity: f32,
     // Fragment color path: 0 = Intensity (contrast + colormap),
-    // 1 = LabelHash (integer ID → hashed colormap coord, ID 0 transparent).
+    // 1 = LabelHash (integer ID → hashed colormap coord, ID 0 transparent),
+    // 2 = LabelTable (integer ID → colormap entry).
     color_mode: u32,
     // Reshuffle seed for LabelHash (perturbs the ID→color hash).
     label_seed: f32,
-    // Pad the header to a 16-byte boundary so `lods` stays aligned
-    // (16 scalars = 64 bytes; 64 mod 16 = 0 ✓).
-    _pad_op2: f32,
+    // 0: colormap is linear light, encode on output. 1: display values.
+    display_colors: u32,
     lods: array<VTLodInfo, 16>,
 }
 
@@ -141,35 +141,52 @@ fn encode_srgb(c: vec4f) -> vec4f {
                  c.a);
 }
 
+// Final output color. Colormaps hold linear light by default and get encoded
+// here; with vt.display_colors they are display values already.
+fn encode_output(c: vec4f) -> vec4f {
+    if vt.display_colors != 0u { return c; }
+    return encode_srgb(c);
+}
+
+// Colormap coordinate that puts 0 and 1 on the centers of the first and last
+// of the 256 entries, so the full range of the map is reachable exactly.
+fn lut_coord(x: f32) -> f32 {
+    return (x * 255.0 + 0.5) / 256.0;
+}
+
+// LabelTable mode: colormap entry `id`. The table is 256 texels wide and as
+// many rows as it needs; IDs past the end are background.
+fn lookup_label(id: u32) -> vec4f {
+    let row = id / 256u;
+    if row >= textureDimensions(colormap).y { return vec4f(0.0); }
+    return textureLoad(colormap, vec2u(id % 256u, row), 0);
+}
+
 // Sample the atlas for the given LOD and vol_uv.
 // Returns vec2f(raw_value, lod_f) if tile is resident, or vec2f(0, -1) if not.
 fn try_lod(vol_uv: vec3f, lod: i32) -> vec2f {
-    let grid = vt.lods[lod].grid_dims;
-    let vol_in_tiles = min(vol_uv / vt.lods[lod].tile_scale, vec3f(grid) - vec3f(1e-5));
-    let tc = clamp(vec3i(vol_in_tiles), vec3i(0), vec3i(grid) - vec3i(1));
-    let linear = u32(tc.z) * grid.y * grid.x + u32(tc.y) * grid.x + u32(tc.x);
+    let info = vt.lods[lod];
+    let grid = info.grid_dims;
+    let voxel = min(vec3u(max(vol_uv, vec3f(0.0)) * info.uv_to_voxel), info.volume_dims - vec3u(1u));
+    let tc = voxel / info.tile_dims;
+    let linear = tc.z * grid.y * grid.x + tc.y * grid.x + tc.x;
     let pt_x = i32(linear % vt.page_table_width);
     let pt_y = i32(linear / vt.page_table_width);
     let entry = textureLoad(page_table, vec2i(pt_x, pt_y), lod, 0).r;
     // bit 31 = resident; 29-30 = atlas_id (2 bits); 16-28 = t (13 bits); 0-15 = slot.
+    // Not-resident OR wrong-t → tell caller to walk to another LOD.
     let resident = (entry >> 31u) & 1u;
     let atlas_id = (entry >> 29u) & 0x3u;
     let slot_t   = (entry >> 16u) & 0x1FFFu;
     if resident == 0u || slot_t != vt.desired_t { return vec2f(0.0, -1.0); }
     let slot = entry & 0xFFFFu;
-    let atlas_col   = slot % vt.atlas_cols;
-    let atlas_row   = (slot / vt.atlas_cols) % vt.atlas_rows;
-    let atlas_layer = slot / (vt.atlas_cols * vt.atlas_rows);
+    let slot_pos = vec3u(slot % vt.atlas_cols,
+                         (slot / vt.atlas_cols) % vt.atlas_rows,
+                         slot / (vt.atlas_cols * vt.atlas_rows));
 
-    // Scale within-tile UV to the populated region of the atlas slot.
-    let within_tile = vt.lods[lod].data_offset
-                    + (vol_in_tiles - floor(vol_in_tiles)) * vt.lods[lod].data_scale;
-
-    let u = (f32(atlas_col)   + within_tile.x) * vt.atlas_tile_pitch_x;
-    let v = (f32(atlas_row)   + within_tile.y) * vt.atlas_tile_pitch_y;
-    let w = (f32(atlas_layer) + within_tile.z) * vt.atlas_tile_pitch_z;
-
-    return vec2f(sample_atlas(atlas_id, vec3f(u, v, w)), f32(lod));
+    // Every slot has LOD 0's tile dimensions.
+    let texel = slot_pos * vt.lods[0].tile_dims + (voxel - tc * info.tile_dims);
+    return vec2f(load_atlas(atlas_id, texel), f32(lod));
 }
 
 // Walk the page table to find the best resident LOD for this fragment.
@@ -224,11 +241,22 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let coord = hash01(id, bitcast<u32>(vt.label_seed));
         let lcolor = textureSampleLevel(colormap, colormap_sampler, vec2f(coord, 0.5), 0.0);
         let a = vt.opacity;
-        return vec4f(encode_srgb(vec4f(lcolor.rgb * a, 1.0)).rgb, a);
+        return vec4f(encode_output(vec4f(lcolor.rgb * a, 1.0)).rgb, a);
     }
 
+    // LabelTable: raw is an index into the colormap; alpha 0 is background.
+    if vt.color_mode == 2u {
+        if lod_idx < 0.0 { return vec4f(0.0); }
+        let lcolor = lookup_label(u32(round(max(raw, 0.0))));
+        let a = lcolor.a * vt.opacity;
+        return vec4f(encode_output(vec4f(lcolor.rgb * a, 1.0)).rgb, a);
+    }
+
+    // Nothing resident here yet: leave the pixel alone (debug mode tints it).
+    if lod_idx < 0.0 && vt.debug_mode == 0u { return vec4f(0.0); }
+
     let adjusted = clamp((raw - vt.contrast_min) / (vt.contrast_max - vt.contrast_min), 0.0, 1.0);
-    let color    = textureSampleLevel(colormap, colormap_sampler, vec2f(adjusted, 0.5), 0.0);
+    let color    = textureSampleLevel(colormap, colormap_sampler, vec2f(lut_coord(adjusted), 0.5), 0.0);
 
     var out: vec4f;
     if vt.debug_mode != 0u {
@@ -249,6 +277,6 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // scaled by per-visual opacity. Premultiply rgb in linear space and encode;
     // scale alpha separately (alpha is not sRGB-encoded).
     let a = out.a * vt.opacity;
-    let premul_rgb = encode_srgb(vec4f(out.rgb * out.a * vt.opacity, 1.0)).rgb;
+    let premul_rgb = encode_output(vec4f(out.rgb * out.a * vt.opacity, 1.0)).rgb;
     return vec4f(premul_rgb, a);
 }

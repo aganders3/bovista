@@ -3,7 +3,9 @@ const _SHADER_HASH: &str = env!("SHADER_HASH");
 
 use crate::visual::{BlendMode, ColorMode, Transform, Visual};
 use crate::visuals::virtual_texture::{LodLevelConfig, PendingChunks, VirtualTextureData};
-use crate::visuals::gpu_structs::{ADDITIVE_BLENDING, TileVertex, VTUniforms, VTLodInfo, VT_MAX_LODS};
+use crate::visuals::colormap::ColormapLut;
+use crate::visuals::gpu_structs::{blend_state, TileVertex, VTUniforms, VT_MAX_LODS};
+use std::collections::HashMap;
 use wgpu::RenderPass;
 
 /// Slice plane defined by position and normal vector
@@ -85,17 +87,15 @@ pub enum SliceOrientation {
 pub struct Image {
     vt: VirtualTextureData,
 
-    // Colormap LUT (group 2) — 256-entry 1D RGBA texture
-    colormap_texture: wgpu::Texture,
-    colormap_bind_group: wgpu::BindGroup,
-    #[allow(dead_code)]
-    colormap_bind_group_layout: wgpu::BindGroupLayout,
-    pending_colormap: Option<Vec<u8>>,
+    // Colormap LUT (group 2)
+    colormap: ColormapLut,
 
-    // Virtual-texture pipeline resources. Two pipeline variants differing only
-    // in blend state (+ depth-write); `blend_mode` selects which `render()` uses.
-    vt_pipeline_normal: wgpu::RenderPipeline,
-    vt_pipeline_additive: wgpu::RenderPipeline,
+    // Virtual-texture pipeline resources. Pipelines differ only in blend and
+    // depth state; the one for `blend_mode` is built on first use, in prepare.
+    vt_shader: wgpu::ShaderModule,
+    vt_pipeline_layout: wgpu::PipelineLayout,
+    surface_format: wgpu::TextureFormat,
+    vt_pipelines: HashMap<BlendMode, wgpu::RenderPipeline>,
     vt_bind_group: wgpu::BindGroup,
     vt_uniform_buffer: wgpu::Buffer,
     vt_vertex_buffer: Option<wgpu::Buffer>,
@@ -108,6 +108,7 @@ pub struct Image {
     blend_mode: BlendMode,
     color_mode: ColorMode,
     label_seed: f32,
+    display_colors: bool,
     opacity: f32,
     frame_number: u64,
 
@@ -132,93 +133,40 @@ impl Image {
         max_tiles: usize,
         atlas_count: usize,
     ) -> Self {
+        Self::with_format(
+            device, queue, surface_format, camera_bind_group_layout, lod_levels,
+            max_tiles, atlas_count, wgpu::TextureFormat::R16Float,
+        )
+    }
+
+    /// Like [`Image::new`], choosing the atlas voxel format (`R16Float` or
+    /// `R32Float`). Tiles pushed later must use the same format.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_format(
+        device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+        surface_format: wgpu::TextureFormat,
+        camera_bind_group_layout: &wgpu::BindGroupLayout,
+        lod_levels: Vec<LodLevelConfig>,
+        max_tiles: usize,
+        atlas_count: usize,
+        atlas_format: wgpu::TextureFormat,
+    ) -> Self {
         let (depth, _height, _width) = if !lod_levels.is_empty() {
             lod_levels[0].volume_size
         } else {
             (1, 1, 1)
         };
 
-        let vt = VirtualTextureData::new(device, lod_levels, max_tiles, atlas_count);
+        let vt = VirtualTextureData::new(device, lod_levels, max_tiles, atlas_count, atlas_format);
 
-        // Atlas sampler (linear for smooth interpolation across tile boundaries)
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("VT Sampler"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Nearest,
-            min_filter: wgpu::FilterMode::Nearest,
-            mipmap_filter: wgpu::FilterMode::Nearest,
-            ..Default::default()
-        });
-
-        // Colormap LUT bind group layout (group 2)
-        let colormap_bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Colormap Bind Group Layout"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
-        });
-
-        // Build default grayscale colormap (256 RGBA entries)
-        let colormap_data: Vec<u8> = (0u32..256)
-            .flat_map(|i| { let v = i as u8; [v, v, v, 255] })
-            .collect();
-        let colormap_texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Colormap Texture"),
-            size: wgpu::Extent3d { width: 256, height: 1, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            // 2D (not 1D) — see volume.rs for the naga/GL 1D-Rgba8Unorm bug.
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &colormap_texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            &colormap_data,
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256 * 4), rows_per_image: None },
-            wgpu::Extent3d { width: 256, height: 1, depth_or_array_layers: 1 },
+        let colormap = ColormapLut::new(
+            device,
+            "Image Colormap",
+            (0..=255u8).flat_map(|v| [v, v, v, 255]).collect(),
         );
-        let colormap_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("Colormap Sampler"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
-        let colormap_view = colormap_texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let colormap_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Colormap Bind Group"),
-            layout: &colormap_bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&colormap_view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&colormap_sampler) },
-            ],
-        });
 
-        // VT bind group layout (group 1): atlas[0..=3], atlas_sampler, page_table, vt_uniforms.
+        // VT bind group layout (group 1): atlas[0..=3], page_table (5), vt_uniforms (6).
         // All 4 atlas textures are always bound; entries past atlas_count are
         // 1×1×1 dummies created inside VirtualTextureData.
         use crate::visuals::virtual_texture::MAX_ATLAS_COUNT;
@@ -226,7 +174,8 @@ impl Image {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
             ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                // Read with textureLoad only, and R32Float isn't filterable.
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
                 view_dimension: wgpu::TextureViewDimension::D3,
                 multisampled: false,
             },
@@ -239,12 +188,6 @@ impl Image {
                 atlas_3d_entry(1),
                 atlas_3d_entry(2),
                 atlas_3d_entry(3),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
                 wgpu::BindGroupLayoutEntry {
                     binding: 5,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -284,7 +227,6 @@ impl Image {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&vt.atlas_views[1]) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&vt.atlas_views[2]) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&vt.atlas_views[3]) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&sampler) },
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&vt.page_table.texture_view) },
                 wgpu::BindGroupEntry { binding: 6, resource: vt_uniform_buffer.as_entire_binding() },
             ],
@@ -299,78 +241,19 @@ impl Image {
 
         let vt_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("VT Pipeline Layout"),
-            bind_group_layouts: &[camera_bind_group_layout, &vt_bgl, &colormap_bind_group_layout],
+            bind_group_layouts: &[camera_bind_group_layout, &vt_bgl, colormap.layout()],
             push_constant_ranges: &[],
         });
-
-        // Two pipeline variants differing only in blend state + depth-write.
-        // Normal: premultiplied-alpha (the fragment shader outputs premultiplied
-        // color), depth-write on — visually identical to the old ALPHA_BLENDING.
-        // Additive: src+dst, depth-write OFF so coplanar additive layers (e.g.
-        // multi-channel) never depth-reject or occlude each other.
-        let make_pipeline = |label: &str, blend: wgpu::BlendState, depth_write: bool| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&vt_pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &vt_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[TileVertex::desc()],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &vt_shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: surface_format,
-                        blend: Some(blend),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    strip_index_format: None,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: None,
-                    unclipped_depth: false,
-                    polygon_mode: wgpu::PolygonMode::Fill,
-                    conservative: false,
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth24PlusStencil8,
-                    depth_write_enabled: depth_write,
-                    depth_compare: wgpu::CompareFunction::LessEqual,
-                    stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                multisample: wgpu::MultisampleState {
-                    count: 1,
-                    mask: !0,
-                    alpha_to_coverage_enabled: false,
-                },
-                multiview: None,
-                cache: None,
-            })
-        };
-        let vt_pipeline_normal = make_pipeline(
-            "VT Render Pipeline (normal)",
-            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
-            true,
-        );
-        let vt_pipeline_additive =
-            make_pipeline("VT Render Pipeline (additive)", ADDITIVE_BLENDING, false);
 
         let slice_plane = SlicePlane::xy((depth as f32) / 2.0);
 
         Self {
             vt,
-            colormap_texture,
-            colormap_bind_group,
-            colormap_bind_group_layout,
-            pending_colormap: None,
-            vt_pipeline_normal,
-            vt_pipeline_additive,
+            colormap,
+            vt_shader,
+            vt_pipeline_layout,
+            surface_format,
+            vt_pipelines: HashMap::new(),
             vt_bind_group,
             vt_uniform_buffer,
             vt_vertex_buffer: None,
@@ -382,12 +265,73 @@ impl Image {
             blend_mode: BlendMode::Normal,
             color_mode: ColorMode::Intensity,
             label_seed: 0.0,
+            display_colors: false,
             opacity: 1.0,
             frame_number: 0,
             transform: Transform::identity(),
             visible: true,
             name: "Image".to_string(),
         }
+    }
+
+    /// Build the pipeline for the current blend mode if it doesn't exist yet.
+    fn ensure_pipeline(&mut self, device: &wgpu::Device) {
+        if self.vt_pipelines.contains_key(&self.blend_mode) {
+            return;
+        }
+        // Order-independent and no-depth modes never write depth, so coplanar
+        // layers can't occlude each other.
+        let (depth_write, depth_compare) = match self.blend_mode {
+            BlendMode::Normal | BlendMode::Opaque => (true, wgpu::CompareFunction::LessEqual),
+            BlendMode::Additive => (false, wgpu::CompareFunction::LessEqual),
+            BlendMode::NormalNoDepth | BlendMode::Minimum | BlendMode::Multiplicative => {
+                (false, wgpu::CompareFunction::Always)
+            }
+        };
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("VT Render Pipeline"),
+            layout: Some(&self.vt_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &self.vt_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[TileVertex::desc()],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &self.vt_shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: self.surface_format,
+                    blend: Some(blend_state(self.blend_mode)),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                unclipped_depth: false,
+                polygon_mode: wgpu::PolygonMode::Fill,
+                conservative: false,
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth24PlusStencil8,
+                depth_write_enabled: depth_write,
+                depth_compare,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: 1,
+                mask: !0,
+                alpha_to_coverage_enabled: false,
+            },
+            multiview: None,
+            cache: None,
+        });
+        self.vt_pipelines.insert(self.blend_mode, pipeline);
     }
 
     /// Convenience alias kept for compatibility with existing bindings.
@@ -451,11 +395,26 @@ impl Image {
     /// Pass an empty slice to reset to the default grayscale map.
     /// The upload is deferred to the next `prepare()` call.
     pub fn set_colormap(&mut self, rgba: &[u8]) {
-        self.pending_colormap = Some(if rgba.len() == 1024 {
-            rgba.to_vec()
-        } else {
-            (0u32..256).flat_map(|i| { let v = i as u8; [v, v, v, 255] }).collect()
-        });
+        self.colormap.set_ramp(rgba);
+    }
+
+    /// Color integer tiles by exact lookup: value `i` gets RGBA8 entry `i`, and
+    /// entries with alpha 0 are background. Switches to [`ColorMode::LabelTable`].
+    pub fn set_label_table(&mut self, rgba: &[u8]) {
+        self.colormap.set_table(rgba);
+        self.color_mode = ColorMode::LabelTable;
+    }
+
+    /// Whether colormap entries are display (sRGB) values to output unchanged,
+    /// rather than linear light to encode. Blending then happens on display
+    /// values too, as in vispy and matplotlib. Default false.
+    pub fn set_display_colors(&mut self, enabled: bool) {
+        self.display_colors = enabled;
+    }
+
+    /// Tiles uploaded per prepare. Raise it when all data is already in memory.
+    pub fn set_max_tiles_per_frame(&mut self, tiles: usize) {
+        self.vt.max_tiles_per_frame = tiles.max(1);
     }
 
     pub fn set_name(&mut self, name: String) {
@@ -524,67 +483,17 @@ impl Image {
 
 impl Visual for Image {
     fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, camera_info: &crate::visual::CameraInfo) {
-        // Upload pending colormap if set
-        if let Some(data) = self.pending_colormap.take() {
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &self.colormap_texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &data,
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256 * 4), rows_per_image: None },
-                wgpu::Extent3d { width: 256, height: 1, depth_or_array_layers: 1 },
-            );
-        }
+        self.colormap.upload(device, queue);
+        self.ensure_pipeline(device);
 
         self.frame_number += 1;
 
-        let _ = device;
-        self.vt.prepare(queue, &self.slice_plane, self.frame_number, camera_info);
+        // The slice plane, tiles and culling are all in local space.
+        let local_camera = camera_info.in_local_space(&self.transform);
+        self.vt.prepare(queue, &self.slice_plane, self.frame_number, &local_camera);
 
         // Update VT uniform buffer.
         let vt = &self.vt;
-        let mut lods = [VTLodInfo {
-            grid_dims: [1, 1, 1], _pad: 0,
-            tile_scale: [1.0, 1.0, 1.0], _pad2: 0.0,
-            data_scale: [1.0, 1.0, 1.0], _pad3: 0.0,
-            data_offset: [0.0, 0.0, 0.0], _pad4: 0.0,
-        }; VT_MAX_LODS];
-        // Atlas slot size is fixed at LOD 0's tile dimensions.
-        let (atlas_tile_d, atlas_tile_h, atlas_tile_w) = vt.levels[0].tile_size;
-        for (i, level) in vt.levels.iter().take(VT_MAX_LODS).enumerate() {
-            let (gz, gy, gx) = level.grid_size();
-            let (vol_z, vol_y, vol_x) = level.volume_size;
-            let (tile_d, tile_h, tile_w) = level.tile_size;
-            lods[i] = VTLodInfo {
-                grid_dims: [gx, gy, gz],
-                _pad: 0,
-                tile_scale: [
-                    tile_w as f32 / vol_x as f32,
-                    tile_h as f32 / vol_y as f32,
-                    tile_d as f32 / vol_z as f32,
-                ],
-                _pad2: 0.0,
-                data_scale: [
-                    // See volume.rs for the math: (tile - 1) / atlas
-                    // paired with 0.5/atlas data_offset maps voxel_frac
-                    // [0, 1] to the centres of the first and last
-                    // texels in the slot, avoiding Nearest tie-breaks.
-                    (tile_w as f32 - 1.0) / atlas_tile_w as f32,
-                    (tile_h as f32 - 1.0) / atlas_tile_h as f32,
-                    (tile_d as f32 - 1.0) / atlas_tile_d as f32,
-                ],
-                _pad3: 0.0,
-                data_offset: [
-                    0.5 / atlas_tile_w as f32,
-                    0.5 / atlas_tile_h as f32,
-                    0.5 / atlas_tile_d as f32,
-                ],
-                _pad4: 0.0,
-            };
-        }
         let uniforms = VTUniforms {
             atlas_cols: vt.atlas_cols,
             atlas_rows: vt.atlas_rows,
@@ -601,8 +510,8 @@ impl Visual for Image {
             opacity: self.opacity,
             color_mode: self.color_mode.as_u32(),
             label_seed: self.label_seed,
-            _pad_op2: 0.0,
-            lods,
+            display_colors: self.display_colors as u32,
+            lods: vt.lod_infos(),
         };
         queue.write_buffer(&self.vt_uniform_buffer, 0, bytemuck::cast_slice(&[uniforms]));
 
@@ -624,10 +533,13 @@ impl Visual for Image {
             normal: self.slice_plane.normal,
         };
 
-        if let Some((vertices, indices)) =
+        if let Some((mut vertices, indices)) =
             crate::visuals::gpu_structs::compute_plane_aabb_intersection(&tile_plane, &vol_aabb)
         {
             use wgpu::util::DeviceExt;
+            for v in &mut vertices {
+                v.position = self.transform.matrix.transform_point3(v.position.into()).into();
+            }
             self.vt_vertex_buffer =
                 Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("VT Vertex Buffer"),
@@ -652,14 +564,14 @@ impl Visual for Image {
         if self.vt_index_count == 0 {
             return;
         }
-        if let (Some(vb), Some(ib)) = (&self.vt_vertex_buffer, &self.vt_index_buffer) {
-            let pipeline = match self.blend_mode {
-                BlendMode::Normal => &self.vt_pipeline_normal,
-                BlendMode::Additive => &self.vt_pipeline_additive,
-            };
+        if let (Some(vb), Some(ib), Some(pipeline)) = (
+            &self.vt_vertex_buffer,
+            &self.vt_index_buffer,
+            self.vt_pipelines.get(&self.blend_mode),
+        ) {
             render_pass.set_pipeline(pipeline);
             render_pass.set_bind_group(1, &self.vt_bind_group, &[]);
-            render_pass.set_bind_group(2, &self.colormap_bind_group, &[]);
+            render_pass.set_bind_group(2, self.colormap.bind_group(), &[]);
             render_pass.set_vertex_buffer(0, vb.slice(..));
             render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
             render_pass.draw_indexed(0..self.vt_index_count, 0, 0..1);

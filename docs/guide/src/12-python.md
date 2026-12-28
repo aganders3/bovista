@@ -28,7 +28,8 @@ viewer = bv.Viewer(width=800, height=600)
 
 Initialization:
 
-- `viewer.initialize_with_window(handle, width, height)` — attach to a native window handle (NSView / HWND / X11 Window) for embedding in Qt or another toolkit, then drive rendering yourself via `render_frame()` (see the render loop below). This is the only initialization path; the host toolkit owns the window and event loop.
+- `viewer.initialize_with_window(handle, width, height)` — attach to a native window handle (NSView / HWND / X11 Window) for embedding in Qt or another toolkit, then drive rendering yourself via `render_frame()` (see the render loop below). The host toolkit owns the window and event loop.
+- `viewer.initialize_offscreen(width, height)` — no window; draw with `render_to_array()`.
 
 Camera:
 
@@ -45,6 +46,10 @@ viewer.set_camera_projection_mode(bv.ProjectionMode.Orthographic)
 viewer.set_camera_ortho_height(height)
 viewer.get_camera_ortho_height() -> float
 viewer.get_camera_distance() -> float
+
+# or everything at once, for applications with their own camera model
+viewer.set_camera(position, target, up, near, far, ortho_height=h)  # or fov_y=degrees
+viewer.set_camera(..., mirrored=True)       # flip horizontally (left-handed axes)
 ```
 
 Scene management:
@@ -60,6 +65,10 @@ Render loop (embedded mode):
 ```python
 viewer.render_frame()   # render one frame to the attached window surface
 viewer.resize(w, h)     # call when the window is resized
+viewer.set_background_color(r, g, b)
+
+rgba = viewer.render_to_array()  # draw offscreen -> numpy (height, width, 4) uint8
+viewer.prepare()                 # update wanted_keys() without drawing
 ```
 
 ## `LevelMetadata`
@@ -90,6 +99,7 @@ image = bv.Image(
     levels,           # list[LevelMetadata], finest first
     max_tiles=500,    # VRAM budget in tiles
     atlas_count=1,    # optional; number of atlas pages
+    atlas_format="r16float",  # or "r32float", for values half floats can't hold
 )
 viewer.add(image)
 ```
@@ -109,6 +119,10 @@ Appearance:
 image.set_contrast(min_val, max_val)              # 0.0–1.0 normalized
 image.set_colormap(rgba_array)                    # numpy (256, 4) uint8; None = grayscale
 image.set_lod_bias(bias)                          # positive = finer LOD
+image.set_opacity(opacity)
+image.set_blend_mode(bv.BlendMode.Additive)       # Normal, NormalNoDepth, Opaque, Minimum, Multiplicative
+image.set_transform(matrix)                       # 4x4 row-major, data (x, y, z) -> world
+image.set_display_colors(True)                    # colormap holds display (sRGB) values, not linear light
 ```
 
 Diagnostics:
@@ -168,7 +182,7 @@ volume.set_step_debug_mode(True)         # ray-march step count heatmap (mode 3)
 ```
 
 `MipVolume` extra: `volume.set_attenuation(strength)` — `0` is plain MIP; `> 0` attenuates.
-`IsosurfaceVolume` extra: `volume.set_iso_threshold(t)` — normalized 0–1 first-hit level.
+`IsosurfaceVolume` extras: `volume.set_iso_threshold(t)` — normalized 0–1 first-hit level; `volume.set_use_colormap(True)` — color the surface by its value instead of white.
 
 Stats / tile data (common to all):
 
@@ -224,6 +238,11 @@ Bovista uses a **pull** model: each frame it publishes the tiles it wants, sorte
 
 - `image.wanted_keys()` (identical on every volume class) returns a list of `(lod, t, z, y, x, priority)` tuples sorted by priority (lower = more urgent; `0` = currently viewed). `t` is the timepoint.
 - `image.set_chunk_data_u16(lod, t, z, y, x, array)` pushes a fetched tile back in. `array` is a NumPy `uint16` array shaped `(z, y, x)`.
+- `image.set_chunk_data_f32(...)` does the same with `float32` data, stored as is: contrast limits are then in the data's own units instead of 0–1. It's the only way to fill an `r32float` atlas.
+- `image.set_desired_timepoint(t)` chooses the timepoint to show. Tiles of others stay cached.
+- At most 16 tiles are uploaded per frame (`image.set_max_tiles_per_frame(n)`). If `image.pending_count()` is nonzero after a frame, draw another.
+
+When tiles are already in memory, a frame can be completed before it's drawn: call `viewer.prepare()`, push what `wanted_keys()` returns, and repeat until it's empty. [`napari-bovista`](https://github.com/aganders3/bovista/tree/main/napari-bovista) works this way.
 
 ```python
 import numpy as np

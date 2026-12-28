@@ -711,17 +711,7 @@ fn render_one_frame(
 
     renderer.update_camera(camera);
 
-    let camera_info = CameraInfo {
-        position: camera.position,
-        target: camera.target,
-        fov_y: camera.fov_y,
-        viewport_width: width,
-        viewport_height: height,
-        frustum: camera.frustum_planes(),
-        projection_mode: camera.projection_mode,
-        ortho_height: camera.ortho_height,
-        view_proj: camera.view_projection_matrix(),
-    };
+    let camera_info = CameraInfo::new(camera, width, height);
     let prepare_start = Instant::now();
     scene.prepare(device, queue, &camera_info);
     let prepare_dt = prepare_start.elapsed();

@@ -147,20 +147,65 @@ pub struct CameraInfo {
     /// CPU-side LOD selection from camera distance) read it here without
     /// having to inspect the bound bind group.
     pub view_proj: glam::Mat4,
+    /// Transform from the space `position`, `target`, `frustum` and
+    /// `view_proj` are expressed in to world space. Identity unless this came
+    /// from [`CameraInfo::in_local_space`]; lets LOD selection measure sizes
+    /// and distances in world units whatever the visual's transform.
+    pub model: glam::Mat4,
+}
+
+impl CameraInfo {
+    /// Describe `camera` rendering to a `width` × `height` viewport.
+    pub fn new(camera: &crate::Camera, width: u32, height: u32) -> Self {
+        Self {
+            position: camera.position,
+            target: camera.target,
+            fov_y: camera.fov_y,
+            viewport_width: width,
+            viewport_height: height,
+            frustum: camera.frustum_planes(),
+            projection_mode: camera.projection_mode,
+            ortho_height: camera.ortho_height,
+            view_proj: camera.view_projection_matrix(),
+            model: Mat4::IDENTITY,
+        }
+    }
+
+    /// The same camera seen from a visual's local space, so a visual can do
+    /// all its culling and ray setup in untransformed data coordinates.
+    pub fn in_local_space(&self, transform: &Transform) -> Self {
+        let inverse = transform.matrix.inverse();
+        let view_proj = self.view_proj * transform.matrix;
+        Self {
+            position: inverse.transform_point3(self.position),
+            target: inverse.transform_point3(self.target),
+            frustum: crate::camera::FrustumPlanes::from_view_projection_matrix(&view_proj),
+            view_proj,
+            model: self.model * transform.matrix,
+            ..self.clone()
+        }
+    }
 }
 
 /// How a visual's fragments combine with what's already in the framebuffer.
 ///
 /// `Normal` is standard (premultiplied) alpha compositing — the default.
+/// `NormalNoDepth` is the same but ignores and doesn't write depth, so visuals
+/// composite strictly in scene order.
 /// `Additive` sums contributions (`src + dst`), which is commutative and thus
 /// order-independent; it is the basis for multi-channel compositing (render one
-/// visual per channel, additively blended). Visuals that don't support blending
-/// (e.g. points/lines) ignore this.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
+/// visual per channel, additively blended). `Opaque` replaces what's there;
+/// `Minimum` and `Multiplicative` take the per-channel minimum and product.
+/// Visuals that don't support blending (e.g. points/lines) ignore this.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub enum BlendMode {
     #[default]
     Normal,
     Additive,
+    NormalNoDepth,
+    Opaque,
+    Minimum,
+    Multiplicative,
 }
 
 /// How the virtual-texture fragment shader turns an atlas sample into a color.
@@ -169,12 +214,15 @@ pub enum BlendMode {
 /// limits, then look it up in the colormap LUT. `LabelHash` treats the raw
 /// value as an integer segmentation ID (napari "Auto" mode): ID 0 is
 /// transparent background, and any other ID is hashed to a stable colormap
-/// coordinate. Contrast limits are ignored in `LabelHash` mode.
+/// coordinate. `LabelTable` uses the raw value as an index into the colormap,
+/// so the host owns the exact ID → color mapping; entries with alpha 0 are
+/// treated as background. Contrast limits are ignored in both label modes.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
 pub enum ColorMode {
     #[default]
     Intensity,
     LabelHash,
+    LabelTable,
 }
 
 impl ColorMode {
@@ -183,6 +231,7 @@ impl ColorMode {
         match self {
             ColorMode::Intensity => 0,
             ColorMode::LabelHash => 1,
+            ColorMode::LabelTable => 2,
         }
     }
 }
