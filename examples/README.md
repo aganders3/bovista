@@ -30,8 +30,7 @@ These need macOS or Windows, as bovista [can't draw in Python windows on Linux y
 ```bash
 ./build_wasm.sh                                            # compile to WASM → examples/pkg/
 python -m http.server 8000 --directory examples
-# open http://localhost:8000/slice_renderer/web/
-# open http://localhost:8000/volume_renderer/web/
+# open http://localhost:8000
 ```
 
 ## Running the native (Rust) examples
@@ -61,5 +60,7 @@ The slice and volume renderers stream these from public servers, so there's noth
 | Zebrafish embryo (Zebrahub) | OME-Zarr 0.4 (v2) | 5 LOD levels, 2 channels | CZ Biohub |
 
 ## How they load data
+
+What the examples share is in [common/](common/), for each language: opening OME-Zarr, loading tiles, and the window or page.
 
 Each frame, bovista publishes the tiles it wants. The app looks at that list, loads them, and pushes them back. The guide explains [how that works](https://aganders3.github.io/bovista/virtual-textures.html), and has the calls for [Python](https://aganders3.github.io/bovista/12-python.html#tile-loading) and [JavaScript](https://aganders3.github.io/bovista/13-wasm.html#tile-loading).

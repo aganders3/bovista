@@ -13,16 +13,20 @@ echo "🔨 Building WASM library: bovista"
 # Add the wasm32 target if not already added
 rustup target add wasm32-unknown-unknown 2>/dev/null || true
 
-# Find wasm-bindgen (check multiple locations)
+# wasm-bindgen must have the same version as the crate. If there's no such one, install it
+# for this repository only.
+VERSION=$(awk '/^name = "wasm-bindgen"$/{getline; print}' Cargo.lock | sed 's/.*"\(.*\)"/\1/')
 WASM_BINDGEN=""
-if command -v wasm-bindgen &> /dev/null; then
-    WASM_BINDGEN="wasm-bindgen"
-elif [ -f "$HOME/.cargo/bin/wasm-bindgen" ]; then
-    WASM_BINDGEN="$HOME/.cargo/bin/wasm-bindgen"
-else
-    echo "❌ wasm-bindgen not found. Installing..."
-    cargo install wasm-bindgen-cli
-    WASM_BINDGEN="$HOME/.cargo/bin/wasm-bindgen"
+for candidate in wasm-bindgen "$HOME/.cargo/bin/wasm-bindgen" target/tools/bin/wasm-bindgen; do
+    if [ "$("$candidate" --version 2>/dev/null)" = "wasm-bindgen $VERSION" ]; then
+        WASM_BINDGEN="$candidate"
+        break
+    fi
+done
+if [ -z "$WASM_BINDGEN" ]; then
+    echo "Installing wasm-bindgen $VERSION in target/tools..."
+    cargo install wasm-bindgen-cli --version "$VERSION" --locked --root target/tools
+    WASM_BINDGEN="target/tools/bin/wasm-bindgen"
 fi
 
 # Build for wasm32
@@ -44,5 +48,5 @@ echo "📦 WASM: $OUTPUT_DIR/${OUTPUT_NAME}_bg.wasm"
 echo ""
 echo "To test locally:"
 echo "  python3 -m http.server 8000 --directory examples"
-echo "  open http://localhost:8000/slice_renderer/web/  (or volume_renderer/web/)"
+echo "  open http://localhost:8000/"
 echo ""

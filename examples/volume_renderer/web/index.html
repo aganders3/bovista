@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Bovista Volume Renderer</title>
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="../../common/web/style.css">
 </head>
 <body>
     <div id="app-container">
@@ -18,29 +18,16 @@
                 <label>Dataset:</label>
                 <select id="dataset-select">
                     <option value="">Select dataset...</option>
-                    <option value="pawpawsaurus">Pawpawsaurus - CT scan fossil</option>
-                    <option value="beechnut">Beechnut - CT scan</option>
-                    <option value="marmoset_neurons">Marmoset Neurons - 3D fluorescence</option>
-                    <option value="exaspim_844958">AIND exaSPIM 844958 - tile 000000 ch 561</option>
-                    <option value="idr0062">IDR0062 HeLa - 2-channel (multi-channel test)</option>
-                    <option value="zebrahub_zmns001">Zebrahub ZMNS001 - zebrafish embryo, 2-channel</option>
                 </select>
-                <button id="load-btn">Load</button>
+                <button id="load-btn" disabled>Load</button>
             </div>
 
             <div class="divider"></div>
 
             <div class="header-section">
-                <label>Channel:</label>
-                <select id="channel-select" disabled>
-                    <option value="0">Channel 0</option>
-                </select>
-            </div>
-
-            <div class="header-section">
                 <label>LOD Bias (+ finer / − coarser, ±5.0):</label>
                 <input type="range" id="lod-bias" min="-50" max="50" step="1" value="0"
-                       style="width:100px;" disabled>
+                       style="width:100px;" data-needs-dataset disabled>
                 <span id="lod-bias-value" class="value-display">0.0</span>
             </div>
 
@@ -48,7 +35,7 @@
 
             <div class="header-section">
                 <label>Mode:</label>
-                <select id="render-mode" disabled>
+                <select id="render-mode" data-needs-dataset disabled>
                     <option value="translucent" selected>Direct (DVR)</option>
                     <option value="mip">MIP</option>
                     <option value="minip">minIP</option>
@@ -70,7 +57,7 @@
                 </select>
                 <span style="font-size:11px;color:#8b949e;">→</span>
                 <span id="max-chunks-display" class="value-display">—</span>
-                <span style="font-size:11px;color:#8b949e;">tiles</span>
+                <span style="font-size:11px;color:#8b949e;">tiles/ch</span>
             </div>
         </div>
 
@@ -80,36 +67,38 @@
 
             <!-- Controls Panel -->
             <div id="controls">
+                <select id="contrast-channel" title="Whose contrast to change" hidden></select>
+
                 <div class="control-group">
                     <label>
                         Contrast Min
-                        <span class="value-display" id="contrast-min-value">0.000</span>
+                        <span class="value-display" id="contrast-min-value">0.0000</span>
                     </label>
-                    <input type="range" id="contrast-min" min="0" max="1000" value="0" disabled>
+                    <input type="range" id="contrast-min" min="0" max="1000" value="0" data-needs-dataset disabled>
                 </div>
 
                 <div class="control-group">
                     <label>
                         Contrast Max
-                        <span class="value-display" id="contrast-max-value">1.000</span>
+                        <span class="value-display" id="contrast-max-value">1.0000</span>
                     </label>
-                    <input type="range" id="contrast-max" min="0" max="1000" value="1000" disabled>
+                    <input type="range" id="contrast-max" min="0" max="1000" value="1000" data-needs-dataset disabled>
                 </div>
 
                 <div class="control-group" style="display:flex;align-items:center;gap:6px;">
                     <label style="flex:0 0 auto;margin:0;">Ceiling:</label>
-                    <input type="number" id="contrast-ceiling" min="0.001" max="1" step="0.001"
-                           value="1.000" style="width:68px;font-size:11px;" disabled>
-                    <button id="auto-contrast-btn" style="font-size:11px;padding:2px 6px;" disabled>Auto</button>
+                    <input type="number" id="contrast-ceiling" min="0.001" max="1" step="0.0001"
+                           value="1.0000" style="width:68px;font-size:11px;" data-needs-dataset disabled>
+                    <button id="auto-contrast-btn" style="font-size:11px;padding:2px 6px;" data-needs-dataset disabled>Auto</button>
                 </div>
 
                 <div class="control-group">
                     <label>
                         Step Size (voxels)
-                        <span class="value-display" id="step-size-value">—</span>
+                        <span class="value-display" id="step-size-value">1.00</span>
                     </label>
                     <!-- 10 → 0.1 vox (high quality), 100 → 1.0 vox (default), 800 → 8.0 vox (fast) -->
-                    <input type="range" id="step-size" min="10" max="800" value="100" disabled>
+                    <input type="range" id="step-size" min="10" max="800" value="100" data-needs-dataset disabled>
                 </div>
 
                 <div class="control-group" id="density-scale-group">
@@ -118,43 +107,43 @@
                         <span class="value-display" id="density-scale-value">1.00×</span>
                     </label>
                     <!-- -20 to +20 → 10^(-2) to 10^(+2) = 0.01× to 100× multiplier on auto base -->
-                    <input type="range" id="density-scale" min="-20" max="20" value="0" disabled>
+                    <input type="range" id="density-scale" min="-20" max="20" value="0" data-needs-dataset disabled>
                 </div>
 
-                <div class="control-group" id="attenuation-group" style="display:none;">
+                <div class="control-group" id="attenuation-group" hidden>
                     <label>
                         MIP Attenuation
-                        <span class="value-display" id="attenuation-value">0.00</span>
+                        <span class="value-display" id="attenuation-value">0.0</span>
                     </label>
                     <!-- 0 → plain MIP. Higher = more near-camera emphasis. -->
                     <input type="range" id="attenuation" min="0" max="100" value="0">
                 </div>
 
-                <div class="control-group" id="iso-threshold-group" style="display:none;">
+                <div class="control-group" id="iso-threshold-group" hidden>
                     <label>
                         Iso Threshold
-                        <span class="value-display" id="iso-threshold-value">0.50</span>
+                        <span class="value-display" id="iso-threshold-value">0.500</span>
                     </label>
                     <input type="range" id="iso-threshold" min="1" max="999" value="500">
                 </div>
 
                 <div class="control-group">
                     <label>
-                        <input type="checkbox" id="debug-mode" disabled>
+                        <input type="checkbox" id="debug-mode" data-needs-dataset disabled>
                         Debug: LOD tinting + wireframes
                     </label>
                 </div>
 
                 <div class="control-group">
                     <label>
-                        <input type="checkbox" id="atlas-debug-mode" disabled>
+                        <input type="checkbox" id="atlas-debug-mode" data-needs-dataset disabled>
                         Debug: atlas direct (no page table)
                     </label>
                 </div>
 
                 <div class="control-group">
                     <label>
-                        <input type="checkbox" id="step-debug-mode" disabled>
+                        <input type="checkbox" id="step-debug-mode" data-needs-dataset disabled>
                         Debug: step count heatmap
                     </label>
                 </div>

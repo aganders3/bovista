@@ -1,5 +1,6 @@
 """Synthetic label-volume generators shared by the labels demos."""
 
+import bovista as bv
 import numpy as np
 
 
@@ -24,3 +25,30 @@ def build_lod_pyramid(vol, n_lods=4):
     for _ in range(1, n_lods):
         levels.append(np.ascontiguousarray(levels[-1][::2, ::2, ::2]))
     return levels
+
+
+class SyntheticLabels:
+    """Labels at several resolutions, and what bovista needs to know to stream them."""
+
+    TILE = 64
+
+    def __init__(self):
+        volume = make_label_volume()
+        self.pyramid = build_lod_pyramid(volume)
+        self.count = int(volume.max())
+        self.extent = float(volume.shape[0])
+        self.center = [self.extent / 2] * 3
+        # Coarser levels have fewer, larger voxels.
+        self.levels = [
+            bv.LevelMetadata(
+                volume_size=level.shape,
+                chunk_size=(self.TILE,) * 3,
+                voxel_size=(2.0**i,) * 3,
+                scale_factor=2.0**i,
+                translation=(0.0, 0.0, 0.0),
+            )
+            for i, level in enumerate(self.pyramid)
+        ]
+
+    def read_tile(self, lod, t, z, y, x):
+        return self.pyramid[lod][tuple(slice(i * self.TILE, (i + 1) * self.TILE) for i in (z, y, x))]

@@ -23,44 +23,8 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
 
-      - name: Install mdBook
-        run: cargo install mdbook --locked
-
-      - name: Install wasm-bindgen-cli
-        # Derive the CLI version from Cargo.lock so it always matches the wasm-bindgen
-        # crate the build is linked against — schema versions must match exactly.
-        run: |
-          VERSION=$(awk '/^name = "wasm-bindgen"$/{getline; print}' Cargo.lock | sed 's/.*"\(.*\)"/\1/')
-          echo "Installing wasm-bindgen-cli $VERSION (matched from Cargo.lock)"
-          cargo install wasm-bindgen-cli --version "$VERSION" --locked
-
-      - name: Build WASM
-        run: ./build_wasm.sh examples/pkg
-
-      - name: Build docs
-        run: mdbook build docs/guide
-
-      - name: Build Rust API docs
-        run: |
-          cargo doc --no-deps -p bovista
-          rm -rf docs/guide/book/api
-          cp -r target/doc docs/guide/book/api
-
-      - name: Assemble site
-        # mdBook output is at docs/guide/book/
-        # Web examples get copied to /examples/live/ under the site root
-        run: |
-          mkdir -p docs/guide/book/examples/live
-          # Copy web examples with their WASM pkg
-          cp -r examples/slice_renderer/web    docs/guide/book/examples/live/slice_renderer
-          cp -r examples/volume_renderer/web docs/guide/book/examples/live/volume_renderer
-          cp -r examples/pkg                 docs/guide/book/examples/live/pkg
-          # Hub page
-          cp examples/index.html             docs/guide/book/examples/live/index.html
-          # Fix pkg import paths for the deployed location
-          sed -i "s|../../pkg/bovista\.js|../pkg/bovista.js|g" \
-            docs/guide/book/examples/live/slice_renderer/main.js \
-            docs/guide/book/examples/live/volume_renderer/main.js
+      - name: Build the site
+        run: ./build_docs.sh
 
       - name: Deploy to GitHub Pages
         uses: peaceiris/actions-gh-pages@v4
