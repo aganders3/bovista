@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-bb8a17f9.js";
+            window.path_to_searchindex_js = "searchindex-5b1e068a.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-6532de03.js"></script>
@@ -202,7 +202,7 @@ and volume rendering</li>
 </ul>
 <h2 id="key-concepts"><a class="header" href="#key-concepts">Key Concepts</a></h2>
 <h3 id="one-codebase-multiple-targets"><a class="header" href="#one-codebase-multiple-targets">One Codebase, Multiple Targets</a></h3>
-<p>The core library has no Python or browser dependencies. Target-specific code lives in <code>src/python.rs</code> and <code>src/wasm.rs</code>, which are intended to be thin wrappers.</p>
+<p>The core library has no Python or browser dependencies. The Python and JavaScript packages are thin wrappers around it, in <code>bovista-py/</code> and <code>bovista-wasm/</code>.</p>
 <h3 id="pull-based-loading"><a class="header" href="#pull-based-loading">Pull-Based Loading</a></h3>
 <p>Loading is decoupled from rendering. Bovista visuals publish a <strong>wanted</strong> set — the tiles it needs, sorted by priority. The app polls that set and pushes arrived tiles back:</p>
 <pre><code class="language-python"># poll what's wanted, then load and push back.
@@ -283,16 +283,16 @@ for lod, t, z, y, x, priority in volume.wanted_keys():
 </div>
 <p>What a <code>Volume</code> looks like is a <code>VolumeRendering</code>: <code>Translucent</code>, <code>Mip</code>, <code>Minip</code>, <code>Average</code> or <code>Iso</code>. Each has only the settings that apply to it, and <code>Volume::set_rendering</code> switches between them without loading tiles again. <code>Image</code> and the volume visuals share the virtual texture system; see <a href="#virtual-textures">Virtual Textures</a>.</p>
 <h2 id="adding-a-new-visual-type"><a class="header" href="#adding-a-new-visual-type">Adding a New Visual Type</a></h2>
-<p>Implement the <code>Visual</code> trait for your struct, constructing it with a <code>wgpu::Device</code> reference from <code>viewer.renderer()</code>. <code>src/visuals/points.rs</code> and <code>src/visuals/lines.rs</code> are the simplest examples; <code>src/visuals/image.rs</code> shows per-frame GPU updates. All visuals share the camera bind group (<code>@group(0)</code>), which <code>Renderer</code> sets once per frame before iterating the scene.</p>
+<p>Implement the <code>Visual</code> trait for your struct, constructing it with a <code>wgpu::Device</code> reference from <code>viewer.renderer()</code>. <code>bovista-core/src/visuals/points.rs</code> and <code>bovista-core/src/visuals/lines.rs</code> are the simplest examples; <code>bovista-core/src/visuals/image.rs</code> shows per-frame GPU updates. All visuals share the camera bind group (<code>@group(0)</code>), which <code>Renderer</code> sets once per frame before iterating the scene.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="virtual-textures"><a class="header" href="#virtual-textures">Virtual Textures</a></h1>
 <p>Volumetric datasets routinely dwarf VRAM — light-sheet and whole-brain imaging reach tens of terabytes, and 4D time-series go further. Bovista renders them by streaming through a <strong>virtual texture</strong>: the volume is divided into tiles at multiple LOD levels, and only the visible ones — typically tens resident out of millions virtual — ever reach the GPU. VRAM stays fixed (a bounded atlas with LRU eviction) regardless of dataset size, so terabyte-scale data renders interactively straight from remote storage (S3 / Zarr / HTTP).</p>
-<p>This back-end (<code>src/visuals/virtual_texture.rs</code>) is shared by <code>Image</code> (slice rendering) and the volume visuals (<code>Volume</code>, <code>LabelVolume</code>). <code>Points</code>, <code>Lines</code>, and <code>Custom</code> visuals don’t use it.</p>
+<p>This back-end (<code>bovista-core/src/visuals/virtual_texture.rs</code>) is shared by <code>Image</code> (slice rendering) and the volume visuals (<code>Volume</code>, <code>LabelVolume</code>). <code>Points</code>, <code>Lines</code>, and <code>Custom</code> visuals don’t use it.</p>
 <h2 id="atlas-and-page-table"><a class="header" href="#atlas-and-page-table">Atlas and Page Table</a></h2>
 <p>The full volume is logically a grid of uniform tiles at each LOD, but only resident tiles live on the GPU. Two textures implement the indirection:</p>
 <ul>
 <li><strong>Atlas</strong> (<code>AtlasAllocator</code> + 3D <code>wgpu::Texture</code>) — a fixed-size 3D texture holding all resident tiles in a uniform grid of slots, sized at creation from <code>max_tiles</code> and the finest LOD’s tile size. When it fills, the least-recently-used slot is evicted.</li>
-<li><strong>Page table</strong> (<code>PageTable</code> + 2D-array <code>wgpu::Texture</code>; <code>src/visuals/page_table.rs</code>) — a small integer texture with one layer per LOD. Each texel holds an atlas slot index (resident) or a sentinel (absent). The shader reads it at runtime to locate a tile — or learn it’s absent and fall back to a coarser LOD.</li>
+<li><strong>Page table</strong> (<code>PageTable</code> + 2D-array <code>wgpu::Texture</code>; <code>bovista-core/src/visuals/page_table.rs</code>) — a small integer texture with one layer per LOD. Each texel holds an atlas slot index (resident) or a sentinel (absent). The shader reads it at runtime to locate a tile — or learn it’s absent and fall back to a coarser LOD.</li>
 </ul>
 <pre><code>Virtual address:  (lod, z_tile, y_tile, x_tile)
            ↓
@@ -380,7 +380,7 @@ while slot == ABSENT &amp;&amp; lod &lt; max_lod {
 <pre><code class="language-bash">uv sync   # builds the Rust extension and installs Python dependencies
 </code></pre>
 <p>or with maturin directly:</p>
-<pre><code class="language-bash">maturin develop --features python --release
+<pre><code class="language-bash">maturin develop --release
 </code></pre>
 <pre><code class="language-python">import bovista as bv
 </code></pre>
@@ -651,7 +651,7 @@ def start_loader(volume):
     threading.Thread(target=poll, daemon=True).start()
 </code></pre>
 <h2 id="binding-structure"><a class="header" href="#binding-structure">Binding structure</a></h2>
-<p>The Python bindings live in <code>src/python.rs</code>. The <code>#[visual_methods(VisualType)]</code> proc-macro (in <code>bovista-codegen/</code>) generates the downcast + error-mapping boilerplate for empty-body methods, keeping the binding file focused on constructors and type conversion.</p>
+<p>The Python bindings live in <code>bovista-py/src/lib.rs</code>. The <code>#[visual_methods(VisualType)]</code> proc-macro (in <code>bovista-codegen/</code>) generates the downcast + error-mapping boilerplate for empty-body methods, keeping the binding file focused on constructors and type conversion.</p>
 <p>The <code>Arc&lt;Mutex&lt;dyn Visual&gt;&gt;</code> reference type (<code>VisualRef</code>) is shared between the Python wrapper and the <code>Scene</code>, so the viewer can call <code>prepare()</code> and <code>render()</code> without the wrapper holding the lock.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="javascript-bindings"><a class="header" href="#javascript-bindings">JavaScript Bindings</a></h1>
@@ -818,7 +818,7 @@ requestAnimationFrame(frame);
 <li><strong>Thread safety:</strong> JS is single-threaded — <code>Rc&lt;RefCell&lt;&gt;&gt;</code> instead of <code>Arc&lt;Mutex&lt;&gt;&gt;</code>. No locking overhead, but the visual must only be touched from the main thread.</li>
 </ul>
 <h2 id="binding-structure-1"><a class="header" href="#binding-structure-1">Binding structure</a></h2>
-<p>The WASM bindings live in <code>src/wasm.rs</code>. As with Python, <code>#[visual_methods(VisualType)]</code> generates the downcast + error-mapping boilerplate for empty-body methods. <code>bindings_common.rs</code> provides <code>with_visual_ref</code> / <code>with_visual_mut</code> helpers that work with either <code>Arc&lt;Mutex&lt;&gt;&gt;</code> (native) or <code>Rc&lt;RefCell&lt;&gt;&gt;</code> (WASM) via a conditional type alias.</p>
+<p>The WASM bindings live in <code>bovista-wasm/src/lib.rs</code>. As with Python, <code>#[visual_methods(VisualType)]</code> generates the downcast + error-mapping boilerplate for empty-body methods. The core’s <code>scene</code> module provides <code>with_visual_ref</code> / <code>with_visual_mut</code> helpers that work with either <code>Arc&lt;Mutex&lt;&gt;&gt;</code> (native) or <code>Rc&lt;RefCell&lt;&gt;&gt;</code> (WASM) via a conditional type alias, <code>VisualRef</code>.</p>
 <h2 id="browser-requirements"><a class="header" href="#browser-requirements">Browser requirements</a></h2>
 <ul>
 <li>Chrome 113+ or Edge 113+ (WebGPU on by default)</li>

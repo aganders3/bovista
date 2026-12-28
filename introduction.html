@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-bb8a17f9.js";
+            window.path_to_searchindex_js = "searchindex-5b1e068a.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-6532de03.js"></script>
@@ -201,7 +201,7 @@ and volume rendering</li>
 </ul>
 <h2 id="key-concepts"><a class="header" href="#key-concepts">Key Concepts</a></h2>
 <h3 id="one-codebase-multiple-targets"><a class="header" href="#one-codebase-multiple-targets">One Codebase, Multiple Targets</a></h3>
-<p>The core library has no Python or browser dependencies. Target-specific code lives in <code>src/python.rs</code> and <code>src/wasm.rs</code>, which are intended to be thin wrappers.</p>
+<p>The core library has no Python or browser dependencies. The Python and JavaScript packages are thin wrappers around it, in <code>bovista-py/</code> and <code>bovista-wasm/</code>.</p>
 <h3 id="pull-based-loading"><a class="header" href="#pull-based-loading">Pull-Based Loading</a></h3>
 <p>Loading is decoupled from rendering. Bovista visuals publish a <strong>wanted</strong> set — the tiles it needs, sorted by priority. The app polls that set and pushes arrived tiles back:</p>
 <pre><code class="language-python"># poll what's wanted, then load and push back.

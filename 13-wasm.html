@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-bb8a17f9.js";
+            window.path_to_searchindex_js = "searchindex-5b1e068a.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-6532de03.js"></script>
@@ -342,7 +342,7 @@ requestAnimationFrame(frame);
 <li><strong>Thread safety:</strong> JS is single-threaded — <code>Rc&lt;RefCell&lt;&gt;&gt;</code> instead of <code>Arc&lt;Mutex&lt;&gt;&gt;</code>. No locking overhead, but the visual must only be touched from the main thread.</li>
 </ul>
 <h2 id="binding-structure"><a class="header" href="#binding-structure">Binding structure</a></h2>
-<p>The WASM bindings live in <code>src/wasm.rs</code>. As with Python, <code>#[visual_methods(VisualType)]</code> generates the downcast + error-mapping boilerplate for empty-body methods. <code>bindings_common.rs</code> provides <code>with_visual_ref</code> / <code>with_visual_mut</code> helpers that work with either <code>Arc&lt;Mutex&lt;&gt;&gt;</code> (native) or <code>Rc&lt;RefCell&lt;&gt;&gt;</code> (WASM) via a conditional type alias.</p>
+<p>The WASM bindings live in <code>bovista-wasm/src/lib.rs</code>. As with Python, <code>#[visual_methods(VisualType)]</code> generates the downcast + error-mapping boilerplate for empty-body methods. The core’s <code>scene</code> module provides <code>with_visual_ref</code> / <code>with_visual_mut</code> helpers that work with either <code>Arc&lt;Mutex&lt;&gt;&gt;</code> (native) or <code>Rc&lt;RefCell&lt;&gt;&gt;</code> (WASM) via a conditional type alias, <code>VisualRef</code>.</p>
 <h2 id="browser-requirements"><a class="header" href="#browser-requirements">Browser requirements</a></h2>
 <ul>
 <li>Chrome 113+ or Edge 113+ (WebGPU on by default)</li>

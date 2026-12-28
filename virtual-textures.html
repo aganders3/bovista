@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-bb8a17f9.js";
+            window.path_to_searchindex_js = "searchindex-5b1e068a.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-6532de03.js"></script>
@@ -180,12 +180,12 @@
                     <main>
                         <h1 id="virtual-textures"><a class="header" href="#virtual-textures">Virtual Textures</a></h1>
 <p>Volumetric datasets routinely dwarf VRAM — light-sheet and whole-brain imaging reach tens of terabytes, and 4D time-series go further. Bovista renders them by streaming through a <strong>virtual texture</strong>: the volume is divided into tiles at multiple LOD levels, and only the visible ones — typically tens resident out of millions virtual — ever reach the GPU. VRAM stays fixed (a bounded atlas with LRU eviction) regardless of dataset size, so terabyte-scale data renders interactively straight from remote storage (S3 / Zarr / HTTP).</p>
-<p>This back-end (<code>src/visuals/virtual_texture.rs</code>) is shared by <code>Image</code> (slice rendering) and the volume visuals (<code>Volume</code>, <code>LabelVolume</code>). <code>Points</code>, <code>Lines</code>, and <code>Custom</code> visuals don’t use it.</p>
+<p>This back-end (<code>bovista-core/src/visuals/virtual_texture.rs</code>) is shared by <code>Image</code> (slice rendering) and the volume visuals (<code>Volume</code>, <code>LabelVolume</code>). <code>Points</code>, <code>Lines</code>, and <code>Custom</code> visuals don’t use it.</p>
 <h2 id="atlas-and-page-table"><a class="header" href="#atlas-and-page-table">Atlas and Page Table</a></h2>
 <p>The full volume is logically a grid of uniform tiles at each LOD, but only resident tiles live on the GPU. Two textures implement the indirection:</p>
 <ul>
 <li><strong>Atlas</strong> (<code>AtlasAllocator</code> + 3D <code>wgpu::Texture</code>) — a fixed-size 3D texture holding all resident tiles in a uniform grid of slots, sized at creation from <code>max_tiles</code> and the finest LOD’s tile size. When it fills, the least-recently-used slot is evicted.</li>
-<li><strong>Page table</strong> (<code>PageTable</code> + 2D-array <code>wgpu::Texture</code>; <code>src/visuals/page_table.rs</code>) — a small integer texture with one layer per LOD. Each texel holds an atlas slot index (resident) or a sentinel (absent). The shader reads it at runtime to locate a tile — or learn it’s absent and fall back to a coarser LOD.</li>
+<li><strong>Page table</strong> (<code>PageTable</code> + 2D-array <code>wgpu::Texture</code>; <code>bovista-core/src/visuals/page_table.rs</code>) — a small integer texture with one layer per LOD. Each texel holds an atlas slot index (resident) or a sentinel (absent). The shader reads it at runtime to locate a tile — or learn it’s absent and fall back to a coarser LOD.</li>
 </ul>
 <pre><code>Virtual address:  (lod, z_tile, y_tile, x_tile)
            ↓

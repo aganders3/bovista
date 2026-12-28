@@ -1,0 +1,1221 @@
+/* tslint:disable */
+/* eslint-disable */
+
+/** How a `Volume` is drawn, with the settings that has. */
+export type VolumeRendering =
+| {
+    type: 'translucent',
+    /** Opacity per world unit, for the colormap's alpha. By default 0.01. */
+    densityScale?: number,
+    /** Opacity at which rays stop. By default 0.9. */
+    earlyExitAlpha?: number,
+    /** Shows how it's drawn. */
+    debug?: 'lodTint' | 'atlas' | 'steps' | null,
+}
+| {
+    type: 'mip',
+    /** More than 0, the default, makes what's near the camera stand out. */
+    attenuation?: number,
+    /**
+     * Whether the colormap's alpha counts, instead of being opaque. By default false.
+     * If it does, it's drawn around what's inside the volume.
+     */
+    colormapAlpha?: boolean,
+}
+| {
+    type: 'minip',
+    /** Whether the colormap's alpha counts, instead of being opaque. By default false. */
+    colormapAlpha?: boolean,
+}
+| {
+    type: 'average',
+    /** Whether the colormap's alpha counts, instead of being opaque. By default false. */
+    colormapAlpha?: boolean,
+}
+| {
+    type: 'iso',
+    /** From 0 to 1 within the contrast limits. By default 0.5. */
+    threshold?: number,
+    /**
+     * Red, green and blue from 0 to 1, by default white, which are taken like those of
+     * a colormap. Or that of its value in the colormap: opaque with 'colormap', as
+     * opaque as the colormap says with 'colormapAlpha'.
+     */
+    color?: readonly [number, number, number] | 'colormap' | 'colormapAlpha',
+};
+
+
+
+/**
+ * How a visual composites with the framebuffer. `Additive` (order-independent)
+ * is the basis for multi-channel compositing.
+ */
+export enum BlendMode {
+    Normal = 0,
+    Additive = 1,
+    /**
+     * Like Normal but ignores depth: visuals composite in scene order.
+     */
+    NormalNoDepth = 2,
+    /**
+     * Replace what's already drawn.
+     */
+    Opaque = 3,
+    /**
+     * Per-channel minimum with what's already drawn.
+     */
+    Minimum = 4,
+    /**
+     * Per-channel product with what's already drawn.
+     */
+    Multiplicative = 5,
+    /**
+     * Like Additive but ignores depth.
+     */
+    AdditiveNoDepth = 6,
+    /**
+     * Like Opaque but ignores depth.
+     */
+    OpaqueNoDepth = 7,
+}
+
+export class Image {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Add this to the scene, in all of the canvas or in the viewport
+     * `[x, y, width, height]` (pixels from the top left).
+     */
+    addTo(viewer: Viewer, viewport?: Uint32Array | null): number;
+    /**
+     * Returns [loaded, visible] tile counts.
+     */
+    getStats(): Uint32Array;
+    /**
+     * `atlas_format` is "r16float" (default), "r32float", "r16unorm" or "r8unorm" for
+     * values, "rgba8unorm" or "rgba16float" for colors.
+     * r32float holds uint16 and float32 data exactly at twice the
+     * memory. r16unorm holds uint16 data exactly at no extra memory;
+     * where the device or visual doesn't support it, it means r32float.
+     * Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
+     * r8unorm holds uint8 data exactly at half the memory, and takes it through
+     * `setChunkDataU8` too; for labels, it means r16float.
+     * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
+     * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
+     * apply to each channel. Labels can't be colors.
+     */
+    constructor(viewer: Viewer, levels: LevelMetadata[], max_chunks: number, atlas_count?: number | null, atlas_format?: string | null);
+    /**
+     * Number of tiles that were pushed but not uploaded yet. If this is
+     * nonzero after a frame, draw another one to show more of them.
+     */
+    pendingCount(): number;
+    /**
+     * Set the blend mode (Normal or Additive). Additive enables
+     * order-independent multi-channel compositing.
+     */
+    setBlendMode(mode: BlendMode): void;
+    /**
+     * Provide float32 tile data, stored as is (rounded to half floats
+     * in an r16float atlas): contrast limits are in the data's units.
+     */
+    setChunkDataF32(lod: number, t: number, z: number, y: number, x: number, data: Float32Array, z_shape: number, y_shape: number, x_shape: number): void;
+    /**
+     * Provide color tile data for an rgba8unorm atlas: `channels` (3 or 4) bytes
+     * per voxel, with straight alpha. For the contrast limits, 0 to 255 maps to
+     * [0, 1].
+     */
+    setChunkDataRgba8(lod: number, t: number, z: number, y: number, x: number, data: Uint8Array, z_shape: number, y_shape: number, x_shape: number, channels: number): void;
+    /**
+     * Provide color tile data for an rgba16float atlas: `channels` (3 or 4) values
+     * per voxel, with straight alpha in 0 to 1. They're rounded to half floats,
+     * and contrast limits are in the data's units.
+     */
+    setChunkDataRgbaF32(lod: number, t: number, z: number, y: number, x: number, data: Float32Array, z_shape: number, y_shape: number, x_shape: number, channels: number): void;
+    /**
+     * Provide uint16 tile data. In an r16float atlas, the full u16 range
+     * maps to [0, 1]. Others store it as is, so that contrast limits are
+     * in the data's units.
+     *
+     * TODO: switch to `({ lod, t, z, y, x, shape, channel }, data)` object-args
+     * when multi-channel support lands.
+     */
+    setChunkDataU16(lod: number, t: number, z: number, y: number, x: number, data: Uint16Array, z_shape: number, y_shape: number, x_shape: number): void;
+    /**
+     * Provide uint8 tile data. In an r16float atlas, the full u8 range maps to
+     * [0, 1]. An r8unorm one stores it as is.
+     */
+    setChunkDataU8(lod: number, t: number, z: number, y: number, x: number, data: Uint8Array, z_shape: number, y_shape: number, x_shape: number): void;
+    /**
+     * Hide what's behind any of these planes (at most 8). `planes` holds
+     * six values for each: a position and a normal, as (x, y, z) before the
+     * transform. The side that the normal points to stays visible.
+     */
+    setClipPlanes(planes: Float32Array): void;
+    /**
+     * Set a colormap LUT (Uint8Array of 1024 bytes: 256 RGBA entries, values 0-255).
+     * Pass a zero-length array to reset to grayscale.
+     */
+    setColormap(rgba: Uint8Array): void;
+    setContrast(min: number, max: number): void;
+    /**
+     * r" Enable or disable debug LOD tinting (green=LOD0, red=coarsest).
+     */
+    setDebugMode(enabled: boolean): void;
+    /**
+     * Show timepoint `t` (0..=8191), the `t` of `wantedKeys()` and
+     * `setChunkData*`. Tiles of other timepoints stay cached.
+     */
+    setDesiredTimepoint(t: number): void;
+    /**
+     * Treat colormap colors as display (sRGB) values and output them
+     * unchanged. By default they are linear light and get encoded.
+     */
+    setDisplayColors(enabled: boolean): void;
+    /**
+     * Blend neighboring voxels linearly instead of showing the nearest
+     * one (the default). Labels ignore this.
+     */
+    setInterpolation(linear: boolean): void;
+    setLodBias(bias: number): void;
+    /**
+     * Tiles uploaded per frame (default 16).
+     */
+    setMaxTilesPerFrame(tiles: number): void;
+    /**
+     * Set per-visual opacity in [0, 1].
+     */
+    setOpacity(opacity: number): void;
+    /**
+     * r" Set an oblique slice plane from two angles + an offset about `center`,
+     * r" returning the resulting unit normal `[nx, ny, nz]` — pass it to
+     * r" `Viewer.alignCameraToSlice` to face the slice head-on.
+     */
+    setSliceFromAngles(cx: number, cy: number, cz: number, angle_x: number, angle_y: number, offset: number): Float32Array;
+    /**
+     * r" Set an arbitrary slice plane from a point and normal.
+     */
+    setSlicePlane(px: number, py: number, pz: number, nx: number, ny: number, nz: number): void;
+    setSliceX(x: number): void;
+    setSliceY(y: number): void;
+    setSliceZ(z: number): void;
+    /**
+     * Place the visual in the world: a row-major 4x4 matrix taking
+     * (x, y, z, 1) in the space of `LevelMetadata` to world space.
+     */
+    setTransform(matrix: Float32Array): void;
+    /**
+     * Snapshot of the tile keys bovista currently wants. Returned as a
+     * flat Uint32Array `[lod, t, z, y, x, priority, lod, t, ...]`
+     * sorted by priority.
+     */
+    wantedKeys(): Uint32Array;
+}
+
+export class LabelVolume {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Add this to the scene, in all of the canvas or in the viewport
+     * `[x, y, width, height]` (pixels from the top left).
+     */
+    addTo(viewer: Viewer, viewport?: Uint32Array | null): number;
+    /**
+     * Returns [loaded, visible] tile counts.
+     */
+    getStats(): Uint32Array;
+    /**
+     * `atlas_format` is "r16float" (default), "r32float", "r16unorm" or "r8unorm" for
+     * values, "rgba8unorm" or "rgba16float" for colors.
+     * r32float holds uint16 and float32 data exactly at twice the
+     * memory. r16unorm holds uint16 data exactly at no extra memory;
+     * where the device or visual doesn't support it, it means r32float.
+     * Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
+     * r8unorm holds uint8 data exactly at half the memory, and takes it through
+     * `setChunkDataU8` too; for labels, it means r16float.
+     * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
+     * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
+     * apply to each channel. Labels can't be colors.
+     */
+    constructor(viewer: Viewer, levels: LevelMetadata[], max_chunks: number, atlas_count?: number | null, atlas_format?: string | null);
+    /**
+     * Number of tiles that were pushed but not uploaded yet. If this is
+     * nonzero after a frame, draw another one to show more of them.
+     */
+    pendingCount(): number;
+    /**
+     * Set the blend mode (Normal or Additive). Additive enables
+     * order-independent multi-channel compositing.
+     */
+    setBlendMode(mode: BlendMode): void;
+    /**
+     * Provide float32 tile data, stored as is (rounded to half floats
+     * in an r16float atlas): contrast limits are in the data's units.
+     */
+    setChunkDataF32(lod: number, t: number, z: number, y: number, x: number, data: Float32Array, z_shape: number, y_shape: number, x_shape: number): void;
+    /**
+     * Provide color tile data for an rgba8unorm atlas: `channels` (3 or 4) bytes
+     * per voxel, with straight alpha. For the contrast limits, 0 to 255 maps to
+     * [0, 1].
+     */
+    setChunkDataRgba8(lod: number, t: number, z: number, y: number, x: number, data: Uint8Array, z_shape: number, y_shape: number, x_shape: number, channels: number): void;
+    /**
+     * Provide color tile data for an rgba16float atlas: `channels` (3 or 4) values
+     * per voxel, with straight alpha in 0 to 1. They're rounded to half floats,
+     * and contrast limits are in the data's units.
+     */
+    setChunkDataRgbaF32(lod: number, t: number, z: number, y: number, x: number, data: Float32Array, z_shape: number, y_shape: number, x_shape: number, channels: number): void;
+    /**
+     * Provide uint16 tile data. In an r16float atlas, the full u16 range
+     * maps to [0, 1]. Others store it as is, so that contrast limits are
+     * in the data's units.
+     *
+     * TODO: switch to `({ lod, t, z, y, x, shape, channel }, data)` object-args
+     * when multi-channel support lands.
+     */
+    setChunkDataU16(lod: number, t: number, z: number, y: number, x: number, data: Uint16Array, z_shape: number, y_shape: number, x_shape: number): void;
+    /**
+     * Provide uint8 tile data. In an r16float atlas, the full u8 range maps to
+     * [0, 1]. An r8unorm one stores it as is.
+     */
+    setChunkDataU8(lod: number, t: number, z: number, y: number, x: number, data: Uint8Array, z_shape: number, y_shape: number, x_shape: number): void;
+    /**
+     * Hide what's behind any of these planes (at most 8). `planes` holds
+     * six values for each: a position and a normal, as (x, y, z) before the
+     * transform. The side that the normal points to stays visible.
+     */
+    setClipPlanes(planes: Float32Array): void;
+    /**
+     * Set a colormap LUT (Uint8Array of 1024 bytes: 256 RGBA entries, values 0-255).
+     * Pass a zero-length array to reset to grayscale.
+     */
+    setColormap(rgba: Uint8Array): void;
+    setContrast(min: number, max: number): void;
+    /**
+     * Show timepoint `t` (0..=8191), the `t` of `wantedKeys()` and
+     * `setChunkData*`. Tiles of other timepoints stay cached.
+     */
+    setDesiredTimepoint(t: number): void;
+    /**
+     * Treat colormap colors as display (sRGB) values and output them
+     * unchanged. By default they are linear light and get encoded.
+     */
+    setDisplayColors(enabled: boolean): void;
+    /**
+     * Blend neighboring voxels linearly instead of showing the nearest
+     * one (the default). Labels ignore this.
+     */
+    setInterpolation(linear: boolean): void;
+    /**
+     * r" Provide uint16 label tile data (raw integer IDs; exact up to 2048).
+     */
+    setLabelDataU16(lod: number, t: number, z: number, y: number, x: number, data: Uint16Array, z_shape: number, y_shape: number, x_shape: number): void;
+    /**
+     * r" Provide uint8 label tile data (raw integer IDs).
+     */
+    setLabelDataU8(lod: number, t: number, z: number, y: number, x: number, data: Uint8Array, z_shape: number, y_shape: number, x_shape: number): void;
+    /**
+     * r#" Reshuffle the label→color mapping (napari "shuffle colors")."#
+     */
+    setLabelSeed(seed: number): void;
+    /**
+     * r" Color labels by exact lookup: `rgba` holds 4 bytes per entry, and
+     * r" ID `i` gets entry `i`. Alpha 0 makes a label background.
+     */
+    setLabelTable(rgba: Uint8Array): void;
+    setLodBias(bias: number): void;
+    /**
+     * Tiles uploaded per frame (default 16).
+     */
+    setMaxTilesPerFrame(tiles: number): void;
+    /**
+     * Set per-visual opacity in [0, 1].
+     */
+    setOpacity(opacity: number): void;
+    setRelativeStepSize(step: number): void;
+    /**
+     * Place the visual in the world: a row-major 4x4 matrix taking
+     * (x, y, z, 1) in the space of `LevelMetadata` to world space.
+     */
+    setTransform(matrix: Float32Array): void;
+    /**
+     * Snapshot of the tile keys bovista currently wants. Returned as a
+     * flat Uint32Array `[lod, t, z, y, x, priority, lod, t, ...]`
+     * sorted by priority.
+     */
+    wantedKeys(): Uint32Array;
+}
+
+export class Labels {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Add this to the scene, in all of the canvas or in the viewport
+     * `[x, y, width, height]` (pixels from the top left).
+     */
+    addTo(viewer: Viewer, viewport?: Uint32Array | null): number;
+    /**
+     * Returns [loaded, visible] tile counts.
+     */
+    getStats(): Uint32Array;
+    /**
+     * `atlas_format` is "r16float" (default), "r32float", "r16unorm" or "r8unorm" for
+     * values, "rgba8unorm" or "rgba16float" for colors.
+     * r32float holds uint16 and float32 data exactly at twice the
+     * memory. r16unorm holds uint16 data exactly at no extra memory;
+     * where the device or visual doesn't support it, it means r32float.
+     * Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
+     * r8unorm holds uint8 data exactly at half the memory, and takes it through
+     * `setChunkDataU8` too; for labels, it means r16float.
+     * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
+     * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
+     * apply to each channel. Labels can't be colors.
+     */
+    constructor(viewer: Viewer, levels: LevelMetadata[], max_chunks: number, atlas_count?: number | null, atlas_format?: string | null);
+    /**
+     * Number of tiles that were pushed but not uploaded yet. If this is
+     * nonzero after a frame, draw another one to show more of them.
+     */
+    pendingCount(): number;
+    /**
+     * Set the blend mode (Normal or Additive). Additive enables
+     * order-independent multi-channel compositing.
+     */
+    setBlendMode(mode: BlendMode): void;
+    /**
+     * Provide float32 tile data, stored as is (rounded to half floats
+     * in an r16float atlas): contrast limits are in the data's units.
+     */
+    setChunkDataF32(lod: number, t: number, z: number, y: number, x: number, data: Float32Array, z_shape: number, y_shape: number, x_shape: number): void;
+    /**
+     * Provide color tile data for an rgba8unorm atlas: `channels` (3 or 4) bytes
+     * per voxel, with straight alpha. For the contrast limits, 0 to 255 maps to
+     * [0, 1].
+     */
+    setChunkDataRgba8(lod: number, t: number, z: number, y: number, x: number, data: Uint8Array, z_shape: number, y_shape: number, x_shape: number, channels: number): void;
+    /**
+     * Provide color tile data for an rgba16float atlas: `channels` (3 or 4) values
+     * per voxel, with straight alpha in 0 to 1. They're rounded to half floats,
+     * and contrast limits are in the data's units.
+     */
+    setChunkDataRgbaF32(lod: number, t: number, z: number, y: number, x: number, data: Float32Array, z_shape: number, y_shape: number, x_shape: number, channels: number): void;
+    /**
+     * Provide uint16 tile data. In an r16float atlas, the full u16 range
+     * maps to [0, 1]. Others store it as is, so that contrast limits are
+     * in the data's units.
+     *
+     * TODO: switch to `({ lod, t, z, y, x, shape, channel }, data)` object-args
+     * when multi-channel support lands.
+     */
+    setChunkDataU16(lod: number, t: number, z: number, y: number, x: number, data: Uint16Array, z_shape: number, y_shape: number, x_shape: number): void;
+    /**
+     * Provide uint8 tile data. In an r16float atlas, the full u8 range maps to
+     * [0, 1]. An r8unorm one stores it as is.
+     */
+    setChunkDataU8(lod: number, t: number, z: number, y: number, x: number, data: Uint8Array, z_shape: number, y_shape: number, x_shape: number): void;
+    /**
+     * Hide what's behind any of these planes (at most 8). `planes` holds
+     * six values for each: a position and a normal, as (x, y, z) before the
+     * transform. The side that the normal points to stays visible.
+     */
+    setClipPlanes(planes: Float32Array): void;
+    /**
+     * Set a colormap LUT (Uint8Array of 1024 bytes: 256 RGBA entries, values 0-255).
+     * Pass a zero-length array to reset to grayscale.
+     */
+    setColormap(rgba: Uint8Array): void;
+    setContrast(min: number, max: number): void;
+    /**
+     * r" Enable or disable debug LOD tinting.
+     */
+    setDebugMode(enabled: boolean): void;
+    /**
+     * Show timepoint `t` (0..=8191), the `t` of `wantedKeys()` and
+     * `setChunkData*`. Tiles of other timepoints stay cached.
+     */
+    setDesiredTimepoint(t: number): void;
+    /**
+     * Treat colormap colors as display (sRGB) values and output them
+     * unchanged. By default they are linear light and get encoded.
+     */
+    setDisplayColors(enabled: boolean): void;
+    /**
+     * Blend neighboring voxels linearly instead of showing the nearest
+     * one (the default). Labels ignore this.
+     */
+    setInterpolation(linear: boolean): void;
+    /**
+     * r" Provide uint16 label tile data (raw integer IDs; exact up to 2048).
+     */
+    setLabelDataU16(lod: number, t: number, z: number, y: number, x: number, data: Uint16Array, z_shape: number, y_shape: number, x_shape: number): void;
+    /**
+     * r" Provide uint8 label tile data (raw integer IDs).
+     */
+    setLabelDataU8(lod: number, t: number, z: number, y: number, x: number, data: Uint8Array, z_shape: number, y_shape: number, x_shape: number): void;
+    /**
+     * r#" Reshuffle the label→color mapping (napari "shuffle colors")."#
+     */
+    setLabelSeed(seed: number): void;
+    /**
+     * r" Color labels by exact lookup: `rgba` holds 4 bytes per entry, and
+     * r" ID `i` gets entry `i`. Alpha 0 makes a label background.
+     */
+    setLabelTable(rgba: Uint8Array): void;
+    setLodBias(bias: number): void;
+    /**
+     * Tiles uploaded per frame (default 16).
+     */
+    setMaxTilesPerFrame(tiles: number): void;
+    /**
+     * Set per-visual opacity in [0, 1].
+     */
+    setOpacity(opacity: number): void;
+    /**
+     * r" Set an oblique slice plane from two angles + an offset about `center`,
+     * r" returning the resulting unit normal `[nx, ny, nz]`.
+     */
+    setSliceFromAngles(cx: number, cy: number, cz: number, angle_x: number, angle_y: number, offset: number): Float32Array;
+    /**
+     * r" Set an arbitrary slice plane from a point and normal.
+     */
+    setSlicePlane(px: number, py: number, pz: number, nx: number, ny: number, nz: number): void;
+    setSliceX(x: number): void;
+    setSliceY(y: number): void;
+    setSliceZ(z: number): void;
+    /**
+     * Place the visual in the world: a row-major 4x4 matrix taking
+     * (x, y, z, 1) in the space of `LevelMetadata` to world space.
+     */
+    setTransform(matrix: Float32Array): void;
+    /**
+     * Snapshot of the tile keys bovista currently wants. Returned as a
+     * flat Uint32Array `[lod, t, z, y, x, priority, lod, t, ...]`
+     * sorted by priority.
+     */
+    wantedKeys(): Uint32Array;
+}
+
+/**
+ * Level metadata for multi-resolution LOD images
+ *
+ * Describes a single LOD level in a chunked image.
+ */
+export class LevelMetadata {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Construct a level descriptor. Each array is `[z, y, x]` numpy order.
+     *
+     * ```js
+     * new LevelMetadata(
+     *   [1024, 1024, 1024],   // volume_shape: voxel counts along z, y, x
+     *   [64, 64, 64],         // chunk_shape:  tile voxel counts
+     *   [1.0, 1.0, 1.0],      // voxel_size:   world-space units per voxel
+     *   1.0,                  // scale_factor: relative to LOD 0
+     *   [0.0, 0.0, 0.0],      // translation:  world-space origin offset
+     * );
+     * ```
+     */
+    constructor(volume_shape: Uint32Array, chunk_shape: Uint32Array, voxel_size: Float32Array, scale_factor: number, translation: Float32Array);
+    /**
+     * Chunk shape as `[z, y, x]` voxel counts.
+     */
+    readonly chunk_size: Uint32Array;
+    /**
+     * Get scale factor
+     */
+    readonly scale_factor: number;
+    /**
+     * Volume shape as `[z, y, x]` voxel counts.
+     */
+    readonly volume_size: Uint32Array;
+    /**
+     * Voxel size as `[z, y, x]` world-space units per voxel.
+     */
+    readonly voxel_size: Float32Array;
+}
+
+/**
+ * JavaScript wrapper for Lines — line segments and wireframes.
+ */
+export class Lines {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Create a 3-axis helper (X=red, Y=green, Z=blue).
+     */
+    static axisHelper(viewer: Viewer, length: number): Lines;
+    /**
+     * Create a lines visual from flat Float32Arrays.
+     *
+     * Each consecutive pair of vertices defines one line segment.
+     * `positions` and `colors` are flat arrays of length 3 × n_vertices.
+     */
+    constructor(viewer: Viewer, positions: Float32Array, colors: Float32Array);
+    /**
+     * Create a wireframe unit cube.
+     */
+    static testCube(viewer: Viewer): Lines;
+}
+
+/**
+ * r" Symbols at 3D positions, always facing the camera. Colors are RGBA in 0-1
+ * r" with straight alpha, in display (sRGB) values. All arrays are flat.
+ */
+export class Markers {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Add this to the scene, in all of the canvas or in the viewport
+     * `[x, y, width, height]` (pixels from the top left).
+     */
+    addTo(viewer: Viewer, viewport?: Uint32Array | null): number;
+    constructor(viewer: Viewer);
+    /**
+     * r" Width of antialiased edges in pixels (default 1); 0 for sharp ones.
+     */
+    setAntialias(pixels: number): void;
+    setBlendMode(mode: BlendMode): void;
+    /**
+     * Hide what's behind any of these planes (at most 8). `planes` holds
+     * six values for each: a position and a normal, as (x, y, z) before the
+     * transform. The side that the normal points to stays visible.
+     */
+    setClipPlanes(planes: Float32Array): void;
+    /**
+     * r" Replace all markers. Per marker: `centers` has 3 values, `sizes`
+     * r" (diameters) and `edge_widths` one each, in world units, the colors 4,
+     * r" and `symbols` an index into `Markers.symbols()`.
+     */
+    setData(centers: Float32Array, sizes: Float32Array, face_colors: Float32Array, edge_colors: Float32Array, edge_widths: Float32Array, symbols: Uint32Array): void;
+    /**
+     * Set the opacity multiplier in [0, 1].
+     */
+    setOpacity(opacity: number): void;
+    /**
+     * Take positions as pixels from the top left corner of the viewport,
+     * y down, instead of world coordinates. The camera then has no effect.
+     */
+    setScreenSpace(enabled: boolean): void;
+    /**
+     * r" Keep diameters on screen between `min` and `max` pixels.
+     */
+    setSizeLimits(min: number, max: number): void;
+    /**
+     * r" Light markers as if they were spheres, and let them intersect as such.
+     */
+    setSpherical(enabled: boolean): void;
+    /**
+     * Place the visual in the world: a row-major 4x4 matrix taking
+     * data (x, y, z, 1) to world space.
+     */
+    setTransform(matrix: Float32Array): void;
+    /**
+     * r" Marker shapes, in the order `setData` numbers them.
+     */
+    static symbols(): string[];
+}
+
+/**
+ * r" A triangle mesh, seen from both sides.
+ */
+export class Mesh {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Add this to the scene, in all of the canvas or in the viewport
+     * `[x, y, width, height]` (pixels from the top left).
+     */
+    addTo(viewer: Viewer, viewport?: Uint32Array | null): number;
+    constructor(viewer: Viewer);
+    setBlendMode(mode: BlendMode): void;
+    /**
+     * Hide what's behind any of these planes (at most 8). `planes` holds
+     * six values for each: a position and a normal, as (x, y, z) before the
+     * transform. The side that the normal points to stays visible.
+     */
+    setClipPlanes(planes: Float32Array): void;
+    /**
+     * r" Replace the mesh. Per vertex: 3 values in `vertices`, 4 in `colors`
+     * r" (multiplied with the texture), 3 in `normals` (only used with a light)
+     * r" and 2 in `uvs`. `faces` has 3 vertex indices per triangle.
+     */
+    setData(vertices: Float32Array, faces: Uint32Array, colors: Float32Array, normals?: Float32Array | null, uvs?: Float32Array | null): void;
+    /**
+     * r" Direction `[x, y, z]` towards a light in world space, or nothing for
+     * r" flat colors.
+     */
+    setLight(direction?: Float32Array | null): void;
+    /**
+     * Set the opacity multiplier in [0, 1].
+     */
+    setOpacity(opacity: number): void;
+    /**
+     * Take positions as pixels from the top left corner of the viewport,
+     * y down, instead of world coordinates. The camera then has no effect.
+     */
+    setScreenSpace(enabled: boolean): void;
+    /**
+     * r" Set an RGBA8 texture, or nothing for plain vertex colors.
+     */
+    setTexture(rgba: Uint8Array | null | undefined, width: number, height: number): void;
+    /**
+     * Place the visual in the world: a row-major 4x4 matrix taking
+     * data (x, y, z, 1) to world space.
+     */
+    setTransform(matrix: Float32Array): void;
+}
+
+/**
+ * JavaScript wrapper for Points — colored point cloud.
+ */
+export class Points {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Create a point cloud from flat Float32Arrays.
+     *
+     * `positions` is a flat array of XYZ triples; `colors` is a flat array of RGB triples
+     * (values 0–1). Both must have length 3 × n_points.
+     */
+    constructor(viewer: Viewer, positions: Float32Array, colors: Float32Array);
+    /**
+     * Create a test cube of points.
+     */
+    static testCube(viewer: Viewer, size: number): Points;
+}
+
+/**
+ * Camera projection mode
+ */
+export enum ProjectionMode {
+    /**
+     * Perspective projection with field of view
+     */
+    Perspective = 0,
+    /**
+     * Orthographic projection with fixed size
+     */
+    Orthographic = 1,
+}
+
+/**
+ * r" Line segments with a width in pixels and round caps.
+ */
+export class Segments {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Add this to the scene, in all of the canvas or in the viewport
+     * `[x, y, width, height]` (pixels from the top left).
+     */
+    addTo(viewer: Viewer, viewport?: Uint32Array | null): number;
+    constructor(viewer: Viewer);
+    setBlendMode(mode: BlendMode): void;
+    /**
+     * Hide what's behind any of these planes (at most 8). `planes` holds
+     * six values for each: a position and a normal, as (x, y, z) before the
+     * transform. The side that the normal points to stays visible.
+     */
+    setClipPlanes(planes: Float32Array): void;
+    /**
+     * r" Replace all segments. Per segment, the ends have 3 values and their
+     * r" colors 4. Colors are interpolated between the ends.
+     */
+    setData(starts: Float32Array, ends: Float32Array, start_colors: Float32Array, end_colors: Float32Array): void;
+    /**
+     * Set the opacity multiplier in [0, 1].
+     */
+    setOpacity(opacity: number): void;
+    /**
+     * Take positions as pixels from the top left corner of the viewport,
+     * y down, instead of world coordinates. The camera then has no effect.
+     */
+    setScreenSpace(enabled: boolean): void;
+    /**
+     * Place the visual in the world: a row-major 4x4 matrix taking
+     * data (x, y, z, 1) to world space.
+     */
+    setTransform(matrix: Float32Array): void;
+    /**
+     * r" Width of the lines in pixels (default 1).
+     */
+    setWidth(pixels: number): void;
+}
+
+/**
+ * r" Pieces of a texture that keep their size on screen, like labels.
+ */
+export class Sprites {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Add this to the scene, in all of the canvas or in the viewport
+     * `[x, y, width, height]` (pixels from the top left).
+     */
+    addTo(viewer: Viewer, viewport?: Uint32Array | null): number;
+    constructor(viewer: Viewer);
+    setBlendMode(mode: BlendMode): void;
+    /**
+     * Hide what's behind any of these planes (at most 8). `planes` holds
+     * six values for each: a position and a normal, as (x, y, z) before the
+     * transform. The side that the normal points to stays visible.
+     */
+    setClipPlanes(planes: Float32Array): void;
+    /**
+     * r" Replace all sprites. Per sprite: `anchors` has 3 values, `rects` (left,
+     * r" top, width, height in pixels relative to the anchor, y down), `uvs`
+     * r" (the same in texture coordinates) and `colors` 4, and `rotations` one
+     * r" angle, clockwise in radians.
+     */
+    setData(anchors: Float32Array, rects: Float32Array, uvs: Float32Array, colors: Float32Array, rotations: Float32Array): void;
+    /**
+     * Set the opacity multiplier in [0, 1].
+     */
+    setOpacity(opacity: number): void;
+    /**
+     * Take positions as pixels from the top left corner of the viewport,
+     * y down, instead of world coordinates. The camera then has no effect.
+     */
+    setScreenSpace(enabled: boolean): void;
+    /**
+     * r" Set an RGBA8 texture with premultiplied alpha, or nothing for white.
+     */
+    setTexture(rgba: Uint8Array | null | undefined, width: number, height: number): void;
+    /**
+     * Place the visual in the world: a row-major 4x4 matrix taking
+     * data (x, y, z, 1) to world space.
+     */
+    setTransform(matrix: Float32Array): void;
+}
+
+/**
+ * JavaScript viewer for Bovista
+ */
+export class Viewer {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Add an image visual to the scene
+     */
+    addImage(visual: Image): number;
+    addLabelVolume(visual: LabelVolume): number;
+    /**
+     * Add a labels (segmentation) visual to the scene
+     */
+    addLabels(visual: Labels): number;
+    /**
+     * Add a lines visual to the scene
+     */
+    addLines(visual: Lines): number;
+    /**
+     * Add a points visual to the scene
+     */
+    addPoints(visual: Points): number;
+    addVolume(visual: Volume): number;
+    /**
+     * Face an oblique slice plane head-on: position the camera `distance`
+     * away from `(cx, cy, cz)` along the slice normal `(nx, ny, nz)`.
+     */
+    alignCameraToSlice(cx: number, cy: number, cz: number, nx: number, ny: number, nz: number, distance: number): void;
+    clearScene(): void;
+    getCameraDistance(): number;
+    getCameraOrthoHeight(): number;
+    getCameraProjectionMode(): ProjectionMode;
+    /**
+     * Create a new viewer from a canvas element ID
+     *
+     * This will initialize WebGPU and set up the render context
+     */
+    static new(canvas_id: string): Promise<Viewer>;
+    orbitCamera(delta_x: number, delta_y: number): void;
+    panCamera(delta_x: number, delta_y: number): void;
+    /**
+     * Render a single frame
+     */
+    renderFrame(): void;
+    /**
+     * Resize the viewer when canvas dimensions change
+     */
+    resize(width: number, height: number): void;
+    /**
+     * Set the color the canvas is cleared to, as display (sRGB) values in 0..1.
+     */
+    setBackgroundColor(r: number, g: number, b: number): void;
+    /**
+     * Set the whole camera state at once. `position`, `target` and `up` are
+     * `[x, y, z]`.
+     *
+     * Pass `ortho_height` (world units across the viewport's height) for an
+     * orthographic view, or `fov_y` (degrees) for perspective. `mirrored` flips
+     * the view left-right. `aspect_ratio` is the width of the view over its
+     * height, by default that of the canvas.
+     */
+    setCamera(position: Float32Array, target: Float32Array, up: Float32Array, near: number, far: number, ortho_height: number | null | undefined, fov_y: number | null | undefined, mirrored: boolean, aspect_ratio?: number | null): void;
+    setCameraClipPlanes(near: number, far: number): void;
+    setCameraOrthoHeight(height: number): void;
+    setCameraPosition(x: number, y: number, z: number): void;
+    setCameraProjectionMode(mode: ProjectionMode): void;
+    setCameraTarget(x: number, y: number, z: number): void;
+    setCameraUp(x: number, y: number, z: number): void;
+    visualCount(): number;
+    zoomCamera(delta: number): void;
+}
+
+export class Volume {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Add this to the scene, in all of the canvas or in the viewport
+     * `[x, y, width, height]` (pixels from the top left).
+     */
+    addTo(viewer: Viewer, viewport?: Uint32Array | null): number;
+    /**
+     * Returns [loaded, visible] tile counts.
+     */
+    getStats(): Uint32Array;
+    /**
+     * `atlas_format` is "r16float" (default), "r32float", "r16unorm" or "r8unorm" for
+     * values, "rgba8unorm" or "rgba16float" for colors.
+     * r32float holds uint16 and float32 data exactly at twice the
+     * memory. r16unorm holds uint16 data exactly at no extra memory;
+     * where the device or visual doesn't support it, it means r32float.
+     * Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
+     * r8unorm holds uint8 data exactly at half the memory, and takes it through
+     * `setChunkDataU8` too; for labels, it means r16float.
+     * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
+     * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
+     * apply to each channel. Labels can't be colors.
+     */
+    constructor(viewer: Viewer, levels: LevelMetadata[], max_chunks: number, atlas_count?: number | null, atlas_format?: string | null);
+    /**
+     * Number of tiles that were pushed but not uploaded yet. If this is
+     * nonzero after a frame, draw another one to show more of them.
+     */
+    pendingCount(): number;
+    /**
+     * Set the blend mode (Normal or Additive). Additive enables
+     * order-independent multi-channel compositing.
+     */
+    setBlendMode(mode: BlendMode): void;
+    /**
+     * Provide float32 tile data, stored as is (rounded to half floats
+     * in an r16float atlas): contrast limits are in the data's units.
+     */
+    setChunkDataF32(lod: number, t: number, z: number, y: number, x: number, data: Float32Array, z_shape: number, y_shape: number, x_shape: number): void;
+    /**
+     * Provide color tile data for an rgba8unorm atlas: `channels` (3 or 4) bytes
+     * per voxel, with straight alpha. For the contrast limits, 0 to 255 maps to
+     * [0, 1].
+     */
+    setChunkDataRgba8(lod: number, t: number, z: number, y: number, x: number, data: Uint8Array, z_shape: number, y_shape: number, x_shape: number, channels: number): void;
+    /**
+     * Provide color tile data for an rgba16float atlas: `channels` (3 or 4) values
+     * per voxel, with straight alpha in 0 to 1. They're rounded to half floats,
+     * and contrast limits are in the data's units.
+     */
+    setChunkDataRgbaF32(lod: number, t: number, z: number, y: number, x: number, data: Float32Array, z_shape: number, y_shape: number, x_shape: number, channels: number): void;
+    /**
+     * Provide uint16 tile data. In an r16float atlas, the full u16 range
+     * maps to [0, 1]. Others store it as is, so that contrast limits are
+     * in the data's units.
+     *
+     * TODO: switch to `({ lod, t, z, y, x, shape, channel }, data)` object-args
+     * when multi-channel support lands.
+     */
+    setChunkDataU16(lod: number, t: number, z: number, y: number, x: number, data: Uint16Array, z_shape: number, y_shape: number, x_shape: number): void;
+    /**
+     * Provide uint8 tile data. In an r16float atlas, the full u8 range maps to
+     * [0, 1]. An r8unorm one stores it as is.
+     */
+    setChunkDataU8(lod: number, t: number, z: number, y: number, x: number, data: Uint8Array, z_shape: number, y_shape: number, x_shape: number): void;
+    /**
+     * Hide what's behind any of these planes (at most 8). `planes` holds
+     * six values for each: a position and a normal, as (x, y, z) before the
+     * transform. The side that the normal points to stays visible.
+     */
+    setClipPlanes(planes: Float32Array): void;
+    /**
+     * Set a colormap LUT (Uint8Array of 1024 bytes: 256 RGBA entries, values 0-255).
+     * Pass a zero-length array to reset to grayscale.
+     */
+    setColormap(rgba: Uint8Array): void;
+    setContrast(min: number, max: number): void;
+    /**
+     * Show timepoint `t` (0..=8191), the `t` of `wantedKeys()` and
+     * `setChunkData*`. Tiles of other timepoints stay cached.
+     */
+    setDesiredTimepoint(t: number): void;
+    /**
+     * Treat colormap colors as display (sRGB) values and output them
+     * unchanged. By default they are linear light and get encoded.
+     */
+    setDisplayColors(enabled: boolean): void;
+    /**
+     * Blend neighboring voxels linearly instead of showing the nearest
+     * one (the default). Labels ignore this.
+     */
+    setInterpolation(linear: boolean): void;
+    setLodBias(bias: number): void;
+    /**
+     * Tiles uploaded per frame (default 16).
+     */
+    setMaxTilesPerFrame(tiles: number): void;
+    /**
+     * Set per-visual opacity in [0, 1].
+     */
+    setOpacity(opacity: number): void;
+    setRelativeStepSize(step: number): void;
+    /**
+     * r" What it looks like, such as `{ type: 'mip', attenuation: 0.5 }`: a MIP at first.
+     * r" Tiles stay loaded.
+     */
+    setRendering(rendering: VolumeRendering): void;
+    /**
+     * Place the visual in the world: a row-major 4x4 matrix taking
+     * (x, y, z, 1) in the space of `LevelMetadata` to world space.
+     */
+    setTransform(matrix: Float32Array): void;
+    /**
+     * Snapshot of the tile keys bovista currently wants. Returned as a
+     * flat Uint32Array `[lod, t, z, y, x, priority, lod, t, ...]`
+     * sorted by priority.
+     */
+    wantedKeys(): Uint32Array;
+}
+
+export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
+
+export interface InitOutput {
+    readonly memory: WebAssembly.Memory;
+    readonly __wbg_image_free: (a: number, b: number) => void;
+    readonly __wbg_labels_free: (a: number, b: number) => void;
+    readonly __wbg_labelvolume_free: (a: number, b: number) => void;
+    readonly __wbg_levelmetadata_free: (a: number, b: number) => void;
+    readonly __wbg_lines_free: (a: number, b: number) => void;
+    readonly __wbg_markers_free: (a: number, b: number) => void;
+    readonly __wbg_mesh_free: (a: number, b: number) => void;
+    readonly __wbg_points_free: (a: number, b: number) => void;
+    readonly __wbg_segments_free: (a: number, b: number) => void;
+    readonly __wbg_sprites_free: (a: number, b: number) => void;
+    readonly __wbg_viewer_free: (a: number, b: number) => void;
+    readonly __wbg_volume_free: (a: number, b: number) => void;
+    readonly jsimage_addTo: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly jsimage_getStats: (a: number) => [number, number];
+    readonly jsimage_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
+    readonly jsimage_pendingCount: (a: number) => number;
+    readonly jsimage_setBlendMode: (a: number, b: number) => [number, number];
+    readonly jsimage_setChunkDataF32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => void;
+    readonly jsimage_setChunkDataRgba8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
+    readonly jsimage_setChunkDataRgbaF32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
+    readonly jsimage_setChunkDataU16: (a: number, b: number, c: number, d: number, e: number, f: number, g: any, h: number, i: number, j: number) => [number, number];
+    readonly jsimage_setChunkDataU8: (a: number, b: number, c: number, d: number, e: number, f: number, g: any, h: number, i: number, j: number) => [number, number];
+    readonly jsimage_setClipPlanes: (a: number, b: number, c: number) => [number, number];
+    readonly jsimage_setColormap: (a: number, b: any) => [number, number];
+    readonly jsimage_setContrast: (a: number, b: number, c: number) => [number, number];
+    readonly jsimage_setDebugMode: (a: number, b: number) => [number, number];
+    readonly jsimage_setDesiredTimepoint: (a: number, b: number) => [number, number];
+    readonly jsimage_setDisplayColors: (a: number, b: number) => [number, number];
+    readonly jsimage_setInterpolation: (a: number, b: number) => [number, number];
+    readonly jsimage_setLodBias: (a: number, b: number) => [number, number];
+    readonly jsimage_setMaxTilesPerFrame: (a: number, b: number) => [number, number];
+    readonly jsimage_setOpacity: (a: number, b: number) => [number, number];
+    readonly jsimage_setSliceFromAngles: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
+    readonly jsimage_setSlicePlane: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
+    readonly jsimage_setSliceX: (a: number, b: number) => [number, number];
+    readonly jsimage_setSliceY: (a: number, b: number) => [number, number];
+    readonly jsimage_setSliceZ: (a: number, b: number) => [number, number];
+    readonly jsimage_setTransform: (a: number, b: number, c: number) => [number, number];
+    readonly jsimage_wantedKeys: (a: number) => any;
+    readonly jslabels_addTo: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly jslabels_getStats: (a: number) => [number, number];
+    readonly jslabels_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
+    readonly jslabels_pendingCount: (a: number) => number;
+    readonly jslabels_setBlendMode: (a: number, b: number) => [number, number];
+    readonly jslabels_setChunkDataF32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => void;
+    readonly jslabels_setChunkDataRgba8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
+    readonly jslabels_setChunkDataRgbaF32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
+    readonly jslabels_setChunkDataU16: (a: number, b: number, c: number, d: number, e: number, f: number, g: any, h: number, i: number, j: number) => [number, number];
+    readonly jslabels_setChunkDataU8: (a: number, b: number, c: number, d: number, e: number, f: number, g: any, h: number, i: number, j: number) => [number, number];
+    readonly jslabels_setClipPlanes: (a: number, b: number, c: number) => [number, number];
+    readonly jslabels_setColormap: (a: number, b: any) => [number, number];
+    readonly jslabels_setContrast: (a: number, b: number, c: number) => [number, number];
+    readonly jslabels_setDebugMode: (a: number, b: number) => [number, number];
+    readonly jslabels_setDesiredTimepoint: (a: number, b: number) => [number, number];
+    readonly jslabels_setDisplayColors: (a: number, b: number) => [number, number];
+    readonly jslabels_setInterpolation: (a: number, b: number) => [number, number];
+    readonly jslabels_setLabelDataU16: (a: number, b: number, c: number, d: number, e: number, f: number, g: any, h: number, i: number, j: number) => [number, number];
+    readonly jslabels_setLabelDataU8: (a: number, b: number, c: number, d: number, e: number, f: number, g: any, h: number, i: number, j: number) => [number, number];
+    readonly jslabels_setLabelSeed: (a: number, b: number) => [number, number];
+    readonly jslabels_setLabelTable: (a: number, b: number, c: number) => [number, number];
+    readonly jslabels_setLodBias: (a: number, b: number) => [number, number];
+    readonly jslabels_setMaxTilesPerFrame: (a: number, b: number) => [number, number];
+    readonly jslabels_setOpacity: (a: number, b: number) => [number, number];
+    readonly jslabels_setSliceFromAngles: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
+    readonly jslabels_setSlicePlane: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
+    readonly jslabels_setSliceX: (a: number, b: number) => [number, number];
+    readonly jslabels_setSliceY: (a: number, b: number) => [number, number];
+    readonly jslabels_setSliceZ: (a: number, b: number) => [number, number];
+    readonly jslabels_setTransform: (a: number, b: number, c: number) => [number, number];
+    readonly jslabels_wantedKeys: (a: number) => any;
+    readonly jslabelvolume_addTo: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly jslabelvolume_getStats: (a: number) => [number, number];
+    readonly jslabelvolume_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
+    readonly jslabelvolume_pendingCount: (a: number) => number;
+    readonly jslabelvolume_setBlendMode: (a: number, b: number) => [number, number];
+    readonly jslabelvolume_setChunkDataF32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => void;
+    readonly jslabelvolume_setChunkDataRgba8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
+    readonly jslabelvolume_setChunkDataRgbaF32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
+    readonly jslabelvolume_setChunkDataU16: (a: number, b: number, c: number, d: number, e: number, f: number, g: any, h: number, i: number, j: number) => [number, number];
+    readonly jslabelvolume_setChunkDataU8: (a: number, b: number, c: number, d: number, e: number, f: number, g: any, h: number, i: number, j: number) => [number, number];
+    readonly jslabelvolume_setClipPlanes: (a: number, b: number, c: number) => [number, number];
+    readonly jslabelvolume_setColormap: (a: number, b: any) => [number, number];
+    readonly jslabelvolume_setContrast: (a: number, b: number, c: number) => [number, number];
+    readonly jslabelvolume_setDesiredTimepoint: (a: number, b: number) => [number, number];
+    readonly jslabelvolume_setDisplayColors: (a: number, b: number) => [number, number];
+    readonly jslabelvolume_setInterpolation: (a: number, b: number) => [number, number];
+    readonly jslabelvolume_setLabelDataU16: (a: number, b: number, c: number, d: number, e: number, f: number, g: any, h: number, i: number, j: number) => [number, number];
+    readonly jslabelvolume_setLabelDataU8: (a: number, b: number, c: number, d: number, e: number, f: number, g: any, h: number, i: number, j: number) => [number, number];
+    readonly jslabelvolume_setLabelSeed: (a: number, b: number) => [number, number];
+    readonly jslabelvolume_setLabelTable: (a: number, b: number, c: number) => [number, number];
+    readonly jslabelvolume_setLodBias: (a: number, b: number) => [number, number];
+    readonly jslabelvolume_setMaxTilesPerFrame: (a: number, b: number) => [number, number];
+    readonly jslabelvolume_setOpacity: (a: number, b: number) => [number, number];
+    readonly jslabelvolume_setRelativeStepSize: (a: number, b: number) => [number, number];
+    readonly jslabelvolume_setTransform: (a: number, b: number, c: number) => [number, number];
+    readonly jslabelvolume_wantedKeys: (a: number) => any;
+    readonly jslevelmetadata_chunk_size: (a: number) => [number, number];
+    readonly jslevelmetadata_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];
+    readonly jslevelmetadata_scale_factor: (a: number) => number;
+    readonly jslevelmetadata_volume_size: (a: number) => [number, number];
+    readonly jslevelmetadata_voxel_size: (a: number) => [number, number];
+    readonly jslines_axisHelper: (a: number, b: number) => number;
+    readonly jslines_new: (a: number, b: any, c: any) => [number, number, number];
+    readonly jslines_testCube: (a: number) => number;
+    readonly jsmarkers_addTo: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly jsmarkers_new: (a: number) => number;
+    readonly jsmarkers_setAntialias: (a: number, b: number) => [number, number];
+    readonly jsmarkers_setBlendMode: (a: number, b: number) => [number, number];
+    readonly jsmarkers_setClipPlanes: (a: number, b: number, c: number) => [number, number];
+    readonly jsmarkers_setData: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => [number, number];
+    readonly jsmarkers_setOpacity: (a: number, b: number) => [number, number];
+    readonly jsmarkers_setScreenSpace: (a: number, b: number) => [number, number];
+    readonly jsmarkers_setSizeLimits: (a: number, b: number, c: number) => [number, number];
+    readonly jsmarkers_setSpherical: (a: number, b: number) => [number, number];
+    readonly jsmarkers_setTransform: (a: number, b: number, c: number) => [number, number];
+    readonly jsmarkers_symbols: () => [number, number];
+    readonly jsmesh_addTo: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly jsmesh_new: (a: number) => number;
+    readonly jsmesh_setBlendMode: (a: number, b: number) => [number, number];
+    readonly jsmesh_setClipPlanes: (a: number, b: number, c: number) => [number, number];
+    readonly jsmesh_setData: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
+    readonly jsmesh_setLight: (a: number, b: number, c: number) => [number, number];
+    readonly jsmesh_setOpacity: (a: number, b: number) => [number, number];
+    readonly jsmesh_setScreenSpace: (a: number, b: number) => [number, number];
+    readonly jsmesh_setTexture: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly jsmesh_setTransform: (a: number, b: number, c: number) => [number, number];
+    readonly jspoints_new: (a: number, b: any, c: any) => [number, number, number];
+    readonly jspoints_testCube: (a: number, b: number) => number;
+    readonly jssegments_addTo: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly jssegments_new: (a: number) => number;
+    readonly jssegments_setBlendMode: (a: number, b: number) => [number, number];
+    readonly jssegments_setClipPlanes: (a: number, b: number, c: number) => [number, number];
+    readonly jssegments_setData: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
+    readonly jssegments_setOpacity: (a: number, b: number) => [number, number];
+    readonly jssegments_setScreenSpace: (a: number, b: number) => [number, number];
+    readonly jssegments_setTransform: (a: number, b: number, c: number) => [number, number];
+    readonly jssegments_setWidth: (a: number, b: number) => [number, number];
+    readonly jssprites_addTo: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly jssprites_new: (a: number) => number;
+    readonly jssprites_setBlendMode: (a: number, b: number) => [number, number];
+    readonly jssprites_setClipPlanes: (a: number, b: number, c: number) => [number, number];
+    readonly jssprites_setData: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
+    readonly jssprites_setOpacity: (a: number, b: number) => [number, number];
+    readonly jssprites_setScreenSpace: (a: number, b: number) => [number, number];
+    readonly jssprites_setTexture: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly jssprites_setTransform: (a: number, b: number, c: number) => [number, number];
+    readonly jsviewer_addImage: (a: number, b: number) => number;
+    readonly jsviewer_addLabelVolume: (a: number, b: number) => number;
+    readonly jsviewer_addLabels: (a: number, b: number) => number;
+    readonly jsviewer_addLines: (a: number, b: number) => number;
+    readonly jsviewer_addPoints: (a: number, b: number) => number;
+    readonly jsviewer_addVolume: (a: number, b: number) => number;
+    readonly jsviewer_alignCameraToSlice: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
+    readonly jsviewer_clearScene: (a: number) => void;
+    readonly jsviewer_getCameraDistance: (a: number) => number;
+    readonly jsviewer_getCameraOrthoHeight: (a: number) => number;
+    readonly jsviewer_getCameraProjectionMode: (a: number) => number;
+    readonly jsviewer_new: (a: number, b: number) => any;
+    readonly jsviewer_orbitCamera: (a: number, b: number, c: number) => void;
+    readonly jsviewer_panCamera: (a: number, b: number, c: number) => void;
+    readonly jsviewer_renderFrame: (a: number) => [number, number];
+    readonly jsviewer_resize: (a: number, b: number, c: number) => void;
+    readonly jsviewer_setBackgroundColor: (a: number, b: number, c: number, d: number) => void;
+    readonly jsviewer_setCamera: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => [number, number];
+    readonly jsviewer_setCameraClipPlanes: (a: number, b: number, c: number) => void;
+    readonly jsviewer_setCameraOrthoHeight: (a: number, b: number) => void;
+    readonly jsviewer_setCameraPosition: (a: number, b: number, c: number, d: number) => void;
+    readonly jsviewer_setCameraProjectionMode: (a: number, b: number) => void;
+    readonly jsviewer_setCameraTarget: (a: number, b: number, c: number, d: number) => void;
+    readonly jsviewer_setCameraUp: (a: number, b: number, c: number, d: number) => void;
+    readonly jsviewer_visualCount: (a: number) => number;
+    readonly jsviewer_zoomCamera: (a: number, b: number) => void;
+    readonly jsvolume_addTo: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly jsvolume_getStats: (a: number) => [number, number];
+    readonly jsvolume_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
+    readonly jsvolume_pendingCount: (a: number) => number;
+    readonly jsvolume_setBlendMode: (a: number, b: number) => [number, number];
+    readonly jsvolume_setChunkDataF32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => void;
+    readonly jsvolume_setChunkDataRgba8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
+    readonly jsvolume_setChunkDataRgbaF32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
+    readonly jsvolume_setChunkDataU16: (a: number, b: number, c: number, d: number, e: number, f: number, g: any, h: number, i: number, j: number) => [number, number];
+    readonly jsvolume_setChunkDataU8: (a: number, b: number, c: number, d: number, e: number, f: number, g: any, h: number, i: number, j: number) => [number, number];
+    readonly jsvolume_setClipPlanes: (a: number, b: number, c: number) => [number, number];
+    readonly jsvolume_setColormap: (a: number, b: any) => [number, number];
+    readonly jsvolume_setContrast: (a: number, b: number, c: number) => [number, number];
+    readonly jsvolume_setDesiredTimepoint: (a: number, b: number) => [number, number];
+    readonly jsvolume_setDisplayColors: (a: number, b: number) => [number, number];
+    readonly jsvolume_setInterpolation: (a: number, b: number) => [number, number];
+    readonly jsvolume_setLodBias: (a: number, b: number) => [number, number];
+    readonly jsvolume_setMaxTilesPerFrame: (a: number, b: number) => [number, number];
+    readonly jsvolume_setOpacity: (a: number, b: number) => [number, number];
+    readonly jsvolume_setRelativeStepSize: (a: number, b: number) => [number, number];
+    readonly jsvolume_setRendering: (a: number, b: any) => [number, number];
+    readonly jsvolume_setTransform: (a: number, b: number, c: number) => [number, number];
+    readonly jsvolume_wantedKeys: (a: number) => any;
+    readonly wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue__core_37adf5fa73ae8b92___result__Result_____wasm_bindgen_a0c3c95190c59f21___JsError___true_: (a: number, b: number, c: any) => [number, number];
+    readonly wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___js_sys_7a185c957018bf71___Function_fn_wasm_bindgen_a0c3c95190c59f21___JsValue_____wasm_bindgen_a0c3c95190c59f21___sys__Undefined___js_sys_7a185c957018bf71___Function_fn_wasm_bindgen_a0c3c95190c59f21___JsValue_____wasm_bindgen_a0c3c95190c59f21___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
+    readonly __wbindgen_malloc: (a: number, b: number) => number;
+    readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
+    readonly __wbindgen_exn_store: (a: number) => void;
+    readonly __externref_table_alloc: () => number;
+    readonly __wbindgen_externrefs: WebAssembly.Table;
+    readonly __wbindgen_free: (a: number, b: number, c: number) => void;
+    readonly __wbindgen_destroy_closure: (a: number, b: number) => void;
+    readonly __externref_table_dealloc: (a: number) => void;
+    readonly __externref_drop_slice: (a: number, b: number) => void;
+    readonly __wbindgen_start: () => void;
+}
+
+export type SyncInitInput = BufferSource | WebAssembly.Module;
+
+/**
+ * Instantiates the given `module`, which can either be bytes or
+ * a precompiled `WebAssembly.Module`.
+ *
+ * @param {{ module: SyncInitInput }} module - Passing `SyncInitInput` directly is deprecated.
+ *
+ * @returns {InitOutput}
+ */
+export function initSync(module: { module: SyncInitInput } | SyncInitInput): InitOutput;
+
+/**
+ * If `module_or_path` is {RequestInfo} or {URL}, makes a request and
+ * for everything else, calls `WebAssembly.instantiate` directly.
+ *
+ * @param {{ module_or_path: InitInput | Promise<InitInput> }} module_or_path - Passing `InitInput` directly is deprecated.
+ *
+ * @returns {Promise<InitOutput>}
+ */
+export default function __wbg_init (module_or_path?: { module_or_path: InitInput | Promise<InitInput> } | InitInput | Promise<InitInput>): Promise<InitOutput>;
