@@ -2,6 +2,8 @@
 
 Volumetric datasets routinely dwarf VRAM — light-sheet and whole-brain imaging reach tens of terabytes, and 4D time-series go further. Bovista renders them by streaming through a **virtual texture**: the volume is divided into tiles at multiple LOD levels, and only the visible ones — typically hundreds out of millions — ever reach the GPU. The atlas has a fixed size, whatever that of the dataset, and evicts what was used the longest ago, so terabyte-scale data renders interactively straight from remote storage (S3 / Zarr / HTTP).
 
+Many virtual texture systems find out which tiles they need with a feedback pass on the GPU. Bovista doesn't: it works that out on the CPU, from the camera and the sizes of the levels, before drawing. Nothing has to be read back, but tiles hidden behind others are loaded too.
+
 This back-end (`bovista-core/src/visuals/virtual_texture.rs`) is shared by `Image`, `Labels` and all the volume visuals. The others, such as `Points`, don't use it.
 
 ## Atlas and Page Table
