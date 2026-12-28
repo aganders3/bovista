@@ -1,5 +1,5 @@
 import { Box, Grid2x2, Maximize, SlidersHorizontal, Square, SquareTerminal } from 'lucide-react';
-import { command } from '@/connection';
+import { changeRender, command } from '@/connection';
 import { useStore } from '@/store';
 import { Button } from './ui/button';
 import { IconButton } from './ui/icon-button';
@@ -54,6 +54,8 @@ export function TopBar({ isPanelOpen, onPanel, isConsoleOpen, onConsole }: {
 function ViewMenu() {
   const isVisible = useStore((s) => s.viewer!.overlays);
   const overlays = useStore((s) => s.catalog.overlays);
+  const current = useStore((s) => s.render);
+  const renders = useStore((s) => s.renders);
   return (
     <Menu>
       <MenuTrigger asChild><Button size="small">View</Button></MenuTrigger>
@@ -69,6 +71,17 @@ function ViewMenu() {
             {label}
           </MenuCheckbox>
         ))}
+        {renders.length > 1 && (
+          <>
+            <MenuSeparator />
+            <MenuLabel>Draw</MenuLabel>
+            {renders.map((render) => (
+              <MenuCheckbox key={render} checked={render === current} onCheckedChange={() => render !== current && changeRender(render)}>
+                {render === 'browser' ? 'In this browser' : 'On the server, as video'}
+              </MenuCheckbox>
+            ))}
+          </>
+        )}
       </MenuContent>
     </Menu>
   );

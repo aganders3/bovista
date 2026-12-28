@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from napari_bovista.web.console import Console
 
 STATIC = Path(__file__).parent / 'static'
+RENDERS = ('browser', 'server')
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,20 @@ def _is_allowed(handler: tornado.web.RequestHandler, server: WebServer) -> bool:
     """Whether the request has the token, in the address or as the cookie it was swapped for."""
     given = handler.get_query_argument('token', None) or handler.get_cookie(server._cookie) or ''
     return hmac.compare_digest(given.encode(), server.token.encode())
+
+
+def _why_not(render: str) -> Exception | None:
+    """What's missing for frames to be drawn in the 'browser' or on the 'server'."""
+    if render == 'server':
+        try:
+            import napari_bovista.web.video  # noqa: F401
+        except ImportError as e:  # PyAV isn't installed
+            return e
+    elif not (STATIC / 'pkg' / 'bovista.js').exists():
+        return FileNotFoundError(
+            f"bovista isn't built for browsers. In its repository, run: ./build_wasm.sh {STATIC / 'pkg'}"
+        )
+    return None
 
 
 class _Private(tornado.web.RequestHandler):
@@ -77,7 +92,10 @@ class _Settings(_Private):
 
     def get(self) -> None:
         self.set_header('Cache-Control', 'no-store')
-        self.write({'render': self._server.render, 'console': self._server.console is not None})
+        self.write({
+            'render': self._server.render, 'renders': self._server.renders,
+            'console': self._server.console is not None,
+        })
 
 
 class _Files(tornado.web.StaticFileHandler):
@@ -111,18 +129,16 @@ class WebServer(QtCore.QObject):
         token: str | None = None, console: bool = False,
     ) -> None:
         super().__init__()
-        if render not in {'browser', 'server'}:
+        if render not in RENDERS:
             raise ValueError(f"render must be 'browser' or 'server', not {render!r}")
         if not (STATIC / 'index.html').exists():
             raise FileNotFoundError("The page isn't built. In napari-bovista/web-ui, run: npm ci && npm run build")
-        if render == 'server':
-            import napari_bovista.web.video  # noqa: F401 - fail now if PyAV isn't installed
-        elif not (STATIC / 'pkg' / 'bovista.js').exists():
-            raise FileNotFoundError(
-                f"bovista isn't built for browsers. In its repository, run: ./build_wasm.sh {STATIC / 'pkg'}"
-            )
+        problems = {name: _why_not(name) for name in RENDERS}
+        if (problem := problems[render]) is not None:
+            raise problem
         self.viewer = viewer
         self.render = render
+        self.renders = [name for name in RENDERS if problems[name] is None]  # that a page can choose from
         self.token = token or secrets.token_urlsafe(18)
         self.session: Session | None = None
         self._socket: _Socket | None = None
@@ -209,7 +225,10 @@ class WebServer(QtCore.QObject):
                 self._send(self._socket, {'type': 'replaced'})
             self._end_session()
             self._socket = socket
-            self.session = Session(self.viewer, lambda m: self._send(socket, m), message, self.render)
+            render = message.get('render')
+            self.session = Session(
+                self.viewer, lambda m: self._send(socket, m), message, render if render in self.renders else self.render
+            )
             if self.console is not None:
                 self.console.send_all()
             if not self._was_shown:
@@ -246,7 +265,8 @@ def serve(
 
     ``viewer`` is a ``ViewerModel``, without a window. Port 0 picks a free one.
     ``render`` is what draws the frames: the page ('browser', which gets the data that's
-    in view), or this process ('server', which sends video).
+    in view), or this process ('server', which sends video). It's only what a page starts
+    with: its View menu can change it.
 
     Whoever has the ``url`` can see and change the viewer. So it
     has a ``token``, a random one by default, and nobody can connect without that. It

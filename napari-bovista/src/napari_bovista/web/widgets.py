@@ -6,6 +6,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+from napari.utils.notifications import show_error
 from qtpy import QtCore, QtGui
 
 from napari_bovista.web.remote import RemoteViewer
@@ -35,6 +36,7 @@ class PageWidget(CanvasWidget):
         self._ratio = ratio
         self._needs_frame = False
         self._unanswered = 0
+        self._error = ''
         super().__init__(*args)
         self._timer = QtCore.QTimer(self)
         self._timer.setSingleShot(True)
@@ -61,9 +63,12 @@ class PageWidget(CanvasWidget):
             return
         try:
             message = self._next_message()
-        except Exception:  # PyQt would end the process
+        except Exception as e:  # PyQt would end the process
             logger.exception('Could not draw a frame')
-            return
+            if str(e) != self._error:  # most would come with every frame
+                self._error = str(e)
+                show_error(f"Couldn't draw the picture: {e}")
+            message = None  # the controls still work, and can have the browser draw instead
         if message is not None:
             self._unanswered += 1
         self._send(message)

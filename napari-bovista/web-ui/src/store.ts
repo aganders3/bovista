@@ -52,7 +52,13 @@ export interface ConsoleState {
   completions?: { request: number; start: number; matches: string[] };
 }
 
+/** What draws: this page, or napari's computer, which then sends video. */
+export type Render = 'browser' | 'server';
+
 export interface Store {
+  render: Render | null;
+  /** All that are possible here, including the current one. */
+  renders: Render[];
   /** Null if napari was started without. */
   console: ConsoleState | null;
   viewer: ViewerState | null;
@@ -61,10 +67,12 @@ export interface Store {
   status: { layer: string; text: string };
   stats: { frames: number; bytes: number };
   /** Why there's no picture, if there isn't. */
-  problem: { title: string; text: string; canReload: boolean } | null;
+  problem: { title: string; text: string; canReload: boolean; isDrawing?: boolean } | null;
 }
 
 let store: Store = {
+  render: null,
+  renders: [],
   console: null,
   viewer: null,
   catalog: { colormaps: [], shortcuts: [], overlays: [] },

@@ -9,7 +9,7 @@ import { ToolStrip } from './components/ToolStrip';
 import { TopBar } from './components/TopBar';
 import { Button } from './components/ui/button';
 import { TooltipProvider } from './components/ui/tooltip';
-import { connect } from './connection';
+import { changeRender, connect } from './connection';
 import { useInput } from './input';
 import { useStore } from './store';
 
@@ -30,6 +30,7 @@ export function App() {
   };
   const cursor = useStore((s) => s.viewer?.cursor);
   const problem = useStore((s) => s.problem);
+  const other = useStore((s) => s.renders.find((render) => render !== s.render));
   const isReady = useStore((s) => s.viewer !== null);
   useEffect(() => connect(canvas.current!), []);
   useInput(canvas);
@@ -56,6 +57,11 @@ export function App() {
               {problem && (
                 <Notice title={problem.title} text={problem.text} isSolid>
                   {problem.canReload && <Button variant="primary" onClick={() => location.reload()}>Reload</Button>}
+                  {problem.isDrawing && other && (
+                    <Button onClick={() => changeRender(other)}>
+                      {other === 'server' ? 'Draw on the server instead' : 'Draw in this browser instead'}
+                    </Button>
+                  )}
                 </Notice>
               )}
             </main>
@@ -80,7 +86,7 @@ function Notice({ title, text, isSolid, children }: { title: string; text?: stri
         <p className="text-base font-medium">{title}</p>
         {text && <p className="mt-1 max-w-96 text-white/65">{text}</p>}
       </div>
-      <div className="pointer-events-auto">{children}</div>
+      <div className="pointer-events-auto flex flex-wrap justify-center gap-2">{children}</div>
     </div>
   );
 }
