@@ -8,20 +8,35 @@
 // by the macro, not us, so silence it module-wide.
 #![allow(clippy::useless_conversion)]
 
-use pyo3::prelude::*;
-use numpy::{PyArray1, PyArray3, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3, PyReadonlyArray4, PyUntypedArrayMethods};
-use std::sync::{Arc, Mutex};
-
+use bovista_core::packing::{self, TileLoader};
+use bovista_core::prelude::*;
+use bovista_core::scene::{borrow, borrow_mut, share, Shared};
+use bovista_core::visuals::geometry::{Marker, MeshVertex, Segment, Sprite, Symbol};
+use bovista_core::visuals::gpu_structs::TileKey;
+use bovista_core::visuals::primitives::ColorVertex;
 use bovista_core::{
-    packing,
-    scene::{self, VisualRef},
-    BlendMode, Camera, Custom, Image, Labels, Lines, Markers, Mesh, Points, Segments, Sprites, Renderer, Scene, SlicePlane,
-    LabelVolume, SurfaceColor, Volume, VolumeDebug, VolumeRendering,
-    VertexBufferLayout, Visual,
-    visuals::gpu_structs::{TileData, TileKey},
-    visuals::virtual_texture::push_tile,
+    AtlasOptions, BlendMode, Camera, ClipPlanes, Custom, Image, LabelVolume, Labels, Lines, LodLevelConfig, Markers,
+    Mesh, Points, ProjectionMode, Renderer, Scene, Segments, SlicePlane, Sprites, SurfaceColor, Transform,
+    VertexAttribute, VertexBufferLayout, VertexFormat, Viewport, Volume, VolumeDebug, VolumeRendering,
 };
-use bovista_codegen::{camera_methods, visual_methods};
+use numpy::ndarray::Dimension;
+use numpy::{
+    PyArray1, PyArray3, PyArrayMethods, PyReadonlyArray, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3,
+    PyReadonlyArray4, PyReadonlyArrayDyn, PyUntypedArrayMethods,
+};
+use pyo3::prelude::*;
+use std::borrow::Cow;
+
+/// Converts between enums with the same variants.
+macro_rules! same_variants {
+    ($from:ty => $to:ty: $($variant:ident),+) => {
+        impl From<$from> for $to {
+            fn from(value: $from) -> Self {
+                match value { $(<$from>::$variant => Self::$variant),+ }
+            }
+        }
+    };
+}
 
 /// Python wrapper for ProjectionMode enum
 #[pyclass(name = "ProjectionMode", eq, eq_int)]
@@ -33,23 +48,8 @@ pub enum PyProjectionMode {
     Orthographic = 1,
 }
 
-impl From<PyProjectionMode> for bovista_core::ProjectionMode {
-    fn from(mode: PyProjectionMode) -> Self {
-        match mode {
-            PyProjectionMode::Perspective => bovista_core::ProjectionMode::Perspective,
-            PyProjectionMode::Orthographic => bovista_core::ProjectionMode::Orthographic,
-        }
-    }
-}
-
-impl From<bovista_core::ProjectionMode> for PyProjectionMode {
-    fn from(mode: bovista_core::ProjectionMode) -> Self {
-        match mode {
-            bovista_core::ProjectionMode::Perspective => PyProjectionMode::Perspective,
-            bovista_core::ProjectionMode::Orthographic => PyProjectionMode::Orthographic,
-        }
-    }
-}
+same_variants!(PyProjectionMode => ProjectionMode: Perspective, Orthographic);
+same_variants!(ProjectionMode => PyProjectionMode: Perspective, Orthographic);
 
 /// How a visual composites with the framebuffer. `Additive` (order-independent)
 /// is the basis for multi-channel compositing.
@@ -72,35 +72,8 @@ pub enum PyBlendMode {
     OpaqueNoDepth = 7,
 }
 
-impl From<PyBlendMode> for BlendMode {
-    fn from(mode: PyBlendMode) -> Self {
-        match mode {
-            PyBlendMode::Normal => BlendMode::Normal,
-            PyBlendMode::Additive => BlendMode::Additive,
-            PyBlendMode::NormalNoDepth => BlendMode::NormalNoDepth,
-            PyBlendMode::Opaque => BlendMode::Opaque,
-            PyBlendMode::Minimum => BlendMode::Minimum,
-            PyBlendMode::Multiplicative => BlendMode::Multiplicative,
-            PyBlendMode::AdditiveNoDepth => BlendMode::AdditiveNoDepth,
-            PyBlendMode::OpaqueNoDepth => BlendMode::OpaqueNoDepth,
-        }
-    }
-}
-
-impl From<BlendMode> for PyBlendMode {
-    fn from(mode: BlendMode) -> Self {
-        match mode {
-            BlendMode::Normal => PyBlendMode::Normal,
-            BlendMode::Additive => PyBlendMode::Additive,
-            BlendMode::NormalNoDepth => PyBlendMode::NormalNoDepth,
-            BlendMode::Opaque => PyBlendMode::Opaque,
-            BlendMode::Minimum => PyBlendMode::Minimum,
-            BlendMode::Multiplicative => PyBlendMode::Multiplicative,
-            BlendMode::AdditiveNoDepth => PyBlendMode::AdditiveNoDepth,
-            BlendMode::OpaqueNoDepth => PyBlendMode::OpaqueNoDepth,
-        }
-    }
-}
+same_variants!(PyBlendMode => BlendMode: Normal, Additive, NormalNoDepth, Opaque, Minimum, Multiplicative,
+    AdditiveNoDepth, OpaqueNoDepth);
 
 /// Python wrapper for the Viewer (combines window, renderer, camera, scene)
 #[pyclass(name = "Viewer")]
@@ -122,6 +95,15 @@ const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 fn runtime_error(message: impl std::fmt::Display) -> PyErr {
     pyo3::exceptions::PyRuntimeError::new_err(message.to_string())
+}
+
+fn value_error(message: impl std::fmt::Display) -> PyErr {
+    pyo3::exceptions::PyValueError::new_err(message.to_string())
+}
+
+/// Call `f` with a visual.
+fn with<T: ?Sized, R>(visual: &Shared<T>, f: impl FnOnce(&mut T) -> R) -> PyResult<R> {
+    Ok(f(&mut *borrow_mut(visual).map_err(runtime_error)?))
 }
 
 impl PyViewer {
@@ -165,7 +147,6 @@ impl PyViewer {
     }
 }
 
-#[camera_methods]
 #[pymethods]
 impl PyViewer {
     #[new]
@@ -208,7 +189,7 @@ impl PyViewer {
             use raw_window_handle::{AppKitWindowHandle, AppKitDisplayHandle};
 
             let window_handle = AppKitWindowHandle::new(std::ptr::NonNull::new(handle as *mut _)
-                .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("Invalid window handle"))?);
+                .ok_or_else(|| value_error("Invalid window handle"))?);
             let display_handle = AppKitDisplayHandle::new();
 
             (RawWindowHandle::AppKit(window_handle), RawDisplayHandle::AppKit(display_handle))
@@ -219,7 +200,7 @@ impl PyViewer {
             use raw_window_handle::{Win32WindowHandle, WindowsDisplayHandle};
 
             let window_handle = Win32WindowHandle::new(std::num::NonZeroIsize::new(handle as isize)
-                .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("Invalid window handle"))?);
+                .ok_or_else(|| value_error("Invalid window handle"))?);
             let display_handle = WindowsDisplayHandle::new();
 
             (RawWindowHandle::Win32(window_handle), RawDisplayHandle::Windows(display_handle))
@@ -272,7 +253,7 @@ impl PyViewer {
 
         // Create surface from the raw handle
         let surface = instance.create_surface(handles)
-            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Failed to create surface: {}", e)))?;
+            .map_err(|e| runtime_error(format!("Failed to create surface: {e}")))?;
 
         // Request adapter with the surface
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -280,7 +261,7 @@ impl PyViewer {
             compatible_surface: Some(&surface),
             force_fallback_adapter: false,
         }))
-        .map_err(|_| pyo3::exceptions::PyRuntimeError::new_err("Failed to find GPU adapter"))?;
+        .map_err(|_| runtime_error("Failed to find GPU adapter"))?;
 
         // Get surface capabilities and pick format
         let surface_caps = surface.get_capabilities(&adapter);
@@ -358,77 +339,71 @@ impl PyViewer {
         let aspect_ratio = aspect_ratio.unwrap_or(self.width as f32 / self.height as f32);
         self.camera
             .set_view(position, target, up, near, far, ortho_height, fov_y, mirrored, aspect_ratio)
-            .map_err(pyo3::exceptions::PyValueError::new_err)
+            .map_err(value_error)
     }
 
-    /// Add any visual to the scene
+    /// Add a visual to the scene, and return its index there.
     ///
-    /// # Arguments
-    ///
-    /// * `visual` - Any visual object (Points, Lines, Image, TiledImage)
-    /// * `viewport` - (x, y, width, height) in pixels from the top left, to draw
-    ///   the visual in that part of the canvas. Viewports that share a visual
-    ///   must have the same size. See also `aspect_ratio` in `set_camera`.
-    ///
-    /// # Returns
-    ///
-    /// Index that can be used to remove the visual later
-    ///
-    /// # Example
-    ///
-    /// ```python
-    /// # All of these work:
-    /// viewer.add(points_visual)
-    /// viewer.add(lines_visual)
-    /// viewer.add(image_visual)
-    /// viewer.add(tiled_image_visual)
-    /// ```
+    /// `viewport` is (x, y, width, height) in pixels from the top left, to draw the visual
+    /// in that part of the canvas. Viewports that share a visual must have the same size.
+    /// See also `aspect_ratio` in `set_camera`.
     #[pyo3(signature = (visual, viewport=None))]
-    fn add(
-        &mut self,
-        visual: &Bound<'_, PyAny>,
-        viewport: Option<(u32, u32, u32, u32)>,
-    ) -> PyResult<usize> {
-        // Try each visual type
-        macro_rules! inner_of {
-            ($($wrapper:ty),+ $(,)?) => {
-                $(if let Ok(v) = visual.extract::<PyRef<$wrapper>>() { Some(v.inner.clone()) } else)+
-                { None }
-            };
+    fn add(&mut self, visual: PyRef<'_, PyVisual>, viewport: Option<(u32, u32, u32, u32)>) -> usize {
+        let visual = visual.0.clone();
+        match viewport {
+            None => self.scene.add(visual),
+            Some((x, y, width, height)) => self.scene.add_in_viewport(visual, Viewport { x, y, width, height }),
         }
-        let inner: Option<VisualRef> = inner_of!(
-            PyPoints, PyLines, PyImage, PyLabels, PyVolume, PyLabelVolume, PyMarkers, PySegments,
-            PyMesh, PySprites, PyCustom,
-        );
-        let inner = inner.ok_or_else(|| pyo3::exceptions::PyTypeError::new_err(
-            "Expected a visual object (Points, Lines, Image, Labels, Volume, LabelVolume, Markers, Segments, Mesh, Sprites, or Custom)"
-        ))?;
-        Ok(match viewport {
-            None => self.scene.add(inner),
-            Some((x, y, width, height)) => {
-                self.scene.add_in_viewport(inner, bovista_core::Viewport { x, y, width, height })
-            }
-        })
     }
 
-    fn clear_visuals(&mut self) {}
-    fn set_camera_position(&mut self, x: f32, y: f32, z: f32) {}
-    fn set_camera_target(&mut self, x: f32, y: f32, z: f32) {}
-    fn set_camera_up(&mut self, x: f32, y: f32, z: f32) {}
-    fn orbit_camera(&mut self, delta_x: f32, delta_y: f32) {}
-    fn pan_camera(&mut self, delta_x: f32, delta_y: f32) {}
-    fn zoom_camera(&mut self, delta: f32) {}
-    fn set_camera_clip_planes(&mut self, near: f32, far: f32) {}
-    fn set_camera_projection_mode(&mut self, mode: PyProjectionMode) {}
-    fn get_camera_projection_mode(&self) -> PyProjectionMode {}
-    fn set_camera_ortho_height(&mut self, height: f32) {}
-    fn get_camera_ortho_height(&self) -> f32 {}
-    fn get_camera_distance(&self) -> f32 {}
+    fn clear_visuals(&mut self) {
+        self.scene.clear();
+    }
+    fn visual_count(&self) -> usize {
+        self.scene.len()
+    }
+    fn set_camera_position(&mut self, x: f32, y: f32, z: f32) {
+        self.camera.position = [x, y, z].into();
+    }
+    fn set_camera_target(&mut self, x: f32, y: f32, z: f32) {
+        self.camera.target = [x, y, z].into();
+    }
+    fn set_camera_up(&mut self, x: f32, y: f32, z: f32) {
+        self.camera.up = [x, y, z].into();
+    }
+    fn orbit_camera(&mut self, delta_x: f32, delta_y: f32) {
+        self.camera.orbit(delta_x, delta_y);
+    }
+    fn pan_camera(&mut self, delta_x: f32, delta_y: f32) {
+        self.camera.pan(delta_x, delta_y);
+    }
+    fn zoom_camera(&mut self, delta: f32) {
+        self.camera.zoom(delta);
+    }
+    fn set_camera_clip_planes(&mut self, near: f32, far: f32) {
+        (self.camera.near, self.camera.far) = (near, far);
+    }
+    fn set_camera_projection_mode(&mut self, mode: PyProjectionMode) {
+        self.camera.set_projection_mode(mode.into());
+    }
+    fn get_camera_projection_mode(&self) -> PyProjectionMode {
+        self.camera.projection_mode().into()
+    }
+    fn set_camera_ortho_height(&mut self, height: f32) {
+        self.camera.set_ortho_height(height);
+    }
+    fn get_camera_ortho_height(&self) -> f32 {
+        self.camera.ortho_height()
+    }
+    fn get_camera_distance(&self) -> f32 {
+        self.camera.position.distance(self.camera.target)
+    }
     /// Face an oblique slice plane head-on: position the camera `distance`
     /// away from `(cx, cy, cz)` along the slice normal `(nx, ny, nz)`.
     #[allow(clippy::too_many_arguments)]
-    fn align_camera_to_slice(&mut self, cx: f32, cy: f32, cz: f32, nx: f32, ny: f32, nz: f32, distance: f32) {}
-    fn visual_count(&self) -> usize {}
+    fn align_camera_to_slice(&mut self, cx: f32, cy: f32, cz: f32, nx: f32, ny: f32, nz: f32, distance: f32) {
+        self.camera.look_along([cx, cy, cz].into(), [nx, ny, nz].into(), distance);
+    }
 
     /// Do the per-frame CPU work without drawing: upload tiles that were
     /// pushed, and work out which ones are needed next. `render_frame()` and
@@ -558,125 +533,6 @@ impl PyViewer {
     }
 }
 
-/// Python wrapper for Points
-#[pyclass(name = "Points")]
-pub struct PyPoints {
-    inner: VisualRef,
-}
-
-#[pymethods]
-impl PyPoints {
-    /// Create a point cloud from numpy arrays
-    ///
-    /// Args:
-    ///     viewer: The viewer instance
-    ///     positions: Nx3 numpy array of point positions
-    ///     colors: Nx3 numpy array of RGB colors (0-1 range)
-    #[staticmethod]
-    fn from_numpy(
-        viewer: &PyViewer,
-        positions: PyReadonlyArray3<f32>,
-        colors: PyReadonlyArray3<f32>,
-    ) -> PyResult<Self> {
-        let renderer = viewer.renderer.as_ref()
-            .ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("Viewer not initialized. Call initialize() first."))?;
-
-        // Convert numpy arrays to vertices
-        let pos_array = positions.as_array();
-        let col_array = colors.as_array();
-
-        if pos_array.shape() != col_array.shape() {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "Positions and colors must have the same shape",
-            ));
-        }
-
-        let n_points = pos_array.shape()[0];
-        let mut vertices = Vec::with_capacity(n_points);
-
-        for i in 0..n_points {
-            vertices.push(bovista_core::visuals::primitives::ColorVertex {
-                position: [pos_array[[i, 0, 0]], pos_array[[i, 0, 1]], pos_array[[i, 0, 2]]],
-                color: [col_array[[i, 0, 0]], col_array[[i, 0, 1]], col_array[[i, 0, 2]]],
-            });
-        }
-
-        let visual = Points::new(
-            renderer.device(),
-            renderer.surface_format(),
-            renderer.camera_bind_group_layout(),
-            vertices,
-        );
-
-        Ok(Self {
-            inner: Arc::new(Mutex::new(visual)),
-        })
-    }
-
-    /// Create a test cube of points
-    #[staticmethod]
-    fn test_cube(viewer: &PyViewer, size: u32) -> PyResult<Self> {
-        let renderer = viewer.renderer.as_ref()
-            .ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("Viewer not initialized"))?;
-
-        let visual = Points::test_cube(
-            renderer.device(),
-            renderer.surface_format(),
-            renderer.camera_bind_group_layout(),
-            size,
-        );
-
-        Ok(Self {
-            inner: Arc::new(Mutex::new(visual)),
-        })
-    }
-}
-
-/// Python wrapper for Lines
-#[pyclass(name = "Lines")]
-pub struct PyLines {
-    inner: VisualRef,
-}
-
-#[pymethods]
-impl PyLines {
-    /// Create an axis helper
-    #[staticmethod]
-    fn axis_helper(viewer: &PyViewer, length: f32) -> PyResult<Self> {
-        let renderer = viewer.renderer.as_ref()
-            .ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("Viewer not initialized"))?;
-
-        let visual = Lines::axis_helper(
-            renderer.device(),
-            renderer.surface_format(),
-            renderer.camera_bind_group_layout(),
-            length,
-        );
-
-        Ok(Self {
-            inner: Arc::new(Mutex::new(visual)),
-        })
-    }
-
-    /// Create a wireframe cube
-    #[staticmethod]
-    fn test_cube(viewer: &PyViewer) -> PyResult<Self> {
-        let renderer = viewer.renderer.as_ref()
-            .ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("Viewer not initialized"))?;
-
-        let visual = Lines::test_cube(
-            renderer.device(),
-            renderer.surface_format(),
-            renderer.camera_bind_group_layout(),
-        );
-
-        Ok(Self {
-            inner: Arc::new(Mutex::new(visual)),
-        })
-    }
-}
-
-
 /// Python wrapper for LevelMetadata
 #[pyclass(name = "LevelMetadata")]
 #[derive(Clone)]
@@ -715,8 +571,8 @@ impl PyLevelMetadata {
 }
 
 impl PyLevelMetadata {
-    fn to_lod_level_config(&self) -> bovista_core::visuals::virtual_texture::LodLevelConfig {
-        bovista_core::visuals::virtual_texture::LodLevelConfig {
+    fn to_lod_level_config(&self) -> LodLevelConfig {
+        LodLevelConfig {
             volume_size: self.volume_size,
             tile_size: self.chunk_size,
             voxel_size: self.voxel_size,
@@ -726,469 +582,259 @@ impl PyLevelMetadata {
     }
 }
 
-/// Python wrapper for Custom
-#[pyclass(name = "Custom")]
-pub struct PyCustom {
-    inner: VisualRef,
-}
+// ── Arrays ───────────────────────────────────────────────────────────────────
 
-#[pymethods]
-impl PyCustom {
-    /// Create a custom visual with a user-provided WGSL shader
-    ///
-    /// # Arguments
-    ///
-    /// * `viewer` - The viewer instance
-    /// * `shader_source` - WGSL shader source code as a string
-    /// * `vertex_data` - Vertex data as bytes (use numpy.tobytes())
-    /// * `vertex_layout` - Vertex buffer layout description
-    /// * `topology` - Primitive topology ("point_list", "line_list", "triangle_list", etc.)
-    ///
-    /// # Example
-    ///
-    /// ```python
-    /// import bovista as bv
-    /// import numpy as np
-    ///
-    /// shader = '''
-    /// struct Uniforms {
-    ///     view_proj: mat4x4<f32>,
-    /// }
-    /// @group(0) @binding(0) var<uniform> uniforms: Uniforms;
-    ///
-    /// @vertex
-    /// fn vs_main(@location(0) pos: vec3<f32>) -> @builtin(position) vec4<f32> {
-    ///     return uniforms.view_proj * vec4<f32>(pos, 1.0);
-    /// }
-    ///
-    /// @fragment
-    /// fn fs_main() -> @location(0) vec4<f32> {
-    ///     return vec4<f32>(1.0, 0.0, 0.0, 1.0);  // Red
-    /// }
-    /// '''
-    ///
-    /// # Triangle vertices
-    /// vertices = np.array([
-    ///     [0.0, 1.0, 0.0],
-    ///     [-1.0, -1.0, 0.0],
-    ///     [1.0, -1.0, 0.0],
-    /// ], dtype=np.float32)
-    ///
-    /// # Create layout: one vec3 at location 0
-    /// layout = bv.PyVertexBufferLayout(12, [  # stride = 3 floats * 4 bytes
-    ///     (0, "Float32x3", 0)  # (location, format, offset)
-    /// ])
-    ///
-    /// visual = bv.PyCustom.new(
-    ///     viewer, shader, vertices.tobytes(), layout, "triangle_list"
-    /// )
-    /// viewer.add(visual)
-    /// ```
-    #[staticmethod]
-    fn new(
-        viewer: &PyViewer,
-        shader_source: &str,
-        vertex_data: &[u8],
-        vertex_layout: PyVertexBufferLayout,
-        topology: &str,
-    ) -> PyResult<Self> {
-        let renderer = viewer.renderer.as_ref()
-            .ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("Viewer not initialized"))?;
-
-        // Parse topology string
-        let topology = match topology.to_lowercase().as_str() {
-            "point_list" | "pointlist" => wgpu::PrimitiveTopology::PointList,
-            "line_list" | "linelist" => wgpu::PrimitiveTopology::LineList,
-            "line_strip" | "linestrip" => wgpu::PrimitiveTopology::LineStrip,
-            "triangle_list" | "trianglelist" => wgpu::PrimitiveTopology::TriangleList,
-            "triangle_strip" | "trianglestrip" => wgpu::PrimitiveTopology::TriangleStrip,
-            _ => return Err(pyo3::exceptions::PyValueError::new_err(
-                format!("Invalid topology: '{}'. Use 'point_list', 'line_list', 'line_strip', 'triangle_list', or 'triangle_strip'", topology)
-            )),
-        };
-
-        let visual = Custom::new(
-            renderer.device(),
-            renderer.surface_format(),
-            renderer.camera_bind_group_layout(),
-            shader_source,
-            vertex_data,
-            vertex_layout.into_rust(),
-            topology,
-        ).map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
-
-        Ok(Self {
-            inner: Arc::new(Mutex::new(visual)),
-        })
+/// All values, the last axis varying the fastest.
+fn values<'a, T: numpy::Element + Copy, D: Dimension>(array: &'a PyReadonlyArray<'_, T, D>) -> Cow<'a, [T]> {
+    match array.as_slice() {
+        Ok(slice) if array.is_c_contiguous() => Cow::Borrowed(slice),
+        _ => Cow::Owned(array.as_array().iter().copied().collect()),
     }
 }
 
-/// Python wrapper for vertex buffer layout
-#[pyclass(name = "VertexBufferLayout")]
-#[derive(Clone)]
-pub struct PyVertexBufferLayout {
-    stride: u64,
-    attributes: Vec<(u32, String, u64)>,  // (location, format, offset)
+/// The rows of an (n, N) array.
+fn rows<const N: usize, T: numpy::Element + Copy>(name: &str, array: &PyReadonlyArray2<T>) -> PyResult<Vec<[T; N]>> {
+    if array.shape()[1] != N {
+        return Err(value_error(format!("{name} must have shape (n, {N}), not {:?}", array.shape())));
+    }
+    Ok(values(array).as_chunks().0.to_vec())
 }
 
-#[pymethods]
-impl PyVertexBufferLayout {
-    #[new]
-    fn new(stride: u64, attributes: Vec<(u32, String, u64)>) -> Self {
-        Self { stride, attributes }
+/// The first three axes of an array, which are those of a tile.
+fn tile_shape(shape: &[usize]) -> [u32; 3] {
+    [shape[0] as u32, shape[1] as u32, shape[2] as u32]
+}
+
+/// Width, height and bytes of a (h, w, 4) array.
+fn texture<'a>(rgba: &'a PyReadonlyArray3<u8>) -> PyResult<(u32, u32, Cow<'a, [u8]>)> {
+    match *rgba.shape() {
+        [height, width, 4] => Ok((width as u32, height as u32, values(rgba))),
+        _ => Err(value_error("texture must have shape (h, w, 4)")),
     }
 }
 
-impl PyVertexBufferLayout {
-    fn into_rust(self) -> VertexBufferLayout {
-        use bovista_core::visual::VertexFormat;
-
-        let attributes = self.attributes.into_iter().map(|(location, format_str, _offset)| {
-            let format = match format_str.to_lowercase().as_str() {
-                "float32" => VertexFormat::Float32,
-                "float32x2" => VertexFormat::Float32x2,
-                "float32x3" => VertexFormat::Float32x3,
-                "float32x4" => VertexFormat::Float32x4,
-                _ => panic!("Unknown vertex format: {}", format_str),
-            };
-            bovista_core::visual::VertexAttribute {
-                name: format!("attr_{}", location),
-                format,
-                location,
-            }
-        }).collect();
-
-        VertexBufferLayout {
-            stride: self.stride,
-            attributes,
-        }
-    }
-}
-
-
-// ── Virtual-texture visuals: slice Image + one class per volume mode ────────
+// ── What several visuals have in common ──────────────────────────────────────
 //
-// All of these stream tiles through bovista's virtual texture: bovista
-// publishes `wanted` each prepare; Python polls it via `wanted_keys()` and
-// pushes tile data via `set_chunk_data_u8/u16(...)`. The shared machinery
-// lives in the macro; per-type knobs go in each invocation's `extra` block.
+// Each class has the methods of a trait of the core. A visual is an object of all of them,
+// from `Visual` to its own, and each refers to it as what it needs.
 
-fn clip_planes(planes: &[[[f32; 3]; 2]]) -> PyResult<bovista_core::ClipPlanes> {
-    bovista_core::ClipPlanes::try_new(planes).map_err(pyo3::exceptions::PyValueError::new_err)
-}
+/// Anything that `Viewer.add` takes.
+#[pyclass(name = "Visual", subclass)]
+pub struct PyVisual(Shared<dyn Visual>);
 
-/// Check and pack a (z, y, x, 3 or 4) tile for an atlas of colors.
-fn color_tile<T: numpy::Element>(
-    atlas_format: wgpu::TextureFormat,
-    data: &PyReadonlyArray4<T>,
-    tile_format: wgpu::TextureFormat,
-    pack: impl Fn(&[T], usize, u32, u32, u32) -> TileData,
-) -> PyResult<TileData> {
-    let value_error = pyo3::exceptions::PyValueError::new_err::<&str>;
-    let shape = data.shape();
-    packing::check_color_tile(atlas_format, tile_format, shape[3]).map_err(value_error)?;
-    let values = data.as_slice().map_err(|_| value_error("data must be C-contiguous"))?;
-    Ok(pack(values, shape[3], shape[0] as u32, shape[1] as u32, shape[2] as u32))
-}
+/// A visual that can be moved, blended and cut.
+#[pyclass(name = "StyledVisual", extends = PyVisual, subclass)]
+pub struct PyStyledVisual(Shared<dyn Styled>);
 
-fn check_not_colors(atlas_format: wgpu::TextureFormat) -> PyResult<()> {
-    if atlas_format.components() == 4 {
-        return Err(pyo3::exceptions::PyValueError::new_err("the atlas holds colors, so tiles need to as well"));
+#[pymethods]
+impl PyStyledVisual {
+    /// How it's combined with what's behind it. `Additive` doesn't depend on the order, so
+    /// it's for several channels.
+    fn set_blend_mode(&self, mode: PyBlendMode) -> PyResult<()> {
+        with(&self.0, |v| v.set_blend_mode(mode.into()))
     }
-    Ok(())
+
+    /// Set per-visual opacity in [0, 1].
+    fn set_opacity(&self, opacity: f32) -> PyResult<()> {
+        with(&self.0, |v| v.set_opacity(opacity))
+    }
+
+    /// Place the visual in the world: a row-major 4x4 matrix taking (x, y, z, 1) in the
+    /// space of its data, or of `LevelMetadata`, to world space.
+    fn set_transform(&self, matrix: [[f32; 4]; 4]) -> PyResult<()> {
+        with(&self.0, |v| v.set_transform(Transform::from_rows(&matrix)))
+    }
+
+    /// Hide what's behind any of these planes (at most 8). `planes` holds a
+    /// position and a normal for each, shaped (n, 2, 3), as (x, y, z) before the
+    /// transform. The side that the normal points to stays visible.
+    fn set_clip_planes(&self, planes: Vec<[[f32; 3]; 2]>) -> PyResult<()> {
+        let planes = ClipPlanes::try_new(&planes).map_err(value_error)?;
+        with(&self.0, |v| v.set_clip_planes(planes))
+    }
 }
 
-/// Generate the Python wrapper struct + `#[pymethods]` impl for a
-/// virtual-texture-backed visual (`Image`, `Labels`, `Volume` and `LabelVolume`).
-macro_rules! py_vt_visual {
-    // Public arm: default (normalized) u16/u8 packers — full-range → [0, 1].
-    (
-        $wrapper:ident,
-        $py_name:literal,
-        $rust_ty:ident
-        $(, extra: { $($extra:tt)* })?
-    ) => {
-        py_vt_visual!(
-            @full $wrapper, $py_name, $rust_ty,
-            packing::pack_u16_tile, packing::pack_u8_tile
-            $(, extra: { $($extra)* })?
-        );
-    };
-    // Full arm: caller supplies the tile packers. Labels pass the
-    // raw-magnitude variants so integer IDs survive the R16Float atlas
-    // (see packing::pack_u16_label_tile).
-    (
-        @full
-        $wrapper:ident,
-        $py_name:literal,
-        $rust_ty:ident,
-        $pack16:path,
-        $pack8:path
-        $(, extra: { $($extra:tt)* })?
-    ) => {
-        #[pyclass(name = $py_name)]
-        pub struct $wrapper {
-            pub(crate) inner: VisualRef,
-            pending_chunks: bovista_core::visuals::virtual_texture::PendingChunks,
-            wanted: bovista_core::visuals::virtual_texture::Wanted,
-            atlas_format: wgpu::TextureFormat,
-        }
-
-        impl $wrapper {
-            fn push_tile(&self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, tile: TileData) {
-                push_tile(&self.pending_chunks, &self.wanted, TileKey { lod_level, t, z, y, x }, tile);
-            }
-        }
-
-        #[visual_methods($rust_ty)]
-        #[pymethods]
-        impl $wrapper {
-            /// `atlas_format` is "r16float" (default), "r32float", "r16unorm" or "r8unorm"
-            /// for values, "rgba8unorm" or "rgba16float" for colors.
-            /// r32float holds uint16 and float32 data exactly at twice the
-            /// memory. r16unorm holds uint16 data exactly at no extra memory;
-            /// where the device or visual doesn't support it, it means r32float.
-            /// Both take tiles through `set_chunk_data_f32` and `set_chunk_data_u16`.
-            /// r8unorm holds uint8 data exactly at half the memory, and takes it through
-            /// `set_chunk_data_u8` too; for labels, it means r16float.
-            /// rgba8unorm takes them through `set_chunk_data_rgba8`, and rgba16float
-            /// through `set_chunk_data_rgba_f32`. Contrast limits and the colormap then
-            /// apply to each channel. Labels can't be colors.
-            #[new]
-            #[pyo3(signature = (viewer, levels, max_tiles, atlas_count = 1, atlas_format = "r16float"))]
-            fn new(
-                viewer: &PyViewer,
-                levels: Vec<PyLevelMetadata>,
-                max_tiles: usize,
-                atlas_count: usize,
-                atlas_format: &str,
-            ) -> PyResult<Self> {
-                let atlas_format = packing::atlas_format(atlas_format)
-                    .map_err(pyo3::exceptions::PyValueError::new_err)?;
-                let renderer = viewer.renderer.as_ref()
-                    .ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("Viewer not initialized"))?;
-
-                if levels.is_empty() {
-                    return Err(pyo3::exceptions::PyValueError::new_err(
-                        "Must provide at least one LOD level",
-                    ));
-                }
-
-                let rust_levels = levels.iter().map(PyLevelMetadata::to_lod_level_config).collect();
-
-                let visual = $rust_ty::with_format(
-                    renderer.device(),
-                    renderer.surface_format(),
-                    renderer.camera_bind_group_layout(),
-                    rust_levels,
-                    max_tiles,
-                    atlas_count,
-                    atlas_format,
-                );
-
-                let atlas_format = visual.atlas_format();
-                let pending_chunks = visual.pending_chunks();
-                let wanted = visual.wanted_handle();
-                let inner = Arc::new(Mutex::new(visual));
-                Ok(Self { inner, pending_chunks, wanted, atlas_format })
-            }
-
-            /// Snapshot of the tile keys bovista currently wants in the atlas.
-            /// Returned as `[(lod, t, z, y, x, priority), ...]` sorted by
-            /// priority (lower = more urgent; 0 = current t, positive = prefetch).
-            fn wanted_keys(&self) -> Vec<(usize, u32, u32, u32, u32, i32)> {
-                bovista_core::visuals::virtual_texture::wanted_sorted(&self.wanted)
-            }
-
-            /// Number of tiles that were pushed but not uploaded yet. If this is
-            /// nonzero after a frame, draw another one to show more of them.
-            fn pending_count(&self) -> usize {
-                self.pending_chunks.lock().unwrap().len()
-            }
-
-            fn set_contrast(&self, min: f32, max: f32) -> PyResult<()> {
-                scene::with_visual_mut::<$rust_ty, _, _>(
-                    &self.inner, |v| v.set_contrast_limits(min, max)
-                ).map_err(pyo3::exceptions::PyTypeError::new_err)
-            }
-
-            /// Set a colormap LUT. `rgba` is a (256, 4) uint8 array; pass None
-            /// or an empty array to reset to grayscale.
-            #[pyo3(signature = (rgba=None))]
-            fn set_colormap(&self, rgba: Option<PyReadonlyArray3<u8>>) -> PyResult<()> {
-                let bytes: Vec<u8> = match rgba {
-                    Some(arr) => arr.as_array().iter().copied().collect(),
-                    None => Vec::new(),
-                };
-                scene::with_visual_mut::<$rust_ty, _, _>(
-                    &self.inner, |v| v.set_colormap(&bytes)
-                ).map_err(pyo3::exceptions::PyTypeError::new_err)
-            }
-
-            /// LOD bias: positive = prefer finer LOD, negative = prefer coarser.
-            fn set_lod_bias(&self, bias: f32) -> PyResult<()> {}
-
-            /// Set the blend mode (Normal or Additive). Additive enables
-            /// order-independent multi-channel compositing.
-            fn set_blend_mode(&self, mode: PyBlendMode) -> PyResult<()> {
-                scene::with_visual_mut::<$rust_ty, _, _>(&self.inner, |v| v.set_blend_mode(mode.into()))
-                    .map_err(pyo3::exceptions::PyTypeError::new_err)
-            }
-
-            /// Set per-visual opacity in [0, 1].
-            fn set_opacity(&self, opacity: f32) -> PyResult<()> {
-                scene::with_visual_mut::<$rust_ty, _, _>(&self.inner, |v| v.set_opacity(opacity))
-                    .map_err(pyo3::exceptions::PyTypeError::new_err)
-            }
-
-            /// Place the visual in the world: a row-major 4x4 matrix taking
-            /// (x, y, z, 1) in the space of `LevelMetadata` to world space.
-            fn set_transform(&self, matrix: [[f32; 4]; 4]) -> PyResult<()> {
-                let matrix = glam::Mat4::from_cols_array_2d(&matrix).transpose();
-                scene::with_visual_mut::<$rust_ty, _, _>(
-                    &self.inner, |v| v.set_transform(bovista_core::Transform::from_matrix(matrix))
-                ).map_err(pyo3::exceptions::PyTypeError::new_err)
-            }
-
-            /// Treat colormap colors as display (sRGB) values and output them
-            /// unchanged. By default they are linear light and get encoded.
-            fn set_display_colors(&self, enabled: bool) -> PyResult<()> {}
-
-            /// Blend neighboring voxels linearly instead of showing the nearest
-            /// one (the default). Labels ignore this.
-            fn set_interpolation(&self, linear: bool) -> PyResult<()> {}
-
-            /// Hide what's behind any of these planes (at most 8). `planes` holds a
-            /// position and a normal for each, shaped (n, 2, 3), as (x, y, z) before the
-            /// transform. The side that the normal points to stays visible.
-            fn set_clip_planes(&self, planes: Vec<[[f32; 3]; 2]>) -> PyResult<()> {
-                let planes = clip_planes(&planes)?;
-                scene::with_visual_mut::<$rust_ty, _, _>(&self.inner, |v| v.set_clip_planes(planes))
-                    .map_err(pyo3::exceptions::PyTypeError::new_err)
-            }
-
-            /// Tiles uploaded per frame (default 16). Raise it when all the
-            /// data is in memory and should appear at once.
-            fn set_max_tiles_per_frame(&self, tiles: usize) -> PyResult<()> {}
-
-            /// Show timepoint `t` (0..=8191), the `t` of `wanted_keys()` and
-            /// `set_chunk_data_*`. Tiles of other timepoints stay cached.
-            fn set_desired_timepoint(&self, t: u32) -> PyResult<()> {}
-
-            /// Provide float32 tile data, stored as is (rounded to half floats
-            /// in an r16float atlas): contrast limits are in the data's units.
-            fn set_chunk_data_f32(
-                &self,
-                lod_level: usize, t: u32, z: u32, y: u32, x: u32,
-                data: PyReadonlyArray3<f32>,
-            ) -> PyResult<()> {
-                check_not_colors(self.atlas_format)?;
-                let slice = data.as_slice().map_err(|_| {
-                    pyo3::exceptions::PyValueError::new_err("data must be C-contiguous")
-                })?;
-                let (dz, dy, dx) = (data.shape()[0], data.shape()[1], data.shape()[2]);
-                let tile = packing::pack_f32_tile(
-                    slice, dz as u32, dy as u32, dx as u32, self.atlas_format,
-                );
-                self.push_tile(lod_level, t, z, y, x, tile);
-                Ok(())
-            }
-
-            /// Provide uint16 tile data. In an r16float atlas, the full u16 range
-            /// maps to [0, 1]. Others store it as is, so that contrast limits are
-            /// in the data's units.
-            fn set_chunk_data_u16(
-                &self,
-                lod_level: usize, t: u32, z: u32, y: u32, x: u32,
-                data: PyReadonlyArray3<u16>,
-            ) -> PyResult<()> {
-                check_not_colors(self.atlas_format)?;
-                let a = data.as_array();
-                let [z_shape, y_shape, x_shape] = [0, 1, 2].map(|i| a.shape()[i] as u32);
-                let tile = if self.atlas_format == wgpu::TextureFormat::R16Float {
-                    $pack16(a.iter().copied(), z_shape, y_shape, x_shape)
-                } else {
-                    let values = data.as_slice().map_err(|_| {
-                        pyo3::exceptions::PyValueError::new_err("data must be C-contiguous")
-                    })?;
-                    packing::pack_exact_u16_tile(values, z_shape, y_shape, x_shape, self.atlas_format)
-                };
-                self.push_tile(lod_level, t, z, y, x, tile);
-                Ok(())
-            }
-
-            /// Provide color tile data for an rgba8unorm atlas: uint8, shaped (z, y, x,
-            /// 3 or 4), with straight alpha. For the contrast limits, the full u8 range
-            /// maps to [0, 1].
-            fn set_chunk_data_rgba8(
-                &self,
-                lod_level: usize, t: u32, z: u32, y: u32, x: u32,
-                data: PyReadonlyArray4<u8>,
-            ) -> PyResult<()> {
-                let tile = color_tile(self.atlas_format, &data, wgpu::TextureFormat::Rgba8Unorm,
-                                      packing::pack_rgba8_tile)?;
-                self.push_tile(lod_level, t, z, y, x, tile);
-                Ok(())
-            }
-
-            /// Provide color tile data for an rgba16float atlas: float32, shaped (z, y,
-            /// x, 3 or 4), with straight alpha in 0 to 1. It's rounded to half floats,
-            /// and contrast limits are in the data's units.
-            fn set_chunk_data_rgba_f32(
-                &self,
-                lod_level: usize, t: u32, z: u32, y: u32, x: u32,
-                data: PyReadonlyArray4<f32>,
-            ) -> PyResult<()> {
-                let tile = color_tile(self.atlas_format, &data, wgpu::TextureFormat::Rgba16Float,
-                                      packing::pack_rgba_f32_tile)?;
-                self.push_tile(lod_level, t, z, y, x, tile);
-                Ok(())
-            }
-
-            /// Provide uint8 tile data (full u8 range maps to [0, 1]).
-            fn set_chunk_data_u8(
-                &self,
-                lod_level: usize, t: u32, z: u32, y: u32, x: u32,
-                data: PyReadonlyArray3<u8>,
-            ) -> PyResult<()> {
-                let a = data.as_array();
-                let (dz, dy, dx) = (a.shape()[0] as u32, a.shape()[1] as u32, a.shape()[2] as u32);
-                let tile = match self.atlas_format {
-                    wgpu::TextureFormat::R16Float => $pack8(a.iter().copied(), dz, dy, dx),
-                    wgpu::TextureFormat::R8Unorm => {
-                        let bytes = data.as_slice().map_or_else(|_| a.iter().copied().collect(), <[u8]>::to_vec);
-                        packing::pack_exact_u8_tile(bytes, dz, dy, dx)
-                    }
-                    _ => return Err(pyo3::exceptions::PyValueError::new_err(
-                        "only r16float and r8unorm atlases take uint8 tiles; use set_chunk_data_f32",
-                    )),
-                };
-                self.push_tile(lod_level, t, z, y, x, tile);
-                Ok(())
-            }
-
-            /// Returns (loaded_tiles, visible_tiles).
-            fn get_stats(&self) -> PyResult<(usize, usize)> {}
-
-            $($($extra)*)?
-        }
-    };
+fn styled<T: Styled + 'static>(visual: &Shared<T>) -> PyClassInitializer<PyStyledVisual> {
+    PyClassInitializer::from(PyVisual(visual.clone())).add_subclass(PyStyledVisual(visual.clone()))
 }
 
-py_vt_visual!(PyImage, "Image", Image, extra: {
+/// A visual that loads tiles as they're needed: it says which with `wanted_keys()`, and takes
+/// them with `set_chunk_data_*`. It keeps up to `max_tiles` in `atlas_count` textures of this
+/// `atlas_format`:
+///
+/// - "r16float", the default, takes all but colors.
+/// - "r32float" holds uint16 and float32 data exactly, at twice the memory.
+/// - "r16unorm" holds uint16 data exactly at no extra memory. Where the device or visual
+///   doesn't support it, it means r32float.
+/// - "r8unorm" holds uint8 data exactly at half the memory. For labels, it means r16float.
+/// - "rgba8unorm" and "rgba16float" hold colors: the contrast limits and the colormap then
+///   apply to each channel. Labels can't be colors.
+#[pyclass(name = "TiledVisual", extends = PyStyledVisual, subclass)]
+pub struct PyTiledVisual {
+    visual: Shared<dyn Tiled>,
+    loader: TileLoader,
+}
+
+#[pymethods]
+impl PyTiledVisual {
+    /// Snapshot of the tile keys bovista currently wants in the atlas.
+    /// Returned as `[(lod, t, z, y, x, priority), ...]` sorted by
+    /// priority (lower = more urgent; 0 = current t, positive = prefetch).
+    fn wanted_keys(&self) -> Vec<(usize, u32, u32, u32, u32, i32)> {
+        self.loader.wanted()
+    }
+
+    /// Number of tiles that were pushed but not uploaded yet. If this is
+    /// nonzero after a frame, draw another one to show more of them.
+    fn pending_count(&self) -> usize {
+        self.loader.pending_count()
+    }
+
+    /// Returns (loaded_tiles, visible_tiles).
+    fn get_stats(&self) -> PyResult<(usize, usize)> {
+        Ok(borrow(&self.visual).map_err(runtime_error)?.get_stats())
+    }
+
+    /// The values that the ends of the colormap stand for. Labels ignore this.
+    fn set_contrast(&self, min: f32, max: f32) -> PyResult<()> {
+        with(&self.visual, |v| v.set_contrast_limits(min, max))
+    }
+
+    /// Set a colormap LUT. `rgba` is a (256, 4) uint8 array; pass None
+    /// or an empty array to reset to grayscale, or to many colors for labels.
+    #[pyo3(signature = (rgba=None))]
+    fn set_colormap(&self, rgba: Option<PyReadonlyArrayDyn<u8>>) -> PyResult<()> {
+        with(&self.visual, |v| v.set_colormap(&rgba.as_ref().map(values).unwrap_or_default()))
+    }
+
+    /// Treat colormap colors as display (sRGB) values and output them
+    /// unchanged. By default they are linear light and get encoded.
+    fn set_display_colors(&self, enabled: bool) -> PyResult<()> {
+        with(&self.visual, |v| v.set_display_colors(enabled))
+    }
+
+    /// Blend neighboring voxels linearly instead of showing the nearest
+    /// one (the default). Labels ignore this.
+    fn set_interpolation(&self, linear: bool) -> PyResult<()> {
+        with(&self.visual, |v| v.set_interpolation(linear))
+    }
+
+    /// LOD bias: positive = prefer finer LOD, negative = prefer coarser.
+    fn set_lod_bias(&self, bias: f32) -> PyResult<()> {
+        with(&self.visual, |v| v.set_lod_bias(bias))
+    }
+
+    /// Tiles uploaded per frame (default 16). Raise it when all the
+    /// data is in memory and should appear at once.
+    fn set_max_tiles_per_frame(&self, tiles: usize) -> PyResult<()> {
+        with(&self.visual, |v| v.set_max_tiles_per_frame(tiles))
+    }
+
+    /// Show timepoint `t` (0..=8191), the `t` of `wanted_keys()` and
+    /// `set_chunk_data_*`. Tiles of other timepoints stay cached.
+    fn set_desired_timepoint(&self, t: u32) -> PyResult<()> {
+        with(&self.visual, |v| v.set_desired_timepoint(t))
+    }
+
+    /// Provide uint8 tile data, shaped (z, y, x). In an r16float atlas, the full u8 range
+    /// maps to [0, 1], except for labels, whose IDs stay what they are. An r8unorm one
+    /// stores it as is.
+    fn set_chunk_data_u8(
+        &self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, data: PyReadonlyArray3<u8>,
+    ) -> PyResult<()> {
+        let key = TileKey { lod_level, t, z, y, x };
+        self.loader.push_u8(key, tile_shape(data.shape()), values(&data)).map_err(value_error)
+    }
+
+    /// Provide uint16 tile data, shaped (z, y, x). In an r16float atlas, the full u16 range
+    /// maps to [0, 1], except for labels, whose IDs stay what they are up to 2048. Others
+    /// store it as is, so that contrast limits are in the data's units.
+    fn set_chunk_data_u16(
+        &self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, data: PyReadonlyArray3<u16>,
+    ) -> PyResult<()> {
+        let key = TileKey { lod_level, t, z, y, x };
+        self.loader.push_u16(key, tile_shape(data.shape()), &values(&data)).map_err(value_error)
+    }
+
+    /// Provide float32 tile data, shaped (z, y, x) and stored as is (rounded to half floats
+    /// in an r16float atlas): contrast limits are in the data's units.
+    fn set_chunk_data_f32(
+        &self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, data: PyReadonlyArray3<f32>,
+    ) -> PyResult<()> {
+        let key = TileKey { lod_level, t, z, y, x };
+        self.loader.push_f32(key, tile_shape(data.shape()), &values(&data)).map_err(value_error)
+    }
+
+    /// Provide color tile data for an rgba8unorm atlas: uint8, shaped (z, y, x,
+    /// 3 or 4), with straight alpha. For the contrast limits, the full u8 range
+    /// maps to [0, 1].
+    fn set_chunk_data_rgba8(
+        &self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, data: PyReadonlyArray4<u8>,
+    ) -> PyResult<()> {
+        let key = TileKey { lod_level, t, z, y, x };
+        let shape = data.shape();
+        self.loader.push_rgba8(key, tile_shape(shape), shape[3], values(&data)).map_err(value_error)
+    }
+
+    /// Provide color tile data for an rgba16float atlas: float32, shaped (z, y,
+    /// x, 3 or 4), with straight alpha in 0 to 1. It's rounded to half floats,
+    /// and contrast limits are in the data's units.
+    fn set_chunk_data_rgba_f32(
+        &self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, data: PyReadonlyArray4<f32>,
+    ) -> PyResult<()> {
+        let key = TileKey { lod_level, t, z, y, x };
+        let shape = data.shape();
+        self.loader.push_rgba_f32(key, tile_shape(shape), shape[3], &values(&data)).map_err(value_error)
+    }
+}
+
+/// Make a visual with the arguments that all with tiles have.
+fn tiled<T: Tiled + 'static>(
+    create: fn(&Renderer, Vec<LodLevelConfig>, AtlasOptions) -> T,
+    viewer: &PyViewer,
+    levels: Vec<PyLevelMetadata>,
+    max_tiles: usize,
+    count: usize,
+    format: &str,
+) -> PyResult<(Shared<T>, PyClassInitializer<PyTiledVisual>)> {
+    let format = packing::atlas_format(format).map_err(value_error)?;
+    if levels.is_empty() {
+        return Err(value_error("Must provide at least one LOD level"));
+    }
+    let levels = levels.iter().map(PyLevelMetadata::to_lod_level_config).collect();
+    let visual = create(viewer.initialized_renderer()?, levels, AtlasOptions { max_tiles, count, format });
+    let loader = visual.loader();
+    let visual = share(visual);
+    let class = styled(&visual).add_subclass(PyTiledVisual { visual: visual.clone(), loader });
+    Ok((visual, class))
+}
+
+// ── Slices and volumes ───────────────────────────────────────────────────────
+
+/// A visual that shows a slice of a volume.
+#[pyclass(name = "SliceVisual", extends = PyTiledVisual, subclass)]
+pub struct PySliceVisual(Shared<dyn Sliced>);
+
+#[pymethods]
+impl PySliceVisual {
     /// Set the slice plane position along the Z axis.
-    fn set_slice_z(&self, z: f32) -> PyResult<()> {}
+    fn set_slice_z(&self, z: f32) -> PyResult<()> {
+        with(&self.0, |v| v.set_slice_z(z))
+    }
+
     /// Set the slice plane position along the Y axis.
-    fn set_slice_y(&self, y: f32) -> PyResult<()> {}
+    fn set_slice_y(&self, y: f32) -> PyResult<()> {
+        with(&self.0, |v| v.set_slice_y(y))
+    }
+
     /// Set the slice plane position along the X axis.
-    fn set_slice_x(&self, x: f32) -> PyResult<()> {}
+    fn set_slice_x(&self, x: f32) -> PyResult<()> {
+        with(&self.0, |v| v.set_slice_x(x))
+    }
 
     /// Set an arbitrary slice plane from a point and normal.
     fn set_slice_plane(&self, px: f32, py: f32, pz: f32, nx: f32, ny: f32, nz: f32) -> PyResult<()> {
-        scene::with_visual_mut::<Image, _, _>(
-            &self.inner,
-            |v| v.set_slice_plane(SlicePlane::new([px, py, pz], [nx, ny, nz]))
-        ).map_err(pyo3::exceptions::PyTypeError::new_err)
+        with(&self.0, |v| v.set_slice_plane(SlicePlane::new([px, py, pz], [nx, ny, nz])))
     }
 
     /// Set an oblique slice plane from two angles + an offset about `center`,
@@ -1198,83 +844,60 @@ py_vt_visual!(PyImage, "Image", Image, extra: {
         &self, cx: f32, cy: f32, cz: f32, angle_x: f32, angle_y: f32, offset: f32,
     ) -> PyResult<(f32, f32, f32)> {
         let plane = SlicePlane::from_angles([cx, cy, cz], angle_x, angle_y, offset);
-        scene::with_visual_mut::<Image, _, _>(
-            &self.inner,
-            |v| { v.set_slice_plane(plane); (plane.normal[0], plane.normal[1], plane.normal[2]) }
-        ).map_err(pyo3::exceptions::PyTypeError::new_err)
+        with(&self.0, |v| v.set_slice_plane(plane))?;
+        Ok(plane.normal.into())
     }
 
     /// Enable or disable debug LOD tinting.
-    fn set_debug_mode(&self, enabled: bool) -> PyResult<()> {}
-});
-
-// Labels: a 2D segmentation-mask visual. Same slice-plane surface as Image,
-// but tile data is packed by magnitude (integer IDs, not normalized) and the
-// shader renders each ID as a flat hashed color (ID 0 transparent). `set_contrast`
-// is inherited from the shared macro but has no effect in label color mode.
-py_vt_visual!(@full PyLabels, "Labels", Labels,
-    packing::pack_u16_label_tile, packing::pack_u8_label_tile,
-    extra: {
-        /// Set the slice plane position along the Z axis.
-        fn set_slice_z(&self, z: f32) -> PyResult<()> {}
-        /// Set the slice plane position along the Y axis.
-        fn set_slice_y(&self, y: f32) -> PyResult<()> {}
-        /// Set the slice plane position along the X axis.
-        fn set_slice_x(&self, x: f32) -> PyResult<()> {}
-
-        /// Set an arbitrary slice plane from a point and normal.
-        fn set_slice_plane(&self, px: f32, py: f32, pz: f32, nx: f32, ny: f32, nz: f32) -> PyResult<()> {
-            scene::with_visual_mut::<Labels, _, _>(
-                &self.inner,
-                |v| v.set_slice_plane(SlicePlane::new([px, py, pz], [nx, ny, nz]))
-            ).map_err(pyo3::exceptions::PyTypeError::new_err)
-        }
-
-        /// Set an oblique slice plane from two angles + an offset about `center`,
-        /// returning the resulting unit normal `(nx, ny, nz)`.
-        fn set_slice_from_angles(
-            &self, cx: f32, cy: f32, cz: f32, angle_x: f32, angle_y: f32, offset: f32,
-        ) -> PyResult<(f32, f32, f32)> {
-            let plane = SlicePlane::from_angles([cx, cy, cz], angle_x, angle_y, offset);
-            scene::with_visual_mut::<Labels, _, _>(
-                &self.inner,
-                |v| { v.set_slice_plane(plane); (plane.normal[0], plane.normal[1], plane.normal[2]) }
-            ).map_err(pyo3::exceptions::PyTypeError::new_err)
-        }
-
-        /// Color labels by exact lookup: `rgba` holds 4 bytes per entry, and
-        /// ID `i` gets entry `i`. Alpha 0 makes a label background.
-        fn set_label_table(&self, rgba: &[u8]) -> PyResult<()> {
-            scene::with_visual_mut::<Labels, _, _>(&self.inner, |v| v.set_label_table(rgba))
-                .map_err(pyo3::exceptions::PyTypeError::new_err)
-        }
-
-        /// Reshuffle the label→color mapping (napari "shuffle colors"). Any
-        /// distinct value recolors the segmentation without touching the data.
-        fn set_label_seed(&self, seed: f32) -> PyResult<()> {}
-
-        /// Provide uint16 label tile data (raw integer IDs; exact up to 2048).
-        fn set_label_data_u16(
-            &self,
-            lod_level: usize, t: u32, z: u32, y: u32, x: u32,
-            data: PyReadonlyArray3<u16>,
-        ) -> PyResult<()> {
-            self.set_chunk_data_u16(lod_level, t, z, y, x, data)
-        }
-
-        /// Provide uint8 label tile data (raw integer IDs).
-        fn set_label_data_u8(
-            &self,
-            lod_level: usize, t: u32, z: u32, y: u32, x: u32,
-            data: PyReadonlyArray3<u8>,
-        ) -> PyResult<()> {
-            self.set_chunk_data_u8(lod_level, t, z, y, x, data)
-        }
-
-        /// Enable or disable debug LOD tinting.
-        fn set_debug_mode(&self, enabled: bool) -> PyResult<()> {}
+    fn set_debug_mode(&self, enabled: bool) -> PyResult<()> {
+        with(&self.0, |v| v.set_debug_mode(enabled))
     }
-);
+}
+
+/// A slice of a volume.
+#[pyclass(name = "Image", extends = PySliceVisual)]
+pub struct PyImage;
+
+#[pymethods]
+impl PyImage {
+    #[new]
+    #[pyo3(signature = (viewer, levels, max_tiles, atlas_count = 1, atlas_format = "r16float"))]
+    fn new(
+        viewer: &PyViewer, levels: Vec<PyLevelMetadata>, max_tiles: usize, atlas_count: usize, atlas_format: &str,
+    ) -> PyResult<PyClassInitializer<Self>> {
+        let (visual, class) = tiled(Image::new, viewer, levels, max_tiles, atlas_count, atlas_format)?;
+        Ok(class.add_subclass(PySliceVisual(visual)).add_subclass(Self))
+    }
+}
+
+/// A slice of a segmentation: voxels are integer IDs, each with a color of its own, and 0 is
+/// transparent.
+#[pyclass(name = "Labels", extends = PySliceVisual)]
+pub struct PyLabels(Shared<Labels>);
+
+#[pymethods]
+impl PyLabels {
+    #[new]
+    #[pyo3(signature = (viewer, levels, max_tiles, atlas_count = 1, atlas_format = "r16float"))]
+    fn new(
+        viewer: &PyViewer, levels: Vec<PyLevelMetadata>, max_tiles: usize, atlas_count: usize, atlas_format: &str,
+    ) -> PyResult<PyClassInitializer<Self>> {
+        let (visual, class) = tiled(Labels::new, viewer, levels, max_tiles, atlas_count, atlas_format)?;
+        Ok(class.add_subclass(PySliceVisual(visual.clone())).add_subclass(Self(visual)))
+    }
+
+    /// Color labels by exact lookup: `rgba` holds 4 bytes per entry, and
+    /// ID `i` gets entry `i`. Alpha 0 makes a label background.
+    fn set_label_table(&self, rgba: &[u8]) -> PyResult<()> {
+        with(&self.0, |v| v.set_label_table(rgba))
+    }
+
+    /// Reshuffle the label→color mapping (napari "shuffle colors"). Any
+    /// distinct value recolors the segmentation without touching the data.
+    fn set_label_seed(&self, seed: f32) -> PyResult<()> {
+        with(&self.0, |v| v.set_label_seed(seed))
+    }
+}
 
 /// How a `Volume` is drawn, with the settings that has: a `Translucent`, `Mip`, `Minip`,
 /// `Average` or `Iso`, each of which is a class of the module too. They can't be changed,
@@ -1390,393 +1013,475 @@ pub enum PyVolumeDebug {
     Steps = 3,
 }
 
-impl From<PyVolumeDebug> for VolumeDebug {
-    fn from(debug: PyVolumeDebug) -> Self {
-        match debug {
-            PyVolumeDebug::LodTint => Self::LodTint,
-            PyVolumeDebug::Atlas => Self::Atlas,
-            PyVolumeDebug::Steps => Self::Steps,
-        }
-    }
-}
+same_variants!(PyVolumeDebug => VolumeDebug: LodTint, Atlas, Steps);
 
-py_vt_visual!(PyVolume, "Volume", Volume, extra: {
+/// Ray marching through a volume.
+#[pyclass(name = "Volume", extends = PyTiledVisual)]
+pub struct PyVolume(Shared<Volume>);
+
+#[pymethods]
+impl PyVolume {
+    #[new]
+    #[pyo3(signature = (viewer, levels, max_tiles, atlas_count = 1, atlas_format = "r16float"))]
+    fn new(
+        viewer: &PyViewer, levels: Vec<PyLevelMetadata>, max_tiles: usize, atlas_count: usize, atlas_format: &str,
+    ) -> PyResult<PyClassInitializer<Self>> {
+        let (visual, class) = tiled(Volume::new, viewer, levels, max_tiles, atlas_count, atlas_format)?;
+        Ok(class.add_subclass(Self(visual)))
+    }
+
     /// What it looks like: `Translucent(...)`, `Mip(...)` (the default), `Minip()`,
     /// `Average()` or `Iso(...)`. Tiles stay loaded.
     fn set_rendering(&self, rendering: PyVolumeRendering) -> PyResult<()> {
-        scene::with_visual_mut::<Volume, _, _>(&self.inner, |v| v.set_rendering(rendering.into()))
-            .map_err(pyo3::exceptions::PyTypeError::new_err)
+        with(&self.0, |v| v.set_rendering(rendering.into()))
     }
+
     /// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
-    fn set_relative_step_size(&self, step: f32) -> PyResult<()> {}
-});
-
-// LabelVolume: 3D segmentation as a first-hit isosurface colored per label.
-// Tiles packed raw-magnitude (integer IDs); shares the volume common API.
-py_vt_visual!(@full PyLabelVolume, "LabelVolume", LabelVolume,
-    packing::pack_u16_label_tile, packing::pack_u8_label_tile,
-    extra: {
-        /// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
-        fn set_relative_step_size(&self, step: f32) -> PyResult<()> {}
-        /// Color labels by exact lookup: `rgba` holds 4 bytes per entry, and
-        /// ID `i` gets entry `i`. Alpha 0 makes a label background.
-        fn set_label_table(&self, rgba: &[u8]) -> PyResult<()> {
-            scene::with_visual_mut::<LabelVolume, _, _>(&self.inner, |v| v.set_label_table(rgba))
-                .map_err(pyo3::exceptions::PyTypeError::new_err)
-        }
-
-        /// Reshuffle the label→color mapping (napari "shuffle colors").
-        fn set_label_seed(&self, seed: f32) -> PyResult<()> {}
-        /// Provide uint16 label tile data (raw integer IDs; exact up to 2048).
-        fn set_label_data_u16(
-            &self,
-            lod_level: usize, t: u32, z: u32, y: u32, x: u32,
-            data: PyReadonlyArray3<u16>,
-        ) -> PyResult<()> {
-            self.set_chunk_data_u16(lod_level, t, z, y, x, data)
-        }
-        /// Provide uint8 label tile data (raw integer IDs).
-        fn set_label_data_u8(
-            &self,
-            lod_level: usize, t: u32, z: u32, y: u32, x: u32,
-            data: PyReadonlyArray3<u8>,
-        ) -> PyResult<()> {
-            self.set_chunk_data_u8(lod_level, t, z, y, x, data)
-        }
+    fn set_relative_step_size(&self, step: f32) -> PyResult<()> {
+        with(&self.0, |v| v.set_relative_step_size(step))
     }
-);
+}
+
+/// The surface of a 3D segmentation, with a color for each label.
+#[pyclass(name = "LabelVolume", extends = PyTiledVisual)]
+pub struct PyLabelVolume(Shared<LabelVolume>);
+
+#[pymethods]
+impl PyLabelVolume {
+    #[new]
+    #[pyo3(signature = (viewer, levels, max_tiles, atlas_count = 1, atlas_format = "r16float"))]
+    fn new(
+        viewer: &PyViewer, levels: Vec<PyLevelMetadata>, max_tiles: usize, atlas_count: usize, atlas_format: &str,
+    ) -> PyResult<PyClassInitializer<Self>> {
+        let (visual, class) = tiled(LabelVolume::new, viewer, levels, max_tiles, atlas_count, atlas_format)?;
+        Ok(class.add_subclass(Self(visual)))
+    }
+
+    /// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
+    fn set_relative_step_size(&self, step: f32) -> PyResult<()> {
+        with(&self.0, |v| v.set_relative_step_size(step))
+    }
+
+    /// See `Labels.set_label_table`.
+    fn set_label_table(&self, rgba: &[u8]) -> PyResult<()> {
+        with(&self.0, |v| v.set_label_table(rgba))
+    }
+
+    /// See `Labels.set_label_seed`.
+    fn set_label_seed(&self, seed: f32) -> PyResult<()> {
+        with(&self.0, |v| v.set_label_seed(seed))
+    }
+}
 
 // ── Geometry ─────────────────────────────────────────────────────────────────
 
-/// The rows of an (n, N) array.
-fn rows<const N: usize, T: numpy::Element + Copy>(
-    name: &str,
-    array: &PyReadonlyArray2<T>,
-) -> PyResult<Vec<[T; N]>> {
-    if array.shape()[1] != N {
-        return Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "{name} must have shape (n, {N}), not {:?}", array.shape()
-        )));
+/// A visual of points, lines or triangles. Colors are RGBA in 0-1 with straight alpha, in
+/// display (sRGB) values.
+#[pyclass(name = "GeometryVisual", extends = PyStyledVisual, subclass)]
+pub struct PyGeometryVisual(Shared<dyn Geometry>);
+
+#[pymethods]
+impl PyGeometryVisual {
+    /// Take positions as pixels from the top left corner of the viewport, y down,
+    /// instead of world coordinates. The camera then has no effect.
+    fn set_screen_space(&self, enabled: bool) -> PyResult<()> {
+        with(&self.0, |v| v.set_screen_space(enabled))
     }
-    let view = array.as_array();
-    Ok(view.rows().into_iter().map(|row| std::array::from_fn(|i| row[i])).collect())
 }
 
-fn check_length(name: &str, length: usize, expected: usize) -> PyResult<()> {
-    if length != expected {
-        return Err(pyo3::exceptions::PyValueError::new_err(format!("{name} has {length} rows, expected {expected}")));
-    }
-    Ok(())
+/// Make a visual that starts without data.
+fn geometry<T: Geometry + 'static>(
+    create: fn(&Renderer) -> T, viewer: &PyViewer,
+) -> PyResult<(Shared<T>, PyClassInitializer<PyGeometryVisual>)> {
+    let visual = share(create(viewer.initialized_renderer()?));
+    let class = styled(&visual).add_subclass(PyGeometryVisual(visual.clone()));
+    Ok((visual, class))
 }
 
-/// Generate the Python wrapper struct + `#[pymethods]` impl for a geometry
-/// visual. `extra` holds what's specific to it.
-macro_rules! py_geometry_visual {
-    ($(#[$doc:meta])* $wrapper:ident, $py_name:literal, $rust_ty:ident, extra: { $($extra:tt)* }) => {
-        $(#[$doc])*
-        #[pyclass(name = $py_name)]
-        pub struct $wrapper {
-            inner: VisualRef,
-        }
+/// Symbols at 3D positions, always facing the camera.
+#[pyclass(name = "Markers", extends = PyGeometryVisual)]
+pub struct PyMarkers(Shared<Markers>);
 
-        impl $wrapper {
-            fn with_visual<R>(&self, f: impl FnOnce(&mut $rust_ty) -> R) -> PyResult<R> {
-                scene::with_visual_mut::<$rust_ty, _, _>(&self.inner, f)
-                    .map_err(pyo3::exceptions::PyTypeError::new_err)
-            }
-        }
+#[pymethods]
+impl PyMarkers {
+    #[new]
+    fn new(viewer: &PyViewer) -> PyResult<PyClassInitializer<Self>> {
+        let (visual, class) = geometry(Markers::new, viewer)?;
+        Ok(class.add_subclass(Self(visual)))
+    }
 
-        #[pymethods]
-        impl $wrapper {
-            #[new]
-            fn new(viewer: &PyViewer) -> PyResult<Self> {
-                let renderer = viewer.initialized_renderer()?;
-                let visual = $rust_ty::new(
-                    renderer.device(), renderer.surface_format(), renderer.camera_bind_group_layout(),
-                );
-                Ok(Self { inner: Arc::new(Mutex::new(visual)) })
-            }
+    /// Marker shapes, in the order `set_data` numbers them.
+    #[staticmethod]
+    fn symbols() -> Vec<&'static str> {
+        Symbol::ALL.iter().map(|(name, _)| *name).collect()
+    }
 
-            $($extra)*
+    /// Replace all markers. Later ones are drawn over earlier ones.
+    ///
+    /// Args:
+    ///     centers: (n, 3) float32 positions (x, y, z)
+    ///     sizes: (n,) float32 diameters in world units
+    ///     face_colors: (n, 4) float32
+    ///     edge_colors: (n, 4) float32
+    ///     edge_widths: (n,) float32, in world units
+    ///     symbols: (n,) uint32 indices into `Markers.symbols()`
+    fn set_data(
+        &self,
+        centers: PyReadonlyArray2<f32>,
+        sizes: PyReadonlyArray1<f32>,
+        face_colors: PyReadonlyArray2<f32>,
+        edge_colors: PyReadonlyArray2<f32>,
+        edge_widths: PyReadonlyArray1<f32>,
+        symbols: PyReadonlyArray1<u32>,
+    ) -> PyResult<()> {
+        let markers = Marker::from_columns(
+            &rows("centers", &centers)?, &values(&sizes), &rows("face_colors", &face_colors)?,
+            &rows("edge_colors", &edge_colors)?, &values(&edge_widths), &values(&symbols),
+        );
+        let markers = markers.map_err(value_error)?;
+        with(&self.0, |v| v.set_data(&markers))
+    }
 
-            /// Take positions as pixels from the top left corner of the viewport, y down,
-            /// instead of world coordinates. The camera then has no effect.
-            fn set_screen_space(&self, enabled: bool) -> PyResult<()> {
-                self.with_visual(|v| v.set_screen_space(enabled))
-            }
+    /// Keep diameters on screen between `min` and `max` pixels.
+    fn set_size_limits(&self, min: f32, max: f32) -> PyResult<()> {
+        with(&self.0, |v| v.set_size_limits(min, max))
+    }
 
-            /// Hide what's behind any of these planes (at most 8). `planes` holds a
-            /// position and a normal for each, shaped (n, 2, 3), as (x, y, z) before the
-            /// transform. The side that the normal points to stays visible.
-            fn set_clip_planes(&self, planes: Vec<[[f32; 3]; 2]>) -> PyResult<()> {
-                let planes = clip_planes(&planes)?;
-                self.with_visual(|v| v.set_clip_planes(planes))
-            }
+    /// Width of antialiased edges in pixels (default 1); 0 for sharp ones.
+    fn set_antialias(&self, pixels: f32) -> PyResult<()> {
+        with(&self.0, |v| v.set_antialias(pixels))
+    }
 
-            /// Set blend mode.
-            fn set_blend_mode(&self, mode: PyBlendMode) -> PyResult<()> {
-                self.with_visual(|v| v.set_blend_mode(mode.into()))
-            }
-
-            /// Set the opacity multiplier in [0, 1].
-            fn set_opacity(&self, opacity: f32) -> PyResult<()> {
-                self.with_visual(|v| v.set_opacity(opacity))
-            }
-
-            /// Set the 4x4 row-major transform from data (x, y, z) to world space.
-            fn set_transform(&self, matrix: [[f32; 4]; 4]) -> PyResult<()> {
-                self.with_visual(|v| v.set_transform(bovista_core::Transform::from_matrix(
-                    glam::Mat4::from_cols_array_2d(&matrix).transpose(),
-                )))
-            }
-        }
-    };
+    /// Light markers as if they were spheres, and let them intersect as such.
+    fn set_spherical(&self, enabled: bool) -> PyResult<()> {
+        with(&self.0, |v| v.set_spherical(enabled))
+    }
 }
 
-py_geometry_visual!(
-    /// Symbols at 3D positions, always facing the camera. Colors are RGBA in 0-1
-    /// with straight alpha, in display (sRGB) values.
-    PyMarkers, "Markers", Markers, extra: {
-        /// Marker shapes, in the order `set_data` numbers them.
-        #[staticmethod]
-        fn symbols() -> Vec<&'static str> {
-            bovista_core::visuals::geometry::Symbol::ALL.iter().map(|(name, _)| *name).collect()
-        }
+/// Line segments with a width in pixels and round caps.
+#[pyclass(name = "Segments", extends = PyGeometryVisual)]
+pub struct PySegments(Shared<Segments>);
 
-        /// Replace all markers. Later ones are drawn over earlier ones.
-        ///
-        /// Args:
-        ///     centers: (n, 3) float32 positions (x, y, z)
-        ///     sizes: (n,) float32 diameters in world units
-        ///     face_colors: (n, 4) float32
-        ///     edge_colors: (n, 4) float32
-        ///     edge_widths: (n,) float32, in world units
-        ///     symbols: (n,) uint32 indices into `Markers.symbols()`
-        fn set_data(
-            &self,
-            centers: PyReadonlyArray2<f32>,
-            sizes: PyReadonlyArray1<f32>,
-            face_colors: PyReadonlyArray2<f32>,
-            edge_colors: PyReadonlyArray2<f32>,
-            edge_widths: PyReadonlyArray1<f32>,
-            symbols: PyReadonlyArray1<u32>,
-        ) -> PyResult<()> {
-            let centers = rows::<3, _>("centers", &centers)?;
-            let face_colors = rows::<4, _>("face_colors", &face_colors)?;
-            let edge_colors = rows::<4, _>("edge_colors", &edge_colors)?;
-            let (sizes, edge_widths, symbols) = (sizes.as_array(), edge_widths.as_array(), symbols.as_array());
-            let n = centers.len();
-            check_length("sizes", sizes.len(), n)?;
-            check_length("face_colors", face_colors.len(), n)?;
-            check_length("edge_colors", edge_colors.len(), n)?;
-            check_length("edge_widths", edge_widths.len(), n)?;
-            check_length("symbols", symbols.len(), n)?;
-            let markers: Vec<_> = (0..n)
-                .map(|i| bovista_core::visuals::geometry::Marker {
-                    center: centers[i],
-                    size: sizes[i],
-                    face_color: face_colors[i],
-                    edge_color: edge_colors[i],
-                    edge_width: edge_widths[i],
-                    symbol: symbols[i],
-                })
-                .collect();
-            self.with_visual(|v| v.set_data(&markers))
-        }
-
-        /// Keep diameters on screen between `min` and `max` pixels.
-        fn set_size_limits(&self, min: f32, max: f32) -> PyResult<()> {
-            self.with_visual(|v| v.set_size_limits(min, max))
-        }
-
-        /// Width of antialiased edges in pixels (default 1); 0 for sharp ones.
-        fn set_antialias(&self, pixels: f32) -> PyResult<()> {
-            self.with_visual(|v| v.set_antialias(pixels))
-        }
-
-        /// Light markers as if they were spheres, and let them intersect as such.
-        fn set_spherical(&self, enabled: bool) -> PyResult<()> {
-            self.with_visual(|v| v.set_spherical(enabled))
-        }
+#[pymethods]
+impl PySegments {
+    #[new]
+    fn new(viewer: &PyViewer) -> PyResult<PyClassInitializer<Self>> {
+        let (visual, class) = geometry(Segments::new, viewer)?;
+        Ok(class.add_subclass(Self(visual)))
     }
-);
 
-py_geometry_visual!(
-    /// Line segments with a width in pixels and round caps. Colors are RGBA in 0-1
-    /// with straight alpha, in display (sRGB) values.
-    PySegments, "Segments", Segments, extra: {
-        /// Replace all segments. Colors are interpolated between the ends.
-        ///
-        /// Args:
-        ///     starts, ends: (n, 3) float32 positions (x, y, z)
-        ///     start_colors, end_colors: (n, 4) float32
-        fn set_data(
-            &self,
-            starts: PyReadonlyArray2<f32>,
-            ends: PyReadonlyArray2<f32>,
-            start_colors: PyReadonlyArray2<f32>,
-            end_colors: PyReadonlyArray2<f32>,
-        ) -> PyResult<()> {
-            let starts = rows::<3, _>("starts", &starts)?;
-            let ends = rows::<3, _>("ends", &ends)?;
-            let start_colors = rows::<4, _>("start_colors", &start_colors)?;
-            let end_colors = rows::<4, _>("end_colors", &end_colors)?;
-            let n = starts.len();
-            check_length("ends", ends.len(), n)?;
-            check_length("start_colors", start_colors.len(), n)?;
-            check_length("end_colors", end_colors.len(), n)?;
-            let segments: Vec<_> = (0..n)
-                .map(|i| bovista_core::visuals::geometry::Segment {
-                    start: starts[i],
-                    end: ends[i],
-                    start_color: start_colors[i],
-                    end_color: end_colors[i],
-                })
-                .collect();
-            self.with_visual(|v| v.set_data(&segments))
-        }
-
-        /// Width of the lines in pixels (default 1).
-        fn set_width(&self, pixels: f32) -> PyResult<()> {
-            self.with_visual(|v| v.set_width(pixels))
-        }
+    /// Replace all segments. Colors are interpolated between the ends.
+    ///
+    /// Args:
+    ///     starts, ends: (n, 3) float32 positions (x, y, z)
+    ///     start_colors, end_colors: (n, 4) float32
+    fn set_data(
+        &self,
+        starts: PyReadonlyArray2<f32>,
+        ends: PyReadonlyArray2<f32>,
+        start_colors: PyReadonlyArray2<f32>,
+        end_colors: PyReadonlyArray2<f32>,
+    ) -> PyResult<()> {
+        let segments = Segment::from_columns(
+            &rows("starts", &starts)?, &rows("ends", &ends)?,
+            &rows("start_colors", &start_colors)?, &rows("end_colors", &end_colors)?,
+        );
+        let segments = segments.map_err(value_error)?;
+        with(&self.0, |v| v.set_data(&segments))
     }
-);
 
-/// Width, height and bytes of a (h, w, 4) array.
-fn texture_bytes(rgba: &PyReadonlyArray3<u8>) -> PyResult<(u32, u32, Vec<u8>)> {
-    let (height, width) = (rgba.shape()[0], rgba.shape()[1]);
-    if rgba.shape()[2] != 4 || width == 0 || height == 0 {
-        return Err(pyo3::exceptions::PyValueError::new_err("texture must have shape (h, w, 4)"));
+    /// Width of the lines in pixels (default 1).
+    fn set_width(&self, pixels: f32) -> PyResult<()> {
+        with(&self.0, |v| v.set_width(pixels))
     }
-    Ok((width as u32, height as u32, rgba.as_array().iter().copied().collect()))
 }
 
-py_geometry_visual!(
-    /// A triangle mesh, seen from both sides. Colors are RGBA in 0-1 with straight
-    /// alpha, in display (sRGB) values.
-    PyMesh, "Mesh", Mesh, extra: {
-        /// Replace the mesh.
-        ///
-        /// Args:
-        ///     vertices: (n, 3) float32 positions (x, y, z)
-        ///     faces: (m, 3) uint32 vertex indices
-        ///     colors: (n, 4) float32, multiplied with the texture
-        ///     normals: (n, 3) float32, only used with a light
-        ///     uvs: (n, 2) float32 texture coordinates
-        #[pyo3(signature = (vertices, faces, colors, normals=None, uvs=None))]
-        fn set_data(
-            &self,
-            vertices: PyReadonlyArray2<f32>,
-            faces: PyReadonlyArray2<u32>,
-            colors: PyReadonlyArray2<f32>,
-            normals: Option<PyReadonlyArray2<f32>>,
-            uvs: Option<PyReadonlyArray2<f32>>,
-        ) -> PyResult<()> {
-            let positions = rows::<3, _>("vertices", &vertices)?;
-            let faces = rows::<3, _>("faces", &faces)?;
-            let colors = rows::<4, _>("colors", &colors)?;
-            let n = positions.len();
-            let normals = match normals {
-                Some(normals) => rows::<3, _>("normals", &normals)?,
-                None => vec![[0.0; 3]; n],
+/// A triangle mesh, seen from both sides.
+#[pyclass(name = "Mesh", extends = PyGeometryVisual)]
+pub struct PyMesh(Shared<Mesh>);
+
+#[pymethods]
+impl PyMesh {
+    #[new]
+    fn new(viewer: &PyViewer) -> PyResult<PyClassInitializer<Self>> {
+        let (visual, class) = geometry(Mesh::new, viewer)?;
+        Ok(class.add_subclass(Self(visual)))
+    }
+
+    /// Replace the mesh.
+    ///
+    /// Args:
+    ///     vertices: (n, 3) float32 positions (x, y, z)
+    ///     faces: (m, 3) uint32 vertex indices
+    ///     colors: (n, 4) float32, multiplied with the texture
+    ///     normals: (n, 3) float32, only used with a light
+    ///     uvs: (n, 2) float32 texture coordinates
+    #[pyo3(signature = (vertices, faces, colors, normals=None, uvs=None))]
+    fn set_data(
+        &self,
+        vertices: PyReadonlyArray2<f32>,
+        faces: PyReadonlyArray2<u32>,
+        colors: PyReadonlyArray2<f32>,
+        normals: Option<PyReadonlyArray2<f32>>,
+        uvs: Option<PyReadonlyArray2<f32>>,
+    ) -> PyResult<()> {
+        let normals = normals.map(|normals| rows("normals", &normals)).transpose()?;
+        let uvs = uvs.map(|uvs| rows("uvs", &uvs)).transpose()?;
+        let vertices = MeshVertex::from_columns(
+            &rows("vertices", &vertices)?, &rows("colors", &colors)?, normals.as_deref(), uvs.as_deref(),
+        );
+        let (vertices, faces) = (vertices.map_err(value_error)?, rows("faces", &faces)?);
+        with(&self.0, |v| v.set_data(&vertices, &faces))?.map_err(value_error)
+    }
+
+    /// Direction (x, y, z) towards a light in world space, or None for flat colors.
+    #[pyo3(signature = (direction))]
+    fn set_light(&self, direction: Option<[f32; 3]>) -> PyResult<()> {
+        with(&self.0, |v| v.set_light(direction))
+    }
+
+    /// Set a (height, width, 4) uint8 texture, or None for plain vertex colors.
+    #[pyo3(signature = (rgba))]
+    fn set_texture(&self, rgba: Option<PyReadonlyArray3<u8>>) -> PyResult<()> {
+        let texture = rgba.as_ref().map(texture).transpose()?;
+        let texture = texture.as_ref().map(|(width, height, rgba)| (*width, *height, &**rgba));
+        with(&self.0, |v| v.set_texture(texture))?.map_err(value_error)
+    }
+}
+
+/// Pieces of a texture that keep their size on screen, like labels.
+#[pyclass(name = "Sprites", extends = PyGeometryVisual)]
+pub struct PySprites(Shared<Sprites>);
+
+#[pymethods]
+impl PySprites {
+    #[new]
+    fn new(viewer: &PyViewer) -> PyResult<PyClassInitializer<Self>> {
+        let (visual, class) = geometry(Sprites::new, viewer)?;
+        Ok(class.add_subclass(Self(visual)))
+    }
+
+    /// Replace all sprites.
+    ///
+    /// Args:
+    ///     anchors: (n, 3) float32 positions (x, y, z)
+    ///     rects: (n, 4) float32 left, top, width, height in pixels relative to
+    ///         the anchor, y down
+    ///     uvs: (n, 4) float32 left, top, width, height in texture coordinates
+    ///     colors: (n, 4) float32, multiplied with the texture
+    ///     rotations: (n,) float32, clockwise around the anchor in radians
+    fn set_data(
+        &self,
+        anchors: PyReadonlyArray2<f32>,
+        rects: PyReadonlyArray2<f32>,
+        uvs: PyReadonlyArray2<f32>,
+        colors: PyReadonlyArray2<f32>,
+        rotations: PyReadonlyArray1<f32>,
+    ) -> PyResult<()> {
+        let sprites = Sprite::from_columns(
+            &rows("anchors", &anchors)?, &rows("rects", &rects)?, &rows("uvs", &uvs)?,
+            &rows("colors", &colors)?, &values(&rotations),
+        );
+        let sprites = sprites.map_err(value_error)?;
+        with(&self.0, |v| v.set_data(&sprites))
+    }
+
+    /// Set a (height, width, 4) uint8 texture with premultiplied alpha, or None for white.
+    #[pyo3(signature = (rgba))]
+    fn set_texture(&self, rgba: Option<PyReadonlyArray3<u8>>) -> PyResult<()> {
+        let texture = rgba.as_ref().map(texture).transpose()?;
+        let texture = texture.as_ref().map(|(width, height, rgba)| (*width, *height, &**rgba));
+        with(&self.0, |v| v.set_texture(texture))?.map_err(value_error)
+    }
+}
+
+// ── Simple visuals that can't be changed ─────────────────────────────────────
+
+/// Points of one pixel. See also `Markers`.
+#[pyclass(name = "Points", extends = PyVisual)]
+pub struct PyPoints;
+
+impl PyPoints {
+    fn wrap(points: Points) -> (Self, PyVisual) {
+        (Self, PyVisual(share(points)))
+    }
+}
+
+#[pymethods]
+impl PyPoints {
+    /// Create a point cloud from numpy arrays
+    ///
+    /// Args:
+    ///     viewer: The viewer instance
+    ///     positions: float32 array of point positions, shaped (n, 1, 3)
+    ///     colors: float32 array of RGB colors (0-1 range), shaped (n, 1, 3)
+    #[staticmethod]
+    fn from_numpy(
+        py: Python<'_>, viewer: &PyViewer, positions: PyReadonlyArray3<f32>, colors: PyReadonlyArray3<f32>,
+    ) -> PyResult<Py<Self>> {
+        if positions.shape()[1..] != [1, 3] || colors.shape()[1..] != [1, 3] {
+            return Err(value_error("Positions and colors must have shape (n, 1, 3)"));
+        }
+        let vertices = ColorVertex::from_columns(values(&positions).as_chunks().0, values(&colors).as_chunks().0)
+            .map_err(value_error)?;
+        Py::new(py, Self::wrap(Points::new(viewer.initialized_renderer()?, vertices)))
+    }
+
+    /// Create a test cube of points
+    #[staticmethod]
+    fn test_cube(py: Python<'_>, viewer: &PyViewer, size: u32) -> PyResult<Py<Self>> {
+        Py::new(py, Self::wrap(Points::test_cube(viewer.initialized_renderer()?, size)))
+    }
+}
+
+/// Lines of one pixel. See also `Segments`.
+#[pyclass(name = "Lines", extends = PyVisual)]
+pub struct PyLines;
+
+impl PyLines {
+    fn wrap(lines: Lines) -> (Self, PyVisual) {
+        (Self, PyVisual(share(lines)))
+    }
+}
+
+#[pymethods]
+impl PyLines {
+    /// Create an axis helper
+    #[staticmethod]
+    fn axis_helper(py: Python<'_>, viewer: &PyViewer, length: f32) -> PyResult<Py<Self>> {
+        Py::new(py, Self::wrap(Lines::axis_helper(viewer.initialized_renderer()?, length)))
+    }
+
+    /// Create a wireframe cube
+    #[staticmethod]
+    fn test_cube(py: Python<'_>, viewer: &PyViewer) -> PyResult<Py<Self>> {
+        Py::new(py, Self::wrap(Lines::test_cube(viewer.initialized_renderer()?)))
+    }
+}
+
+/// Vertices drawn by a shader of your own.
+#[pyclass(name = "Custom", extends = PyVisual)]
+pub struct PyCustom;
+
+#[pymethods]
+impl PyCustom {
+    /// Create a custom visual with a user-provided WGSL shader
+    ///
+    /// # Arguments
+    ///
+    /// * `viewer` - The viewer instance
+    /// * `shader_source` - WGSL shader source code as a string
+    /// * `vertex_data` - Vertex data as bytes (use numpy.tobytes())
+    /// * `vertex_layout` - Vertex buffer layout description
+    /// * `topology` - Primitive topology ("point_list", "line_list", "triangle_list", etc.)
+    ///
+    /// # Example
+    ///
+    /// ```python
+    /// import bovista as bv
+    /// import numpy as np
+    ///
+    /// shader = '''
+    /// struct Uniforms {
+    ///     view_proj: mat4x4<f32>,
+    /// }
+    /// @group(0) @binding(0) var<uniform> uniforms: Uniforms;
+    ///
+    /// @vertex
+    /// fn vs_main(@location(0) pos: vec3<f32>) -> @builtin(position) vec4<f32> {
+    ///     return uniforms.view_proj * vec4<f32>(pos, 1.0);
+    /// }
+    ///
+    /// @fragment
+    /// fn fs_main() -> @location(0) vec4<f32> {
+    ///     return vec4<f32>(1.0, 0.0, 0.0, 1.0);  // Red
+    /// }
+    /// '''
+    ///
+    /// # Triangle vertices
+    /// vertices = np.array([
+    ///     [0.0, 1.0, 0.0],
+    ///     [-1.0, -1.0, 0.0],
+    ///     [1.0, -1.0, 0.0],
+    /// ], dtype=np.float32)
+    ///
+    /// # Create layout: one vec3 at location 0
+    /// layout = bv.VertexBufferLayout(12, [  # stride = 3 floats * 4 bytes
+    ///     (0, "Float32x3", 0)  # (location, format, offset)
+    /// ])
+    ///
+    /// visual = bv.Custom.new(
+    ///     viewer, shader, vertices.tobytes(), layout, "triangle_list"
+    /// )
+    /// viewer.add(visual)
+    /// ```
+    #[staticmethod]
+    fn new(
+        py: Python<'_>,
+        viewer: &PyViewer,
+        shader_source: &str,
+        vertex_data: &[u8],
+        vertex_layout: PyVertexBufferLayout,
+        topology: &str,
+    ) -> PyResult<Py<Self>> {
+        let topology = match topology.to_lowercase().as_str() {
+            "point_list" | "pointlist" => wgpu::PrimitiveTopology::PointList,
+            "line_list" | "linelist" => wgpu::PrimitiveTopology::LineList,
+            "line_strip" | "linestrip" => wgpu::PrimitiveTopology::LineStrip,
+            "triangle_list" | "trianglelist" => wgpu::PrimitiveTopology::TriangleList,
+            "triangle_strip" | "trianglestrip" => wgpu::PrimitiveTopology::TriangleStrip,
+            _ => return Err(value_error(format!(
+                "Invalid topology: '{topology}'. Use 'point_list', 'line_list', 'line_strip', 'triangle_list', or 'triangle_strip'"
+            ))),
+        };
+        let layout = vertex_layout.to_layout()?;
+        let visual = Custom::new(viewer.initialized_renderer()?, shader_source, vertex_data, layout, topology);
+        Py::new(py, (Self, PyVisual(share(visual))))
+    }
+}
+
+/// Python wrapper for vertex buffer layout
+#[pyclass(name = "VertexBufferLayout")]
+#[derive(Clone)]
+pub struct PyVertexBufferLayout {
+    stride: u64,
+    attributes: Vec<(u32, String, u64)>,  // (location, format, offset)
+}
+
+#[pymethods]
+impl PyVertexBufferLayout {
+    #[new]
+    fn new(stride: u64, attributes: Vec<(u32, String, u64)>) -> Self {
+        Self { stride, attributes }
+    }
+}
+
+impl PyVertexBufferLayout {
+    fn to_layout(&self) -> PyResult<VertexBufferLayout> {
+        let attribute = |(location, format, _offset): &(u32, String, u64)| {
+            let format = match format.to_lowercase().as_str() {
+                "float32" => VertexFormat::Float32,
+                "float32x2" => VertexFormat::Float32x2,
+                "float32x3" => VertexFormat::Float32x3,
+                "float32x4" => VertexFormat::Float32x4,
+                _ => return Err(value_error(format!("Unknown vertex format: {format}"))),
             };
-            let uvs = match uvs {
-                Some(uvs) => rows::<2, _>("uvs", &uvs)?,
-                None => vec![[0.0; 2]; n],
-            };
-            check_length("colors", colors.len(), n)?;
-            check_length("normals", normals.len(), n)?;
-            check_length("uvs", uvs.len(), n)?;
-            if faces.iter().flatten().any(|&i| i as usize >= n) {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "faces refer to vertices past the last of {n}"
-                )));
-            }
-            let vertices: Vec<_> = (0..n)
-                .map(|i| bovista_core::visuals::geometry::MeshVertex {
-                    position: positions[i], normal: normals[i], color: colors[i], uv: uvs[i],
-                })
-                .collect();
-            self.with_visual(|v| v.set_data(&vertices, faces.as_flattened()))
-        }
-
-        /// Direction (x, y, z) towards a light in world space, or None for flat colors.
-        #[pyo3(signature = (direction))]
-        fn set_light(&self, direction: Option<[f32; 3]>) -> PyResult<()> {
-            self.with_visual(|v| v.set_light(direction))
-        }
-
-        /// Set a (height, width, 4) uint8 texture, or None for plain vertex colors.
-        #[pyo3(signature = (rgba))]
-        fn set_texture(&self, rgba: Option<PyReadonlyArray3<u8>>) -> PyResult<()> {
-            match rgba {
-                Some(rgba) => {
-                    let (width, height, bytes) = texture_bytes(&rgba)?;
-                    self.with_visual(|v| v.set_texture(Some((width, height, &bytes))))
-                }
-                None => self.with_visual(|v| v.set_texture(None)),
-            }
-        }
+            Ok(VertexAttribute { name: format!("attr_{location}"), format, location: *location })
+        };
+        let attributes = self.attributes.iter().map(attribute).collect::<PyResult<_>>()?;
+        Ok(VertexBufferLayout { stride: self.stride, attributes })
     }
-);
-
-py_geometry_visual!(
-    /// Pieces of a texture that keep their size on screen, like labels.
-    PySprites, "Sprites", Sprites, extra: {
-        /// Replace all sprites.
-        ///
-        /// Args:
-        ///     anchors: (n, 3) float32 positions (x, y, z)
-        ///     rects: (n, 4) float32 left, top, width, height in pixels relative to
-        ///         the anchor, y down
-        ///     uvs: (n, 4) float32 left, top, width, height in texture coordinates
-        ///     colors: (n, 4) float32, multiplied with the texture
-        ///     rotations: (n,) float32, clockwise around the anchor in radians
-        fn set_data(
-            &self,
-            anchors: PyReadonlyArray2<f32>,
-            rects: PyReadonlyArray2<f32>,
-            uvs: PyReadonlyArray2<f32>,
-            colors: PyReadonlyArray2<f32>,
-            rotations: PyReadonlyArray1<f32>,
-        ) -> PyResult<()> {
-            let anchors = rows::<3, _>("anchors", &anchors)?;
-            let rects = rows::<4, _>("rects", &rects)?;
-            let uvs = rows::<4, _>("uvs", &uvs)?;
-            let colors = rows::<4, _>("colors", &colors)?;
-            let rotations = rotations.as_array();
-            let n = anchors.len();
-            check_length("rects", rects.len(), n)?;
-            check_length("uvs", uvs.len(), n)?;
-            check_length("colors", colors.len(), n)?;
-            check_length("rotations", rotations.len(), n)?;
-            let sprites: Vec<_> = (0..n)
-                .map(|i| bovista_core::visuals::geometry::Sprite {
-                    anchor: anchors[i], rect: rects[i], uv: uvs[i], color: colors[i], rotation: rotations[i],
-                })
-                .collect();
-            self.with_visual(|v| v.set_data(&sprites))
-        }
-
-        /// Set a (height, width, 4) uint8 texture with premultiplied alpha, or None for white.
-        #[pyo3(signature = (rgba))]
-        fn set_texture(&self, rgba: Option<PyReadonlyArray3<u8>>) -> PyResult<()> {
-            match rgba {
-                Some(rgba) => {
-                    let (width, height, bytes) = texture_bytes(&rgba)?;
-                    self.with_visual(|v| v.set_texture(Some((width, height, &bytes))))
-                }
-                None => self.with_visual(|v| v.set_texture(None)),
-            }
-        }
-    }
-);
+}
 
 /// Python module definition
 #[pymodule]
 fn bovista(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyViewer>()?;
+    m.add_class::<PyVisual>()?;
+    m.add_class::<PyStyledVisual>()?;
+    m.add_class::<PyTiledVisual>()?;
+    m.add_class::<PySliceVisual>()?;
+    m.add_class::<PyGeometryVisual>()?;
     m.add_class::<PyPoints>()?;
     m.add_class::<PyLines>()?;
     m.add_class::<PyImage>()?;

@@ -310,7 +310,7 @@ function createVisual() {
             v.setColormap(makeChannelColormap(CHANNEL_COLORS[c % CHANNEL_COLORS.length]));
             v.setBlendMode(wasmModule.BlendMode.Additive);
         }
-        viewer.addVolume(v);
+        v.addTo(viewer);
         volumeVisuals.push(v);
     }
     startLoaderPoll();

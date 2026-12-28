@@ -1,6 +1,6 @@
-use crate::visual::{Transform, VertexBufferLayout, Visual};
-use wgpu::util::DeviceExt;
-use wgpu::RenderPass;
+use crate::renderer::Renderer;
+use crate::visual::VertexBufferLayout;
+use crate::visuals::primitives::{wrap_primitives, Primitives};
 
 /// A custom visual that allows users to provide their own WGSL shader
 ///
@@ -40,9 +40,7 @@ use wgpu::RenderPass;
 /// "#;
 ///
 /// let visual = Custom::new(
-///     device,
-///     surface_format,
-///     camera_bind_group_layout,
+///     &renderer,
 ///     shader,
 ///     vertex_data,
 ///     vertex_layout,
@@ -69,12 +67,7 @@ use wgpu::RenderPass;
 /// WGSL compilation happens at runtime via the WebGPU API, so your custom
 /// shaders will work in the browser just as well as native applications.
 pub struct Custom {
-    vertex_buffer: wgpu::Buffer,
-    vertex_count: u32,
-    render_pipeline: wgpu::RenderPipeline,
-    transform: Transform,
-    visible: bool,
-    name: String,
+    inner: Primitives,
 }
 
 impl Custom {
@@ -82,132 +75,24 @@ impl Custom {
     ///
     /// # Arguments
     ///
-    /// * `device` - The GPU device
-    /// * `surface_format` - The surface format for rendering
-    /// * `camera_bind_group_layout` - The camera bind group layout (from Renderer)
     /// * `shader_source` - WGSL shader source code as a string
     /// * `vertex_data` - Raw vertex data as bytes
     /// * `vertex_layout` - Description of the vertex buffer layout
     /// * `topology` - Primitive topology (PointList, LineList, TriangleList, etc.)
     pub fn new(
-        device: &wgpu::Device,
-        surface_format: wgpu::TextureFormat,
-        camera_bind_group_layout: &wgpu::BindGroupLayout,
+        renderer: &Renderer,
         shader_source: &str,
         vertex_data: &[u8],
         vertex_layout: VertexBufferLayout,
         topology: wgpu::PrimitiveTopology,
-    ) -> Result<Self, String> {
-        let vertex_count = (vertex_data.len() as u64 / vertex_layout.stride) as u32;
-
-        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Custom Visual Vertex Buffer"),
-            contents: vertex_data,
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-
-        // Compile the user-provided shader
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Custom Visual Shader"),
-            source: wgpu::ShaderSource::Wgsl(shader_source.into()),
-        });
-
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Custom Visual Pipeline Layout"),
-            bind_group_layouts: &[camera_bind_group_layout],
-            push_constant_ranges: &[],
-        });
-
-        let wgpu_vertex_layout = vertex_layout.to_wgpu();
-
-        let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Custom Visual Render Pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[wgpu_vertex_layout],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: surface_format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: Default::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology,
-                strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: None,
-                unclipped_depth: false,
-                polygon_mode: wgpu::PolygonMode::Fill,
-                conservative: false,
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth24PlusStencil8,
-                depth_write_enabled: true,
-                depth_compare: wgpu::CompareFunction::Less,
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState {
-                count: 1,
-                mask: !0,
-                alpha_to_coverage_enabled: false,
-            },
-            multiview: None,
-            cache: None,
-        });
-
-        Ok(Self {
-            vertex_buffer,
-            vertex_count,
-            render_pipeline,
-            transform: Transform::identity(),
-            visible: true,
-            name: "Custom Visual".to_string(),
-        })
-    }
-
-    pub fn set_name(&mut self, name: String) {
-        self.name = name;
+    ) -> Self {
+        Self {
+            inner: Primitives::new(
+                renderer, "Custom Visual", shader_source, vertex_data, vertex_layout.to_wgpu(), topology,
+                wgpu::BlendState::ALPHA_BLENDING,
+            ),
+        }
     }
 }
 
-impl Visual for Custom {
-    fn prepare(&mut self, _device: &wgpu::Device, _queue: &wgpu::Queue, _camera_info: &crate::visual::CameraInfo) {
-        // Custom visuals don't need any per-frame preparation currently
-        // In the future, this could handle dynamic uniform updates
-    }
-
-    fn render(&self, render_pass: &mut RenderPass) {
-        render_pass.set_pipeline(&self.render_pipeline);
-        render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-        render_pass.draw(0..self.vertex_count, 0..1);
-    }
-
-    fn set_transform(&mut self, transform: Transform) {
-        self.transform = transform;
-    }
-
-    fn transform(&self) -> &Transform {
-        &self.transform
-    }
-
-    fn is_visible(&self) -> bool {
-        self.visible
-    }
-
-    fn set_visible(&mut self, visible: bool) {
-        self.visible = visible;
-    }
-
-    fn name(&self) -> &str {
-        &self.name
-    }
-}
+wrap_primitives!(Custom);

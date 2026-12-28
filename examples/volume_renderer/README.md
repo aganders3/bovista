@@ -52,7 +52,7 @@ const volume = new Volume(viewer, levels, 2000);
 volume.setContrast(0.0, 0.3);
 volume.setRendering({ type: 'translucent', densityScale: 0.01 });
 volume.setRelativeStepSize(1.0);
-viewer.addVolume(volume);
+volume.addTo(viewer);
 
 // Pull loop: wantedKeys() is a flat Uint32Array of
 // [lod, t, z, y, x, priority, ...] (6 ints per key), sorted by priority.

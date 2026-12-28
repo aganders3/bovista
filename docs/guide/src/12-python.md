@@ -69,6 +69,8 @@ viewer.prepare()                 # update wanted_keys() without drawing
 
 There is one camera, and its image fills every viewport. So a grid of views needs viewports of the same size, and `aspect_ratio` set to match.
 
+What visuals have in common is in base classes, for `isinstance`: `Visual`, then `StyledVisual` for all but `Points`, `Lines` and `Custom`, and of those `TiledVisual` (`Image`, `Labels`, `Volume` and `LabelVolume`; the first two are a `SliceVisual` too) and `GeometryVisual` (`Markers`, `Segments`, `Mesh` and `Sprites`).
+
 ## `LevelMetadata`
 
 Describes one resolution level in a multi-resolution pyramid.
@@ -118,7 +120,7 @@ Appearance:
 
 ```python
 image.set_contrast(min_val, max_val)              # 0–1, or the data's units; see Atlas formats
-image.set_colormap(rgba_array)                    # numpy (1, 256, 4) uint8; None = grayscale
+image.set_colormap(rgba_array)                    # numpy (256, 4) uint8; None = grayscale
 image.set_lod_bias(bias)                          # positive = finer LOD
 image.set_opacity(opacity)
 image.set_blend_mode(bv.BlendMode.Additive)       # see Visual System for all of them
@@ -143,7 +145,7 @@ A slice of a label image. It's an `Image` in every other way, but each ID has it
 
 ```python
 labels = bv.Labels(viewer, levels, max_tiles=500)
-labels.set_label_data_u16(lod, t, z, y, x, array)  # or set_label_data_u8; the IDs themselves
+labels.set_chunk_data_u16(lod, t, z, y, x, array)  # or set_chunk_data_u8; the IDs themselves
 labels.set_label_seed(0.5)                         # shuffle the colors
 labels.set_label_table(rgba_bytes)                 # or choose them: 4 bytes per ID, from 0; alpha 0 hides one
 ```

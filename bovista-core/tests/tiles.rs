@@ -9,7 +9,8 @@ use std::sync::{Arc, LazyLock, Mutex};
 use bovista::visual::CameraInfo;
 use bovista::visuals::gpu_structs::{TileData, TileKey};
 use bovista::visuals::virtual_texture::{push_tile, wanted_sorted, PendingChunks, Wanted};
-use bovista::{Camera, Image, LodLevelConfig, ProjectionMode, Renderer, Scene, SurfaceColor, Visual, Volume, VolumeDebug, VolumeRendering};
+use bovista::prelude::*;
+use bovista::{AtlasOptions, Camera, Image, LodLevelConfig, ProjectionMode, Renderer, Scene, SurfaceColor, Volume, VolumeDebug, VolumeRendering};
 use glam::Vec3;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -60,8 +61,7 @@ fn view_of(size: u32, pixels: u32) -> CameraInfo {
 }
 
 fn image(r: &Renderer, levels: Vec<LodLevelConfig>, tiles: usize, z: f32) -> Image {
-    let mut image =
-        Image::new(r.device(), FORMAT, r.camera_bind_group_layout(), levels, tiles, 1);
+    let mut image = Image::new(r, levels, AtlasOptions::new(tiles));
     image.set_slice_z(z);
     image
 }
@@ -93,9 +93,7 @@ fn volumes_are_as_fine_as_the_screen() {
     for lod in 0..5 {
         // that many voxels of LOD 0 per pixel is one of this level
         let camera = view_of(512, 512 >> lod);
-        let mut volume = Volume::new(
-            r.device(), FORMAT, r.camera_bind_group_layout(), pyramid(512, 5, 16), 40_000, 1,
-        );
+        let mut volume = Volume::new(&r, pyramid(512, 5, 16), AtlasOptions::new(40_000));
         volume.prepare(r.device(), r.queue(), &camera);
         let mut levels: BTreeMap<usize, usize> = BTreeMap::new();
         for key in volume.visible_spatial_keys() {
@@ -268,9 +266,7 @@ fn a_volume_draws_in_every_rendering() {
         view_formats: &[],
     });
     let (color, depth) = (texture.create_view(&Default::default()), r.create_depth_texture(64, 64));
-    let volume = Arc::new(Mutex::new(Volume::new(
-        r.device(), FORMAT, r.camera_bind_group_layout(), pyramid(64, 1, 16), 64, 1,
-    )));
+    let volume = Arc::new(Mutex::new(Volume::new(&r, pyramid(64, 1, 16), AtlasOptions::new(64))));
     let mut scene = Scene::new();
     scene.add(volume.clone());
     let camera = view_of(64, 64);

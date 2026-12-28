@@ -50,7 +50,7 @@ const viewer = await Viewer.new('canvas');
 const image = new Image(viewer, levels, 500);
 image.setSlicePlane(cx, cy, cz, 0, 0, 1);
 image.setContrast(0.0, 0.5);
-viewer.addImage(image);
+image.addTo(viewer);
 
 // Pull loop: wantedKeys() is a flat Uint32Array of
 // [lod, t, z, y, x, priority, ...] (6 ints per key), sorted by priority.

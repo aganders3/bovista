@@ -5,64 +5,64 @@
 //! (`Arc<Mutex>` on native, `Rc<RefCell>` on WASM).
 
 use crate::visual::{CameraInfo, DepthUse, Visual};
-use std::any::Any;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 
 #[cfg(not(target_arch = "wasm32"))]
-use std::sync::{Arc, Mutex};
+mod sharing {
+    use super::*;
+    use std::sync::{Arc, Mutex, Weak};
+
+    /// Something that a scene shares with whoever added it.
+    pub type Shared<T> = Arc<Mutex<T>>;
+    pub(super) type WeakVisualRef = Weak<Mutex<dyn Visual>>;
+
+    pub fn share<T>(value: T) -> Shared<T> {
+        Arc::new(Mutex::new(value))
+    }
+
+    /// Access to what's shared, unless a panic or, on WASM, a caller further up prevents it.
+    pub fn borrow_mut<T: ?Sized>(shared: &Shared<T>) -> Result<impl DerefMut<Target = T> + '_, String> {
+        shared.lock().map_err(|e| format!("Lock error: {e}"))
+    }
+
+    /// The same, only to read.
+    pub fn borrow<T: ?Sized>(shared: &Shared<T>) -> Result<impl Deref<Target = T> + '_, String> {
+        borrow_mut(shared)
+    }
+}
 
 #[cfg(target_arch = "wasm32")]
-use std::rc::Rc;
-#[cfg(target_arch = "wasm32")]
-use std::cell::RefCell;
+mod sharing {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::{Rc, Weak};
+
+    /// Something that a scene shares with whoever added it.
+    pub type Shared<T> = Rc<RefCell<T>>;
+    pub(super) type WeakVisualRef = Weak<RefCell<dyn Visual>>;
+
+    pub fn share<T>(value: T) -> Shared<T> {
+        Rc::new(RefCell::new(value))
+    }
+
+    /// Access to what's shared, unless a panic or, on WASM, a caller further up prevents it.
+    pub fn borrow_mut<T: ?Sized>(shared: &Shared<T>) -> Result<impl DerefMut<Target = T> + '_, String> {
+        shared.try_borrow_mut().map_err(|e| format!("Borrow error: {e}"))
+    }
+
+    /// The same, only to read.
+    pub fn borrow<T: ?Sized>(shared: &Shared<T>) -> Result<impl Deref<Target = T> + '_, String> {
+        shared.try_borrow().map_err(|e| format!("Borrow error: {e}"))
+    }
+}
+
+use sharing::WeakVisualRef;
+pub use sharing::{borrow, borrow_mut, share, Shared};
 
 /// A visual that a scene shares with whoever added it.
-#[cfg(not(target_arch = "wasm32"))]
-pub type VisualRef = Arc<Mutex<dyn Visual>>;
-#[cfg(not(target_arch = "wasm32"))]
-type WeakVisualRef = std::sync::Weak<Mutex<dyn Visual>>;
-
-/// A visual that a scene shares with whoever added it.
-#[cfg(target_arch = "wasm32")]
-pub type VisualRef = Rc<RefCell<dyn Visual>>;
-#[cfg(target_arch = "wasm32")]
-type WeakVisualRef = std::rc::Weak<RefCell<dyn Visual>>;
-
-/// Access to a visual, unless a panic or, on WASM, a caller further up prevents it.
-#[cfg(not(target_arch = "wasm32"))]
-fn borrow_mut(visual: &VisualRef) -> Result<impl DerefMut<Target = dyn Visual> + '_, String> {
-    visual.lock().map_err(|e| format!("Lock error: {e}"))
-}
-#[cfg(target_arch = "wasm32")]
-fn borrow_mut(visual: &VisualRef) -> Result<impl DerefMut<Target = dyn Visual> + '_, String> {
-    visual.try_borrow_mut().map_err(|e| format!("Borrow error: {e}"))
-}
-
-/// The same, only to read.
-#[cfg(not(target_arch = "wasm32"))]
-fn borrow(visual: &VisualRef) -> Result<impl Deref<Target = dyn Visual> + '_, String> {
-    borrow_mut(visual)
-}
-#[cfg(target_arch = "wasm32")]
-fn borrow(visual: &VisualRef) -> Result<impl Deref<Target = dyn Visual> + '_, String> {
-    visual.try_borrow().map_err(|e| format!("Borrow error: {e}"))
-}
-
-/// Apply `f` to a visual, if it's a `T`.
-pub fn with_visual_mut<T: Visual, F: FnOnce(&mut T) -> R, R>(visual: &VisualRef, f: F) -> Result<R, String> {
-    let mut visual = borrow_mut(visual)?;
-    let visual: &mut dyn Any = &mut *visual;
-    visual.downcast_mut().map(f).ok_or_else(|| format!("Failed to downcast to {}", std::any::type_name::<T>()))
-}
-
-/// Apply `f` to a visual, if it's a `T`, without changing it.
-pub fn with_visual_ref<T: Visual, F: FnOnce(&T) -> R, R>(visual: &VisualRef, f: F) -> Result<R, String> {
-    let visual = borrow(visual)?;
-    let visual: &dyn Any = &*visual;
-    visual.downcast_ref().map(f).ok_or_else(|| format!("Failed to downcast to {}", std::any::type_name::<T>()))
-}
+pub type VisualRef = Shared<dyn Visual>;
 
 /// Tells visuals apart.
 fn address(visual: &VisualRef) -> usize {
@@ -345,29 +345,16 @@ impl Default for Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::visual::{Transform, Visual};
+    use crate::visual::Base;
     use wgpu::RenderPass;
 
-    struct DummyVisual {
-        visible: bool,
-        transform: Transform,
-    }
+    struct DummyVisual(Base);
 
     impl Visual for DummyVisual {
-        fn prepare(&mut self, _device: &wgpu::Device, _queue: &wgpu::Queue, _camera_info: &crate::visual::CameraInfo) {}
-        fn render(&self, _render_pass: &mut RenderPass) {}
-        fn set_transform(&mut self, transform: Transform) {
-            self.transform = transform;
-        }
-        fn transform(&self) -> &Transform {
-            &self.transform
-        }
-        fn is_visible(&self) -> bool {
-            self.visible
-        }
-        fn set_visible(&mut self, visible: bool) {
-            self.visible = visible;
-        }
+        fn base(&self) -> &Base { &self.0 }
+        fn base_mut(&mut self) -> &mut Base { &mut self.0 }
+        fn prepare(&mut self, _: &wgpu::Device, _: &wgpu::Queue, _: &CameraInfo) {}
+        fn render(&self, _: &mut RenderPass) {}
     }
 
     #[test]
@@ -428,45 +415,12 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(target_arch = "wasm32"))]
     fn test_scene_add_remove() {
-        use std::sync::{Arc, Mutex};
-
         let mut scene = Scene::new();
         assert_eq!(scene.len(), 0);
         assert!(scene.is_empty());
 
-        let visual = Arc::new(Mutex::new(DummyVisual {
-            visible: true,
-            transform: Transform::identity(),
-        }));
-
-        let idx = scene.add(visual.clone());
-        assert_eq!(idx, 0);
-        assert_eq!(scene.len(), 1);
-        assert!(!scene.is_empty());
-
-        let removed = scene.remove(idx);
-        assert!(removed.is_some());
-        assert_eq!(scene.len(), 0);
-    }
-
-    #[test]
-    #[cfg(target_arch = "wasm32")]
-    fn test_scene_add_remove() {
-        use std::rc::Rc;
-        use std::cell::RefCell;
-
-        let mut scene = Scene::new();
-        assert_eq!(scene.len(), 0);
-        assert!(scene.is_empty());
-
-        let visual = Rc::new(RefCell::new(DummyVisual {
-            visible: true,
-            transform: Transform::identity(),
-        }));
-
-        let idx = scene.add(visual.clone());
+        let idx = scene.add(share(DummyVisual(Base::new("dummy"))));
         assert_eq!(idx, 0);
         assert_eq!(scene.len(), 1);
         assert!(!scene.is_empty());

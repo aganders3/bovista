@@ -10,10 +10,8 @@ publish = false  # it goes to PyPI, as a wheel
 [dependencies]
 # renamed, as the Python module's function has to be called `bovista`
 bovista_core = { package = "bovista", path = "../bovista-core" }
-bovista-codegen.workspace = true
 pyo3 = { version = "0.22", features = ["extension-module", "abi3-py311"] }
 numpy = "0.22"
-glam.workspace = true
 wgpu.workspace = true
 raw-window-handle = "0.6"
 pollster = "0.3"

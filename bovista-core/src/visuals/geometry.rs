@@ -5,8 +5,10 @@
 //! updated after creation and support transforms, opacity and blend modes.
 //! Colors are RGBA with straight alpha, in display (sRGB) values.
 
-use crate::visual::{BlendMode, CameraInfo, Transform, Visual};
-use crate::visuals::gpu_structs::{blend_state, depth_state, ClipPlanes, MAX_CLIP_PLANES};
+use crate::renderer::Renderer;
+use crate::visual::{Base, BlendMode, CameraInfo, DepthUse, Style, Styled, Visual};
+use crate::visuals::gpu_structs::{blend_state, depth_state, MAX_CLIP_PLANES};
+use crate::visuals::tiled::{uniform_buffer, UNIFORM_BINDING};
 use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
 use wgpu::RenderPass;
@@ -29,6 +31,18 @@ struct GeometryUniforms {
     clip_planes: [[f32; 4]; MAX_CLIP_PLANES],
 }
 
+/// Makes a `Vec` of a struct from slices with the values of each field, if all of them are
+/// as long as the first.
+macro_rules! zip_columns {
+    ($ty:ident { $first_field:ident: $first:ident $(, $field:ident: $column:ident)* $(,)? }) => {{
+        let rows = $first.len();
+        $(if $column.len() != rows {
+            return Err(format!("{} has {} rows, expected {rows}", stringify!($column), $column.len()));
+        })*
+        Ok((0..rows).map(|i| $ty { $first_field: $first[i] $(, $field: $column[i])* }).collect())
+    }};
+}
+
 /// One marker: a flat symbol that always faces the camera.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
@@ -42,6 +56,19 @@ pub struct Marker {
     pub edge_width: f32,
     /// Shape, as `Symbol as u32`.
     pub symbol: u32,
+}
+
+impl Marker {
+    /// Markers with these values, which have to be as many of each.
+    pub fn from_columns(
+        centers: &[[f32; 3]], sizes: &[f32], face_colors: &[[f32; 4]], edge_colors: &[[f32; 4]],
+        edge_widths: &[f32], symbols: &[u32],
+    ) -> Result<Vec<Self>, String> {
+        zip_columns!(Marker {
+            center: centers, size: sizes, face_color: face_colors, edge_color: edge_colors,
+            edge_width: edge_widths, symbol: symbols,
+        })
+    }
 }
 
 /// Marker shapes. The discriminants are what the shader switches on.
@@ -93,6 +120,15 @@ pub struct Segment {
     pub end_color: [f32; 4],
 }
 
+impl Segment {
+    /// Segments with these values, which have to be as many of each.
+    pub fn from_columns(
+        starts: &[[f32; 3]], ends: &[[f32; 3]], start_colors: &[[f32; 4]], end_colors: &[[f32; 4]],
+    ) -> Result<Vec<Self>, String> {
+        zip_columns!(Segment { start: starts, end: ends, start_color: start_colors, end_color: end_colors })
+    }
+}
+
 /// A [`Segment`] as uploaded, with the far ends of the ones it's joined to.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
@@ -129,6 +165,25 @@ pub struct MeshVertex {
     pub uv: [f32; 2],
 }
 
+impl MeshVertex {
+    /// Vertices with these values, which have to be as many of each. Normals and texture
+    /// coordinates are 0 if they aren't given.
+    pub fn from_columns(
+        vertices: &[[f32; 3]], colors: &[[f32; 4]], normals: Option<&[[f32; 3]]>, uvs: Option<&[[f32; 2]]>,
+    ) -> Result<Vec<Self>, String> {
+        let (no_normals, no_uvs);
+        let normals = match normals {
+            Some(normals) => normals,
+            None => { no_normals = vec![[0.0; 3]; vertices.len()]; &no_normals }
+        };
+        let uvs = match uvs {
+            Some(uvs) => uvs,
+            None => { no_uvs = vec![[0.0; 2]; vertices.len()]; &no_uvs }
+        };
+        zip_columns!(MeshVertex { position: vertices, normal: normals, color: colors, uv: uvs })
+    }
+}
+
 /// A rectangle of the texture, shown at its size in pixels wherever its anchor is.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
@@ -142,6 +197,15 @@ pub struct Sprite {
     pub color: [f32; 4],
     /// Clockwise around the anchor, in radians.
     pub rotation: f32,
+}
+
+impl Sprite {
+    /// Sprites with these values, which have to be as many of each.
+    pub fn from_columns(
+        anchors: &[[f32; 3]], rects: &[[f32; 4]], uvs: &[[f32; 4]], colors: &[[f32; 4]], rotations: &[f32],
+    ) -> Result<Vec<Self>, String> {
+        zip_columns!(Sprite { anchor: anchors, rect: rects, uv: uvs, color: colors, rotation: rotations })
+    }
 }
 
 /// A buffer whose contents are replaced from the CPU now and then.
@@ -193,6 +257,8 @@ struct Kind {
 
 /// What these visuals have in common: everything but their data.
 struct GeometryCore {
+    base: Base,
+    style: Style,
     kind: Kind,
     shader: wgpu::ShaderModule,
     layout: wgpu::BindGroupLayout,
@@ -209,24 +275,14 @@ struct GeometryCore {
     light: Option<[f32; 3]>,
     size_limits: [f32; 2],
     antialias: f32,
-    blend_mode: BlendMode,
-    opacity: f32,
-    transform: Transform,
     screen_space: bool,
-    clip_planes: ClipPlanes,
-    visible: bool,
 }
 
 const WHITE_TEXEL: (u32, u32, [u8; 4]) = (1, 1, [255; 4]);
 
 impl GeometryCore {
-    fn new(
-        device: &wgpu::Device,
-        surface_format: wgpu::TextureFormat,
-        camera_bind_group_layout: &wgpu::BindGroupLayout,
-        kind: Kind,
-        fragment_entry: &'static str,
-    ) -> Self {
+    fn new(renderer: &Renderer, name: &str, kind: Kind, fragment_entry: &'static str) -> Self {
+        let device = renderer.device();
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Geometry Shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/geometry.wgsl").into()),
@@ -237,11 +293,7 @@ impl GeometryCore {
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
                     visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
+                    ty: UNIFORM_BINDING,
                     count: None,
                 },
                 wgpu::BindGroupLayoutEntry {
@@ -264,15 +316,10 @@ impl GeometryCore {
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Geometry Pipeline Layout"),
-            bind_group_layouts: &[camera_bind_group_layout, &layout],
+            bind_group_layouts: &[renderer.camera_bind_group_layout(), &layout],
             push_constant_ranges: &[],
         });
-        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Geometry Uniform Buffer"),
-            size: std::mem::size_of::<GeometryUniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let uniform_buffer = uniform_buffer::<GeometryUniforms>(device, "Geometry Uniform Buffer");
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Geometry Sampler"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -281,11 +328,13 @@ impl GeometryCore {
         });
         let (w, h, texel) = WHITE_TEXEL;
         Self {
+            base: Base::new(name),
+            style: Style::default(),
             kind,
             shader,
             layout,
             pipeline_layout,
-            surface_format,
+            surface_format: renderer.surface_format(),
             pipelines: HashMap::new(),
             uniform_buffer,
             sampler,
@@ -295,12 +344,7 @@ impl GeometryCore {
             light: None,
             size_limits: [0.0, f32::MAX],
             antialias: 1.0,
-            blend_mode: BlendMode::Normal,
-            opacity: 1.0,
-            transform: Transform::identity(),
             screen_space: false,
-            clip_planes: ClipPlanes::default(),
-            visible: true,
         }
     }
 
@@ -318,7 +362,7 @@ impl GeometryCore {
                 camera.view_proj
             }
             .to_cols_array_2d(),
-            model: self.transform.matrix.to_cols_array_2d(),
+            model: self.style.transform.matrix.to_cols_array_2d(),
             eye: if self.screen_space {
                 [0.0, 0.0, -1.0, 0.0]
             } else if orthographic {
@@ -338,10 +382,10 @@ impl GeometryCore {
             } else {
                 height / (2.0 * (camera.fov_y / 2.0).tan())
             },
-            opacity: self.opacity,
+            opacity: self.style.opacity,
             size_limits: self.size_limits,
             antialias: self.antialias,
-            matte: match self.blend_mode {
+            matte: match self.style.blend_mode {
                 BlendMode::Minimum | BlendMode::Multiplicative => 1,
                 BlendMode::Opaque | BlendMode::OpaqueNoDepth => 2,
                 BlendMode::Normal
@@ -349,18 +393,21 @@ impl GeometryCore {
                 | BlendMode::Additive
                 | BlendMode::AdditiveNoDepth => 0,
             },
-            clip_count: self.clip_planes.len() as u32,
+            clip_count: self.style.clip_planes.len() as u32,
             _pad: [0; 3],
-            clip_planes: self.clip_planes.to_array(),
+            clip_planes: self.style.clip_planes.to_array(),
         };
         queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
     }
 
-    fn set_texture(&mut self, texture: Option<(u32, u32, &[u8])>) {
+    fn set_texture(&mut self, texture: Option<(u32, u32, &[u8])>) -> Result<(), String> {
         let (white_width, white_height, white) = WHITE_TEXEL;
         let (width, height, rgba) = texture.unwrap_or((white_width, white_height, &white));
-        assert_eq!(rgba.len(), width as usize * height as usize * 4);
+        if width == 0 || height == 0 || rgba.len() != width as usize * height as usize * 4 {
+            return Err(format!("a texture of {width} x {height} can't have {} bytes", rgba.len()));
+        }
         self.pending_texture = Some((width, height, rgba.to_vec()));
+        Ok(())
     }
 
     fn upload_texture(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
@@ -399,7 +446,7 @@ impl GeometryCore {
     }
 
     fn ensure_pipeline(&mut self, device: &wgpu::Device) {
-        let key = (self.blend_mode, self.fragment_entry);
+        let key = (self.style.blend_mode, self.fragment_entry);
         if self.pipelines.contains_key(&key) {
             return;
         }
@@ -417,7 +464,7 @@ impl GeometryCore {
                 entry_point: Some(self.fragment_entry),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: self.surface_format,
-                    blend: Some(blend_state(self.blend_mode)),
+                    blend: Some(blend_state(self.style.blend_mode)),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
                 compilation_options: Default::default(),
@@ -425,7 +472,7 @@ impl GeometryCore {
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: Some(wgpu::DepthStencilState {
                 bias: self.kind.depth_bias,
-                ..depth_state(self.blend_mode)
+                ..depth_state(self.style.blend_mode)
             }),
             multisample: wgpu::MultisampleState::default(),
             multiview: None,
@@ -437,7 +484,7 @@ impl GeometryCore {
     /// Bind everything but the data. Returns false if there's nothing to draw with.
     fn bind(&self, render_pass: &mut RenderPass) -> bool {
         let (Some(pipeline), Some(bind_group)) =
-            (self.pipelines.get(&(self.blend_mode, self.fragment_entry)), &self.bind_group)
+            (self.pipelines.get(&(self.style.blend_mode, self.fragment_entry)), &self.bind_group)
         else {
             return false;
         };
@@ -457,71 +504,32 @@ impl GeometryCore {
     }
 }
 
-/// Implements [`Visual`] for a struct with a `core: GeometryCore`.
-macro_rules! impl_geometry_visual {
-    ($ty:ident, $name:literal, buffers: [$($buffer:ident),+], $draw:item) => {
-        impl $ty {
-            $draw
+/// Visuals of points, lines and triangles that aren't on a grid.
+pub trait Geometry: Styled {
+    /// Take positions (after the transform) as pixels from the top left
+    /// corner of the viewport, y down, instead of world coordinates.
+    fn set_screen_space(&mut self, enabled: bool);
+}
 
-            /// Take positions (after the transform) as pixels from the top left
-            /// corner of the viewport, y down, instead of world coordinates.
-            pub fn set_screen_space(&mut self, enabled: bool) {
-                self.core.screen_space = enabled;
-            }
-
-            /// Hide what's behind any of these planes, which are in the same
-            /// space as the data. Lines and surfaces are cut; markers and
-            /// sprites are shown if their position is.
-            pub fn set_clip_planes(&mut self, planes: ClipPlanes) {
-                self.core.clip_planes = planes;
-            }
-        }
-
+/// Implements [`Geometry`] for a struct with a `core: GeometryCore` and a method `draw`.
+macro_rules! impl_geometry {
+    ($ty:ident, buffers: [$($buffer:ident),+]) => {
         impl Visual for $ty {
+            fn base(&self) -> &Base { &self.core.base }
+            fn base_mut(&mut self) -> &mut Base { &mut self.core.base }
             fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, camera_info: &CameraInfo) {
                 $(self.$buffer.upload(device, queue);)+
                 self.core.prepare(device, queue, camera_info);
             }
-
-            fn render(&self, render_pass: &mut RenderPass) {
-                self.draw(render_pass);
-            }
-
-            fn set_transform(&mut self, transform: Transform) {
-                self.core.transform = transform;
-            }
-
-            fn transform(&self) -> &Transform {
-                &self.core.transform
-            }
-
-            fn is_visible(&self) -> bool {
-                self.core.visible
-            }
-
-            fn set_visible(&mut self, visible: bool) {
-                self.core.visible = visible;
-            }
-
-            fn name(&self) -> &str {
-                $name
-            }
-
-            fn set_blend_mode(&mut self, mode: BlendMode) {
-                self.core.blend_mode = mode;
-            }
-
-            fn blend_mode(&self) -> BlendMode {
-                self.core.blend_mode
-            }
-
-            fn set_opacity(&mut self, opacity: f32) {
-                self.core.opacity = opacity.clamp(0.0, 1.0);
-            }
-
-            fn opacity(&self) -> f32 {
-                self.core.opacity
-            }
+            fn render(&self, render_pass: &mut RenderPass) { self.draw(render_pass); }
+            fn depth_use(&self) -> DepthUse { DepthUse::of(self.core.style.blend_mode) }
+        }
+        impl Styled for $ty {
+            fn style(&self) -> &Style { &self.core.style }
+            fn style_mut(&mut self) -> &mut Style { &mut self.core.style }
+        }
+        impl Geometry for $ty {
+            fn set_screen_space(&mut self, enabled: bool) { self.core.screen_space = enabled; }
         }
     };
 }
@@ -537,11 +545,7 @@ impl Markers {
         0 => Float32x3, 1 => Float32, 2 => Float32x4, 3 => Float32x4, 4 => Float32, 5 => Uint32
     ];
 
-    pub fn new(
-        device: &wgpu::Device,
-        surface_format: wgpu::TextureFormat,
-        camera_bind_group_layout: &wgpu::BindGroupLayout,
-    ) -> Self {
+    pub fn new(renderer: &Renderer) -> Self {
         let kind = Kind {
             vertex_entry: "vs_marker",
             layout: wgpu::VertexBufferLayout {
@@ -552,7 +556,7 @@ impl Markers {
             depth_bias: wgpu::DepthBiasState::default(),
         };
         Self {
-            core: GeometryCore::new(device, surface_format, camera_bind_group_layout, kind, "fs_marker"),
+            core: GeometryCore::new(renderer, "Markers", kind, "fs_marker"),
             markers: UploadBuffer::new(wgpu::BufferUsages::VERTEX),
         }
     }
@@ -576,13 +580,13 @@ impl Markers {
     pub fn set_spherical(&mut self, enabled: bool) {
         self.core.fragment_entry = if enabled { "fs_marker_spherical" } else { "fs_marker" };
     }
-}
 
-impl_geometry_visual!(Markers, "Markers", buffers: [markers],
     fn draw(&self, render_pass: &mut RenderPass) {
         self.core.draw_instances(render_pass, &self.markers);
     }
-);
+}
+
+impl_geometry!(Markers, buffers: [markers]);
 
 /// Line segments with a width in pixels.
 pub struct Segments {
@@ -595,11 +599,7 @@ impl Segments {
         0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32x4, 4 => Float32x3, 5 => Float32x3
     ];
 
-    pub fn new(
-        device: &wgpu::Device,
-        surface_format: wgpu::TextureFormat,
-        camera_bind_group_layout: &wgpu::BindGroupLayout,
-    ) -> Self {
+    pub fn new(renderer: &Renderer) -> Self {
         let kind = Kind {
             vertex_entry: "vs_segment",
             layout: wgpu::VertexBufferLayout {
@@ -609,8 +609,7 @@ impl Segments {
             },
             depth_bias: wgpu::DepthBiasState::default(),
         };
-        let mut core =
-            GeometryCore::new(device, surface_format, camera_bind_group_layout, kind, "fs_segment");
+        let mut core = GeometryCore::new(renderer, "Segments", kind, "fs_segment");
         core.size_limits = [1.0, 1.0];
         Self { core, segments: UploadBuffer::new(wgpu::BufferUsages::VERTEX) }
     }
@@ -625,13 +624,13 @@ impl Segments {
     pub fn set_width(&mut self, pixels: f32) {
         self.core.size_limits = [pixels.max(0.0); 2];
     }
-}
 
-impl_geometry_visual!(Segments, "Segments", buffers: [segments],
     fn draw(&self, render_pass: &mut RenderPass) {
         self.core.draw_instances(render_pass, &self.segments);
     }
-);
+}
+
+impl_geometry!(Segments, buffers: [segments]);
 
 /// A triangle mesh, seen from both sides, with optional lighting and texture.
 pub struct Mesh {
@@ -645,11 +644,7 @@ impl Mesh {
         0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32x2
     ];
 
-    pub fn new(
-        device: &wgpu::Device,
-        surface_format: wgpu::TextureFormat,
-        camera_bind_group_layout: &wgpu::BindGroupLayout,
-    ) -> Self {
+    pub fn new(renderer: &Renderer) -> Self {
         let kind = Kind {
             vertex_entry: "vs_mesh",
             layout: wgpu::VertexBufferLayout {
@@ -661,17 +656,21 @@ impl Mesh {
             depth_bias: wgpu::DepthBiasState { constant: 4, slope_scale: 2.0, clamp: 0.0 },
         };
         Self {
-            core: GeometryCore::new(device, surface_format, camera_bind_group_layout, kind, "fs_mesh"),
+            core: GeometryCore::new(renderer, "Mesh", kind, "fs_mesh"),
             vertices: UploadBuffer::new(wgpu::BufferUsages::VERTEX),
             indices: UploadBuffer::new(wgpu::BufferUsages::INDEX),
         }
     }
 
-    /// Replace the mesh. `indices` has three vertex indices per triangle, all
-    /// below `vertices.len()`.
-    pub fn set_data(&mut self, vertices: &[MeshVertex], indices: &[u32]) {
+    /// Replace the mesh. `faces` has three vertex indices per triangle. It's an error if
+    /// they aren't all below `vertices.len()`.
+    pub fn set_data(&mut self, vertices: &[MeshVertex], faces: &[[u32; 3]]) -> Result<(), String> {
+        if faces.iter().flatten().any(|&i| i as usize >= vertices.len()) {
+            return Err(format!("faces refer to vertices past the last of {}", vertices.len()));
+        }
         self.vertices.set(vertices);
-        self.indices.set(indices);
+        self.indices.set(faces.as_flattened());
+        Ok(())
     }
 
     /// Direction towards a light, in world space, or `None` for flat colors.
@@ -679,17 +678,13 @@ impl Mesh {
         self.core.light = direction;
     }
 
-    /// RGBA8 texture that vertex UVs refer to, with (0, 0) at the first texel.
+    /// RGBA8 texture (width, height, bytes) that vertex UVs refer to, with (0, 0) at the first texel.
     /// `None` for white, which leaves just the vertex colors.
-    ///
-    /// # Panics
-    /// If `rgba` isn't `width * height * 4` bytes.
-    pub fn set_texture(&mut self, texture: Option<(u32, u32, &[u8])>) {
-        self.core.set_texture(texture);
+    /// It's an error if that isn't `width * height * 4` bytes.
+    pub fn set_texture(&mut self, texture: Option<(u32, u32, &[u8])>) -> Result<(), String> {
+        self.core.set_texture(texture)
     }
-}
 
-impl_geometry_visual!(Mesh, "Mesh", buffers: [vertices, indices],
     fn draw(&self, render_pass: &mut RenderPass) {
         if self.indices.count == 0 || self.vertices.count == 0 {
             return;
@@ -702,7 +697,9 @@ impl_geometry_visual!(Mesh, "Mesh", buffers: [vertices, indices],
             }
         }
     }
-);
+}
+
+impl_geometry!(Mesh, buffers: [vertices, indices]);
 
 /// Pieces of a texture that keep their size on screen, like labels.
 pub struct Sprites {
@@ -715,11 +712,7 @@ impl Sprites {
         0 => Float32x3, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32
     ];
 
-    pub fn new(
-        device: &wgpu::Device,
-        surface_format: wgpu::TextureFormat,
-        camera_bind_group_layout: &wgpu::BindGroupLayout,
-    ) -> Self {
+    pub fn new(renderer: &Renderer) -> Self {
         let kind = Kind {
             vertex_entry: "vs_sprite",
             layout: wgpu::VertexBufferLayout {
@@ -731,7 +724,7 @@ impl Sprites {
             depth_bias: wgpu::DepthBiasState { constant: -8, slope_scale: 0.0, clamp: 0.0 },
         };
         Self {
-            core: GeometryCore::new(device, surface_format, camera_bind_group_layout, kind, "fs_sprite"),
+            core: GeometryCore::new(renderer, "Sprites", kind, "fs_sprite"),
             sprites: UploadBuffer::new(wgpu::BufferUsages::VERTEX),
         }
     }
@@ -740,20 +733,18 @@ impl Sprites {
         self.sprites.set(sprites);
     }
 
-    /// RGBA8 texture with premultiplied alpha, or `None` for white.
-    ///
-    /// # Panics
-    /// If `rgba` isn't `width * height * 4` bytes.
-    pub fn set_texture(&mut self, texture: Option<(u32, u32, &[u8])>) {
-        self.core.set_texture(texture);
+    /// RGBA8 texture (width, height, bytes) with premultiplied alpha, or `None` for white.
+    /// It's an error if that isn't `width * height * 4` bytes.
+    pub fn set_texture(&mut self, texture: Option<(u32, u32, &[u8])>) -> Result<(), String> {
+        self.core.set_texture(texture)
     }
-}
 
-impl_geometry_visual!(Sprites, "Sprites", buffers: [sprites],
     fn draw(&self, render_pass: &mut RenderPass) {
         self.core.draw_instances(render_pass, &self.sprites);
     }
-);
+}
+
+impl_geometry!(Sprites, buffers: [sprites]);
 
 #[cfg(test)]
 mod tests {

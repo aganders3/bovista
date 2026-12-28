@@ -19,7 +19,7 @@ It's the same API with camelCase names, so the [Python API](./12-python.md) expl
 
 - **Arrays are flat typed arrays.** Methods that need a shape take it as numbers after the data.
 - **`Viewer.new()` is async** and takes the id of a canvas. Python makes a viewer first, and then initializes it.
-- **Adding visuals:** there's a method for each type, such as `viewer.addImage(image)`. All but `Points` and `Lines` also have `visual.addTo(viewer, viewport)`.
+- **Adding visuals:** it's the visual that has the method, `visual.addTo(viewer, viewport)`. The viewport is optional.
 - **`wantedKeys()`** returns a flat `Uint32Array`, with 6 numbers per tile.
 - **One thread:** use visuals from the thread that made them.
 - **Memory:** call `free()` on what you don't need anymore, as WebAssembly memory isn't always garbage collected.
@@ -46,7 +46,7 @@ viewer.getCameraProjectionMode();
 viewer.setCamera(position, target, up, near, far, orthoHeight, fovY, mirrored, aspectRatio);
 
 // Scene
-viewer.addImage(image);        // and addLabels, addPoints, addLines, addVolume, addLabelVolume
+image.addTo(viewer);
 image.addTo(viewer, viewport); // in all of the canvas, or in a Uint32Array [x, y, width, height] in pixels
 viewer.visualCount();
 viewer.clearScene();
@@ -56,8 +56,6 @@ viewer.setBackgroundColor(r, g, b);  // 0–1
 viewer.renderFrame();                // from requestAnimationFrame
 viewer.resize(width, height);        // when the canvas changes size
 ```
-
-`Markers`, `Segments`, `Mesh` and `Sprites` only have `addTo`. `Points` and `Lines` only have `addPoints` and `addLines`.
 
 ## `LevelMetadata`
 
@@ -160,9 +158,8 @@ After the tile's key come the data and its shape:
 | `setChunkDataF32` | `Float32Array` | `r16float`, `r32float`, and the others, rounded |
 | `setChunkDataRgba8` | `Uint8Array`; the number of channels (3 or 4) comes after the shape | `rgba8unorm` |
 | `setChunkDataRgbaF32` | `Float32Array`; the same | `rgba16float` |
-| `setLabelDataU8`, `setLabelDataU16` | IDs, for labels | `r16float` |
 
-[Atlas formats](./12-python.md#atlas-formats) has more about them. A tile whose length doesn't match its shape is skipped, with a warning in the console.
+[Atlas formats](./12-python.md#atlas-formats) has more about them. It's an error if a tile's length doesn't match its shape.
 
 ## Geometry
 

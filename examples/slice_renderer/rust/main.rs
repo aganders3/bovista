@@ -27,7 +27,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use bovista::{Image, SlicePlane};
+use bovista::prelude::*;
+use bovista::{AtlasOptions, Image, SlicePlane};
 use winit::keyboard::Key;
 
 #[path = "../../common/app.rs"]
@@ -108,19 +109,12 @@ impl SliceRenderer {
 
 impl ExampleApp for SliceRenderer {
     fn build(&mut self, ctx: &mut BuildCtx) {
-        let r = ctx.renderer;
         let cache = self
             .args
             .cache_tiles
             .unwrap_or(self.setup.cache_capacity) as usize;
-        let mut image = Image::new(
-            r.device(),
-            r.surface_format(),
-            r.camera_bind_group_layout(),
-            self.setup.lods.clone(),
-            cache,
-            self.args.atlas_count,
-        );
+        let atlas = AtlasOptions { count: self.args.atlas_count, ..AtlasOptions::new(cache) };
+        let mut image = Image::new(ctx.renderer, self.setup.lods.clone(), atlas);
         image.set_lod_bias(self.args.lod_bias);
         image.set_contrast_limits(self.args.contrast_min, self.args.contrast_max);
         image.set_name("slice".to_string());

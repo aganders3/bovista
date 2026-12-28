@@ -1,5 +1,5 @@
 [workspace]
-members = ["bovista-core", "bovista-py", "bovista-wasm", "bovista-codegen"]
+members = ["bovista-core", "bovista-py", "bovista-wasm"]
 # the others need maturin or build_wasm.sh
 default-members = ["bovista-core"]
 resolver = "2"
@@ -12,7 +12,6 @@ license = "Apache-2.0"
 repository = "https://github.com/aganders3/bovista"
 
 [workspace.dependencies]
-bovista-codegen = { path = "bovista-codegen" }
 glam = "0.29"
 wgpu = "26"
 

@@ -39,7 +39,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use bovista::visual::CameraInfo;
-use bovista::{Camera, ProjectionMode, Renderer, Scene, SurfaceColor, Volume, VolumeRendering};
+use bovista::prelude::*;
+use bovista::{AtlasOptions, Camera, ProjectionMode, Renderer, Scene, SurfaceColor, Volume, VolumeRendering};
 
 // Shared OME-Zarr loader machinery, lifted out of this file into examples/common/
 // and dedup'd across the native examples. `loader` and `ome_zarr` are mutually
@@ -232,11 +233,8 @@ fn main() {
     let n_timepoints = setup.n_timepoints;
     let queue_count_at = setup.queue_count_at.clone();
 
-    let mut volume = Volume::new(
-        renderer.device(), renderer.surface_format(),
-        renderer.camera_bind_group_layout(),
-        setup.lods.clone(), cache_capacity as usize, atlas_count,
-    );
+    let atlas = AtlasOptions { count: atlas_count, ..AtlasOptions::new(cache_capacity as usize) };
+    let mut volume = Volume::new(&renderer, setup.lods.clone(), atlas);
     let rendering = move |density_scale: f32| match mode {
         VolumeMode::Direct => VolumeRendering::Translucent {
             density_scale, early_exit_alpha: VolumeRendering::DEFAULT_EARLY_EXIT_ALPHA, debug: None,

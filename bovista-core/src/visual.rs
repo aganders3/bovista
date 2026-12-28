@@ -3,8 +3,8 @@
 //! This module defines the [`Visual`] trait that all renderable objects must implement,
 //! along with utilities for defining custom vertex layouts.
 
+use crate::visuals::gpu_structs::ClipPlanes;
 use glam::Mat4;
-use std::any::Any;
 use wgpu::RenderPass;
 
 /// Describes the format of a single vertex attribute.
@@ -115,6 +115,11 @@ impl Transform {
     pub fn from_matrix(matrix: Mat4) -> Self {
         Self { matrix }
     }
+
+    /// From the rows of a matrix that takes (x, y, z, 1) to world space.
+    pub fn from_rows(rows: &[[f32; 4]; 4]) -> Self {
+        Self { matrix: Mat4::from_cols_array_2d(rows).transpose() }
+    }
 }
 
 impl Default for Transform {
@@ -199,7 +204,6 @@ impl CameraInfo {
 /// `AdditiveNoDepth` and `OpaqueNoDepth` are to those what `NormalNoDepth` is to
 /// `Normal`. `Normal` and `Opaque` hide what's behind them if it's drawn later,
 /// `Additive` doesn't; all three are hidden by what's in front.
-/// Visuals that don't support blending (e.g. points/lines) ignore this.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub enum BlendMode {
     #[default]
@@ -278,8 +282,25 @@ pub trait MaybeSendSync {}
 #[cfg(target_arch = "wasm32")]
 impl<T> MaybeSendSync for T {}
 
+/// What every visual has.
+#[derive(Clone, Debug)]
+pub struct Base {
+    pub visible: bool,
+    /// For debugging.
+    pub name: String,
+}
+
+impl Base {
+    pub fn new(name: &str) -> Self {
+        Self { visible: true, name: name.to_string() }
+    }
+}
+
 /// Base trait for all visual objects that can be rendered in a scene
-pub trait Visual: MaybeSendSync + Any {
+pub trait Visual: MaybeSendSync {
+    fn base(&self) -> &Base;
+    fn base_mut(&mut self) -> &mut Base;
+
     /// Prepare the visual for rendering (called once per frame before render)
     /// This is where uniform buffers should be updated, etc.
     /// Camera info is provided for visuals that need LOD selection or culling
@@ -294,41 +315,83 @@ pub trait Visual: MaybeSendSync + Any {
     /// because it needs to work with Mutex guards in the scene graph
     fn render(&self, render_pass: &mut RenderPass);
 
-    /// Update the visual's transform matrix
-    fn set_transform(&mut self, transform: Transform);
-
-    /// Get the current transform
-    fn transform(&self) -> &Transform;
-
-    /// Check if the visual is visible
-    fn is_visible(&self) -> bool;
-
-    /// Set visibility
-    fn set_visible(&mut self, visible: bool);
-
-    /// Get a human-readable name for this visual (for debugging)
-    fn name(&self) -> &str {
-        "Unnamed Visual"
-    }
-
-    /// Set the blend mode for this visual. Default: no-op (Normal only).
-    fn set_blend_mode(&mut self, _mode: BlendMode) {}
-
-    /// Current blend mode. Default: `Normal`.
-    fn blend_mode(&self) -> BlendMode {
-        BlendMode::Normal
-    }
-
     /// What the visual, as last prepared, does with depth.
     fn depth_use(&self) -> DepthUse {
-        DepthUse::of(self.blend_mode())
+        DepthUse::of(BlendMode::Normal)
     }
 
-    /// Set the per-visual opacity multiplier in `[0, 1]`. Default: no-op.
-    fn set_opacity(&mut self, _opacity: f32) {}
+    fn is_visible(&self) -> bool {
+        self.base().visible
+    }
 
-    /// Current opacity. Default: `1.0`.
+    fn set_visible(&mut self, visible: bool) {
+        self.base_mut().visible = visible;
+    }
+
+    fn name(&self) -> &str {
+        &self.base().name
+    }
+
+    fn set_name(&mut self, name: String) {
+        self.base_mut().name = name;
+    }
+}
+
+/// Where a [`Styled`] visual is, and how it's combined with what's behind it.
+#[derive(Clone, Debug)]
+pub struct Style {
+    pub(crate) transform: Transform,
+    pub(crate) blend_mode: BlendMode,
+    pub(crate) opacity: f32,
+    pub(crate) clip_planes: ClipPlanes,
+}
+
+impl Default for Style {
+    fn default() -> Self {
+        Self {
+            transform: Transform::identity(),
+            blend_mode: BlendMode::Normal,
+            opacity: 1.0,
+            clip_planes: ClipPlanes::default(),
+        }
+    }
+}
+
+/// Visuals that can be moved, blended and cut.
+pub trait Styled: Visual {
+    fn style(&self) -> &Style;
+    fn style_mut(&mut self) -> &mut Style;
+
+    /// Place the visual in the world.
+    fn set_transform(&mut self, transform: Transform) {
+        self.style_mut().transform = transform;
+    }
+
+    fn transform(&self) -> &Transform {
+        &self.style().transform
+    }
+
+    fn set_blend_mode(&mut self, mode: BlendMode) {
+        self.style_mut().blend_mode = mode;
+    }
+
+    fn blend_mode(&self) -> BlendMode {
+        self.style().blend_mode
+    }
+
+    /// Set the opacity multiplier, from 0 to 1.
+    fn set_opacity(&mut self, opacity: f32) {
+        self.style_mut().opacity = opacity.clamp(0.0, 1.0);
+    }
+
     fn opacity(&self) -> f32 {
-        1.0
+        self.style().opacity
+    }
+
+    /// Hide what's behind any of these planes, which are in the space of the visual's
+    /// data, before the transform. Images, volumes, lines and surfaces are cut; markers
+    /// and sprites are shown if their position is.
+    fn set_clip_planes(&mut self, planes: ClipPlanes) {
+        self.style_mut().clip_planes = planes;
     }
 }

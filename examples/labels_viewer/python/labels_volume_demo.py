@@ -167,7 +167,7 @@ class MainWindow(QMainWindow):
                         sz = arr[z * cz:min((z + 1) * cz, arr.shape[0]),
                                  y * cy:min((y + 1) * cy, arr.shape[1]),
                                  x * cx:min((x + 1) * cx, arr.shape[2])]
-                        labels.set_label_data_u16(lod, t, z, y, x, np.ascontiguousarray(sz))
+                        labels.set_chunk_data_u16(lod, t, z, y, x, np.ascontiguousarray(sz))
                     stop.wait(0.02)
 
             Thread(target=poll, daemon=True).start()
