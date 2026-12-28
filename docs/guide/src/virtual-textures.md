@@ -2,7 +2,7 @@
 
 Volumetric datasets routinely dwarf VRAM — light-sheet and whole-brain imaging reach tens of terabytes, and 4D time-series go further. Bovista renders them by streaming through a **virtual texture**: the volume is divided into tiles at multiple LOD levels, and only the visible ones — typically tens resident out of millions virtual — ever reach the GPU. VRAM stays fixed (a bounded atlas with LRU eviction) regardless of dataset size, so terabyte-scale data renders interactively straight from remote storage (S3 / Zarr / HTTP).
 
-This back-end (`bovista-core/src/visuals/virtual_texture.rs`) is shared by `Image` (slice rendering) and the volume visuals (`Volume`, `LabelVolume`). `Points`, `Lines`, and `Custom` visuals don't use it.
+This back-end (`bovista-core/src/visuals/virtual_texture.rs`) is shared by `Image`, `Labels` and all the volume visuals. The others, such as `Points`, don't use it.
 
 ## Atlas and Page Table
 
@@ -53,17 +53,28 @@ Coarse tiles fill in immediately while finer ones stream, giving smooth progress
 
 ## Memory Budget
 
-`max_tiles` at construction sets the atlas size, and therefore VRAM use. Each tile is `tile_d × tile_h × tile_w × 2` bytes (R16Float) — a 64³ tile is 524 KB, so ~2000 tiles ≈ 1 GB:
+`max_tiles` at construction sets the atlas size, and therefore VRAM use. Each tile takes `tile_d × tile_h × tile_w` times the bytes per voxel of the atlas's format. With the default, `r16float`, a 64³ tile is 524 KB, so ~2000 tiles ≈ 1 GB:
 
 ```python
 image = bv.Image(viewer, levels, max_tiles=2000)
 ```
 
+| `atlas_format` | Bytes per voxel | Holds |
+|--|--|--|
+| `r16float` (default) | 2 | Any values, rounded to half floats. Integers up to 2048 are exact |
+| `r8unorm` | 1 | `uint8`, exactly |
+| `r16unorm` | 2 | `uint16`, exactly. Where the GPU can't, this becomes `r32float` |
+| `r32float` | 4 | `uint16` and `float32`, exactly. Slower to interpolate on some GPUs |
+| `rgba8unorm` | 4 | `uint8` colors |
+| `rgba16float` | 8 | `float32` colors, rounded to half floats |
+
+Volumes that interpolate need a border around each tile, which takes a little more.
+
 The web examples convert a GB budget into a tile count (`floor(budgetBytes * 0.8 / tileVram)`).
 
 ## Debug Modes
 
-`Image` has the first of these, with `set_debug_mode(true)`. A translucent `Volume` has all of them, as the `debug` setting of its rendering:
+`Image` and `Labels` have the first of these, with `set_debug_mode(true)`. A translucent `Volume` has all of them, as the `debug` setting of its rendering:
 
 - **LOD tint** (`VolumeDebug::LodTint`) — colors tiles by loaded LOD (green = finest, red = coarsest).
 - **Atlas debug** (`VolumeDebug::Atlas`) — bypasses the page table to sample the raw atlas, showing tile packing.

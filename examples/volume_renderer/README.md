@@ -10,7 +10,7 @@ What it looks like is set with `volume.set_rendering(...)` in Python and `volume
 |----------|-------------|------------|
 | Python | `python/volume_ome_zarr.py` | `uv run python examples/volume_renderer/python/volume_ome_zarr.py` |
 | Web | `web/index.html` | `./build_wasm.sh && python -m http.server 8000 --directory examples` → `http://localhost:8000/volume_renderer/` |
-| Rust | `rust/main.rs` | stub — see comments |
+| Rust | `rust/main.rs` | `cargo run --release --example volume_renderer` |
 
 ## Controls
 

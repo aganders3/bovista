@@ -1,0 +1,73 @@
+# Development
+
+## What's where
+
+| Directory | |
+|--|--|
+| `bovista-core/` | The renderer: the crate `bovista` |
+| `bovista-py/` | The Python package `bovista`, with [PyO3](https://pyo3.rs) and maturin. Its `pyproject.toml` is in the root |
+| `bovista-wasm/` | The npm package `bovista`, with [wasm-bindgen](https://rustwasm.github.io/wasm-bindgen/) |
+| `bovista-codegen/` | Macros that both use, for methods that only pass their arguments on |
+| `napari-bovista/` | The napari plugin and renderer, in Python. The page is in its `web-ui/` |
+| `examples/` | Apps for Python, browsers and Rust |
+| `docs/guide/` | This guide |
+
+The core knows nothing of Python or browsers. Code that prepares data for it, like `packing.rs`, is there too, so that the bindings behave the same.
+
+A visual is shared with the scene as `Arc<Mutex<dyn Visual>>`, or as `Rc<RefCell<dyn Visual>>` in browsers, which have one thread. That's what `bovista::scene::VisualRef` is.
+
+## What you need
+
+- [Rust](https://rustup.rs), stable
+- [uv](https://docs.astral.sh/uv/), for Python
+- `wasm-bindgen`, for browsers, in the version that's in `Cargo.lock`: `cargo install wasm-bindgen-cli --version <version>`
+- [Node](https://nodejs.org) 20.19+ or 22.12+, for napari's page and the npm package
+
+## Build and test
+
+```bash
+cargo test                                        # the core and the native examples
+
+uv sync                                           # the Python package, and what the examples need
+uv run python examples/slice_renderer/python/remote_ome_zarr.py
+
+./build_wasm.sh                                   # for the browser examples, in examples/pkg/
+python -m http.server 8000 --directory examples   # then open http://localhost:8000/slice_renderer/
+```
+
+`uv sync` builds the extension again when Rust code or shaders have changed. To put it in another environment, activate that and run `maturin develop --release` in the root.
+
+### napari-bovista
+
+In an environment with `bovista`, from the root:
+
+```bash
+./build_wasm.sh napari-bovista/src/napari_bovista/web/static/pkg
+(cd napari-bovista/web-ui && npm ci && npm run build)
+pip install -e "napari-bovista[web,testing]"
+python -m napari_bovista.web
+(cd napari-bovista && pytest)
+```
+
+The first two steps are for the page, and git ignores what they make. The tests run without a display, but need a GPU.
+
+### The docs
+
+`./serve_docs.sh` builds this guide, the API reference and the live examples, and serves them. For the guide alone, run `mdbook serve` in `docs/guide`. Pushing to `main` publishes them.
+
+## Packages
+
+| | Make it with | Version in |
+|--|--|--|
+| Crate | `cargo package -p bovista` | `Cargo.toml` |
+| `bovista` wheel | `maturin build --release` | the same |
+| npm package | `npm run build && npm pack` in `bovista-wasm/` | `bovista-wasm/package.json`, which has to match |
+| `napari-bovista` wheel | `uv build --wheel napari-bovista`, after building the page | `napari_bovista/__init__.py` |
+
+Only the core goes to crates.io.
+
+`.github/workflows/packages.yml` runs the tests and builds all of them for each pull request, and tries the wheels on macOS, Windows and Linux. For a tag that starts with `v`, it also makes a GitHub release with the wheels.
+
+### The patched `wgpu-hal`
+
+The root `Cargo.toml` replaces `wgpu-hal` with a fork, for drawing with OpenGL on NVIDIA GPUs in Linux. There, wgpu gets an OpenGL 3.3 context in which some visuals draw wrongly. Of what's here, only the `remote_volume_renderer` example uses OpenGL. The Python package doesn't: without Vulkan, it finds no GPU on Linux. Those who depend on the crate don't get the patch, as Cargo ignores patches of dependencies, and can copy it to their own `Cargo.toml`.

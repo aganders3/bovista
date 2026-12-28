@@ -1,6 +1,6 @@
 # Bovista Examples
 
-Bovista's core rendering engine compiles to Python, WebAssembly, and native Rust. Each example below is implemented in all three, so you can compare the API side-by-side.
+Each example below is written for Python, browsers and Rust, so you can compare the APIs side by side. The two for browsers are also [online](https://aganders3.github.io/bovista/examples/live/).
 
 ## Examples
 
@@ -36,6 +36,8 @@ cargo run --release --example volume_renderer              # defaults to beechnu
 # pass --zarr <path-or-url> for any other OME-Zarr; each prints its controls on startup
 ```
 
+`zarrs_http`, which loads remote data, links OpenSSL. If the build can't find it, install its development files or set `OPENSSL_DIR`.
+
 ## Datasets
 
 All examples stream from publicly accessible S3 buckets — no download required.
@@ -48,30 +50,6 @@ All examples stream from publicly accessible S3 buckets — no download required
 | Platybrowser embryo | OME-Zarr 0.4 (v2) | 10 LOD levels | EMBL Embassy |
 | HeLa cell (idr0062) | OME-Zarr 0.4 (v2) | 3 channels | EBI |
 
-## Architecture summary
+## How they load data
 
-Both rendering modes share the same virtual texture streaming back-end:
-
-```
-OME-Zarr data (S3/HTTP)
-    ↓  async tile fetch
-PendingChunks queue
-    ↓  VirtualTextureData::prepare()
-Atlas (3D GPU texture)  +  Page table (indirection)
-    ↓  single draw call per frame
-Image (virtual_tile.wgsl)        ← slice renderer
-Volume (volume_raymarch.wgsl)    ← ray marching
-```
-
-Tile loading is pull-based and identical across platforms. Each frame
-bovista publishes the set of tiles it wants; the app polls that set and
-pushes data back. There is no loader callback.
-
-- Poll: `visual.wanted_keys()` (Python) / `visual.wantedKeys()` (Web)
-  returns the wanted tiles as `(lod, t, z, y, x, priority)` keys, sorted
-  by priority (lower = more urgent, 0 = currently viewed).
-- Push: `visual.set_chunk_data_u16(lod, t, z, y, x, data)` (Python) /
-  `visual.setChunkDataU16(lod, t, z, y, x, u16, zShape, yShape, xShape)` (Web).
-
-Cancellation is implicit — keys that leave the wanted set are simply
-never re-submitted.
+Each frame, bovista publishes the tiles it wants. The app looks at that list, loads them, and pushes them back. The guide explains [how that works](https://aganders3.github.io/bovista/virtual-textures.html), and has the calls for [Python](https://aganders3.github.io/bovista/12-python.html#tile-loading) and [JavaScript](https://aganders3.github.io/bovista/13-wasm.html#tile-loading).

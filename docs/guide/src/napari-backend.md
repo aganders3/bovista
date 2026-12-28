@@ -1,0 +1,96 @@
+# As napari's Renderer
+
+`napari-bovista` can also draw napari's own window, in place of vispy. The rest of the viewer works as usual. This is separate from [the web page](./napari.md): installing the plugin doesn't change what draws the window.
+
+```bash
+python -m napari_bovista [files...]
+```
+
+or from Python, before creating a viewer:
+
+```python
+import napari, napari_bovista
+
+napari_bovista.install()
+viewer = napari.Viewer()
+```
+
+It works with napari 0.10.0 and later. napari has no setting for this yet, so `install()` replaces its canvas while it runs, without changing any files. Once napari has one, this will use it.
+
+## What it supports
+
+| | |
+| --- | --- |
+| Image (2D, 3D, plane depiction) | yes |
+| Labels (2D, 3D, painting, contours) | yes |
+| Transforms, units, blending, gamma, colormaps | yes |
+| RGB(A) images and volumes | yes; other than `uint8`, at half-float precision |
+| Points, Shapes, Surface, Vectors, Tracks | yes |
+| Text on points and shapes, track IDs | yes |
+| Overlays (scale bar, axes, color bar, bounding box, drawing tools, ...) | yes |
+| Grid mode | yes |
+| Clipping planes | yes, up to 8 per layer |
+| Interpolation | nearest and linear; napari's other filters are drawn as linear |
+
+Layers that can't be drawn show a warning and are skipped.
+
+### Volumes
+
+They're interpolated by default, as in vispy. That costs little, except on GPUs that can't filter 32-bit float textures. There, `layer.interpolation3d = 'nearest'` is a lot faster for anything but 8 or 16-bit integers. Parts of a volume outside the contrast limits are skipped where possible, so set those tightly.
+
+A `mip` is opaque, however dark. It hides things inside the volume wherever the brightest voxel is in front of them, even if that's just noise. To see them through it, make its opacity follow its brightness:
+
+```python
+layer.colormap = napari_bovista.see_through('green')
+layer.blending = 'translucent'
+```
+
+It looks the same over a black background. Over anything else, dark parts are see-through.
+
+### Differences from vispy
+
+- `translucent` and `additive` volume rendering are the same: brighter is denser, or for RGBA, alpha is the opacity of a voxel.
+- Those two and `average` show what's inside the volume at its depth, if the layer's blending is `translucent`. So does a `mip` or `attenuated_mip` with a see-through colormap. Images start out as `translucent_no_depth`, which draws layers strictly in order.
+- Only the depth of the nearest object counts. What's seen through a see-through one isn't covered by the volume between the two.
+- Attenuated MIP is approximate.
+- The handles of selected shapes are square, and the coordinate grid only has lines at the labels.
+- `viewer.screenshot(canvas_only=False)` leaves the canvas blank on macOS and Windows, unless `NAPARI_BOVISTA_PRESENT=bitmap` is set.
+
+`NAPARI_BOVISTA_PRESENT` chooses how frames reach the window. `screen` is the default on macOS and Windows. `bitmap` copies them through the CPU, and is the default on Linux, where drawing to the screen isn't implemented.
+
+## How it works
+
+napari layers are the chunk servers. For every frame, bovista lists the chunks
+it's missing for the current view, and the layer's adapter supplies them:
+
+- **Single-scale layers**: napari loads the slice as always (also
+  asynchronously), and the adapter cuts it into chunks.
+- **Multiscale layers**: chunks are read one at a time through napari's own
+  slicing code, in worker threads. Each part of the view gets the level it
+  needs, in 2D and 3D, with coarser data showing until finer data arrives.
+  Recently viewed slices stay on the GPU. If what's stored are larger pieces than
+  bovista's chunks, each is read once for all the chunks in it.
+
+| Module | |
+| --- | --- |
+| `chunks.py` | Chunk sources: describe a layer's pyramid and read one chunk |
+| `layers/` | Adapters from layer models to bovista visuals |
+| `overlays/` | Adapters from overlay models to bovista visuals |
+| `visuals.py`, `text.py` | Lines, markers, triangles and text for both kinds of adapters |
+| `canvas.py` | What napari's Qt code expects from a canvas |
+| `widget.py` | The Qt widget and the `bovista.Viewer` in it |
+| `camera.py`, `events.py` | Camera and input, shared with napari-pygfx |
+| `web/` | The same canvas in a web page |
+
+Text and overlays that stay in place on the canvas are painted by Qt and shown
+as textures.
+
+To support another layer type, subclass `BovistaBaseLayer`, return the bovista visuals to draw from `draw()`, and register it in `layers/__init__.py`.
+
+### In the web page
+
+The layer and overlay adapters are the same. In place of bovista's Python objects they get stand-ins (`web/remote.py`), which send what's called on them to the page once per frame. The page sends back mouse and key events, and the chunks it's missing. So a chunk crosses the network once, and turning the view only sends a new camera. Each camera move does make a trip to Python and back, which is felt over a slow connection.
+
+The page itself is in `web-ui/`: React, Tailwind and Radix, with components in the style of shadcn/ui. It knows little about napari. `web/controls.py` describes a layer's settings as plain data, which the page draws, so a new setting only has to be added there. The buttons run the methods of `web/commands.py`.
+
+Frames drawn by the server are H.264, made by x264 through PyAV, which takes a few milliseconds of CPU time each.

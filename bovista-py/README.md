@@ -4,7 +4,7 @@ A WebGPU renderer for large volumes, images and annotations. Data loads in tiles
 resolution that's needed, so it can be much larger than the GPU's memory.
 
 ```sh
-pip install --pre bovista
+pip install bovista
 ```
 
 It draws in a window of your toolkit, such as Qt, or offscreen to a NumPy array:

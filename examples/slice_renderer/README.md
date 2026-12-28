@@ -8,7 +8,7 @@ Renders an arbitrary-orientation cross-section through a remote OME-Zarr volume 
 |----------|-------------|------------|
 | Python | `python/remote_ome_zarr.py` | `uv run python examples/slice_renderer/python/remote_ome_zarr.py` |
 | Web | `web/index.html` | `./build_wasm.sh && python -m http.server 8000 --directory examples` → `http://localhost:8000/slice_renderer/` |
-| Rust | `rust/main.rs` | stub — see comments |
+| Rust | `rust/main.rs` | `cargo run --release --example slice_renderer` |
 
 ## Controls
 

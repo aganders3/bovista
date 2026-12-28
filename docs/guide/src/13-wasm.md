@@ -1,49 +1,32 @@
-# JavaScript Bindings
+# JavaScript API
 
-Bovista compiles to WebAssembly via [wasm-bindgen](https://rustwasm.github.io/wasm-bindgen/). The module loads directly in any browser with WebGPU support (Chrome 113+, Edge 113+, Safari 18+), with no server-side component.
+The `bovista` package on npm is the Rust renderer, compiled to WebAssembly, with JavaScript and TypeScript types to use it. It needs no server. [Getting Started](./getting-started.md#javascript) has a first example.
 
-## Building
+```javascript
+import init, { Viewer, Image, LevelMetadata } from 'bovista';
 
-```bash
-./build_wasm.sh       # compiles Rust → WASM, generates JS bindings to examples/pkg/
+await init();                               // once, before anything else
+const viewer = await Viewer.new('canvas');  // the id of a <canvas>
 ```
 
-The script installs `wasm32-unknown-unknown` if needed and invokes `wasm-bindgen`. To serve locally:
+`init` loads `bovista_bg.wasm` from next to the JavaScript. Bundlers that understand `new URL('...', import.meta.url)`, like Vite, take care of that. Otherwise, pass it the file's address. The package exports the file as `bovista/bovista_bg.wasm`.
 
-```bash
-python3 -m http.server 8000 --directory examples
-# open http://localhost:8000/slice_renderer/
-```
+Without a package manager, `./build_wasm.sh <directory>` in the repository makes the same files to import from there.
 
-## JavaScript API
+## Compared to Python
 
-The WASM module exposes camelCase names that mirror the Python API:
+It's the same API with camelCase names, so the [Python API](./12-python.md) explains more than this page does. The differences:
 
-| Python | JavaScript |
-|--------|-----------|
-| `bv.Viewer(w, h)` | `await Viewer.new("canvas-id")` |
-| `bv.Image(viewer, ...)` | `new Image(viewer, ...)` |
-| `bv.Volume(viewer, ...)` | `new Volume(viewer, ...)` |
-| `volume.set_rendering(bv.Mip(attenuation=0.5))` | `volume.setRendering({ type: 'mip', attenuation: 0.5 })` |
-| `bv.LevelMetadata(...)` | `new LevelMetadata(...)` |
-| `viewer.add(image)` | `viewer.addImage(image)` |
-| `viewer.add(volume)` | `viewer.addVolume(volume)` |
-| `viewer.add(points)` | `viewer.addPoints(points)` |
-| `viewer.add(lines)` | `viewer.addLines(lines)` |
-| `viewer.render_frame()` | `viewer.renderFrame()` |
-| `visual.wanted_keys()` | `visual.wantedKeys()` |
-| `visual.set_contrast(...)` | `visual.setContrast(...)` |
+- **Arrays are flat typed arrays.** Methods that need a shape take it as numbers after the data.
+- **`Viewer.new()` is async** and takes the id of a canvas. Python makes a viewer first, and then initializes it.
+- **Adding visuals:** there's a method for each type, such as `viewer.addImage(image)`. All but `Points` and `Lines` also have `visual.addTo(viewer, viewport)`.
+- **`wantedKeys()`** returns a flat `Uint32Array`, with 6 numbers per tile.
+- **One thread:** use visuals from the thread that made them.
+- **Memory:** call `free()` on what you don't need anymore, as WebAssembly memory isn't always garbage collected.
 
 ## `Viewer`
 
 ```javascript
-import init, { Viewer, Image, Volume, Points, Lines,
-               LevelMetadata, ProjectionMode } from './bovista.js';
-
-await init();
-
-const viewer = await Viewer.new('canvas');  // canvas element ID
-
 // Camera
 viewer.setCameraPosition(x, y, z);
 viewer.setCameraTarget(x, y, z);
@@ -52,149 +35,172 @@ viewer.orbitCamera(dx, dy);
 viewer.panCamera(dx, dy);
 viewer.zoomCamera(delta);
 viewer.setCameraClipPlanes(near, far);
-viewer.setCameraProjectionMode(ProjectionMode.Perspective);
-viewer.setCameraOrthoHeight(h);
-viewer.getCameraOrthoHeight();
+viewer.setCameraProjectionMode(ProjectionMode.Orthographic);  // or Perspective
+viewer.setCameraOrthoHeight(height);
+viewer.alignCameraToSlice(cx, cy, cz, nx, ny, nz, distance);
 viewer.getCameraDistance();
+viewer.getCameraOrthoHeight();
+viewer.getCameraProjectionMode();
+
+// or everything at once: pass orthoHeight or fovY (degrees), and null for the other
+viewer.setCamera(position, target, up, near, far, orthoHeight, fovY, mirrored, aspectRatio);
 
 // Scene
-viewer.addImage(image);            // returns index
-viewer.addVolume(volume);
-viewer.clearScene();
+viewer.addImage(image);        // and addLabels, addPoints, addLines, addVolume, addLabelVolume
+image.addTo(viewer, viewport); // in all of the canvas, or in a Uint32Array [x, y, width, height] in pixels
 viewer.visualCount();
+viewer.clearScene();
 
-// Render loop (call from requestAnimationFrame)
-viewer.renderFrame();
-viewer.resize(w, h);            // call on canvas resize
+// Drawing
+viewer.setBackgroundColor(r, g, b);  // 0–1
+viewer.renderFrame();                // from requestAnimationFrame
+viewer.resize(width, height);        // when the canvas changes size
 ```
+
+`Markers`, `Segments`, `Mesh` and `Sprites` only have `addTo`. `Points` and `Lines` only have `addPoints` and `addLines`.
 
 ## `LevelMetadata`
 
 ```javascript
 const level = new LevelMetadata(
-    [depth, height, width],          // volume_size [z,y,x] at this LOD
-    [chunkD, chunkH, chunkW],        // chunk_size  [z,y,x]
-    [voxelD, voxelH, voxelW],        // voxel_size  [z,y,x]
-    scaleFactor,                     // number, relative to level 0
-    [translateD, translateH, translateW]  // translation [z,y,x]
+    [depth, height, width],               // voxels at this level
+    [chunkD, chunkH, chunkW],             // size of a tile
+    [voxelD, voxelH, voxelW],             // size of a voxel
+    scaleFactor,                          // relative to level 0, the finest
+    [translateD, translateH, translateW]  // offset
 );
+level.volume_size;  // and chunk_size, voxel_size, scale_factor
 ```
 
-The first three arguments are `[z, y, x]` arrays (numpy order); `scaleFactor` is a single number. Getters return arrays:
+If levels aren't scaled the same in each direction, use the largest factor of the three.
+
+## Images, labels and volumes
+
+These load in tiles, and have the same constructor:
 
 ```javascript
-level.volume_size  // [depth, height, width]
-level.chunk_size   // [depth, height, width]
-level.voxel_size   // [depth, height, width]
-level.scale_factor // number
+const image = new Image(viewer, levels, maxTiles, atlasCount, atlasFormat);  // the last two are optional
 ```
 
-For anisotropic datasets (e.g. 2× downsampling in XY but not Z), pass `Math.max(vxI/vx0, vyI/vy0, vzI/vz0)` as `scaleFactor` — the largest factor across any axis. See the Python docs for details.
+| Class | What it draws | Its own settings |
+|-------|---------------|------------------|
+| `Image` | A slice | `setSliceZ`, `setSliceY`, `setSliceX`, `setSlicePlane`, `setSliceFromAngles` |
+| `Labels` | A slice of a label image | the same, and `setLabelSeed`, `setLabelTable` |
+| `Volume` | A ray-marched volume | `setRendering`: see [below](#what-a-volume-looks-like) |
+| `LabelVolume` | Surfaces of labels | `setLabelSeed`, `setLabelTable` |
 
-## `Image`
+All of them have:
 
 ```javascript
-const image = new Image(viewer, levels, maxChunks, atlasCount);
-// levels:     Array<LevelMetadata>
-// maxChunks:  number
-// atlasCount: number (optional, default 1)
-
-viewer.addImage(image);
-
-// Slice control
-image.setSliceZ(z);
-image.setSliceY(y);
-image.setSliceX(x);
-image.setSlicePlane(px, py, pz, nx, ny, nz);
-
-// Appearance
-image.setContrast(min, max);       // 0.0–1.0
-image.setColormap(uint8Array);     // Uint8Array of 1024 bytes (256 RGBA); empty = grayscale
-image.setLodBias(bias);
-
-// Diagnostics
-image.setDebugMode(true);
-image.getStats();                  // [loaded, visible]
-
-// Pull-based tile loading
-image.wantedKeys();                // Uint32Array [lod,t,z,y,x,prio, ...] (6 ints/key)
-image.setChunkDataU16(lod, t, z, y, x, uint16Array, zShape, yShape, xShape);
+image.setContrast(min, max);          // 0–1 or the data's units, depending on the atlas format
+image.setColormap(rgba);              // Uint8Array of 1024 (256 colors); an empty one for grayscale
+image.setDisplayColors(true);         // the colormap has display (sRGB) values, not linear light
+image.setInterpolation(true);         // blend neighboring voxels; labels never do
+image.setOpacity(opacity);
+image.setBlendMode(BlendMode.Additive);
+image.setTransform(matrix);           // Float32Array of 16, row-major
+image.setClipPlanes(planes);          // Float32Array, 6 per plane: a position and a normal
+image.setLodBias(bias);               // higher for finer levels
+image.setDesiredTimepoint(t);
+image.setMaxTilesPerFrame(n);         // uploads; 16 if not set
+image.getStats();                     // [loaded, visible] tiles
+image.pendingCount();                 // tiles to upload; if not 0, draw another frame
 ```
 
-## `Volume`
+Volumes also have `setRelativeStepSize(step)`, where larger is faster and coarser. `Image` and `Labels` have `setDebugMode(true)`, which tints tiles by level.
+
+### What a volume looks like
+
+It's one of these. All but `type` is optional, and the [Python page](./12-python.md#volume) says what each setting does.
 
 ```javascript
-const volume = new Volume(viewer, levels, maxChunks, atlasCount);
-viewer.addVolume(volume);
-
-volume.setContrast(min, max);
-volume.setColormap(uint8Array);
-volume.setRelativeStepSize(step);   // 1.0 = Nyquist
-volume.setLodBias(bias);
-volume.getStats();                  // [loaded, visible]
-
-// Pull-based tile loading
-volume.wantedKeys();                // Uint32Array [lod,t,z,y,x,prio, ...] (6 ints/key)
-volume.setChunkDataU16(lod, t, z, y, x, uint16Array, zShape, yShape, xShape);
-
-// What it looks like is one of these. All but `type` is optional
 volume.setRendering({ type: 'translucent', densityScale, earlyExitAlpha, debug });  // debug: 'lodTint', 'atlas' or 'steps'
-volume.setRendering({ type: 'mip', attenuation, colormapAlpha });       // the default; > 0 = attenuated MIP
+volume.setRendering({ type: 'mip', attenuation, colormapAlpha });                   // the default
 volume.setRendering({ type: 'minip', colormapAlpha });
 volume.setRendering({ type: 'average', colormapAlpha });
 volume.setRendering({ type: 'iso', threshold, color });  // color: [red, green, blue], 'colormap' or 'colormapAlpha'
 ```
 
-Tiles stay loaded when the rendering changes. It's set as a whole, and a setting that its `type` doesn't have is an error. In TypeScript, it's the `VolumeRendering` type. The [Python page](./12-python.md#volume) says what each setting does.
+Tiles stay loaded when it changes. It's set as a whole, and a setting that its `type` doesn't have is an error. In TypeScript, it's the `VolumeRendering` type.
 
-## Tile loading (pull-based)
+### Tile loading
 
-There is no loader callback. Bovista publishes a "wanted" set every prepare/frame; the app polls it with `wantedKeys()`, fetches the tiles, and pushes data back with `setChunkDataU16(...)`. Keys are `(lod, t, z, y, x, priority)` sorted by priority (lower = more urgent, 0 = currently viewed). Cancellation is implicit: keys that leave the wanted set are no longer requested.
+Each frame, a visual publishes the tiles it wants. Look at that list, get them, and push them back. Tiles that aren't needed anymore just leave the list.
 
 ```javascript
-const pending = new Set();
+const loading = new Set();
 
-function pollTiles() {
-    const w = volume.wantedKeys();   // flat Uint32Array, 6 ints per key
-    for (let i = 0; i < w.length; i += 6) {
-        const [lod, t, z, y, x, prio] = w.slice(i, i + 6);
+function loadTiles() {
+    const wanted = image.wantedKeys();  // [lod, t, z, y, x, priority, ...], most urgent first
+    for (let i = 0; i < wanted.length; i += 6) {
+        const [lod, t, z, y, x] = wanted.slice(i, i + 5);
         const key = `${lod}_${t}_${z}_${y}_${x}`;
-        if (pending.has(key)) continue;   // already in flight
-        pending.add(key);
-        fetchTile(lod, t, z, y, x).then(({ data, zShape, yShape, xShape }) => {
-            volume.setChunkDataU16(lod, t, z, y, x, data, zShape, yShape, xShape);
-        }).finally(() => pending.delete(key));
+        if (loading.has(key)) continue;
+        loading.add(key);
+        fetchTile(lod, t, z, y, x)  // yours
+            .then(({ data, shape: [d, h, w] }) => image.setChunkDataU16(lod, t, z, y, x, data, d, h, w))
+            .finally(() => loading.delete(key));
     }
 }
 
-// Render loop
 function frame() {
-    pollTiles();
+    loadTiles();
     viewer.renderFrame();
     requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 ```
 
-## Differences from the Python API
+After the tile's key come the data and its shape:
 
-- **Initialization:** `Viewer.new()` is async and takes a canvas element ID; Python's `Viewer()` is sync, with a separate `initialize` call.
-- **`add*` methods:** JS has one method per visual type (`addImage()`, `addVolume()`, etc.) since wasm-bindgen can't overload via `PyAny`; Python uses a single polymorphic `add()`.
-- **`wantedKeys()` return type:** JS returns a flat `Uint32Array` (6 ints per key); Python returns a list of tuples. Both are sorted by priority.
-- **Error handling:** JS methods return `Result<T, JsValue>` (thrown exception); Python returns `PyResult<T>` (Python exception).
-- **`getStats()` return type:** JS returns `number[]`; Python returns an `(int, int)` tuple.
-- **`setChunkDataU16` signature:** JS takes explicit `zShape, yShape, xShape` after the data array; Python infers them from the numpy array shape.
-- **Thread safety:** JS is single-threaded — `Rc<RefCell<>>` instead of `Arc<Mutex<>>`. No locking overhead, but the visual must only be touched from the main thread.
+| Method | Data | Atlas formats |
+|--------|------|---------------|
+| `setChunkDataU8` | `Uint8Array` | `r16float`, `r8unorm` |
+| `setChunkDataU16` | `Uint16Array` | `r16float`, `r16unorm`, `r32float` |
+| `setChunkDataF32` | `Float32Array` | `r16float`, `r32float`, and the others, rounded |
+| `setChunkDataRgba8` | `Uint8Array`; the number of channels (3 or 4) comes after the shape | `rgba8unorm` |
+| `setChunkDataRgbaF32` | `Float32Array`; the same | `rgba16float` |
+| `setLabelDataU8`, `setLabelDataU16` | IDs, for labels | `r16float` |
 
-## Binding structure
+[Atlas formats](./12-python.md#atlas-formats) has more about them. A tile whose length doesn't match its shape is skipped, with a warning in the console.
 
-The WASM bindings live in `bovista-wasm/src/lib.rs`. As with Python, `#[visual_methods(VisualType)]` generates the downcast + error-mapping boilerplate for empty-body methods. The core's `scene` module provides `with_visual_ref` / `with_visual_mut` helpers that work with either `Arc<Mutex<>>` (native) or `Rc<RefCell<>>` (WASM) via a conditional type alias, `VisualRef`.
+## Geometry
 
-## Browser requirements
+Colors are 0–1. All but `Points` and `Lines` have an alpha, and `setTransform`, `setOpacity`, `setBlendMode`, `setClipPlanes` and `setScreenSpace(true)`, which takes positions as pixels from the top left. Their data can be replaced at any time with `setData`. The arrays are `Float32Array`, except as noted.
 
-- Chrome 113+ or Edge 113+ (WebGPU on by default)
-- Safari 18+ (feature flag in earlier versions)
-- Firefox: behind `dom.webgpu.enabled` flag
-- Check support: [webgpureport.org](https://webgpureport.org/)
+```javascript
+const points = new Points(viewer, positions, colors);     // 3 numbers per point in both
+const axes = Lines.axisHelper(viewer, length);
 
-WebGPU is required; WebGL is not supported. Browsers lacking WebGPU see a fallback message in the examples.
+const markers = new Markers(viewer);
+markers.setData(centers, sizes, faceColors, edgeColors, edgeWidths, symbols);  // Uint32Array of symbols
+Markers.symbols();                                        // their names, in that order
+markers.setSizeLimits(min, max);                          // pixels
+markers.setAntialias(pixels);
+markers.setSpherical(true);                               // light them, and let them intersect, as spheres
+
+const segments = new Segments(viewer);
+segments.setData(starts, ends, startColors, endColors);
+segments.setWidth(pixels);
+
+const mesh = new Mesh(viewer);
+mesh.setData(vertices, faces, colors, normals, uvs);      // Uint32Array of faces; the last two are optional
+mesh.setLight(direction);                                 // towards the light; nothing for flat colors
+mesh.setTexture(rgba, width, height);                     // Uint8Array
+
+const sprites = new Sprites(viewer);                      // such as text, from a texture
+sprites.setTexture(rgba, width, height);                  // premultiplied alpha
+sprites.setData(anchors, rects, uvs, colors, rotations);
+```
+
+`Custom`, for your own shaders, is only in Python and Rust so far.
+
+## Browsers
+
+The page has to come from `https` or `localhost`, and the browser needs WebGPU:
+
+- **Chrome and Edge:** 113 or later
+- **Safari:** 26 or later
+- **Firefox:** on some systems, and not tested yet
+
+[webgpureport.org](https://webgpureport.org/) shows whether yours has it. There's no fallback to WebGL.
