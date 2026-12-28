@@ -146,51 +146,51 @@ for lod, t, z, y, x, priority in image.wanted_keys():
 image.set_chunk_data_u16(lod, t, z, y, x, array)  # numpy uint16 array
 ```
 
-## Volume classes
+## `Volume`
 
-Direct volume rendering via GPU ray marching, sharing the same virtual-texture back-end as `Image`. There are five classes — one per ray-marching mode. They share an identical constructor and the common controls below; each adds the parameters relevant to its mode.
-
-| Class | Mode | Mode-specific params |
-|-------|------|----------------------|
-| `bv.DirectVolume` | Front-to-back alpha compositing (default DVR) | `set_density_scale`, `set_early_exit_alpha`, `set_debug_mode`, `set_atlas_debug_mode`, `set_step_debug_mode` |
-| `bv.MipVolume` | Maximum intensity projection (`set_attenuation > 0` → napari-style attenuated MIP) | `set_attenuation` |
-| `bv.MinipVolume` | Minimum intensity projection | — |
-| `bv.AverageVolume` | Mean intensity along the ray | — |
-| `bv.IsosurfaceVolume` | First-hit isosurface with Phong shading | `set_iso_threshold` |
+Volume rendering via GPU ray marching, sharing the same virtual-texture back-end as `Image`.
 
 ```python
-volume = bv.DirectVolume(
+volume = bv.Volume(
     viewer,
     levels,
     max_tiles=2000,
     atlas_count=1,    # optional
 )
-viewer.add(volume)
-```
-
-Common controls (all five classes):
-
-```python
 volume.set_contrast(min_val, max_val)
 volume.set_colormap(rgba_array)
 volume.set_relative_step_size(step)      # 1.0 = Nyquist; larger = faster, coarser
 volume.set_lod_bias(bias)
+viewer.add(volume)
 ```
 
-`DirectVolume` extras:
+What it looks like is one of these, each with only the settings it uses:
+
+| Rendering | What it shows | Settings (all optional) |
+|-----------|---------------|-------------------------|
+| `bv.Translucent` | Front-to-back alpha compositing | `density_scale`, `early_exit_alpha` (opacity at which rays stop), `debug` |
+| `bv.Mip` | Maximum intensity projection (the default) | `attenuation` (`> 0`: napari-style attenuated MIP), `colormap_alpha` |
+| `bv.Minip` | Minimum intensity projection | `colormap_alpha` |
+| `bv.Average` | Mean intensity along the ray | `colormap_alpha` |
+| `bv.Iso` | First-hit isosurface with Phong shading | `threshold` (0–1 within the contrast limits), `color`: `bv.SurfaceColor.Solid(red, green, blue)` (default white), `.Colormap()` (by value) or `.ColormapAlpha()` (the same, with the colormap's alpha) |
 
 ```python
-volume.set_density_scale(scale)          # opacity multiplier per step
-volume.set_early_exit_alpha(alpha)       # terminate ray when opacity saturates
-volume.set_debug_mode(True)              # LOD tint (mode 1)
-volume.set_atlas_debug_mode(True)        # raw atlas visualization (mode 2)
-volume.set_step_debug_mode(True)         # ray-march step count heatmap (mode 3)
+volume.set_rendering(bv.Translucent(density_scale=0.05))
+volume.set_rendering(bv.Mip(attenuation=0.5))
+volume.set_rendering(bv.Iso(threshold=0.3, color=bv.SurfaceColor.Solid(1.0, 0.5, 0.0)))
 ```
 
-`MipVolume` extra: `volume.set_attenuation(strength)` — `0` is plain MIP; `> 0` attenuates.
-`IsosurfaceVolume` extras: `volume.set_iso_threshold(t)` — normalized 0–1 first-hit level; `volume.set_use_colormap(True)` — color the surface by its value instead of white.
+A solid color is taken like those of a colormap: as linear light, unless `set_display_colors` is on.
 
-Stats / tile data (common to all):
+Tiles stay loaded when it changes. A rendering is set as a whole: to change one setting, pass all of them again.
+
+Projections are opaque, unless `colormap_alpha` makes the colormap's alpha count. A MIP is then drawn around what's inside the volume.
+
+`debug` shows how a translucent volume is drawn: `bv.VolumeDebug.LodTint`, `.Atlas` (the raw atlas) or `.Steps` (a heatmap of steps per ray).
+
+For segmentations there's `bv.LabelVolume`, which has no renderings.
+
+Stats / tile data:
 
 ```python
 loaded, visible = volume.get_stats()

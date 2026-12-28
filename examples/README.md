@@ -60,7 +60,7 @@ PendingChunks queue
 Atlas (3D GPU texture)  +  Page table (indirection)
     ↓  single draw call per frame
 Image (virtual_tile.wgsl)        ← slice renderer
-DirectVolume (volume_raymarch.wgsl) ← ray march DVR
+Volume (volume_raymarch.wgsl)    ← ray marching
 ```
 
 Tile loading is pull-based and identical across platforms. Each frame

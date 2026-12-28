@@ -35,7 +35,41 @@ def _plain(value: Any) -> Any:
         return value
     if isinstance(value, (list, tuple)):
         return [_plain(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()}
     return int(value)  # bovista's enums
+
+
+def _rendering(rendering: Any) -> dict[str, Any]:
+    """A volume's rendering as bovista takes it in JavaScript."""
+    import bovista as bv
+
+    match rendering:
+        case bv.Translucent(density_scale=scale, early_exit_alpha=alpha, debug=None):
+            return {'type': 'translucent', 'densityScale': scale, 'earlyExitAlpha': alpha}
+        case bv.Mip(attenuation=attenuation, colormap_alpha=alpha):
+            return {'type': 'mip', 'attenuation': attenuation, 'colormapAlpha': alpha}
+        case bv.Minip(colormap_alpha=alpha):
+            return {'type': 'minip', 'colormapAlpha': alpha}
+        case bv.Average(colormap_alpha=alpha):
+            return {'type': 'average', 'colormapAlpha': alpha}
+        case bv.Iso(threshold=threshold, color=color):
+            return {'type': 'iso', 'threshold': threshold, 'color': _surface_color(color)}
+    raise TypeError(f"can't send {rendering!r}")
+
+
+def _surface_color(color: Any) -> list[float] | str:
+    """An isosurface's color as bovista takes it in JavaScript."""
+    import bovista as bv
+
+    match color:
+        case bv.SurfaceColor.Solid(red=red, green=green, blue=blue):
+            return [red, green, blue]
+        case bv.SurfaceColor.Colormap():
+            return 'colormap'
+        case bv.SurfaceColor.ColormapAlpha():
+            return 'colormapAlpha'
+    raise TypeError(f"can't send {color!r}")
 
 
 def _fingerprint(args: list[Any]) -> tuple:
@@ -102,6 +136,9 @@ class RemoteVisual:
 
     def set_transform(self, matrix: Any) -> None:
         self.__getattr__('set_transform')(np.asarray(matrix, np.float32).ravel())
+
+    def set_rendering(self, rendering: Any) -> None:
+        self.__getattr__('set_rendering')(_rendering(rendering))
 
     def set_clip_planes(self, planes: Any) -> None:
         self.__getattr__('set_clip_planes')(np.asarray(planes, np.float32).ravel())

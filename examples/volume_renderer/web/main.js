@@ -126,23 +126,10 @@ let isDragging = false;
 let isMiddleDragging = false;
 let lastMouseX = 0;
 let lastMouseY = 0;
-let debugMode = false;
-let atlasDebugMode = false;
-let stepDebugMode = false;
+let debug = null; // 'lodTint', 'atlas' or 'steps'
 
-// Active rendering mode (one of the six volume visuals). Switching rebuilds
-// the visual but keeps the rest of the viewer state (camera, contrast,
-// step size, lod bias). bovista exposes one wasm_bindgen class per mode;
-// VOLUME_MODES maps the dropdown value → (constructor, viewer.add* method,
-// flags for which mode-specific sliders/toggles apply).
-const VOLUME_MODES = {
-    direct:   { ctor: 'DirectVolume',     add: 'addDirectVolume',     density: true,  debug: true  },
-    mip:      { ctor: 'MipVolume',        add: 'addMipVolume',        attenuation: true            },
-    minip:    { ctor: 'MinipVolume',      add: 'addMinipVolume'                                    },
-    average:  { ctor: 'AverageVolume',    add: 'addAverageVolume'                                  },
-    iso:      { ctor: 'IsosurfaceVolume', add: 'addIsosurfaceVolume', iso: true                    },
-};
-let currentMode = 'direct';
+// What the volumes look like: the dropdown's value, as bovista's `type`.
+let currentMode = 'translucent';
 
 // UI elements
 const canvas = document.getElementById('canvas');
@@ -303,7 +290,7 @@ function createVisual() {
     viewer.clearScene();
     pendingLoads.clear();
 
-    // `new <Volume>(...)` consumes (moves) the LevelMetadata array, so build a
+    // `new Volume(...)` consumes (moves) the LevelMetadata array, so build a
     // fresh one per channel. Each shape/size arg is a [z, y, x] array (numpy order).
     const buildLevels = () => lodLevels.map(level => new wasmModule.LevelMetadata(
         level.volumeSize,
@@ -316,58 +303,54 @@ function createVisual() {
     const maxChunks = computeMaxChunks();
     // Split the tile budget across channels so total VRAM stays within budget.
     const perChannel = Math.max(1, Math.floor(maxChunks / numChannels));
-    const cfg = VOLUME_MODES[currentMode];
     const additive = numChannels > 1;
     volumeVisuals = [];
     for (let c = 0; c < numChannels; c++) {
-        const v = new wasmModule[cfg.ctor](viewer, buildLevels(), perChannel);
+        const v = new wasmModule.Volume(viewer, buildLevels(), perChannel);
         if (additive) {
             v.setColormap(makeChannelColormap(CHANNEL_COLORS[c % CHANNEL_COLORS.length]));
             v.setBlendMode(wasmModule.BlendMode.Additive);
         }
-        viewer[cfg.add](v);
+        viewer.addVolume(v);
         volumeVisuals.push(v);
     }
     startLoaderPoll();
 
-    // Apply all controls (common ones plus the mode-specific subset).
-    applyModeCaps();
+    applyRendering();
     applyStepSize();
     applyContrast();
-    if (cfg.density) applyDensityScale();
-    if (cfg.attenuation) applyAttenuation();
-    if (cfg.iso) applyIsoThreshold();
 }
 
-// Toggle UI sections so only the controls that apply to the active mode
-// are visible/enabled, and clear any debug-toggle state when switching to
-// a mode that doesn't honour it.
-function applyModeCaps() {
-    const cfg = VOLUME_MODES[currentMode];
-    document.getElementById('density-scale-group').style.display = cfg.density ? '' : 'none';
-    document.getElementById('attenuation-group').style.display = cfg.attenuation ? '' : 'none';
-    document.getElementById('iso-threshold-group').style.display = cfg.iso ? '' : 'none';
-    for (const id of ['debug-mode', 'atlas-debug-mode', 'step-debug-mode']) {
-        document.getElementById(id).disabled = !cfg.debug;
-        if (!cfg.debug) document.getElementById(id).checked = false;
+// Show the controls of the active mode, and draw it with their values.
+function applyRendering() {
+    const DEBUG_IDS = { 'debug-mode': 'lodTint', 'atlas-debug-mode': 'atlas', 'step-debug-mode': 'steps' };
+    const isTranslucent = currentMode === 'translucent';
+    document.getElementById('density-scale-group').style.display = isTranslucent ? '' : 'none';
+    document.getElementById('attenuation-group').style.display = currentMode === 'mip' ? '' : 'none';
+    document.getElementById('iso-threshold-group').style.display = currentMode === 'iso' ? '' : 'none';
+    for (const [id, name] of Object.entries(DEBUG_IDS)) {
+        document.getElementById(id).disabled = !isTranslucent;
+        document.getElementById(id).checked = debug === name;
     }
-    if (!cfg.debug) { debugMode = false; atlasDebugMode = false; stepDebugMode = false; }
-}
 
-function applyAttenuation() {
-    if (!visualsReady()) return;
+    const multiplier = Math.pow(10, parseInt(document.getElementById('density-scale').value) / 10);
     // Slider 0..100 → 0.0..10.0 attenuation strength.
-    const v = parseInt(document.getElementById('attenuation').value) / 10.0;
-    document.getElementById('attenuation-value').textContent = v.toFixed(2);
-    eachVolume(vis => { if (vis.setAttenuation) vis.setAttenuation(v); });
-}
-
-function applyIsoThreshold() {
+    const attenuation = parseInt(document.getElementById('attenuation').value) / 10.0;
+    // Slider 1..999 → 0.001..0.999 within the contrast limits.
+    const threshold = parseInt(document.getElementById('iso-threshold').value) / 1000.0;
+    document.getElementById('density-scale-value').textContent = multiplier.toFixed(multiplier < 10 ? 2 : 1) + '×';
+    document.getElementById('attenuation-value').textContent = attenuation.toFixed(2);
+    document.getElementById('iso-threshold-value').textContent = threshold.toFixed(3);
     if (!visualsReady()) return;
-    // Slider 1..999 → 0.001..0.999 in contrast-normalised raw units.
-    const v = parseInt(document.getElementById('iso-threshold').value) / 1000.0;
-    document.getElementById('iso-threshold-value').textContent = v.toFixed(3);
-    eachVolume(vis => { if (vis.setIsoThreshold) vis.setIsoThreshold(v); });
+
+    const rendering = {
+        translucent: () => ({ type: 'translucent', densityScale: baseDensityScale() * multiplier, debug }),
+        mip: () => ({ type: 'mip', attenuation }),
+        minip: () => ({ type: 'minip' }),
+        average: () => ({ type: 'average' }),
+        iso: () => ({ type: 'iso', threshold }),
+    }[currentMode]();
+    eachVolume(v => v.setRendering(rendering));
 }
 
 // Contrast helpers: sliders are integers 0-1000 mapped within [0, contrastCeiling].
@@ -456,22 +439,13 @@ function applyStepSize() {
     eachVolume(v => v.setRelativeStepSize(relative));
 }
 
-let densityScaleExp = 0;  // log10 exponent; slider range -20..+20 → 0.01× to 100×
-
-function applyDensityScale() {
-    if (!visualsReady()) return;
+function baseDensityScale() {
     // Match kiln's normalization: extinction = cs.a * stepSize * maxDim * 0.5
     // where stepSize is in normalized [0,1] volume space and maxDim is in voxels.
     // Equivalent in world-space: density_scale = 0.5 * maxDim / volumeScale,
     // so extinction = cs.a * (0.5 * maxDim / volumeScale) * advance
     //               ≈ cs.a * 0.5 * step_in_voxels  (physically correct per-voxel opacity)
-    const lod0 = lodLevels[0];
-    const maxDim = Math.max(lod0.volumeSize[0], lod0.volumeSize[1], lod0.volumeSize[2]);
-    const baseScale = 0.5 * maxDim / Math.max(volumeScale, 1e-9);
-    const multiplier = Math.pow(10, densityScaleExp / 10);
-    eachVolume(v => { if (v.setDensityScale) v.setDensityScale(baseScale * multiplier); });
-    const displayMult = multiplier < 10 ? multiplier.toFixed(2) : multiplier.toFixed(1);
-    document.getElementById('density-scale-value').textContent = displayMult + '×';
+    return 0.5 * Math.max(...lodLevels[0].volumeSize) / Math.max(volumeScale, 1e-9);
 }
 
 // Mouse controls
@@ -519,12 +493,8 @@ canvas.addEventListener('wheel', e => {
 // Keyboard
 document.addEventListener('keydown', e => {
     if ((e.key === 'd' || e.key === 'D') && visualsReady()) {
-        debugMode = !debugMode;
-        atlasDebugMode = false; stepDebugMode = false;
-        eachVolume(v => { if (v.setDebugMode) v.setDebugMode(debugMode); });
-        document.getElementById('debug-mode').checked = debugMode;
-        document.getElementById('atlas-debug-mode').checked = false;
-        document.getElementById('step-debug-mode').checked = false;
+        debug = debug === 'lodTint' ? null : 'lodTint';
+        applyRendering();
     }
 });
 
@@ -635,7 +605,6 @@ async function loadDataset(datasetKey) {
         viewer.setCameraTarget(volumeCenter[0], volumeCenter[1], volumeCenter[2]);
 
         // Reset controls before createVisual
-        densityScaleExp = 0;
         document.getElementById('density-scale').value = 0;
         windowCenter = 0.5; windowWidth = 1.0; contrastCeiling = 1.0;
         document.getElementById('contrast-ceiling').value = '1.000';
@@ -648,7 +617,7 @@ async function loadDataset(datasetKey) {
         createVisual();
 
         // Enable controls
-        ['lod-bias','render-mode','contrast-min','contrast-max','contrast-ceiling','auto-contrast-btn','step-size','density-scale','debug-mode','atlas-debug-mode','step-debug-mode'].forEach(id => {
+        ['lod-bias','render-mode','contrast-min','contrast-max','contrast-ceiling','auto-contrast-btn','step-size','density-scale'].forEach(id => {
             const el = document.getElementById(id);
             if (el) { el.disabled = false; el.removeAttribute('disabled'); }
         });
@@ -693,10 +662,7 @@ document.getElementById('contrast-ceiling').addEventListener('change', e => {
 document.getElementById('auto-contrast-btn').addEventListener('click', autoContrast);
 
 document.getElementById('step-size').addEventListener('input', applyStepSize);
-document.getElementById('density-scale').addEventListener('input', e => {
-    densityScaleExp = parseInt(e.target.value);
-    applyDensityScale();
-});
+document.getElementById('density-scale').addEventListener('input', applyRendering);
 document.getElementById('vram-budget').addEventListener('change', () => {
     // Recreate the visuals with the new tile budget when a dataset is loaded.
     if (visualsReady() && lodLevels.length > 0) createVisual();
@@ -704,37 +670,18 @@ document.getElementById('vram-budget').addEventListener('change', () => {
 
 document.getElementById('render-mode').addEventListener('change', e => {
     currentMode = e.target.value;
-    if (visualsReady() && lodLevels.length > 0) createVisual();
+    applyRendering();
 });
 
-document.getElementById('attenuation').addEventListener('input', applyAttenuation);
-document.getElementById('iso-threshold').addEventListener('input', applyIsoThreshold);
+document.getElementById('attenuation').addEventListener('input', applyRendering);
+document.getElementById('iso-threshold').addEventListener('input', applyRendering);
 
-document.getElementById('debug-mode').addEventListener('change', e => {
-    debugMode = e.target.checked;
-    if (debugMode) { atlasDebugMode = false; document.getElementById('atlas-debug-mode').checked = false; }
-    eachVolume(v => { if (v.setDebugMode) v.setDebugMode(debugMode); });
-});
-
-document.getElementById('atlas-debug-mode').addEventListener('change', e => {
-    atlasDebugMode = e.target.checked;
-    if (atlasDebugMode) {
-        debugMode = false; stepDebugMode = false;
-        document.getElementById('debug-mode').checked = false;
-        document.getElementById('step-debug-mode').checked = false;
-    }
-    eachVolume(v => { if (v.setAtlasDebugMode) v.setAtlasDebugMode(atlasDebugMode); });
-});
-
-document.getElementById('step-debug-mode').addEventListener('change', e => {
-    stepDebugMode = e.target.checked;
-    if (stepDebugMode) {
-        debugMode = false; atlasDebugMode = false;
-        document.getElementById('debug-mode').checked = false;
-        document.getElementById('atlas-debug-mode').checked = false;
-    }
-    eachVolume(v => { if (v.setStepDebugMode) v.setStepDebugMode(stepDebugMode); });
-});
+for (const [id, name] of [['debug-mode', 'lodTint'], ['atlas-debug-mode', 'atlas'], ['step-debug-mode', 'steps']]) {
+    document.getElementById(id).addEventListener('change', e => {
+        debug = e.target.checked ? name : null;
+        applyRendering();
+    });
+}
 
 // Stats update
 setInterval(() => {

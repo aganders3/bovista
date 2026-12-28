@@ -21,9 +21,8 @@
 //! - **[`Points`]**: Render point clouds with per-point colors
 //! - **[`Lines`]**: Render line segments and wireframes
 //! - **[`Image`]**: Slice-plane rendering through a 3D volume (arbitrary orientation)
-//! - **[`DirectVolume`]**, **[`MipVolume`]**, **[`MinipVolume`]**, **[`AverageVolume`]**,
-//!   **[`IsosurfaceVolume`]**: volume ray marching, one visual per rendering mode
-//! - **[`Volume`]**: any of these, switching between them without loading data again
+//! - **[`Volume`]**: volume ray marching; [`VolumeRendering`] says what it looks like
+//! - **[`LabelVolume`]**: the surface of a 3D segmentation
 //! - **[`Custom`]**: Base for creating custom visualization types
 //!
 //! [`Image`] and the volume visuals share the virtual-texture streaming back-end
@@ -120,7 +119,9 @@ pub use spatial::VolumeGrid;
 pub use visual::{BlendMode, DepthUse, Transform, VertexAttribute, VertexBufferLayout, VertexFormat, Visual};
 pub use visuals::gpu_structs::ClipPlanes;
 pub use visuals::{
-    AverageVolume, Custom, DirectVolume, Image, IsosurfaceVolume, LabelVolume, Labels,
-    Lines, LodLevelConfig, Markers, Mesh, MinipVolume, MipVolume, Points, Segments, Sprites, Volume,
+    Custom, Image, LabelVolume, Labels,
+    Lines, LodLevelConfig, Markers, Mesh, Points, Segments, Sprites, Volume, VolumeDebug,
+    VolumeRendering,
+    SurfaceColor,
     SliceOrientation, SlicePlane,
 };

@@ -34,7 +34,7 @@
 use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Mutex};
 
-use bovista::Volume;
+use bovista::{SurfaceColor, Volume, VolumeDebug, VolumeRendering};
 use winit::keyboard::Key;
 
 #[path = "../../common/app.rs"]
@@ -81,16 +81,6 @@ impl VolumeMode {
             _ => None,
         }
     }
-    /// What bovista calls it.
-    fn rendering(self) -> &'static str {
-        match self {
-            Self::Direct => "translucent",
-            Self::Mip => "mip",
-            Self::Minip => "minip",
-            Self::Average => "average",
-            Self::Iso => "iso",
-        }
-    }
     fn next(self) -> Self {
         match self {
             Self::Direct => Self::Mip,
@@ -128,18 +118,29 @@ struct ResolvedArgs {
 }
 
 impl VolumeRenderer {
+    /// The current mode with its settings.
+    fn rendering(&self) -> VolumeRendering {
+        match self.mode {
+            VolumeMode::Direct => VolumeRendering::Translucent {
+                density_scale: self.base_density * self.density_mult,
+                early_exit_alpha: VolumeRendering::DEFAULT_EARLY_EXIT_ALPHA,
+                debug: self.debug.then_some(VolumeDebug::LodTint),
+            },
+            VolumeMode::Mip => VolumeRendering::Mip { attenuation: self.attenuation, colormap_alpha: false },
+            VolumeMode::Minip => VolumeRendering::Minip { colormap_alpha: false },
+            VolumeMode::Average => VolumeRendering::Average { colormap_alpha: false },
+            VolumeMode::Iso => VolumeRendering::Iso { threshold: self.iso_threshold, color: SurfaceColor::WHITE },
+        }
+    }
+
     /// Apply all current settings to the live volume.
     fn apply_all(&mut self) {
         let Some(vol) = &self.volume else { return };
         let mut v = vol.lock().unwrap();
-        v.set_rendering(self.mode.rendering()).unwrap();
+        v.set_rendering(self.rendering());
         v.set_contrast_limits(self.contrast_min, self.contrast_max);
         v.set_lod_bias(self.lod_bias);
         v.set_relative_step_size(self.step);
-        v.set_density_scale(self.base_density * self.density_mult);
-        v.set_attenuation(self.attenuation);
-        v.set_iso_threshold(self.iso_threshold);
-        v.set_debug_mode(self.debug);
     }
 }
 

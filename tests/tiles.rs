@@ -1,20 +1,28 @@
 //! Which tiles visuals ask for, and what becomes of those they get.
 //!
-//! These need a GPU, though no window. They pass without testing anything if there's none.
+//! These need a GPU, though no window. They pass without testing anything if there's none,
+//! except in CI, which has a software one.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use bovista::visual::CameraInfo;
 use bovista::visuals::gpu_structs::{TileData, TileKey};
 use bovista::visuals::virtual_texture::{push_tile, wanted_sorted, PendingChunks, Wanted};
-use bovista::{Camera, Image, LodLevelConfig, MipVolume, ProjectionMode, Renderer, Scene, Visual, Volume};
+use bovista::{Camera, Image, LodLevelConfig, ProjectionMode, Renderer, Scene, SurfaceColor, Visual, Volume, VolumeDebug, VolumeRendering};
 use glam::Vec3;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 fn renderer() -> Option<Renderer> {
-    let adapter = pollster::block_on(wgpu::Instance::default().request_adapter(&Default::default())).ok()?;
+    // One for all tests, which run in parallel: with one each, the Vulkan loader crashes
+    // now and then.
+    static INSTANCE: LazyLock<wgpu::Instance> = LazyLock::new(Default::default);
+    let adapter = match pollster::block_on(INSTANCE.request_adapter(&Default::default())) {
+        Ok(adapter) => adapter,
+        Err(error) if std::env::var_os("CI").is_some() => panic!("nothing was tested: {error}"),
+        Err(_) => return None,
+    };
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         required_features: adapter.features() & bovista::visuals::OPTIONAL_FEATURES,
         ..Default::default()
@@ -85,7 +93,7 @@ fn volumes_are_as_fine_as_the_screen() {
     for lod in 0..5 {
         // that many voxels of LOD 0 per pixel is one of this level
         let camera = view_of(512, 512 >> lod);
-        let mut volume = MipVolume::new(
+        let mut volume = Volume::new(
             r.device(), r.queue(), FORMAT, r.camera_bind_group_layout(), pyramid(512, 5, 16), 40_000, 1,
         );
         volume.prepare(r.device(), r.queue(), &camera);
@@ -266,12 +274,29 @@ fn a_volume_draws_in_every_rendering() {
     let mut scene = Scene::new();
     scene.add(volume.clone());
     let camera = view_of(64, 64);
-    for rendering in ["translucent", "mip", "minip", "average", "iso"] {
-        volume.lock().unwrap().set_rendering(rendering).unwrap();
+    let translucent = |debug| VolumeRendering::Translucent { density_scale: 0.1, early_exit_alpha: 0.9, debug };
+    for rendering in [
+        translucent(None),
+        translucent(Some(VolumeDebug::LodTint)),
+        translucent(Some(VolumeDebug::Atlas)),
+        translucent(Some(VolumeDebug::Steps)),
+        VolumeRendering::Mip { attenuation: 0.0, colormap_alpha: false },
+        VolumeRendering::Mip { attenuation: 0.0, colormap_alpha: true },
+        VolumeRendering::Mip { attenuation: 0.5, colormap_alpha: false },
+        VolumeRendering::Mip { attenuation: 0.5, colormap_alpha: true },
+        VolumeRendering::Minip { colormap_alpha: false },
+        VolumeRendering::Minip { colormap_alpha: true },
+        VolumeRendering::Average { colormap_alpha: false },
+        VolumeRendering::Average { colormap_alpha: true },
+        VolumeRendering::Iso { threshold: 0.5, color: SurfaceColor::Solid([1.0, 0.5, 0.0]) },
+        VolumeRendering::Iso { threshold: 0.5, color: SurfaceColor::Colormap },
+        VolumeRendering::Iso { threshold: 0.5, color: SurfaceColor::ColormapAlpha },
+    ] {
+        volume.lock().unwrap().set_rendering(rendering);
         r.device().push_error_scope(wgpu::ErrorFilter::Validation);
         scene.prepare(r.device(), r.queue(), &camera);
         r.render(&scene, &color, &depth, wgpu::Color::BLACK);
         let error = pollster::block_on(r.device().pop_error_scope());
-        assert!(error.is_none(), "{rendering}: {error:?}");
+        assert!(error.is_none(), "{rendering:?}: {error:?}");
     }
 }

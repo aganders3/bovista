@@ -1,8 +1,8 @@
 # Volume Renderer
 
-Direct volume rendering via GPU ray marching. Uses `DirectVolume` with the same virtual texture streaming back-end as the slice viewer.
+Direct volume rendering via GPU ray marching. Uses `Volume` with the same virtual texture streaming back-end as the slice viewer.
 
-bovista exposes the other render modes as separate classes — swap `bv.DirectVolume` / `DirectVolume` for any of `MipVolume` (set attenuation > 0 for napari-style attenuated MIP), `MinipVolume`, `AverageVolume`, or `IsosurfaceVolume` (set iso threshold). On the web, each has a matching `viewer.addDirectVolume`/`addMipVolume`/`addMinipVolume`/`addAverageVolume`/`addIsosurfaceVolume` method.
+What it looks like is set with `volume.set_rendering(...)` in Python and `volume.setRendering({ type, ... })` in JavaScript: translucent, MIP (optionally attenuated), minIP, average or isosurface. It can change at any time, and tiles stay loaded.
 
 ## Implementations
 
@@ -32,9 +32,9 @@ import bovista as bv
 viewer = bv.Viewer(800, 600)
 viewer.initialize_with_window(handle, width, height)
 
-volume = bv.DirectVolume(viewer, levels, max_tiles=2000)
+volume = bv.Volume(viewer, levels, max_tiles=2000)
 volume.set_contrast(0.0, 0.3)
-volume.set_density_scale(0.01)
+volume.set_rendering(bv.Translucent(density_scale=0.01))
 volume.set_relative_step_size(1.0)
 viewer.add(volume)
 
@@ -49,11 +49,11 @@ for lod, t, z, y, x, priority in volume.wanted_keys():
 
 ```javascript
 const viewer = await Viewer.new('canvas');
-const volume = new DirectVolume(viewer, levels, 2000);
+const volume = new Volume(viewer, levels, 2000);
 volume.setContrast(0.0, 0.3);
-volume.setDensityScale(0.01);
+volume.setRendering({ type: 'translucent', densityScale: 0.01 });
 volume.setRelativeStepSize(1.0);
-viewer.addDirectVolume(volume);
+viewer.addVolume(volume);
 
 // Pull loop: wantedKeys() is a flat Uint32Array of
 // [lod, t, z, y, x, priority, ...] (6 ints per key), sorted by priority.

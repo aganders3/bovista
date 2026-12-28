@@ -515,7 +515,7 @@ pub struct VolumeUniforms {
     /// Voxel dimensions of the full volume at LOD 0 (x, y, z).
     pub lod0_dims: [u32; 3],
     /// 0=normal DVR, 1=LOD tint + tile wireframe, 2=atlas direct, 3=step heatmap.
-    /// Only honoured by the translucent pipeline (DirectVolume).
+    /// Only honoured by the translucent pipeline .
     pub debug_mode: u32,
     /// Isosurface threshold in contrast-normalised raw units (0..1). Used by fs_iso.
     pub iso_threshold: f32,
@@ -529,10 +529,12 @@ pub struct VolumeUniforms {
     pub orthographic: u32,
     /// View direction in volume-local space (unit length).
     pub view_dir: [f32; 3],
-    /// Isosurface color: 0 = white, 1 = colormap at the surface's value.
+    /// Isosurface color: 0 = `iso_color`, 1 = colormap at the surface's value.
     pub iso_colormap: u32,
     /// Volume-local → world transform.
     pub model: [[f32; 4]; 4],
+    /// Opaque.
+    pub iso_color: [f32; 4],
 }
 
 /// Shared uniforms for tile rendering

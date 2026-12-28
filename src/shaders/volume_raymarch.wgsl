@@ -62,10 +62,12 @@ struct VolumeUniforms {
     /// View direction (unit length). Like vol_min/vol_max and camera_pos, in
     /// the volume's local space, where all of the ray marching happens.
     view_dir: vec3<f32>,
-    /// fs_iso: 0 = white surface, 1 = colormap at the surface's value.
+    /// fs_iso: 0 = iso_color, 1 = colormap at the surface's value.
     iso_colormap: u32,
     /// Local → world transform.
     model: mat4x4<f32>,
+    /// Opaque.
+    iso_color: vec4<f32>,
 }
 
 // ── Group 1: volume state; the rest is in vt_common.wgsl ─────────────────────

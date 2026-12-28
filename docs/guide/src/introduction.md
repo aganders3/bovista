@@ -15,7 +15,7 @@ Bovista is a visualization library for large 3D imaging datasets. The thesis: wr
 It provides:
 
 - **Slice rendering** — arbitrary-orientation plane intersections through 3D volumes, via 3D texture sampling
-- **Volume rendering** — different modes (`DirectVolume` / `MipVolume` / `MinipVolume` / `AverageVolume` / `IsosurfaceVolume`) via GPU ray casting
+- **Volume rendering** — translucent, maximum, minimum, average or isosurface, via GPU ray casting
 - **Virtual texture streaming** — keeps only the visible tiles resident in VRAM, used in both slice
   and volume rendering
 - **Multi-resolution LOD** — coarse-to-fine pyramid; LOD selection by screen-space voxel error

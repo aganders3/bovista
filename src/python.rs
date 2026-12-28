@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use crate::{
     bindings_common::{self, VisualRef},
     BlendMode, Camera, Custom, Image, Labels, Lines, Markers, Mesh, Points, Segments, Sprites, Renderer, Scene, SlicePlane,
-    AverageVolume, DirectVolume, IsosurfaceVolume, LabelVolume, MinipVolume, MipVolume, Volume,
+    LabelVolume, SurfaceColor, Volume, VolumeDebug, VolumeRendering,
     VertexBufferLayout, Visual,
     visuals::gpu_structs::{TileData, TileKey},
     visuals::virtual_texture::push_tile,
@@ -396,12 +396,11 @@ impl PyViewer {
             };
         }
         let inner: Option<VisualRef> = inner_of!(
-            PyPoints, PyLines, PyImage, PyLabels, PyDirectVolume, PyMipVolume, PyMinipVolume,
-            PyAverageVolume, PyIsosurfaceVolume, PyVolume, PyLabelVolume, PyMarkers, PySegments, PyMesh,
-            PySprites, PyCustom,
+            PyPoints, PyLines, PyImage, PyLabels, PyVolume, PyLabelVolume, PyMarkers, PySegments,
+            PyMesh, PySprites, PyCustom,
         );
         let inner = inner.ok_or_else(|| pyo3::exceptions::PyTypeError::new_err(
-            "Expected a visual object (Points, Lines, Image, Labels, *Volume, Markers, Segments, Mesh, Sprites, or Custom)"
+            "Expected a visual object (Points, Lines, Image, Labels, Volume, LabelVolume, Markers, Segments, Mesh, Sprites, or Custom)"
         ))?;
         Ok(match viewport {
             None => self.scene.add(inner),
@@ -923,7 +922,7 @@ fn check_not_colors(atlas_format: wgpu::TextureFormat) -> PyResult<()> {
 }
 
 /// Generate the Python wrapper struct + `#[pymethods]` impl for a
-/// virtual-texture-backed visual (the slice `Image` and every volume mode).
+/// virtual-texture-backed visual (`Image`, `Labels`, `Volume` and `LabelVolume`).
 macro_rules! py_vt_visual {
     // Public arm: default (normalized) u16/u8 packers — full-range → [0, 1].
     (
@@ -1305,79 +1304,139 @@ py_vt_visual!(@full PyLabels, "Labels", Labels,
     }
 );
 
-py_vt_visual!(PyDirectVolume, "DirectVolume", DirectVolume, extra: {
-    /// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
-    fn set_relative_step_size(&self, step: f32) -> PyResult<()> {}
-    /// Per-step extinction multiplier. Higher = denser/more opaque volume.
-    fn set_density_scale(&self, scale: f32) -> PyResult<()> {}
-    /// Front-to-back accumulation cutoff (default 0.95).
-    fn set_early_exit_alpha(&self, alpha: f32) -> PyResult<()> {}
-    /// Enable LOD tinting + wireframes (mode 1). False restores normal DVR.
-    fn set_debug_mode(&self, enabled: bool) -> PyResult<()> {}
-    /// Bypass page table and sample raw atlas (mode 2). False restores normal DVR.
-    fn set_atlas_debug_mode(&self, enabled: bool) -> PyResult<()> {}
-    /// Step-count heatmap (mode 3). False restores normal DVR.
-    fn set_step_debug_mode(&self, enabled: bool) -> PyResult<()> {}
-});
+/// How a `Volume` is drawn, with the settings that has: a `Translucent`, `Mip`, `Minip`,
+/// `Average` or `Iso`, each of which is a class of the module too. They can't be changed,
+/// and compare by value.
+#[pyclass(name = "VolumeRendering", eq)]
+#[derive(Clone, Debug, PartialEq)]
+pub enum PyVolumeRendering {
+    /// Front-to-back alpha compositing. `density_scale` (default 0.01) is the opacity per
+    /// world unit, for the colormap's alpha. Rays stop at the opacity `early_exit_alpha`
+    /// (default 0.9). `debug` is a `VolumeDebug`, to see how it's drawn.
+    #[pyo3(constructor = (
+        density_scale=VolumeRendering::DEFAULT_DENSITY_SCALE,
+        early_exit_alpha=VolumeRendering::DEFAULT_EARLY_EXIT_ALPHA,
+        debug=None,
+    ))]
+    Translucent { density_scale: f32, early_exit_alpha: f32, debug: Option<PyVolumeDebug> },
+    /// Maximum intensity projection. An `attenuation` of more than 0 (the default) makes
+    /// what's near the camera stand out. It's opaque, unless the colormap's alpha counts
+    /// with `colormap_alpha`; it's then drawn around what's inside the volume.
+    #[pyo3(constructor = (attenuation=0.0, colormap_alpha=false))]
+    Mip { attenuation: f32, colormap_alpha: bool },
+    /// Minimum intensity projection. It's opaque, unless the colormap's alpha counts with
+    /// `colormap_alpha`.
+    #[pyo3(constructor = (colormap_alpha=false))]
+    Minip { colormap_alpha: bool },
+    /// Mean intensity along the ray. It's opaque, unless the colormap's alpha counts with
+    /// `colormap_alpha`.
+    #[pyo3(constructor = (colormap_alpha=false))]
+    Average { colormap_alpha: bool },
+    /// The first surface that rays hit, at `threshold`: from 0 to 1 within the contrast
+    /// limits, by default 0.5. `color` is a `SurfaceColor`, by default solid white.
+    #[pyo3(constructor = (threshold=VolumeRendering::DEFAULT_ISO_THRESHOLD, color=PySurfaceColor::Solid { red: 1.0, green: 1.0, blue: 1.0 }))]
+    Iso { threshold: f32, color: PySurfaceColor },
+}
 
-py_vt_visual!(PyMipVolume, "MipVolume", MipVolume, extra: {
-    /// Whether the colormap's alpha counts; if not, the volume is opaque (the default).
-    /// If it does, a MIP is drawn around what's inside it.
-    fn set_colormap_alpha(&self, enabled: bool) -> PyResult<()> {}
-    /// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
-    fn set_relative_step_size(&self, step: f32) -> PyResult<()> {}
-    /// Attenuated-MIP falloff per accumulated normalised density.
-    /// 0.0 = plain MIP; larger = stronger near-camera emphasis.
-    fn set_attenuation(&self, attenuation: f32) -> PyResult<()> {}
-});
-
-py_vt_visual!(PyMinipVolume, "MinipVolume", MinipVolume, extra: {
-    /// Whether the colormap's alpha counts; if not, the volume is opaque (the default).
-    fn set_colormap_alpha(&self, enabled: bool) -> PyResult<()> {}
-    /// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
-    fn set_relative_step_size(&self, step: f32) -> PyResult<()> {}
-});
-py_vt_visual!(PyAverageVolume, "AverageVolume", AverageVolume, extra: {
-    /// Whether the colormap's alpha counts; if not, the volume is opaque (the default).
-    fn set_colormap_alpha(&self, enabled: bool) -> PyResult<()> {}
-    /// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
-    fn set_relative_step_size(&self, step: f32) -> PyResult<()> {}
-});
-
-py_vt_visual!(PyIsosurfaceVolume, "IsosurfaceVolume", IsosurfaceVolume, extra: {
-    /// Whether the colormap's alpha counts; if not, the volume is opaque (the default).
-    fn set_colormap_alpha(&self, enabled: bool) -> PyResult<()> {}
-    /// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
-    fn set_relative_step_size(&self, step: f32) -> PyResult<()> {}
-    /// Isosurface threshold in contrast-normalised raw units (0..1).
-    fn set_iso_threshold(&self, threshold: f32) -> PyResult<()> {}
-    /// Color the surface by its value through the colormap (default: white).
-    fn set_use_colormap(&self, enabled: bool) -> PyResult<()> {}
-});
-
-// Volume: any of the above, switching between them without loading tiles again.
-py_vt_visual!(PyVolume, "Volume", Volume, extra: {
-    /// "translucent", "mip" (default), "minip", "average" or "iso", like the classes for
-    /// each. Tiles stay loaded. The settings below only matter to one rendering.
-    fn set_rendering(&self, name: &str) -> PyResult<()> {
-        bindings_common::with_visual_mut::<Volume, _, _>(&self.inner, |v| v.set_rendering(name))
-            .map_err(pyo3::exceptions::PyTypeError::new_err)?
-            .map_err(pyo3::exceptions::PyValueError::new_err)
+#[pymethods]
+impl PyVolumeRendering {
+    fn __repr__(&self) -> String {
+        let python_bool = |value: &bool| if *value { "True" } else { "False" };
+        match self {
+            Self::Translucent { density_scale, early_exit_alpha, debug } => {
+                let debug = debug.map_or("None".to_owned(), |debug| format!("VolumeDebug.{debug:?}"));
+                format!("Translucent(density_scale={density_scale}, early_exit_alpha={early_exit_alpha}, debug={debug})")
+            }
+            Self::Mip { attenuation, colormap_alpha } => {
+                format!("Mip(attenuation={attenuation}, colormap_alpha={})", python_bool(colormap_alpha))
+            }
+            Self::Minip { colormap_alpha } => format!("Minip(colormap_alpha={})", python_bool(colormap_alpha)),
+            Self::Average { colormap_alpha } => format!("Average(colormap_alpha={})", python_bool(colormap_alpha)),
+            Self::Iso { threshold, color } => format!("Iso(threshold={threshold}, color={})", color.__repr__()),
+        }
     }
-    /// Whether the colormap's alpha counts; if not, the volume is opaque (the default).
-    fn set_colormap_alpha(&self, enabled: bool) -> PyResult<()> {}
+}
+
+impl From<PyVolumeRendering> for VolumeRendering {
+    fn from(rendering: PyVolumeRendering) -> Self {
+        match rendering {
+            PyVolumeRendering::Translucent { density_scale, early_exit_alpha, debug } => {
+                Self::Translucent { density_scale, early_exit_alpha, debug: debug.map(Into::into) }
+            }
+            PyVolumeRendering::Mip { attenuation, colormap_alpha } => Self::Mip { attenuation, colormap_alpha },
+            PyVolumeRendering::Minip { colormap_alpha } => Self::Minip { colormap_alpha },
+            PyVolumeRendering::Average { colormap_alpha } => Self::Average { colormap_alpha },
+            PyVolumeRendering::Iso { threshold, color } => Self::Iso { threshold, color: color.into() },
+        }
+    }
+}
+
+/// The color of an `Iso` surface: `SurfaceColor.Solid(red, green, blue)`,
+/// `SurfaceColor.Colormap()` or `SurfaceColor.ColormapAlpha()`.
+#[pyclass(name = "SurfaceColor", eq)]
+#[derive(Clone, Debug, PartialEq)]
+pub enum PySurfaceColor {
+    /// The same everywhere. Red, green and blue are from 0 to 1, and taken like those of a
+    /// colormap: as linear light, unless `set_display_colors` is on.
+    Solid { red: f32, green: f32, blue: f32 },
+    /// That of its value in the colormap, but opaque.
+    Colormap {},
+    /// The same, as opaque as the colormap says.
+    ColormapAlpha {},
+}
+
+#[pymethods]
+impl PySurfaceColor {
+    fn __repr__(&self) -> String {
+        match self {
+            Self::Solid { red, green, blue } => format!("SurfaceColor.Solid(red={red}, green={green}, blue={blue})"),
+            Self::Colormap {} => "SurfaceColor.Colormap()".to_owned(),
+            Self::ColormapAlpha {} => "SurfaceColor.ColormapAlpha()".to_owned(),
+        }
+    }
+}
+
+impl From<PySurfaceColor> for SurfaceColor {
+    fn from(color: PySurfaceColor) -> Self {
+        match color {
+            PySurfaceColor::Solid { red, green, blue } => Self::Solid([red, green, blue]),
+            PySurfaceColor::Colormap {} => Self::Colormap,
+            PySurfaceColor::ColormapAlpha {} => Self::ColormapAlpha,
+        }
+    }
+}
+
+/// What a `Translucent` volume shows instead, to see how it's drawn.
+#[pyclass(name = "VolumeDebug", eq, eq_int, frozen, hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PyVolumeDebug {
+    /// Tiles have a wireframe, and a tint for their level of detail.
+    LodTint = 1,
+    /// The atlas as it is, without the page table.
+    Atlas = 2,
+    /// How many steps each ray takes.
+    Steps = 3,
+}
+
+impl From<PyVolumeDebug> for VolumeDebug {
+    fn from(debug: PyVolumeDebug) -> Self {
+        match debug {
+            PyVolumeDebug::LodTint => Self::LodTint,
+            PyVolumeDebug::Atlas => Self::Atlas,
+            PyVolumeDebug::Steps => Self::Steps,
+        }
+    }
+}
+
+py_vt_visual!(PyVolume, "Volume", Volume, extra: {
+    /// What it looks like: `Translucent(...)`, `Mip(...)` (the default), `Minip()`,
+    /// `Average()` or `Iso(...)`. Tiles stay loaded.
+    fn set_rendering(&self, rendering: PyVolumeRendering) -> PyResult<()> {
+        bindings_common::with_visual_mut::<Volume, _, _>(&self.inner, |v| v.set_rendering(rendering.into()))
+            .map_err(pyo3::exceptions::PyTypeError::new_err)
+    }
     /// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
     fn set_relative_step_size(&self, step: f32) -> PyResult<()> {}
-    /// translucent: per-step extinction multiplier.
-    fn set_density_scale(&self, scale: f32) -> PyResult<()> {}
-    /// translucent: opacity at which rays stop.
-    fn set_early_exit_alpha(&self, alpha: f32) -> PyResult<()> {}
-    /// mip: falloff per accumulated normalised density.
-    fn set_attenuation(&self, attenuation: f32) -> PyResult<()> {}
-    /// iso: threshold in contrast-normalised raw units (0..1).
-    fn set_iso_threshold(&self, threshold: f32) -> PyResult<()> {}
-    /// iso: color the surface by its value through the colormap (default: white).
-    fn set_use_colormap(&self, enabled: bool) -> PyResult<()> {}
 });
 
 // LabelVolume: 3D segmentation as a first-hit isosurface colored per label.
@@ -1747,12 +1806,13 @@ fn bovista(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyLines>()?;
     m.add_class::<PyImage>()?;
     m.add_class::<PyLabels>()?;
-    m.add_class::<PyDirectVolume>()?;
-    m.add_class::<PyMipVolume>()?;
     m.add_class::<PyVolume>()?;
-    m.add_class::<PyMinipVolume>()?;
-    m.add_class::<PyAverageVolume>()?;
-    m.add_class::<PyIsosurfaceVolume>()?;
+    m.add_class::<PyVolumeDebug>()?;
+    m.add_class::<PyVolumeRendering>()?;
+    m.add_class::<PySurfaceColor>()?;
+    for name in ["Translucent", "Mip", "Minip", "Average", "Iso"] {
+        m.add(name, m.py().get_type_bound::<PyVolumeRendering>().getattr(name)?)?;
+    }
     m.add_class::<PyLabelVolume>()?;
     m.add_class::<PyMarkers>()?;
     m.add_class::<PySegments>()?;
