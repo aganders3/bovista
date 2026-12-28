@@ -57,6 +57,11 @@ impl Labels {
         atlas_count: usize,
         atlas_format: wgpu::TextureFormat,
     ) -> Self {
+        // IDs are read as they are, not scaled like R16Unorm does.
+        let atlas_format = match atlas_format {
+            wgpu::TextureFormat::R16Float => wgpu::TextureFormat::R16Float,
+            _ => wgpu::TextureFormat::R32Float,
+        };
         let mut inner = Image::with_format(
             device,
             queue,

@@ -47,7 +47,7 @@ class BovistaLabelsLayer(BovistaScalarFieldLayer):
             self._on_data_change()
             return
         for level, z, y, x in source.chunks_touching(event.offset, event.data.shape):
-            self._push(self._visual, (level, self._slice_id, z, y, x), source.read(level, z, y, x))
+            self._push(self._visual, source, (level, self._slice_id, z, y, x))
         self.update()
 
     def _apply_colors(self, visual: Any) -> None:

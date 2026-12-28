@@ -141,8 +141,11 @@ impl Image {
         )
     }
 
-    /// Like [`Image::new`], choosing the atlas voxel format (`R16Float` or
-    /// `R32Float`). Tiles pushed later must use the same format.
+    /// Like [`Image::new`], choosing the atlas voxel format: `R16Float`,
+    /// `R32Float` or `R16Unorm`. The latter holds u16 data, and contrast limits are
+    /// in its units; devices without it get `R32Float`. `Rgba8Unorm` and `Rgba16Float`
+    /// hold colors: see [`ColorMode::Rgba`]. Tiles pushed later must have
+    /// the format that [`Image::atlas_format`] returns.
     #[allow(clippy::too_many_arguments)]
     pub fn with_format(
         device: &wgpu::Device,
@@ -160,7 +163,9 @@ impl Image {
             (1, 1, 1)
         };
 
+        let atlas_format = VirtualTextureData::supported_format(device, atlas_format);
         let vt = VirtualTextureData::new(device, lod_levels, max_tiles, atlas_count, atlas_format);
+        let color_mode = if vt.holds_colors() { ColorMode::Rgba } else { ColorMode::Intensity };
 
         let colormap = ColormapLut::new(
             device,
@@ -265,7 +270,7 @@ impl Image {
             contrast_limits: (0.0, 1.0),
             debug_mode: false,
             blend_mode: BlendMode::Normal,
-            color_mode: ColorMode::Intensity,
+            color_mode,
             label_seed: 0.0,
             display_colors: false,
             interpolate: false,
@@ -373,6 +378,11 @@ impl Image {
     /// Set contrast limits for display
     pub fn set_contrast_limits(&mut self, min: f32, max: f32) {
         self.contrast_limits = (min, max);
+    }
+
+    /// Voxel format of the atlas, which tiles must have.
+    pub fn atlas_format(&self) -> wgpu::TextureFormat {
+        self.vt.atlas_format
     }
 
     /// Get the current contrast limits
@@ -515,8 +525,8 @@ impl Visual for Image {
             atlas_tile_pitch_y: 1.0 / vt.atlas_rows as f32,
             atlas_tile_pitch_z: 1.0 / vt.atlas_layers as f32,
             lod_count: vt.levels.len().min(VT_MAX_LODS) as u32,
-            contrast_min: self.contrast_limits.0,
-            contrast_max: self.contrast_limits.1,
+            contrast_min: self.contrast_limits.0 / vt.value_scale(),
+            contrast_max: self.contrast_limits.1 / vt.value_scale(),
             debug_mode: self.debug_mode as u32,
             page_table_width: vt.page_table.width,
             target_lod: vt.cached_ideal_lod as u32,
@@ -527,7 +537,8 @@ impl Visual for Image {
             display_colors: self.display_colors as u32,
             interpolate: self.interpolate as u32,
             clip_count: self.clip_planes.len() as u32,
-            _pad: [0; 2],
+            apron: 0,
+            _pad: 0,
             lods: vt.lod_infos(),
             clip_planes: self.clip_planes.in_volume_uv(&vol_aabb),
         };

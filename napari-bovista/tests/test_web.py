@@ -85,11 +85,11 @@ def test_chunks_are_sent_when_the_page_wants_them(show, qtbot):
     page = show(viewer)
     page.next_frame(qtbot)
     assert list(page.visuals.values()) == ['Image']
-    assert not page.calls('set_chunk_data_f32')
+    assert not page.calls('set_chunk_data_u16')
 
     ((visual_id, _),) = page.frames[-1]['scene']['visuals']
     page.next_frame(qtbot, {str(visual_id): [0, 0, 0, 0, 0, 0]})
-    ((*_, args),) = page.calls('set_chunk_data_f32')
+    ((*_, args),) = page.calls('set_chunk_data_u16')
     assert args[:5] == [0, 0, 0, 0, 0]
     np.testing.assert_array_equal(args[5][0], data)
 

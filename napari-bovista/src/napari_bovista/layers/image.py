@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-from napari.utils.notifications import show_warning
 
 from napari_bovista.layers.scalar_field import BovistaScalarFieldLayer
 
@@ -24,9 +23,13 @@ def to_uint8(colors: np.ndarray) -> np.ndarray:
     """Colors in 0-255, from any dtype's usual range (0-1 for floats)."""
     if colors.dtype == np.uint8:
         return colors
-    if colors.dtype.kind in 'iu':
-        colors = colors / np.iinfo(colors.dtype).max
+    colors = colors / color_scale(colors.dtype)
     return np.round(np.clip(colors.astype(np.float32), 0, 1) * 255).astype(np.uint8)
+
+
+def color_scale(dtype: np.dtype) -> float:
+    """What stands for full brightness (and opacity) in RGB(A) data."""
+    return float(np.iinfo(dtype).max) if dtype.kind in 'iu' else 1.0
 
 
 def colormap_table(layer: Any) -> np.ndarray:
@@ -35,10 +38,15 @@ def colormap_table(layer: Any) -> np.ndarray:
     return np.round(np.asarray(colors) * 255).clip(0, 255).astype(np.uint8)
 
 
+def tone_table(layer: Any) -> np.ndarray:
+    """Like ``colormap_table`` for RGB(A) layers, which only have a gamma."""
+    levels = np.round(np.linspace(0, 1, 256) ** float(layer.gamma) * 255).astype(np.uint8)
+    return np.column_stack([levels, levels, levels, np.full(256, 255, np.uint8)])
+
+
 class BovistaImageLayer(BovistaScalarFieldLayer):
     def __init__(self, layer: Any) -> None:
         super().__init__(layer)
-        self._warned_about_rgb_volume = False
         events = layer.events
         for emitter in (
             events.contrast_limits, events.gamma, events.iso_threshold, events.attenuation,
@@ -47,36 +55,25 @@ class BovistaImageLayer(BovistaScalarFieldLayer):
             emitter.connect(self._on_appearance_change)
 
     def _visual_class(self) -> str | None:
-        if self.layer.rgb:
-            if self._is_volume() and str(self.layer.depiction) != 'plane':
-                self._warn_about_rgb_volume()
-                return None
-            return 'Image'
-        if self.layer._slice_input.ndisplay == 2 or str(self.layer.depiction) == 'plane':
+        in_3d = self._is_volume() if self.layer.rgb else self.layer._slice_input.ndisplay == 3
+        if not in_3d or str(self.layer.depiction) == 'plane':
             return 'Image'
         return _VOLUME_CLASSES[str(self.layer.rendering)]
 
     def _is_volume(self) -> bool:
         return len(self.layer._slice_input.displayed) == 3
 
-    def _warn_about_rgb_volume(self) -> None:
-        if not self._warned_about_rgb_volume:
-            self._warned_about_rgb_volume = True
-            show_warning(
-                f"The bovista backend can't render RGB volumes; '{self.layer.name}' "
-                "is only visible in 2D or with 'plane' depiction."
-            )
-
-    def _create_visual(self, gpu: Any, class_name: str, geometry: Any) -> None:
-        super()._create_visual(gpu, class_name, geometry)
-        if self.layer.rgb:
-            self._visual.set_rgba(True)
-
-    def _push(self, visual: Any, key: Any, data: np.ndarray) -> None:
-        if self.layer.rgb:
+    def _push(self, visual: Any, source: Any, key: Any) -> None:
+        if not self.layer.rgb:
+            super()._push(visual, source, key)
+            return
+        level, _, z, y, x = key
+        data = source.read(level, z, y, x)
+        if source.geometry.atlas_format == 'rgba8unorm':
             visual.set_chunk_data_rgba8(*key, np.ascontiguousarray(to_uint8(data)))
         else:
-            super()._push(visual, key, data)
+            data = np.divide(data, color_scale(data.dtype), dtype=np.float32, casting='unsafe')
+            visual.set_chunk_data_rgba_f32(*key, np.ascontiguousarray(data))
 
     def _slice_values(self) -> np.ndarray:
         # not ``.view``, which napari may rescale to suit OpenGL
@@ -89,14 +86,24 @@ class BovistaImageLayer(BovistaScalarFieldLayer):
         low, high = (float(c) for c in layer.contrast_limits)
         if high <= low:
             high = low + np.finfo(np.float32).eps * max(1.0, abs(low))
-        visual.set_contrast(low, high)
+        if layer.rgb:
+            scale = color_scale(np.dtype(layer.dtype))
+            visual.set_contrast(low / scale, high / scale)
+        else:
+            visual.set_contrast(low, high)
         # linear stands in for napari's other filters
         in_3d = layer._slice_input.ndisplay == 3
         visual.set_interpolation(str(layer.interpolation3d if in_3d else layer.interpolation2d) != 'nearest')
 
-        colors = colormap_table(layer)
+        colors = tone_table(layer) if layer.rgb else colormap_table(layer)
         if class_name == 'DirectVolume':
-            colors[:, 3] = np.round(colors[:, 3] * np.linspace(0, 1, 256))  # brighter is denser
+            levels = np.linspace(0, 1, 256)
+            if not layer.rgb:
+                colors[:, 3] = np.round(colors[:, 3] * levels)  # brighter is denser
+            elif np.shape(layer.data[0] if layer.multiscale else layer.data)[-1] == 3:
+                # the same, but bovista takes these as opacities, not densities
+                colors[:, 3] = np.round(255 * (1 - np.exp(-levels)))
+            # and with an alpha channel, that says how opaque each voxel is
             visual.set_density_scale(1.0)
             # where rays stop shows as rings in smooth data if it's any earlier
             visual.set_early_exit_alpha(0.995)
