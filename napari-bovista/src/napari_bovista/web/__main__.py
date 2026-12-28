@@ -99,6 +99,9 @@ def main() -> None:
 
     signal.signal(signal.SIGINT, lambda *_: app.quit())
     signal.signal(signal.SIGTERM, lambda *_: app.quit())
+    # when the terminal closes, unless nohup says to go on
+    if hasattr(signal, 'SIGHUP') and signal.getsignal(signal.SIGHUP) is not signal.SIG_IGN:
+        signal.signal(signal.SIGHUP, lambda *_: app.quit())
     timer = QTimer()  # Python only handles signals when it gets to run
     timer.timeout.connect(lambda: None)
     timer.start(200)

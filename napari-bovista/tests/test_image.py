@@ -191,6 +191,63 @@ def test_failing_chunks_dont_break_the_viewer(qtbot, viewer):
     assert shoot(viewer)[100, 150].tolist() == [255, 255, 255]  # from the coarse level
 
 
+def test_failed_chunks_are_tried_again_later(qtbot, viewer):
+    fails = [True]
+
+    def load(block):
+        if fails[0]:
+            raise OSError('timeout')
+        return block
+
+    fine = da.ones((2, 100, 100), chunks=100, dtype='f4').map_blocks(load, dtype='f4', meta=np.empty((0,) * 3, 'f4'))
+    layer = viewer.add_image([fine, da.zeros((2, 50, 50), dtype='f4')], multiscale=True, contrast_limits=(0, 1))
+    viewer.dims.set_point(0, 0)
+    viewer.scene.camera.zoom = 4
+    shoot(viewer)
+    adapter = canvas_of(viewer).layer_to_visual[layer]
+    with pytest.warns(UserWarning, match='timeout'):
+        qtbot.waitUntil(lambda: bool(adapter._failed) and all(f.done() for f in adapter._loading.values()))
+    fails[0] = False
+    for z in (1, 0):
+        viewer.dims.set_point(0, z)
+        wait_until_loaded(qtbot, viewer)
+    assert shoot(viewer)[100, 150].tolist() == [255, 255, 255]
+
+
+def test_moving_within_a_slice_loads_nothing(qtbot, viewer):
+    data = np.ones((4, 100, 100), 'f4')
+    layer = viewer.add_image([data, data[:, ::2, ::2]], multiscale=True, scale=(5, 1, 1), contrast_limits=(0, 1))
+    viewer.add_points(np.zeros((1, 3)))  # has smaller steps
+    viewer.dims.set_point(0, 4)
+    wait_until_loaded(qtbot, viewer)
+    adapter = canvas_of(viewer).layer_to_visual[layer]
+    before = adapter._slice_id
+    viewer.dims.set_point(0, 6)
+    wait_until_loaded(qtbot, viewer)
+    assert adapter._slice_id == before
+    layer.refresh()  # the data may have changed
+    wait_until_loaded(qtbot, viewer)
+    assert adapter._slice_id != before
+
+
+def test_flat_data_is_as_sharp_in_3d(viewer_3d, monkeypatch):
+    """Its chunks are smaller there, so more of them are needed."""
+    from napari_bovista.layers import scalar_field
+
+    limits = []
+
+    def new_visual(gpu, name, levels, max_chunks, original=scalar_field.new_visual, **kwargs):
+        limits.append(max_chunks)
+        return original(gpu, name, levels, max_chunks, **kwargs)
+
+    monkeypatch.setattr(scalar_field, 'new_visual', new_visual)
+    layer = viewer_3d.add_image(np.zeros((2048, 2048), np.uint8))
+    shoot(viewer_3d)
+    count = canvas_of(viewer_3d).layer_to_visual[layer]._source.geometry.tile_count
+    assert count > 1024
+    assert limits == [count]
+
+
 def test_coarse_data_shows_while_loading(qtbot, viewer):
     from threading import Event
 

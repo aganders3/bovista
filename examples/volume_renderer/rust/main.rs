@@ -34,7 +34,7 @@
 use std::sync::{Arc, Mutex};
 
 use bovista::prelude::*;
-use bovista::{AtlasOptions, SurfaceColor, Volume, VolumeDebug, VolumeRendering};
+use bovista::{AtlasOptions, Volume, VolumeDebug, VolumeRendering};
 use winit::keyboard::Key;
 
 #[path = "../../common/app.rs"]
@@ -47,8 +47,11 @@ mod cli;
 mod loader;
 #[path = "../../common/ome_zarr.rs"]
 mod ome_zarr;
+#[path = "../../common/volume_mode.rs"]
+mod volume_mode;
 
 use app::{BuildCtx, ExampleApp, FrameCtx, SecondaryButton};
+use volume_mode::{VolumeMode, VolumeSettings};
 
 const DEFAULT_ZARR: &str =
     "https://ome-zarr-scivis.s3.us-east-1.amazonaws.com/v0.5/96x2/beechnut.ome.zarr";
@@ -59,36 +62,14 @@ const DEFAULT_ZARR: &str =
 /// interactively (right/middle-drag = window/level, `F`/`G` = floor).
 const DEFAULT_CONTRAST_FLOOR: f32 = 0.15;
 
-// ── Mode dispatch ───────────────────────────────────────────────────────────
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-enum VolumeMode {
-    Direct,
-    Mip,
-    Minip,
-    Average,
-    Iso,
-}
-
-impl VolumeMode {
-    fn parse(s: &str) -> Option<Self> {
-        match s {
-            "direct" => Some(Self::Direct),
-            "mip" => Some(Self::Mip),
-            "minip" => Some(Self::Minip),
-            "average" => Some(Self::Average),
-            "iso" | "isosurface" => Some(Self::Iso),
-            _ => None,
-        }
-    }
-    fn next(self) -> Self {
-        match self {
-            Self::Direct => Self::Mip,
-            Self::Mip => Self::Minip,
-            Self::Minip => Self::Average,
-            Self::Average => Self::Iso,
-            Self::Iso => Self::Direct,
-        }
+/// The one that `M` changes to.
+fn mode_after(mode: VolumeMode) -> VolumeMode {
+    match mode {
+        VolumeMode::Direct => VolumeMode::Mip,
+        VolumeMode::Mip => VolumeMode::Minip,
+        VolumeMode::Minip => VolumeMode::Average,
+        VolumeMode::Average => VolumeMode::Iso,
+        VolumeMode::Iso => VolumeMode::Direct,
     }
 }
 
@@ -120,17 +101,12 @@ struct ResolvedArgs {
 impl VolumeRenderer {
     /// The current mode with its settings.
     fn rendering(&self) -> VolumeRendering {
-        match self.mode {
-            VolumeMode::Direct => VolumeRendering::Translucent {
-                density_scale: self.base_density * self.density_mult,
-                early_exit_alpha: VolumeRendering::DEFAULT_EARLY_EXIT_ALPHA,
-                debug: self.debug.then_some(VolumeDebug::LodTint),
-            },
-            VolumeMode::Mip => VolumeRendering::Mip { attenuation: self.attenuation, colormap_alpha: false },
-            VolumeMode::Minip => VolumeRendering::Minip { colormap_alpha: false },
-            VolumeMode::Average => VolumeRendering::Average { colormap_alpha: false },
-            VolumeMode::Iso => VolumeRendering::Iso { threshold: self.iso_threshold, color: SurfaceColor::WHITE },
-        }
+        self.mode.rendering(&VolumeSettings {
+            density_scale: self.base_density * self.density_mult,
+            debug: self.debug.then_some(VolumeDebug::LodTint),
+            attenuation: self.attenuation,
+            iso_threshold: self.iso_threshold,
+        })
     }
 
     /// Apply all current settings to the live volume.
@@ -148,17 +124,10 @@ impl ExampleApp for VolumeRenderer {
     fn build(&mut self, ctx: &mut BuildCtx) {
         // Density scales with voxel-to-world ratio so the same opacity works at
         // any voxel size. Matches the Python example's auto-density heuristic.
-        let lod0 = &self.setup.lods[0];
-        let voxel_min = lod0
-            .voxel_size
-            .0
-            .min(lod0.voxel_size.1)
-            .min(lod0.voxel_size.2)
-            .max(1e-9);
-        self.base_density = 0.5 / voxel_min;
+        self.base_density = volume_mode::base_density(self.setup.lods[0].voxel_size);
 
         let atlas = AtlasOptions { count: self.args.atlas_count, ..AtlasOptions::new(self.args.cache) };
-        let volume = Volume::new(ctx.renderer, self.setup.lods.clone(), atlas);
+        let volume = Volume::new(ctx.renderer, self.setup.lods.clone(), atlas).expect("a usable dataset");
         *self.setup.pending_slot.lock().unwrap() = Some(volume.pending_chunks());
         *self.setup.wanted_slot.lock().unwrap() = Some(volume.wanted_handle());
         let volume = Arc::new(Mutex::new(volume));
@@ -181,7 +150,7 @@ impl ExampleApp for VolumeRenderer {
         let Some(ch) = app::char_key(key) else { return };
         match ch {
             'm' | 'M' => {
-                self.mode = self.mode.next();
+                self.mode = mode_after(self.mode);
                 self.apply_all();
                 println!("[volume] mode → {:?}", self.mode);
             }
@@ -325,11 +294,7 @@ fn main() {
     loader::cap_rayon_pool();
 
     let zarr = args.zarr_or(DEFAULT_ZARR);
-    let mode = args
-        .mode
-        .as_deref()
-        .and_then(VolumeMode::parse)
-        .unwrap_or(VolumeMode::Direct);
+    let mode = VolumeMode::from_flag(args.mode.as_deref());
     println!("[volume] OME-Zarr source: {} (mode {:?})", zarr, mode);
     let max_inflight = args.resolved_max_inflight();
 

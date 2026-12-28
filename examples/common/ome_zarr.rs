@@ -3,9 +3,8 @@
 //! the multiscales metadata, and serves tile reads on a small worker pool.
 //! Tiles are normalized to R16Float [0, 1].
 //!
-//! Decoupled from any example-specific state: the current timepoint is read
-//! through a passed-in `Arc<AtomicU32>`, and per-tile diagnostics fire through
-//! an optional `TileHook` callback (default: no-op).
+//! Decoupled from any example-specific state: per-tile diagnostics go to a
+//! `TileHook`, which can be `noop_hook()`.
 //!
 //! This module is `#[path]`-included into each example binary and is fully
 //! self-contained (no `super::`).

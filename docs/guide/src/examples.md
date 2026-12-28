@@ -23,3 +23,10 @@ Direct volume rendering with selectable projection modes — DVR, MIP, MinIP, av
 <a href="https://github.com/aganders3/bovista/tree/main/examples/volume_renderer">Source &amp; README →</a>
 </div>
 </div>
+
+## More
+
+- [`labels_viewer`](https://github.com/aganders3/bovista/tree/main/examples/labels_viewer), in Python: label images as slices and as surfaces
+- [`remote_volume_renderer`](https://github.com/aganders3/bovista/tree/main/examples/remote_volume_renderer), in Rust: draws without a window, and streams the frames to a browser as video
+
+The [examples' README](https://github.com/aganders3/bovista/tree/main/examples) has how to run all of them, their options, and the datasets.

@@ -34,18 +34,22 @@ def title(value: Any) -> str:
     return _NAMES.get(value, value.replace('_', ' ').capitalize())
 
 
+def _hex(rgb: Any) -> str:
+    return '#' + ''.join(f'{c:02x}' for c in rgb)
+
+
 def to_hex(color: Any) -> str:
     from napari.utils.colormaps.standardize_color import transform_color
 
     rgb = np.round(np.asarray(transform_color(color))[0, :3] * 255).astype(int)
-    return '#' + ''.join(f'{c:02x}' for c in rgb)
+    return _hex(rgb)
 
 
 def gradient(colormap: Any, stops: int = 12) -> list[str]:
     """Colors from low to high, over black."""
     colors = np.asarray(colormap.map(np.linspace(0, 1, stops)))
     rgb = np.round(255 * (colors[:, :3] * colors[:, 3:]).clip(0, 1)).astype(int)
-    return ['#' + ''.join(f'{c:02x}' for c in color) for color in rgb]
+    return [_hex(color) for color in rgb]
 
 
 def describe_colormap(colormap: Any) -> dict[str, Any]:

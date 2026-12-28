@@ -1,32 +1,32 @@
-// Virtual-texture page table backed by a wgpu Rgba32Uint 2D-array texture.
-//
-// Layout:
-//   - One array layer per LOD level.
-//   - Width  = max_linear rounded up to a power of two (which volume_raymarch.wgsl
-//     relies on), at most max_texture_dimension_2d.
-//   - Height = ceil(max_linear / width).
-//   - Each texel encodes a single tile. Green and blue hold its lowest and highest
-//     value (f32 bits), so that ray marching can skip it. Alpha is the position of
-//     its slot in the atlas, in slots: 8 bits x, 8 bits y, 16 bits z. Red:
-//       bit 31     : resident
-//       bits 29-30 : atlas_id (2 bits, 0..=3) — which of up to MAX_ATLAS_COUNT
-//                    physical atlas textures holds this tile's voxel data
-//       bits 16-28 : timepoint `t` (13 bits, 0..=8191)
-//       bits  0-15 : atlas slot index (16 bits, 0..=65535)
-//     The shader compares the texel's t against a `desired_t` uniform; a
-//     mismatch is treated identically to non-resident, so the LOD fallback
-//     walks to a coarser tile rather than displaying stale-t data.
-//
-// Coordinate mapping (must match the shader):
-//   linear_index = tz * gy * gx + ty * gx + tx
-//   texel_x = linear_index % width
-//   texel_y = linear_index / width
-//
-// The page table is sampled via `textureLoad` (exact-index, no filtering)
-// while the atlas is read via `textureSampleLevel` (Nearest filter for
-// data fidelity, but with linear blending available if we ever want it).
+//! Virtual-texture page table backed by a wgpu Rgba32Uint 2D-array texture.
+//!
+//! ```text
+//! Layout:
+//!   - One array layer per LOD level.
+//!   - Width  = max_linear rounded up to a power of two (which the shaders rely
+//!     on), at most max_texture_dimension_2d.
+//!   - Height = ceil(max_linear / width).
+//!   - Each texel encodes a single tile. Green and blue hold its lowest and highest
+//!     value (f32 bits), so that ray marching can skip it. Alpha is the position of
+//!     its slot in the atlas, in slots: 8 bits x, 8 bits y, 16 bits z. Red:
+//!       bit 31     : resident
+//!       bits 29-30 : atlas_id (2 bits, 0..=3) — which of up to MAX_ATLAS_COUNT
+//!                    physical atlas textures holds this tile's voxel data
+//!       bits  0-28 : timepoint `t`
+//!     The shader compares the texel's t against a `desired_t` uniform; a
+//!     mismatch is treated identically to non-resident, so the LOD fallback
+//!     walks to a coarser tile rather than displaying stale-t data.
+//!
+//! Coordinate mapping (must match the shader):
+//!   linear_index = tz * gy * gx + ty * gx + tx
+//!   texel_x = linear_index % width
+//!   texel_y = linear_index / width
+//! ```
 
 use crate::visuals::virtual_texture::LodLevelConfig;
+
+/// The last timepoint that fits in an entry.
+pub const MAX_TIMEPOINT: u32 = (1 << 29) - 1;
 
 pub struct PageTable {
     pub texture: wgpu::Texture,
@@ -38,6 +38,18 @@ pub struct PageTable {
 }
 
 impl PageTable {
+    /// The longest row of tiles: a power of two, which the shaders rely on.
+    fn max_width(device: &wgpu::Device) -> u32 {
+        1 << device.limits().max_texture_dimension_2d.ilog2()
+    }
+
+    /// How many tiles a level can have.
+    pub fn max_tiles(device: &wgpu::Device) -> u64 {
+        let height = device.limits().max_texture_dimension_2d;
+        u64::from(Self::max_width(device)) * u64::from(height)
+    }
+
+    /// No level may have more than [`Self::max_tiles`].
     pub fn new(device: &wgpu::Device, levels: &[LodLevelConfig]) -> Self {
         assert!(!levels.is_empty(), "PageTable requires at least one LOD level");
 
@@ -50,8 +62,7 @@ impl PageTable {
             max_linear = max_linear.max(gz * gy * gx);
         }
 
-        let max_dim = device.limits().max_texture_dimension_2d;
-        let pt_width  = max_linear.next_power_of_two().min(1 << max_dim.ilog2());
+        let pt_width  = max_linear.next_power_of_two().min(Self::max_width(device));
         let pt_height = max_linear.div_ceil(pt_width);
         let num_lods  = levels.len() as u32;
 
@@ -92,15 +103,12 @@ impl PageTable {
     /// explicit clearing on every desired_t change.
     #[allow(clippy::too_many_arguments)]
     pub fn update(&self, queue: &wgpu::Queue, lod: usize, tz: u32, ty: u32, tx: u32,
-                  atlas_id: u32, t: u32, slot: u32, slot_position: [u32; 3], range: (f32, f32)) {
+                  atlas_id: u32, t: u32, slot_position: [u32; 3], range: (f32, f32)) {
         let (gx, gy, _gz) = self.lod_grids[lod];
         let linear = tz * gy * gx + ty * gx + tx;
-        let value: u32 = (1u32 << 31)
-                       | ((atlas_id & 0x3) << 29)
-                       | ((t & 0x1FFF) << 16)
-                       | (slot & 0xFFFF);
+        let resident = 1 << 31 | (atlas_id & 0x3) << 29 | t & MAX_TIMEPOINT;
         let [x, y, z] = slot_position;
-        let value = [value, range.0.to_bits(), range.1.to_bits(), x | y << 8 | z << 16];
+        let value = [resident, range.0.to_bits(), range.1.to_bits(), x | y << 8 | z << 16];
         self.write_texel(queue, lod as u32, linear, value);
     }
 

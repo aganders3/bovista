@@ -127,13 +127,7 @@ pub struct TileData {
 impl TileData {
     /// Bytes per voxel for the stored format
     pub fn bytes_per_voxel(&self) -> u32 {
-        match self.format {
-            wgpu::TextureFormat::R8Unorm => 1,
-            wgpu::TextureFormat::R16Float | wgpu::TextureFormat::R16Unorm => 2,
-            wgpu::TextureFormat::R32Float | wgpu::TextureFormat::Rgba8Unorm => 4,
-            wgpu::TextureFormat::Rgba16Float => 8,
-            _ => 1,
-        }
+        self.format.block_copy_size(None).unwrap_or(1)
     }
 }
 
@@ -177,7 +171,12 @@ impl TileKey {
 
     /// The spatial-only key for visibility comparisons (t forced to 0).
     pub fn spatial(self) -> TileKey {
-        TileKey { lod_level: self.lod_level, t: 0, z: self.z, y: self.y, x: self.x }
+        self.at(0)
+    }
+
+    /// The same tile at another timepoint.
+    pub fn at(self, t: u32) -> TileKey {
+        TileKey { t, ..self }
     }
 }
 
@@ -207,16 +206,13 @@ impl TileVertex {
 pub const VT_MAX_LODS: usize = 16;
 
 /// Per-LOD data in the VT uniforms block.
-/// Layout must match `VTLodInfo` in `virtual_tile.wgsl`.
+/// Layout must match `VTLodInfo` in `vt_common.wgsl`.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct VTLodInfo {
     /// Number of tiles in (x, y, z) at this LOD (ceil).
     pub grid_dims: [u32; 3],
     pub _pad: u32,
-    /// Extent of one tile in volume UV, per axis (x, y, z).
-    pub tile_scale: [f32; 3],
-    pub _pad2: f32,
     /// Voxels of this LOD per unit of volume UV, per axis (x, y, z). From the
     /// LOD-0 extent and this level's voxel size, so it needn't equal
     /// `volume_dims` when a pyramid level was rounded up or down.
@@ -234,7 +230,6 @@ impl Default for VTLodInfo {
     fn default() -> Self {
         Self {
             grid_dims: [1; 3], _pad: 0,
-            tile_scale: [1.0; 3], _pad2: 0.0,
             uv_to_voxel: [1.0; 3], _pad3: 0.0,
             volume_dims: [1; 3], _pad4: 0,
             tile_dims: [1; 3], _pad5: 0,
@@ -309,16 +304,9 @@ impl ClipPlanes {
 
 /// Uniform block for the VT pipeline.
 /// Layout must match `VTUniforms` in `vt_common.wgsl`.
-///
-/// Slot linearisation (cols-major, then rows, then layers):
-///   col   = slot % atlas_cols
-///   row   = (slot / atlas_cols) % atlas_rows
-///   layer = slot / (atlas_cols * atlas_rows)
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct VTUniforms {
-    pub atlas_cols: u32,
-    pub atlas_rows: u32,
     pub lod_count: u32,
     pub contrast_min: f32,
     pub contrast_max: f32,
@@ -340,7 +328,7 @@ pub struct VTUniforms {
     pub opacity: f32,
     /// Fragment color path: 0 = Intensity (contrast + colormap), 1 = LabelHash
     /// (integer ID → hashed colormap coordinate, ID 0 transparent),
-    /// 2 = LabelTable (integer ID → colormap entry). See
+    /// 2 = LabelTable (integer ID → colormap entry), 3 = Rgba. See
     /// `crate::visual::ColorMode`.
     pub color_mode: u32,
     /// Reshuffle seed for `LabelHash` — perturbs the ID→color hash so the same
@@ -355,6 +343,10 @@ pub struct VTUniforms {
     pub clip_count: u32,
     /// Voxels of the next tiles that each atlas slot holds after its own, per axis.
     pub apron: u32,
+    pub _pad: [u32; 2],
+    /// Size of an atlas slot (x, y, z) in voxels, including the apron.
+    pub slot_dims: [u32; 3],
+    pub _pad2: u32,
     pub lods: [VTLodInfo; VT_MAX_LODS],
     /// Clip planes in volume UV; see [`ClipPlanes::in_volume_uv`].
     pub clip_planes: [[f32; 4]; MAX_CLIP_PLANES],
@@ -363,8 +355,6 @@ pub struct VTUniforms {
 impl Default for VTUniforms {
     fn default() -> Self {
         Self {
-            atlas_cols: 1,
-            atlas_rows: 1,
             lod_count: 1,
             contrast_min: 0.0,
             contrast_max: 1.0,
@@ -379,6 +369,9 @@ impl Default for VTUniforms {
             interpolate: 0,
             clip_count: 0,
             apron: 0,
+            _pad: [0; 2],
+            slot_dims: [1; 3],
+            _pad2: 0,
             lods: [VTLodInfo::default(); VT_MAX_LODS],
             clip_planes: [[0.0; 4]; MAX_CLIP_PLANES],
         }
@@ -419,18 +412,18 @@ pub struct VolumeUniforms {
     pub vol_max: [f32; 3],
     pub density_scale: f32,
     pub camera_pos: [f32; 3],
-    /// Stop accumulating once front-to-back alpha exceeds this. 0.95 is a good default;
-    /// lower saves steps in dense regions, higher is more accurate.
+    /// Stop accumulating once front-to-back alpha exceeds this. Lower saves steps in dense
+    /// regions, higher is more accurate.
     pub early_exit_alpha: f32,
     /// Voxel dimensions of the full volume at LOD 0 (x, y, z).
     pub lod0_dims: [u32; 3],
     /// 0=normal DVR, 1=LOD tint + tile wireframe, 2=atlas direct, 3=step heatmap.
-    /// Only honoured by the translucent pipeline .
+    /// Only honoured by fs_translucent_debug.
     pub debug_mode: u32,
     /// Isosurface threshold in contrast-normalised raw units (0..1). Used by fs_iso.
     pub iso_threshold: f32,
     /// Attenuated-MIP falloff coefficient per accumulated normalised density.
-    /// Used by fs_mip; 0.0 makes it plain MIP.
+    /// Used by fs_attenuated_mip.
     pub attenuation: f32,
     /// Per-visual opacity multiplier in [0, 1], applied to the final
     /// (premultiplied) fragment output.

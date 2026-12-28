@@ -208,7 +208,7 @@ class MouseEvent(_Event):
 class SimpleEmitter:
     """Minimal vispy-style emitter: ``emitter(**kwargs)`` builds an event,
     calls the callbacks (most recently connected first, like vispy's default
-    ``position='first'``) until one handles it, and returns the event."""
+    ``position='first'``), and returns the event."""
 
     def __init__(self, type: str, event_class: type[_Event]) -> None:  # noqa: A002
         self.type = type

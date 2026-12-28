@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import ssl
+import subprocess
 import sys
 
 import numpy as np
@@ -207,6 +209,45 @@ def test_share_with_tailscale(server, tailscale, qtbot):
     server.stop_sharing()
     assert process.poll() is not None
     qtbot.waitUntil(lambda: not is_group_alive(process.pid))
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='has no such signal')
+def test_nothing_is_shared_once_the_terminal_closes(tailscale, qtbot, tmp_path):
+    tailscale()
+    ids = tmp_path / 'pids'
+    script = tmp_path / 'show.py'
+    (tmp_path / 'pkg').mkdir()
+    (tmp_path / 'pkg' / 'bovista.js').touch()
+    (tmp_path / 'index.html').write_text('the page')
+    script.write_text(f"""
+import sys
+from pathlib import Path
+from napari_bovista.web import __main__, server, share
+from napari_bovista.web.server import WebServer
+
+server.STATIC = Path({str(tmp_path)!r})
+share.tailscale_command = lambda: {str(tmp_path / 'tailscale')!r}
+original = WebServer.share
+def share_and_tell(self, way):
+    url = original(self, way)
+    open({str(ids)!r}, 'w').write(str(self._tailscale._process.pid))
+    return url
+WebServer.share = share_and_tell
+sys.argv = ['x', '--share', 'tailscale', '--no-browser', '--port', '0']
+__main__.main()
+""")
+    output = tmp_path / 'output'
+    with open(output, 'w') as file:
+        program = subprocess.Popen([sys.executable, str(script)], stdout=file, stderr=file, start_new_session=True)
+    try:
+        qtbot.waitUntil(lambda: 'control it from elsewhere' in output.read_text(), timeout=60_000)
+        program.send_signal(signal.SIGHUP)
+        program.wait(20)
+        group = int(ids.read_text())
+        qtbot.waitUntil(lambda: not is_group_alive(group))
+    finally:
+        if program.poll() is None:
+            program.kill()
 
 
 @pytest.mark.parametrize(('options', 'message'), [

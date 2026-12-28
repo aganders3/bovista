@@ -76,25 +76,9 @@ struct ResolvedArgs {
 impl SliceRenderer {
     fn apply_slice_plane(&mut self) {
         let Some(image) = &self.image else { return };
-        let (sx, cx) = self.slice_angle_x.sin_cos();
-        let (sy, cy) = self.slice_angle_y.sin_cos();
-        // Normal from angles (matches remote_ome_zarr.py::_update_slice_plane).
-        let mut nx = sy * cx;
-        let mut ny = -sx;
-        let mut nz = cy * cx;
-        let len = (nx * nx + ny * ny + nz * nz).sqrt();
-        if len > 1e-4 {
-            nx /= len;
-            ny /= len;
-            nz /= len;
-        }
-        // World frame is centered on origin (the loader translates LOD0 there),
-        // so the slice position is just normal * offset.
-        let pos = [nx * self.slice_offset, ny * self.slice_offset, nz * self.slice_offset];
-        image
-            .lock()
-            .unwrap()
-            .set_slice_plane(SlicePlane::new(pos, [nx, ny, nz]));
+        // The loader centers the data on the origin.
+        let plane = SlicePlane::from_angles([0.0; 3], self.slice_angle_x, self.slice_angle_y, self.slice_offset);
+        image.lock().unwrap().set_slice_plane(plane);
     }
 
     fn apply_window_level(&mut self) {
@@ -114,7 +98,7 @@ impl ExampleApp for SliceRenderer {
             .cache_tiles
             .unwrap_or(self.setup.cache_capacity) as usize;
         let atlas = AtlasOptions { count: self.args.atlas_count, ..AtlasOptions::new(cache) };
-        let mut image = Image::new(ctx.renderer, self.setup.lods.clone(), atlas);
+        let mut image = Image::new(ctx.renderer, self.setup.lods.clone(), atlas).expect("a usable dataset");
         image.set_lod_bias(self.args.lod_bias);
         image.set_contrast_limits(self.args.contrast_min, self.args.contrast_max);
         image.set_name("slice".to_string());

@@ -1,31 +1,39 @@
 # Visual System
 
-Bovista renders all 3D content through one interface: the `Visual` trait, which defines the rendering lifecycle plus common handling of transforms, visibility, and naming.
+Everything that Bovista draws is a visual. What visuals have in common is in a few traits, and the `Visual` trait is what a scene needs to draw them.
 
 ## The Visual Trait
 
 ```rust,ignore
-pub trait Visual: Any {  // and Send + Sync, except in browsers
+pub trait Visual: MaybeSendSync {  // Send + Sync, except in browsers
+    fn base(&self) -> &Base;  // whether it's visible, and its name
+    fn base_mut(&mut self) -> &mut Base;
     fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, camera_info: &CameraInfo);
     fn render(&self, render_pass: &mut RenderPass);
 
-    fn set_transform(&mut self, transform: Transform);
-    fn transform(&self) -> &Transform;
+    // these have defaults
+    fn stop_loading(&mut self);  // when hidden or removed
+    fn depth_use(&self) -> DepthUse;
     fn is_visible(&self) -> bool;
     fn set_visible(&mut self, visible: bool);
-
-    // these have defaults
     fn name(&self) -> &str;
-    fn stop_loading(&mut self);  // when hidden or removed
-    fn set_blend_mode(&mut self, mode: BlendMode);
-    fn blend_mode(&self) -> BlendMode;
-    fn depth_use(&self) -> DepthUse;
-    fn set_opacity(&mut self, opacity: f32);
-    fn opacity(&self) -> f32;
+    fn set_name(&mut self, name: String);
 }
 ```
 
 `prepare` runs before each frame. It updates buffers and textures, and for tiled visuals, chooses resolutions and publishes the tiles they want. `render` then adds draw calls to the render pass.
+
+The others are for what only some visuals have:
+
+| Trait | Methods for | Visuals |
+|-------|-------------|---------|
+| `Styled` | Transform, opacity, blend mode, clip planes | All but `Points`, `Lines` and `Custom` |
+| `Tiled` | Loading tiles, contrast, colormap, level of detail, timepoints | `Image`, `Labels`, `Volume`, `LabelVolume` |
+| `Sliced` | The slice plane | `Image`, `Labels` |
+| `LabelColors` | The colors of IDs | `Labels`, `LabelVolume` |
+| `Geometry` | Positions in pixels | `Markers`, `Segments`, `Mesh`, `Sprites` |
+
+`bovista::prelude` has all of them.
 
 ## Order, blending and depth
 
@@ -53,10 +61,10 @@ Visuals are drawn in the order they were added, with one exception. Translucent 
 | `Labels` | Slice of a label image, with a color for each ID; the same as `Image` otherwise |
 | `Volume` | Ray marching through a volume; same streaming back-end as `Image` |
 | `LabelVolume` | The surfaces of a label image in 3D, with a color for each ID |
-| `Custom` | User-supplied WGSL shader; Bovista provides the camera bind group and depth buffer |
+| `Custom` | User-supplied WGSL shader; Bovista provides the camera bind group and depth buffer. In Rust and Python |
 
-What a `Volume` looks like is a `VolumeRendering`: `Translucent`, `Mip`, `Minip`, `Average` or `Iso`. Each has only the settings that apply to it, and `Volume::set_rendering` switches between them without loading tiles again. `Image`, `Labels` and the volume visuals share the virtual texture system; see [Virtual Textures](./virtual-textures.md).
+What a `Volume` looks like is a `VolumeRendering`: `Translucent`, `Mip`, `Minip`, `Average` or `Iso`. Each has only the settings that apply to it, and `Volume::set_rendering` switches between them without loading tiles again. The camera can be inside a volume. `Image`, `Labels` and the volume visuals share the virtual texture system; see [Virtual Textures](./virtual-textures.md).
 
 ## Adding a New Visual Type
 
-For a single shader, `Custom` may be enough, from Rust or Python. Otherwise, implement the `Visual` trait in Rust. A `Renderer` has the device, surface format and camera bind group layout to make its pipeline with. `bovista-core/src/visuals/primitives.rs`, which `Points`, `Lines` and `Custom` share, is the simplest example; `bovista-core/src/visuals/image.rs` shows per-frame GPU updates. All visuals share the camera bind group (`@group(0)`), which `Renderer` sets once per frame before iterating the scene.
+For a single shader, `Custom` may be enough, from Rust or Python. Otherwise, implement the `Visual` trait in Rust, with a `Base` in your struct. Implement `Styled` too, with a `Style`, if it has a transform, opacity or blend mode. A scene takes shared visuals: `scene.add(share(visual))`, with `share` from `bovista::scene`. A `Renderer` has the device, surface format and camera bind group layout to make its pipeline with. `bovista-core/src/visuals/primitives.rs`, which `Points`, `Lines` and `Custom` share, is the simplest example; `bovista-core/src/visuals/image.rs` shows per-frame GPU updates. All visuals share the camera bind group (`@group(0)`), which `Renderer` sets once per frame before iterating the scene.

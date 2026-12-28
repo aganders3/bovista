@@ -18,6 +18,7 @@ mod sharing {
     pub type Shared<T> = Arc<Mutex<T>>;
     pub(super) type WeakVisualRef = Weak<Mutex<dyn Visual>>;
 
+    /// Make something that a scene can share: `scene.add(share(visual))`.
     pub fn share<T>(value: T) -> Shared<T> {
         Arc::new(Mutex::new(value))
     }
@@ -43,6 +44,7 @@ mod sharing {
     pub type Shared<T> = Rc<RefCell<T>>;
     pub(super) type WeakVisualRef = Weak<RefCell<dyn Visual>>;
 
+    /// Make something that a scene can share: `scene.add(share(visual))`.
     pub fn share<T>(value: T) -> Shared<T> {
         Rc::new(RefCell::new(value))
     }
@@ -227,11 +229,6 @@ impl Scene {
     /// Get an iterator over all visuals in the scene
     pub fn iter(&self) -> impl Iterator<Item = &VisualRef> {
         self.visuals.iter().map(|entry| &entry.visual)
-    }
-
-    /// Get a mutable iterator over all visuals in the scene
-    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut VisualRef> {
-        self.visuals.iter_mut().map(|entry| &mut entry.visual)
     }
 
     /// Prepare all visuals in the scene for rendering

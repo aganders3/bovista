@@ -71,7 +71,7 @@ class BovistaBaseLayer:
 
     def close(self) -> None:
         disconnect_events(self.layer.events, self)
-        disconnect_events(self.layer.experimental_clipping_planes.events, self)
+        self.layer.experimental_clipping_planes.events.disconnect(self)
         self._canvas = None
 
     # -- model ---------------------------------------------------------------

@@ -57,6 +57,11 @@ class _Access:
         self.is_view = is_view
         self._cookie = server._cookie + ('-view' if is_view else '')
 
+    @property
+    def is_shared(self) -> bool:
+        """Whether it came through what :meth:`WebServer.share` opened, itself or Tailscale's proxy."""
+        return self.request.protocol == 'https' or 'X-Forwarded-For' in self.request.headers
+
     def _is_allowed(self) -> bool:
         """Whether the request has a token, in the address or as the cookie it was swapped for."""
         given = self.get_query_argument('token', None) or self.get_cookie(self._cookie) or ''
@@ -91,11 +96,6 @@ class _Socket(_Access, tornado.websocket.WebSocketHandler):
         if not self._is_allowed():
             raise tornado.web.HTTPError(403)
         await super().get(*args, **kwargs)
-
-    @property
-    def is_shared(self) -> bool:
-        """Whether it came through what :meth:`WebServer.share` opened, itself or Tailscale's proxy."""
-        return self.request.protocol == 'https' or 'X-Forwarded-For' in self.request.headers
 
     @property
     def ping_interval(self) -> float | None:
@@ -155,7 +155,7 @@ class _Files(_Access, tornado.web.StaticFileHandler):
         if (token := self.get_query_argument('token', None)) and self._is_allowed():
             # keeps it out of the address bar and history
             path = '/view/' if self.is_view else '/'
-            self.set_cookie(self._cookie, token, path=path, httponly=True, samesite='Strict')
+            self.set_cookie(self._cookie, token, path=path, httponly=True, samesite='Strict', secure=self.is_shared)
             self.redirect('./')
 
     def set_extra_headers(self, path: str) -> None:

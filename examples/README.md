@@ -38,16 +38,31 @@ python -m http.server 8000 --directory examples
 ```bash
 cargo run --release --example slice_renderer               # defaults to marmoset_neurons
 cargo run --release --example volume_renderer              # defaults to beechnut
-# pass --zarr <path-or-url> for any other OME-Zarr; each prints its controls on startup
+# each prints its controls on startup
 
 cargo run --release --example remote_volume_renderer -- --zarr <path-or-url>   # then open http://localhost:8080
 ```
+
+All take these options:
+
+| Option | |
+|--------|--|
+| `--zarr` | Path or URL of an OME-Zarr |
+| `--cache-tiles`, `--atlas-count` | How many tiles to keep on the GPU, and in how many textures (1 to 4) |
+| `--max-inflight` | How many tiles to load at once |
+| `--lod-bias` | More than 0 for finer levels, less for coarser |
+| `--contrast-min`, `--contrast-max` | From 0 to 1 |
+| `--mode` | For volumes: `direct`, `mip`, `minip`, `average` or `iso` |
+| `--density-mult`, `--attenuation`, `--iso-threshold` | For `direct`, `mip` and `iso` |
+| `--step` | For `volume_renderer`: larger is faster and coarser |
+
+`remote_volume_renderer` has more, for its video and for time series: see the top of [its source](remote_volume_renderer/rust/main.rs).
 
 `zarrs_http`, which loads remote data, links OpenSSL. If the build can't find it, install its development files or set `OPENSSL_DIR`.
 
 ## Datasets
 
-The slice and volume renderers stream these from public servers, so there's nothing to download. Not every version has all of them.
+The slice and volume renderers stream these from public servers, so there's nothing to download. The Python versions don't have the last two, and the browser ones don't have Platybrowser. Python shows the first channel only.
 
 | Dataset | Format | Size | Provider |
 |---------|--------|------------|----------|

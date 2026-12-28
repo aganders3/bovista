@@ -44,7 +44,7 @@ struct VolumeUniforms {
     density_scale: f32,
     camera_pos: vec3<f32>,
     /// Stop accumulating once alpha exceeds this (front-to-back early exit).
-    /// 0.95 is a good default; lower saves steps in dense regions, higher is more accurate.
+    /// Lower saves steps in dense regions, higher is more accurate.
     early_exit_alpha: f32,
     /// Full-volume voxel dimensions at LOD 0 (x, y, z).
     lod0_dims: vec3<u32>,
@@ -122,23 +122,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     return out;
 }
 
-// ── Page-table sampling (see also virtual_tile.wgsl) ─────────────────────
-
-// This runs a lot, so there are no integer divisions: GPUs take long for those.
-
-// Page-table entry of tile `tc`, or 0 if it isn't resident at the displayed t.
-// page_table.rs has the layout.
-fn page_entry(tc: vec3u, lod: i32) -> vec4u {
-    let grid = vt.lods[lod].grid_dims;
-    let linear = (tc.z * grid.y + tc.y) * grid.x + tc.x;
-    let width = vt.page_table_width; // a power of two
-    let texel = vec2u(linear & (width - 1u), linear >> firstTrailingBit(width));
-    let entry = textureLoad(page_table, texel, lod, 0);
-    let resident = (entry.r >> 31u) & 1u;
-    let slot_t   = (entry.r >> 16u) & 0x1FFFu;
-    if resident == 0u || slot_t != vt.desired_t { return vec4u(0u); }
-    return entry;
-}
+// ── Finding tiles ────────────────────────────────────────────────────────────
 
 // When blending voxels, a tile has all it needs from the center of its first voxels to
 // the center of the next tile's, which are in its apron. So that's the part of the
@@ -195,10 +179,8 @@ fn search_tile(vol_uv: vec3f, linear: bool) -> bool {
                                               vec3f(1.0), high >= info.volume_dims));
         let entry = page_entry(tc, lod);
         if entry.r != 0u {
-            // Every slot has LOD 0's tile dimensions, plus the apron.
-            let slot = vec3u(entry.a & 0xFFu, (entry.a >> 8u) & 0xFFu, entry.a >> 16u);
-            tile = Tile(low, lod, high, (entry.r >> 29u) & 0x3u,
-                        slot * (vt.lods[0].tile_dims + vt.apron), bitcast<vec2f>(entry.gb));
+            tile = Tile(low, lod, high, atlas_of(entry),
+                        slot_of(entry) * vt.slot_dims, bitcast<vec2f>(entry.gb));
             return true;
         }
     }
@@ -443,7 +425,7 @@ fn start_run(s: RaySetup, t: f32, linear: bool) -> Run {
 
     let info = vt.lods[tile.lod];
     run.lod = tile.lod;
-    run.advance = s.step_size * info.tile_scale.x / vt.lods[0].tile_scale.x;
+    run.advance = s.step_size * vt.lods[0].uv_to_voxel.x / info.uv_to_voxel.x;
     run.count = i32(max(ceil(min(dt, s.t_exit - t) / run.advance), 1.0));
     run.start = vol_uv * info.uv_to_voxel - vec3f(tile.low) + vec3f(tile.origin);
     run.delta = duv_dt * info.uv_to_voxel * run.advance;
@@ -927,8 +909,7 @@ fn sample_field(vol_uv: vec3f, labels: bool) -> f32 {
 
 /// Voxel size at LOD `lod_i`, in vol_uv units.
 fn lod_voxel_size_uv(lod_i: i32) -> vec3f {
-    let ratio = vt.lods[lod_i].tile_scale / vt.lods[0].tile_scale;
-    return ratio / vec3f(vol.lod0_dims);
+    return 1.0 / vt.lods[lod_i].uv_to_voxel;
 }
 
 /// 3D Sobel-Feldman gradient. 26 weighted neighbours (center skipped because
@@ -1069,10 +1050,8 @@ fn iso(in: VertexOutput, labels: bool) -> vec4f {
     var ambient = 0.2;
     var specular = 0.3;
     if labels {
-        // By ID: its table entry, or a hash into the palette.
         let id = u32(round(max(value(surface_center.voxel), 0.0)));
-        base = lookup_label(id);
-        if vt.color_mode != 2u { base = sample_colormap(hash01(id, bitcast<u32>(vt.label_seed))); }
+        if vt.color_mode == 2u { base = lookup_label(id); } else { base = hashed_label(id); }
         base.a = 1.0;
         ambient = 0.3;
         // No highlights on table colors: they'd wash out a color key.

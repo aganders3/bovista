@@ -35,6 +35,7 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         self._visual_key: tuple[str, Geometry] | None = None
         self._source: SliceSource | PyramidSource | None = None
         self._source_data: Any = None
+        self._source_point: Any = None
         self._slice_id = 0
         self._next_slice_id = 0
         self._slice_ids: dict[tuple, int] = {}
@@ -120,21 +121,25 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
 
         previous = self._source
         source = PyramidSource(layer, self._convert_chunk())
+        point = repr(layer._slicing_state.data_slice)  # as text, since NaN isn't equal to itself
         reloading = (
             isinstance(previous, PyramidSource)
             and layer.data is self._source_data
+            and point == self._source_point  # it can move within a slice
             and source.position == previous.position
             and source.geometry == previous.geometry
         )
         if reloading or layer.data is not self._source_data:
-            # Same slice again means the layer was refreshed: chunks loaded so
+            # Same point again means the layer was refreshed: chunks loaded so
             # far may be out of date, for every slice.
             self._slice_ids.clear()
-        self._source, self._source_data = source, layer.data
+        self._source, self._source_data, self._source_point = source, layer.data, point
         cache_key = (source.position, source.geometry)
         if cache_key not in self._slice_ids:
             self._slice_ids[cache_key] = self._new_slice_id()
-        self._slice_id = self._slice_ids[cache_key]
+        if self._slice_id != self._slice_ids[cache_key]:
+            self._slice_id = self._slice_ids[cache_key]
+            self._failed.clear()  # they may work by the time they're needed again
 
     def _new_slice_id(self) -> int:
         if self._next_slice_id == MAX_SLICE_IDS:
@@ -166,7 +171,8 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         limit = CHUNK_BUDGET_BYTES // chunk_bytes
         useful = geometry.tile_count
         if geometry.tile[0] == 1:
-            limit = min(limit, MAX_CHUNKS_2D)
+            if self.layer._slice_input.ndisplay == 2:  # in 3D, chunks of flat data are smaller
+                limit = min(limit, MAX_CHUNKS_2D)
             if self.layer.multiscale:
                 useful *= CACHED_SLICES
         self._visual = new_visual(
@@ -234,7 +240,8 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
             try:
                 self._push(visual, source, key)
             except Exception as e:  # noqa: BLE001 - whatever the data source raises
-                # Don't ask again every frame; coarser data stays visible instead.
+                # Don't ask again every frame, only once back at this slice; coarser
+                # data stays visible instead.
                 self._failed.add(key)
                 warnings.warn(
                     f"Loading a chunk of layer '{self.layer.name}' failed "
@@ -249,6 +256,7 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         self._loading.clear()
 
     def close(self) -> None:
+        self.layer.plane.events.disconnect(self)
         self._cancel_loading()
         super().close()
         self._visual = self._source = self._source_data = None

@@ -6,6 +6,7 @@ page needs a certificate (``network``), Tailscale's (``tailscale``), or an SSH t
 
 from __future__ import annotations
 
+import atexit
 import datetime
 import getpass
 import ipaddress
@@ -128,6 +129,7 @@ class Tailscale:
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
             start_new_session=True,  # see close
         )
+        atexit.register(self.close)  # it wouldn't end by itself
         try:
             self._wait()
         except BaseException:
@@ -157,6 +159,7 @@ class Tailscale:
                 return
 
     def close(self) -> None:
+        atexit.unregister(self.close)
         if self._process.poll() is None:
             self._signal('SIGTERM')
             try:

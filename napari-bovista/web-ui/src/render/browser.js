@@ -19,6 +19,7 @@ const operations = {
     visuals.set(id, new bovista[className](viewer, ...args));
   },
   call(id, name, args) {
+    if (!visuals.has(id)) return; // creating it failed, which was reported
     const last = args.at(-1);
     // Python's arrays know their shape, those here need it as arguments
     if (name.startsWith('set_chunk_data')) args = [...args, ...last.shape];

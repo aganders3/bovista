@@ -128,6 +128,8 @@ class SpectatorCanvas(BovistaCanvas):
 
 def _room(message: dict[str, Any]) -> dict[str, Any]:
     """A page's size, within reason."""
+    if not math.isfinite(message['ratio']):
+        raise ValueError('Not a number')
     width, height = (min(max(int(message[name]), 1), MAX_PIXELS) for name in ('width', 'height'))
     ratio = min(max(float(message['ratio']), 0.1), MAX_PIXELS / max(width, height))
     return {'width': width, 'height': height, 'ratio': ratio}

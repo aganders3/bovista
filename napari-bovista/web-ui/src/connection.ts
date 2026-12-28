@@ -1,6 +1,5 @@
 // The connection to Python, and the frames that come over it.
 import { toast } from 'sonner';
-// @ts-ignore: plain JavaScript
 import { decode } from './render/messages.js';
 import { startRenderer, type Renderer } from './render';
 import { getStore, setStore, type ConsoleCell, type ConsoleOutput, type ConsoleState, type Render } from './store';
@@ -168,6 +167,14 @@ function sizeOf(canvas: HTMLCanvasElement) {
   };
 }
 
+/** The ratio also changes on another screen, where the element may keep its size. */
+function onRatioChange(callback: () => void) {
+  matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', () => {
+    callback();
+    onRatioChange(callback);
+  }, { once: true });
+}
+
 async function start(canvas: HTMLCanvasElement) {
   const response = await fetch('settings.json');
   if (response.status === 403) {
@@ -195,7 +202,9 @@ async function start(canvas: HTMLCanvasElement) {
   socket.binaryType = 'arraybuffer';
   socket.onopen = () => {
     send({ type: 'hello', render, ...sizeOf(canvas) });
-    new ResizeObserver(() => send({ type: 'resize', ...sizeOf(canvas) })).observe(canvas.parentElement!);
+    const sendSize = () => send({ type: 'resize', ...sizeOf(canvas) });
+    new ResizeObserver(sendSize).observe(canvas.parentElement!);
+    onRatioChange(sendSize);
   };
   socket.onmessage = ({ data }) => (typeof data === 'string' ? onMessage(JSON.parse(data)) : onFrame(data));
   socket.onclose = () => {

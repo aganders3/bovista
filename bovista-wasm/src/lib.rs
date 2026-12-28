@@ -137,8 +137,8 @@ impl JsViewer {
             .ok_or("Canvas not found")?
             .dyn_into::<web_sys::HtmlCanvasElement>()?;
 
-        let width = canvas.width();
-        let height = canvas.height();
+        let width = canvas.width().max(1);
+        let height = canvas.height().max(1);
 
         console::log_1(&format!("Initializing Bovista viewer: {}x{}", width, height).into());
 
@@ -178,12 +178,8 @@ impl JsViewer {
             .map_err(|e| JsValue::from_str(&format!("Failed to request device: {:?}", e)))?;
 
         let surface_caps = surface.get_capabilities(&adapter);
-        let surface_format = surface_caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| f.is_srgb())
-            .unwrap_or(surface_caps.formats[0]);
+        // The one that the browser prefers. None are sRGB.
+        let surface_format = surface_caps.formats[0];
 
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -230,7 +226,7 @@ impl JsViewer {
         // Update camera uniforms
         self.renderer.update_camera(&self.camera);
 
-        // Prepare scene (this triggers chunk loading callbacks)
+        // Upload tiles, and work out which are wanted
         let camera_info = bovista_core::visual::CameraInfo::new(&self.camera, self.config.width, self.config.height);
         self.scene.prepare(self.renderer.device(), self.renderer.queue(), &camera_info);
 
@@ -278,61 +274,74 @@ impl JsViewer {
             .map_err(js_error)
     }
 
+    /// Where the camera is. It starts at (0, 0, 5).
     #[wasm_bindgen(js_name = setCameraPosition)]
     pub fn set_camera_position(&mut self, x: f32, y: f32, z: f32) {
         self.camera.position = [x, y, z].into();
     }
 
+    /// The point that the camera looks at, and turns around. It starts at the origin.
     #[wasm_bindgen(js_name = setCameraTarget)]
     pub fn set_camera_target(&mut self, x: f32, y: f32, z: f32) {
         self.camera.target = [x, y, z].into();
     }
 
+    /// The direction that's up in the picture. It starts as +Y.
     #[wasm_bindgen(js_name = setCameraUp)]
     pub fn set_camera_up(&mut self, x: f32, y: f32, z: f32) {
         self.camera.up = [x, y, z].into();
     }
 
+    /// Only what's between these distances from the camera is drawn. They start as 0.1 and 100.
     #[wasm_bindgen(js_name = setCameraClipPlanes)]
     pub fn set_camera_clip_planes(&mut self, near: f32, far: f32) {
         (self.camera.near, self.camera.far) = (near, far);
     }
 
+    /// Perspective, which it starts with, or orthographic, which has a size of its own: the ortho height.
     #[wasm_bindgen(js_name = setCameraProjectionMode)]
     pub fn set_camera_projection_mode(&mut self, mode: JsProjectionMode) {
         self.camera.set_projection_mode(mode.into());
     }
 
+    /// Perspective or orthographic.
     #[wasm_bindgen(js_name = getCameraProjectionMode)]
     pub fn get_camera_projection_mode(&self) -> JsProjectionMode {
         self.camera.projection_mode().into()
     }
 
+    /// How much of the world an orthographic view shows from top to bottom.
     #[wasm_bindgen(js_name = setCameraOrthoHeight)]
     pub fn set_camera_ortho_height(&mut self, height: f32) {
         self.camera.set_ortho_height(height);
     }
 
+    /// How much of the world an orthographic view shows from top to bottom.
     #[wasm_bindgen(js_name = getCameraOrthoHeight)]
     pub fn get_camera_ortho_height(&self) -> f32 {
         self.camera.ortho_height()
     }
 
+    /// Turn around the target: `delta_x` about the world's Y axis, and `delta_y` up or down, in radians.
     #[wasm_bindgen(js_name = orbitCamera)]
     pub fn orbit_camera(&mut self, delta_x: f32, delta_y: f32) {
         self.camera.orbit(delta_x, delta_y);
     }
 
+    /// Move the camera and its target sideways, in world units.
     #[wasm_bindgen(js_name = panCamera)]
     pub fn pan_camera(&mut self, delta_x: f32, delta_y: f32) {
         self.camera.pan(delta_x, delta_y);
     }
 
+    /// Zoom in if `delta` is negative, or out: the distance to the target, or the ortho height,
+    /// becomes 1.001 to the power of `delta` times what it was.
     #[wasm_bindgen(js_name = zoomCamera)]
     pub fn zoom_camera(&mut self, delta: f32) {
         self.camera.zoom(delta);
     }
 
+    /// From the camera to its target.
     #[wasm_bindgen(js_name = getCameraDistance)]
     pub fn get_camera_distance(&self) -> f32 {
         self.camera.position.distance(self.camera.target)
@@ -346,19 +355,25 @@ impl JsViewer {
         self.camera.look_along([cx, cy, cz].into(), [nx, ny, nz].into(), distance);
     }
 
+    /// How many visuals there are, counting each viewport of one.
     #[wasm_bindgen(js_name = visualCount)]
     pub fn visual_count(&self) -> usize {
         self.scene.len()
     }
 
+    /// Remove all visuals. They keep the tiles they have, and can be added again.
     #[wasm_bindgen(js_name = clearScene)]
     pub fn clear_scene(&mut self) {
         self.scene.clear();
     }
 
-    /// Resize the viewer when canvas dimensions change
+    /// Resize the viewer when canvas dimensions change. Does nothing if either is 0.
     #[wasm_bindgen(js_name = resize)]
     pub fn resize(&mut self, width: u32, height: u32) {
+        if width == 0 || height == 0 {
+            return;
+        }
+
         // Update surface configuration
         self.config.width = width;
         self.config.height = height;
@@ -391,8 +406,8 @@ impl JsLevelMetadata {
     ///
     /// ```js
     /// new LevelMetadata(
-    ///   [1024, 1024, 1024],   // volume_shape: voxel counts along z, y, x
-    ///   [64, 64, 64],         // chunk_shape:  tile voxel counts
+    ///   [1024, 1024, 1024],   // volume_size:  voxel counts along z, y, x
+    ///   [64, 64, 64],         // chunk_size:   tile voxel counts
     ///   [1.0, 1.0, 1.0],      // voxel_size:   world-space units per voxel
     ///   1.0,                  // scale_factor: relative to LOD 0
     ///   [0.0, 0.0, 0.0],      // translation:  world-space origin offset
@@ -400,15 +415,15 @@ impl JsLevelMetadata {
     /// ```
     #[wasm_bindgen(constructor)]
     pub fn new(
-        volume_shape: Vec<u32>,
-        chunk_shape: Vec<u32>,
+        volume_size: Vec<u32>,
+        chunk_size: Vec<u32>,
         voxel_size: Vec<f32>,
         scale_factor: f32,
         translation: Vec<f32>,
     ) -> Result<JsLevelMetadata, JsValue> {
         Ok(Self {
-            volume_size: fixed("volume_shape", &volume_shape)?,
-            chunk_size: fixed("chunk_shape", &chunk_shape)?,
+            volume_size: fixed("volume_size", &volume_size)?,
+            chunk_size: fixed("chunk_size", &chunk_size)?,
             voxel_size: fixed("voxel_size", &voxel_size)?,
             scale_factor,
             translation: fixed("translation", &translation)?,
@@ -433,10 +448,16 @@ impl JsLevelMetadata {
         self.voxel_size.to_vec()
     }
 
-    /// Get scale factor
+    /// How much larger its voxels are than those of the finest level.
     #[wasm_bindgen(getter)]
     pub fn scale_factor(&self) -> f32 {
         self.scale_factor
+    }
+
+    /// Where the first voxel starts, as `[z, y, x]` in world-space units.
+    #[wasm_bindgen(getter)]
+    pub fn translation(&self) -> Vec<f32> {
+        self.translation.to_vec()
     }
 }
 
@@ -537,24 +558,23 @@ macro_rules! tiled_visual {
             /// rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
             /// through `setChunkDataRgbaF32`. Contrast limits and the colormap then
             /// apply to each channel. Labels can't be colors.
+            ///
+            /// This takes the `LevelMetadata` objects: make new ones for another visual.
             #[wasm_bindgen(constructor)]
             pub fn new(
                 viewer: &JsViewer,
                 levels: Vec<JsLevelMetadata>,
-                max_chunks: usize,
+                max_tiles: usize,
                 atlas_count: Option<usize>,
                 atlas_format: Option<String>,
             ) -> Result<Self, JsValue> {
-                if levels.is_empty() {
-                    return Err(js_error("must provide at least one level"));
-                }
                 let atlas = AtlasOptions {
-                    max_tiles: max_chunks,
+                    max_tiles,
                     count: atlas_count.unwrap_or(1),
                     format: packing::atlas_format(atlas_format.as_deref().unwrap_or("r16float")).map_err(js_error)?,
                 };
                 let levels = levels.iter().map(JsLevelMetadata::to_lod_level_config).collect();
-                let visual = <$rust>::new(&viewer.renderer, levels, atlas);
+                let visual = <$rust>::new(&viewer.renderer, levels, atlas).map_err(js_error)?;
                 Ok(Self { loader: visual.loader(), visual: share(visual) })
             }
 
@@ -588,9 +608,10 @@ macro_rules! tiled_visual {
 
             /// Set a colormap LUT (Uint8Array of 1024 bytes: 256 RGBA entries, values 0-255).
             /// Pass a zero-length array to reset to grayscale, or to many colors for labels.
+            /// Any other length is an error.
             #[wasm_bindgen(js_name = setColormap)]
             pub fn set_colormap(&self, rgba: &[u8]) -> Result<(), JsValue> {
-                with(&self.visual, |v| v.set_colormap(rgba))
+                with(&self.visual, |v| v.set_colormap(rgba))?.map_err(js_error)
             }
 
             /// Treat colormap colors as display (sRGB) values and output them
@@ -619,7 +640,7 @@ macro_rules! tiled_visual {
                 with(&self.visual, |v| v.set_max_tiles_per_frame(tiles))
             }
 
-            /// Show timepoint `t` (0..=8191), the `t` of `wantedKeys()` and
+            /// Show timepoint `t`, the `t` of `wantedKeys()` and
             /// `setChunkData*`. Tiles of other timepoints stay cached.
             #[wasm_bindgen(js_name = setDesiredTimepoint)]
             pub fn set_desired_timepoint(&self, t: u32) -> Result<(), JsValue> {
@@ -698,16 +719,19 @@ macro_rules! slice_methods {
     ($($class:ty),+) => {$(
         #[wasm_bindgen]
         impl $class {
+            /// Show the slice at this Z, in the space of the data (see `voxel_size`).
             #[wasm_bindgen(js_name = setSliceZ)]
             pub fn set_slice_z(&self, z: f32) -> Result<(), JsValue> {
                 with(&self.visual, |v| v.set_slice_z(z))
             }
 
+            /// Show the slice at this Y.
             #[wasm_bindgen(js_name = setSliceY)]
             pub fn set_slice_y(&self, y: f32) -> Result<(), JsValue> {
                 with(&self.visual, |v| v.set_slice_y(y))
             }
 
+            /// Show the slice at this X.
             #[wasm_bindgen(js_name = setSliceX)]
             pub fn set_slice_x(&self, x: f32) -> Result<(), JsValue> {
                 with(&self.visual, |v| v.set_slice_x(x))

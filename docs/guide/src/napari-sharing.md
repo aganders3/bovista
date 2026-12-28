@@ -21,17 +21,17 @@ Use *Copy view-only link* in the panel, `server.view_url`, or the link that `--s
 
 <img src="./images/napari-phone.jpg" alt="A phone that follows the presenter" width="260">
 
-Each follows your view until someone moves it there. Then that page has a camera of its own, which doesn't affect yours. *Follow the presenter* brings yours back. Sliders, 2D or 3D, layers and colors are always yours, because napari loads one slice for everyone. The server refuses anything else from those pages.
+Each follows your view until someone moves it there. Then that page has a camera of its own, which doesn't affect yours. *Follow the presenter* brings yours back, and so does switching between 2D and 3D, turning on the grid, or changing the order of axes. Sliders, 2D or 3D, layers and colors are always yours, because napari loads one slice for everyone. The server refuses anything else from those pages.
 
 Each page that draws loads its own chunks of multiscale layers. If the data is far away, more people watching means more to download.
 
 ## In the local network
 
-`--share network` opens an `https` address. Its certificate is made on your computer, so each browser warns about it the first time.
+`--share network` opens an `https` address. Its certificate is made on your computer, so each browser warns about it the first time, and again after a year, when there's a new one. If the port is taken in the network, the link has another.
 
 ## With Tailscale
 
-`--share tailscale` runs [`tailscale serve`](https://tailscale.com/kb/1312/serve), which opens the page to your tailnet with a certificate that browsers trust. Tailscale has to be installed and connected, with HTTPS certificates turned on for the tailnet. The first time a computer shares this way can take a minute, or need a reload, as its certificate is made then.
+`--share tailscale` runs [`tailscale serve`](https://tailscale.com/kb/1312/serve), which opens the page to your tailnet with a certificate that browsers trust. Tailscale has to be installed and connected, with HTTPS certificates turned on for the tailnet. The first time a computer shares this way can take a minute, or need a reload, as its certificate is made then. Sharing ends with the program. Only if that's killed or crashes can its `tailscale serve` process go on, until you end that too.
 
 ## From a server or a cluster
 

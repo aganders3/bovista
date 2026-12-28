@@ -23,9 +23,10 @@ pub struct Labels {
 }
 
 impl Labels {
-    /// `lod_levels` go from high to low resolution.
-    pub fn new(renderer: &Renderer, lod_levels: Vec<LodLevelConfig>, atlas: AtlasOptions) -> Self {
-        Self { inner: Image::build(renderer, lod_levels, atlas, true) }
+    /// `lod_levels` go from high to low resolution. It's an error if any has a size of 0, or
+    /// chunks that are too large for the device.
+    pub fn new(renderer: &Renderer, lod_levels: Vec<LodLevelConfig>, atlas: AtlasOptions) -> Result<Self, String> {
+        Ok(Self { inner: Image::build(renderer, lod_levels, atlas, true)? })
     }
 }
 

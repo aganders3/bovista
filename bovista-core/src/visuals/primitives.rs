@@ -65,7 +65,7 @@ impl Primitives {
         blend: wgpu::BlendState,
     ) -> Self {
         let device = renderer.device();
-        let vertex_count = (vertices.len() as u64 / layout.array_stride) as u32;
+        let vertex_count = (vertices.len() as u64).checked_div(layout.array_stride).unwrap_or(0) as u32;
 
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Primitives Vertex Buffer"),
@@ -126,6 +126,9 @@ impl Visual for Primitives {
     fn prepare(&mut self, _: &wgpu::Device, _: &wgpu::Queue, _: &CameraInfo) {}
 
     fn render(&self, render_pass: &mut RenderPass) {
+        if self.vertex_count == 0 {
+            return;
+        }
         render_pass.set_pipeline(&self.render_pipeline);
         render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
         render_pass.draw(0..self.vertex_count, 0..1);

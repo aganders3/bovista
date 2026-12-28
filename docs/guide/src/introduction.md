@@ -53,7 +53,7 @@ Tiles have a time point (`t`) and three spatial axes. Each visual shows one chan
 
 ### Only what's visible is on the GPU
 
-Tiles go in a fixed-size texture, the **atlas**. A small **page table** says where each one is, or which coarser tile to use instead. So a volume is one draw call, and can have trillions of voxels, if the data has a proper multiscale pyramid. See [Virtual Textures](./virtual-textures.md#limits).
+Tiles go in a fixed-size texture, the **atlas**. A small **page table** says where each one is, or which coarser tile to use instead. So a volume is one or two draw calls, however many tiles it has, and can have trillions of voxels, if the data has a proper multiscale pyramid. See [Virtual Textures](./virtual-textures.md#limits).
 
 ## Status
 

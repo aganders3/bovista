@@ -1,6 +1,6 @@
 // Virtual-texture tile shader
 //
-// Accepts a slice-plane intersection polygon (same TileVertex layout as tile.wgsl).
+// Accepts a slice-plane intersection polygon (TileVertex in gpu_structs.rs).
 // The vertex `texcoord` carries the volume UV in [0,1]^3 (computed by
 // compute_plane_aabb_intersection against the full-volume AABB).
 //
@@ -8,9 +8,9 @@
 // CPU-computed target_lod, falling back to coarser (then finer) as needed.
 //
 // Bind groups:
-//   0 — camera (same as tile.wgsl)
+//   0 — camera
 //   1 — atlas[0..=3], page_table, vt_uniforms
-//   2 — colormap LUT (same as tile.wgsl)
+//   2 — colormap LUT
 //
 // vt_common.wgsl, which is put before this file, declares all of them.
 
@@ -53,29 +53,9 @@ fn encode_output(c: vec4f) -> vec4f {
     return encode_srgb(c);
 }
 
-// Page-table entry of tile `tc`, or 0 if it isn't resident at the displayed t.
-fn page_entry(tc: vec3u, lod: i32) -> u32 {
-    let grid = vt.lods[lod].grid_dims;
-    let linear = tc.z * grid.y * grid.x + tc.y * grid.x + tc.x;
-    let pt_x = i32(linear % vt.page_table_width);
-    let pt_y = i32(linear / vt.page_table_width);
-    let entry = textureLoad(page_table, vec2i(pt_x, pt_y), lod, 0).r;
-    // bit 31 = resident; 29-30 = atlas_id (2 bits); 16-28 = t (13 bits); 0-15 = slot.
-    let resident = (entry >> 31u) & 1u;
-    let slot_t   = (entry >> 16u) & 0x1FFFu;
-    if resident == 0u || slot_t != vt.desired_t { return 0u; }
-    return entry;
-}
-
 // Contents of a voxel, given the page-table entry of its tile and its position in it.
-fn load_voxel(entry: u32, in_tile: vec3u) -> vec4f {
-    let atlas_id = (entry >> 29u) & 0x3u;
-    let slot = entry & 0xFFFFu;
-    let slot_pos = vec3u(slot % vt.atlas_cols,
-                         (slot / vt.atlas_cols) % vt.atlas_rows,
-                         slot / (vt.atlas_cols * vt.atlas_rows));
-    // Every slot has LOD 0's tile dimensions.
-    return load_atlas(atlas_id, slot_pos * vt.lods[0].tile_dims + in_tile);
+fn load_voxel(entry: vec4u, in_tile: vec3u) -> vec4f {
+    return load_atlas(atlas_of(entry), slot_of(entry) * vt.slot_dims + in_tile);
 }
 
 struct Sample {
@@ -90,7 +70,7 @@ fn try_lod(vol_uv: vec3f, lod: i32) -> Sample {
     let voxel = min(vec3u(max(vol_uv, vec3f(0.0)) * info.uv_to_voxel), info.volume_dims - vec3u(1u));
     let tc = voxel / info.tile_dims;
     let entry = page_entry(tc, lod);
-    if entry == 0u { return Sample(vec4f(0.0), -1); }
+    if entry.r == 0u { return Sample(vec4f(0.0), -1); }
     return Sample(load_voxel(entry, voxel - tc * info.tile_dims), lod);
 }
 
@@ -157,7 +137,7 @@ fn sample_linear(vol_uv: vec3f, lod: i32, fallback: vec4f) -> vec4f {
         let tile = voxel / info.tile_dims;
         var entry = low_entry;
         if any(tile != low_tile) { entry = page_entry(tile, lod); }
-        if entry == 0u { continue; }
+        if entry.r == 0u { continue; }
         sum += weight * decode(load_voxel(entry, voxel - tile * info.tile_dims));
         total += weight;
     }
@@ -183,8 +163,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         if id == 0u {
             return vec4f(0.0, 0.0, 0.0, 0.0);
         }
-        let coord = hash01(id, bitcast<u32>(vt.label_seed));
-        let lcolor = textureSampleLevel(colormap, colormap_sampler, vec2f(coord, 0.5), 0.0);
+        let lcolor = hashed_label(id);
         let a = vt.opacity;
         return vec4f(encode_output(vec4f(lcolor.rgb * a, 1.0)).rgb, a);
     }

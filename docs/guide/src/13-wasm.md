@@ -21,6 +21,9 @@ It's the same API with camelCase names, so the [Python API](./12-python.md) expl
 - **`Viewer.new()` is async** and takes the id of a canvas. Python makes a viewer first, and then initializes it.
 - **Adding visuals:** it's the visual that has the method, `visual.addTo(viewer, viewport)`. The viewport is optional.
 - **`wantedKeys()`** returns a flat `Uint32Array`, with 6 numbers per tile.
+- **Clearing** the scene is `viewer.clearScene()`, for `clear_visuals()`.
+- **Only for the canvas:** there's no `prepare()`, `render_to_array()` or drawing offscreen.
+- **`Custom`**, for your own shaders, is only in Python and Rust so far.
 - **One thread:** use visuals from the thread that made them.
 - **Memory:** call `free()` on what you don't need anymore, as WebAssembly memory isn't always garbage collected.
 
@@ -31,10 +34,10 @@ It's the same API with camelCase names, so the [Python API](./12-python.md) expl
 viewer.setCameraPosition(x, y, z);
 viewer.setCameraTarget(x, y, z);
 viewer.setCameraUp(x, y, z);
-viewer.orbitCamera(dx, dy);
-viewer.panCamera(dx, dy);
-viewer.zoomCamera(delta);
-viewer.setCameraClipPlanes(near, far);
+viewer.orbitCamera(dx, dy);                // radians
+viewer.panCamera(dx, dy);                  // world units
+viewer.zoomCamera(delta);                  // 0.1% per unit; positive zooms out
+viewer.setCameraClipPlanes(near, far);     // 0.1 and 100 if not set: nothing further away is drawn
 viewer.setCameraProjectionMode(ProjectionMode.Orthographic);  // or Perspective
 viewer.setCameraOrthoHeight(height);
 viewer.alignCameraToSlice(cx, cy, cz, nx, ny, nz, distance);
@@ -67,8 +70,10 @@ const level = new LevelMetadata(
     scaleFactor,                          // relative to level 0, the finest
     [translateD, translateH, translateW]  // offset
 );
-level.volume_size;  // and chunk_size, voxel_size, scale_factor
+level.volume_size;  // and chunk_size, voxel_size, scale_factor, translation
 ```
+
+A visual uses up the levels it's made with, so make new ones for the next.
 
 If levels aren't scaled the same in each direction, use the largest factor of the three.
 
@@ -91,7 +96,7 @@ All of them have:
 
 ```javascript
 image.setContrast(min, max);          // 0–1 or the data's units, depending on the atlas format
-image.setColormap(rgba);              // Uint8Array of 1024 (256 colors); an empty one for grayscale
+image.setColormap(rgba);              // Uint8Array of 1024 (256 colors); an empty one for grayscale; no other size
 image.setDisplayColors(true);         // the colormap has display (sRGB) values, not linear light
 image.setInterpolation(true);         // blend neighboring voxels; labels never do
 image.setOpacity(opacity);
@@ -105,7 +110,7 @@ image.getStats();                     // [loaded, visible] tiles
 image.pendingCount();                 // tiles to upload; if not 0, draw another frame
 ```
 
-Volumes also have `setRelativeStepSize(step)`, where larger is faster and coarser. `Image` and `Labels` have `setDebugMode(true)`, which tints tiles by level.
+Volumes also have `setRelativeStepSize(step)`, where larger is faster and coarser, from 0.05. `Image` and `Labels` have `setDebugMode(true)`, which tints tiles by level.
 
 ### What a volume looks like
 
@@ -137,6 +142,10 @@ function loadTiles() {
         loading.add(key);
         fetchTile(lod, t, z, y, x)  // yours
             .then(({ data, shape: [d, h, w] }) => image.setChunkDataU16(lod, t, z, y, x, data, d, h, w))
+            .catch((error) => {
+                console.error(`Tile ${key} failed:`, error);
+                return new Promise((resolve) => setTimeout(resolve, 5000));  // before it's tried again
+            })
             .finally(() => loading.delete(key));
     }
 }
@@ -154,7 +163,7 @@ After the tile's key come the data and its shape:
 | Method | Data | Atlas formats |
 |--------|------|---------------|
 | `setChunkDataU8` | `Uint8Array` | `r16float`, `r8unorm` |
-| `setChunkDataU16` | `Uint16Array` | `r16float`, `r16unorm`, `r32float` |
+| `setChunkDataU16` | `Uint16Array` | `r16float`, `r16unorm`, `r32float`, and `r8unorm`, rounded |
 | `setChunkDataF32` | `Float32Array` | `r16float`, `r32float`, and the others, rounded |
 | `setChunkDataRgba8` | `Uint8Array`; the number of channels (3 or 4) comes after the shape | `rgba8unorm` |
 | `setChunkDataRgbaF32` | `Float32Array`; the same | `rgba16float` |
@@ -167,7 +176,11 @@ Colors are 0–1. All but `Points` and `Lines` have an alpha, and `setTransform`
 
 ```javascript
 const points = new Points(viewer, positions, colors);     // 3 numbers per point in both
-const axes = Lines.axisHelper(viewer, length);
+Points.testCube(viewer, size);
+
+const lines = new Lines(viewer, positions, colors);       // the same, with 2 points per line
+Lines.axisHelper(viewer, length);
+Lines.testCube(viewer);
 
 const markers = new Markers(viewer);
 markers.setData(centers, sizes, faceColors, edgeColors, edgeWidths, symbols);  // Uint32Array of symbols
@@ -189,8 +202,6 @@ const sprites = new Sprites(viewer);                      // such as text, from 
 sprites.setTexture(rgba, width, height);                  // premultiplied alpha
 sprites.setData(anchors, rects, uvs, colors, rotations);
 ```
-
-`Custom`, for your own shaders, is only in Python and Rust so far.
 
 ## Browsers
 

@@ -3,7 +3,7 @@
 use crate::visuals::gpu_structs::{TileData, TileKey, VTLodInfo, AABB, VTUniforms, VT_MAX_LODS};
 use crate::visuals::image::SlicePlane;
 use crate::visuals::atlas::AtlasAllocator;
-use crate::visuals::page_table::PageTable;
+use crate::visuals::page_table::{PageTable, MAX_TIMEPOINT};
 use crate::visuals::tile_border::{padded_tile, value_range, LowFaces, NEIGHBORS};
 use glam::Vec3;
 use std::cmp::Reverse;
@@ -92,7 +92,8 @@ pub struct PrepareStats {
 pub struct LodLevelConfig {
     /// Volume size at this LOD level (Z, Y, X) in voxels
     pub volume_size: (u32, u32, u32),
-    /// Tile size at this LOD level (Z, Y, X) in voxels
+    /// Tile size at this LOD level (Z, Y, X) in voxels. Levels may differ, though each tile
+    /// takes up as much of the atlas as one of the largest.
     pub tile_size: (u32, u32, u32),
     /// Physical size of each voxel at this LOD level (Z, Y, X) in world units
     pub voxel_size: (f32, f32, f32),
@@ -108,6 +109,27 @@ pub struct LodLevelConfig {
 }
 
 impl LodLevelConfig {
+    /// Whether it can be shown with tiles of up to `largest` voxels along a side, of which
+    /// there can be `most`.
+    fn check(&self, largest: u32, most: u64) -> Result<(), String> {
+        let Self { volume_size: v, tile_size: t, voxel_size: s, .. } = self;
+        if [v.0, v.1, v.2, t.0, t.1, t.2].contains(&0) {
+            return Err(format!("has {v:?} voxels in chunks of {t:?}, but none of those can be 0"));
+        }
+        if t.0.max(t.1).max(t.2) > largest {
+            return Err(format!("has chunks of {t:?} voxels, but this device can't show more than {largest} along a side"));
+        }
+        if [s.0, s.1, s.2].iter().any(|size| !size.is_finite() || *size <= 0.0) {
+            return Err(format!("has voxels of size {s:?}, but those must be more than 0"));
+        }
+        let (gz, gy, gx) = self.grid_size();
+        let count = u128::from(gz) * u128::from(gy) * u128::from(gx);
+        if count > most.into() {
+            return Err(format!("has {count} chunks, but this device can't show more than {most}. Larger ones would do"));
+        }
+        Ok(())
+    }
+
     /// Calculate grid size (number of tiles in each dimension)
     pub fn grid_size(&self) -> (u32, u32, u32) {
         let (vz, vy, vx) = self.volume_size;
@@ -162,9 +184,7 @@ impl LodLevelConfig {
 /// (2D-array texture) so the entire volume can be rendered with a single
 /// draw call. Up to `MAX_ATLAS_COUNT` atlases per visual — each atlas has
 /// its own free-list allocator and identical dimensions; the page-table
-/// entry encodes which atlas a tile lives in. atlas_count=1 produces the
-/// same on-GPU behavior as before, just with a 2-bit atlas_id field in
-/// the page table that's always 0.
+/// entry encodes which atlas a tile lives in.
 ///
 /// Already reused across `Image` (slice plane) and `*Volume` (ray march)
 /// visuals — same atlas + page-table machinery, different consumer shader.
@@ -178,8 +198,8 @@ impl LodLevelConfig {
 pub struct VirtualTextureData {
     pub levels: Vec<LodLevelConfig>,
 
-    // Tile size assumed uniform across all LODs (validated in new()).
-    pub tile_size: (u32, u32, u32),  // (z, y, x)
+    /// What fits in a slot, besides the apron: the largest tile of any level (z, y, x).
+    slot_size: (u32, u32, u32),
 
     // Physical atlas resources. `atlas_allocators.len() == atlas_count`;
     // `atlas_textures` and `atlas_views` are always MAX_ATLAS_COUNT long —
@@ -274,7 +294,7 @@ pub struct VirtualTextureData {
     /// entries left in the page table from a previous t. As fine tiles
     /// arrive via `process_pending_chunks` the page table refines.
     desired_t: u32,
-    /// Prefetch ±N timepoints around `desired_t` every prepare. Runs
+    /// Prefetch the next N timepoints after `desired_t` every prepare. Runs
     /// through the SAME request path as current-t (slot_map check +
     /// request_tile dedupe), so the atlas is the single source of
     /// truth — already-resident tiles cost a HashMap lookup, never a
@@ -307,7 +327,7 @@ impl VirtualTextureData {
         atlas_count: usize,
         atlas_format: wgpu::TextureFormat,
         apron: bool,
-    ) -> Self {
+    ) -> Result<Self, String> {
         Self::build(device, lod_levels, max_tiles, atlas_count, atlas_format, apron as u32, true)
     }
 
@@ -320,7 +340,7 @@ impl VirtualTextureData {
         max_tiles: usize,
         atlas_count: usize,
         atlas_format: wgpu::TextureFormat,
-    ) -> Self {
+    ) -> Result<Self, String> {
         Self::build(device, lod_levels, max_tiles, atlas_count, atlas_format, 0, false)
     }
 
@@ -376,21 +396,31 @@ impl VirtualTextureData {
         atlas_format: wgpu::TextureFormat,
         apron: u32,
         track_ranges: bool,
-    ) -> Self {
-        assert!(!lod_levels.is_empty(), "VirtualTextureData requires at least one LOD level");
+    ) -> Result<Self, String> {
+        if max_tiles == 0 {
+            return Err("there must be room for at least one tile".into());
+        }
+        if lod_levels.is_empty() {
+            return Err("there must be at least one level".into());
+        }
+        let max_dim = device.limits().max_texture_dimension_3d;
+        for (i, level) in lod_levels.iter().enumerate() {
+            level.check(max_dim - apron, PageTable::max_tiles(device)).map_err(|error| format!("level {i} {error}"))?;
+        }
 
         let atlas_count = atlas_count.clamp(1, MAX_ATLAS_COUNT);
-        let tile_size = lod_levels[0].tile_size; // (z, y, x)
+        let slot_size = lod_levels.iter().map(|level| level.tile_size).fold((0, 0, 0), |a, b| {
+            (a.0.max(b.0), a.1.max(b.1), a.2.max(b.2))
+        });
 
         // From here on, sizes are those of a slot.
-        let (tile_d, tile_h, tile_w) = (tile_size.0 + apron, tile_size.1 + apron, tile_size.2 + apron);
+        let (tile_d, tile_h, tile_w) = (slot_size.0 + apron, slot_size.1 + apron, slot_size.2 + apron);
 
         // Per-atlas slot budget. Round up so the sum >= max_tiles.
         let capacity_per_atlas = max_tiles.div_ceil(atlas_count);
 
         // Clamp the PER-ATLAS grid to the device's 3D texture dimension
         // limits. Multi-atlas multiplies *capacity*, not per-texture size.
-        let max_dim = device.limits().max_texture_dimension_3d;
         let max_cols   = (max_dim / tile_w).max(1);
         let max_rows   = (max_dim / tile_h).max(1);
         let max_layers = (max_dim / tile_d).max(1);
@@ -451,8 +481,8 @@ impl VirtualTextureData {
 
         let page_table = PageTable::new(device, &lod_levels);
 
-        Self {
-            tile_size,
+        Ok(Self {
+            slot_size,
             atlas_allocators,
             atlas_textures,
             atlas_views,
@@ -485,7 +515,7 @@ impl VirtualTextureData {
             desired_t: 0,
             prefetch_lookahead: 0,
             t_count: 1,
-        }
+        })
     }
 
     /// Configure background prefetching of neighboring timepoints.
@@ -502,7 +532,7 @@ impl VirtualTextureData {
     /// resident `t` tile fall back through the shader's LOD chain;
     /// they snap in as fine tiles arrive in `process_pending_chunks`.
     pub fn set_desired_timepoint(&mut self, t: u32) {
-        self.desired_t = t;
+        self.desired_t = t.min(MAX_TIMEPOINT);
     }
 
     pub fn desired_t(&self) -> u32 { self.desired_t }
@@ -525,13 +555,12 @@ impl VirtualTextureData {
     /// The uniforms that say where to find voxels. How to show them is up to the visual.
     pub fn uniforms(&self) -> VTUniforms {
         VTUniforms {
-            atlas_cols: self.atlas_cols,
-            atlas_rows: self.atlas_rows,
             lod_count: self.levels.len().min(VT_MAX_LODS) as u32,
             page_table_width: self.page_table.width,
             target_lod: self.cached_ideal_lod as u32,
             desired_t: self.desired_t(),
             apron: self.apron,
+            slot_dims: [self.slot_size.2, self.slot_size.1, self.slot_size.0].map(|size| size + self.apron),
             lods: self.lod_infos(),
             ..VTUniforms::default()
         }
@@ -541,13 +570,8 @@ impl VirtualTextureData {
     /// `desired_t` are actually in the atlas right now. Useful for
     /// progress reporting; returns (0, 0) before the first prepare.
     pub fn current_t_load_status(&self) -> (usize, usize) {
-        let target = self.desired_t;
         let resident = self.visible_tile_keys.iter()
-            .filter(|s| {
-                let key = TileKey { lod_level: s.lod_level, t: target,
-                                    z: s.z, y: s.y, x: s.x };
-                self.slot_map.contains_key(&key)
-            })
+            .filter(|spatial| self.slot_map.contains_key(&spatial.at(self.desired_t)))
             .count();
         (resident, self.visible_tile_keys.len())
     }
@@ -610,11 +634,11 @@ impl VirtualTextureData {
             // A bad shape can come from a caller that supplies it separately from the
             // data (the WASM binding), e.g. with transposed axes. Writing that would
             // panic, which in WASM breaks the viewer for good.
-            if !self.is_well_formed(&data) {
+            if !self.is_well_formed(&key, &data) {
                 log::warn!(
                     "skipping malformed tile {key:?}: {} bytes, shape {}x{}x{}, {:?}, for slots of {:?}, {:?}",
                     data.data.len(), data.z_shape, data.y_shape, data.x_shape,
-                    data.format, self.tile_size, self.atlas_format,
+                    data.format, self.slot_size, self.atlas_format,
                 );
                 self.rejected.insert(key);
                 dropped += 1;
@@ -698,7 +722,7 @@ impl VirtualTextureData {
         let Some(&(atlas_id, slot)) = self.slot_map.get(&key) else { return };
         let range = self.tile_info.get(&key).map_or(ANY_VALUE, |info| info.range);
         let TileKey { lod_level, t, z, y, x } = key;
-        self.page_table.update(queue, lod_level, z, y, x, atlas_id, t, slot, self.slot_position(slot), range);
+        self.page_table.update(queue, lod_level, z, y, x, atlas_id, t, self.slot_position(slot), range);
         self.last_written_slot.insert(key.spatial(), (atlas_id, slot));
     }
 
@@ -727,9 +751,10 @@ impl VirtualTextureData {
             let range = value_range(&bytes, data.format);
             info.range = (info.range.0.min(range.0), info.range.1.max(range.1));
             let mut origin = self.slot_origin(slot);
-            origin.z += dz * self.tile_size.0;
-            origin.y += dy * self.tile_size.1;
-            origin.x += dx * self.tile_size.2;
+            let tile_size = self.levels[key.lod_level].tile_size;
+            origin.z += dz * tile_size.0;
+            origin.y += dy * tile_size.1;
+            origin.x += dx * tile_size.2;
             self.write_block(queue, atlas_id, origin, &bytes, shape);
             writes += 1;
             if self.last_written_slot.get(&before.spatial()) == Some(&(atlas_id, slot)) {
@@ -750,7 +775,7 @@ impl VirtualTextureData {
 
     /// First texel of a slot in its atlas.
     fn slot_origin(&self, slot: u32) -> wgpu::Origin3d {
-        let (tile_d, tile_h, tile_w) = self.tile_size;
+        let (tile_d, tile_h, tile_w) = self.slot_size;
         let [x, y, z] = self.slot_position(slot);
         wgpu::Origin3d {
             x: x * (tile_w + self.apron),
@@ -769,10 +794,12 @@ impl VirtualTextureData {
         }
     }
 
-    /// Whether a tile has the atlas's format, fits a slot, and has as many bytes
-    /// as its shape says.
-    fn is_well_formed(&self, data: &TileData) -> bool {
-        let (tile_d, tile_h, tile_w) = self.tile_size;
+    /// Whether a tile has the atlas's format, isn't larger than those of its level, and
+    /// has as many bytes as its shape says.
+    fn is_well_formed(&self, key: &TileKey, data: &TileData) -> bool {
+        let Some(&LodLevelConfig { tile_size: (tile_d, tile_h, tile_w), .. }) = self.levels.get(key.lod_level) else {
+            return false;
+        };
         let voxels = data.z_shape as usize * data.y_shape as usize * data.x_shape as usize;
         data.format == self.atlas_format
             && data.data.len() == voxels * data.bytes_per_voxel() as usize
@@ -806,7 +833,7 @@ impl VirtualTextureData {
     /// `data` has to be well-formed.
     fn write_tile_to_atlas(&mut self, queue: &Queue, key: TileKey, data: &TileData) {
         let Some(&(atlas_id, slot)) = self.slot_map.get(&key) else { return };
-        let (tile_d, tile_h, tile_w) = self.tile_size;
+        let (tile_d, tile_h, tile_w) = self.slot_size;
         let origin = self.slot_origin(slot);
         let bpv = data.bytes_per_voxel() as usize;
 
@@ -815,7 +842,7 @@ impl VirtualTextureData {
                 let key = TileKey { z: key.z + dz, y: key.y + dy, x: key.x + dx, ..key };
                 self.tile_info.get(&key).and_then(|info| info.low_faces.as_ref())
             };
-            let bytes = padded_tile(data, self.tile_size, next);
+            let bytes = padded_tile(data, self.slot_size, next);
             if let Some(info) = self.tile_info.get_mut(&key) {
                 info.range = value_range(&bytes, data.format);
             }
@@ -823,8 +850,8 @@ impl VirtualTextureData {
             return;
         }
 
-        // Boundary tiles (z/y/x edge of the volume at this LOD) have
-        // smaller extent than the slot. Without zero-padding, the
+        // Boundary tiles (z/y/x edge of the volume at this LOD), and those of levels
+        // with smaller chunks, have smaller extent than the slot. Without zero-padding, the
         // remainder of the slot would still hold whatever a previous
         // tile left there, and the shader's per-LOD data_scale would
         // sample into that stale data.
@@ -846,7 +873,7 @@ impl VirtualTextureData {
                         .copy_from_slice(&data.data[src..src + stride_row_src]);
                 }
             }
-            self.write_block(queue, atlas_id, origin, &padded, self.tile_size);
+            self.write_block(queue, atlas_id, origin, &padded, self.slot_size);
         }
     }
 
@@ -857,7 +884,8 @@ impl VirtualTextureData {
     /// and decide what to fetch and in what order.
     fn publish_wanted(&mut self) {
         let t0 = web_time::Instant::now();
-        let lookahead = self.prefetch_lookahead as i32;
+        // Up to the last timepoint. The one that's shown counts regardless.
+        let lookahead = self.prefetch_lookahead.min((self.t_count - 1).saturating_sub(self.desired_t));
 
         // If the visible working set alone exceeds the atlas, not every
         // visible tile can be resident at once — they evict each other and
@@ -909,7 +937,7 @@ impl VirtualTextureData {
         // `alloc_or_evict`. So tiles that are as close as it, or closer, use up
         // what it could have. If it were asked for regardless, it would be
         // fetched and dropped again every frame.
-        let mut taken = vec![0usize; lookahead.max(0) as usize + 1];
+        let mut taken = vec![0usize; lookahead as usize + 1];
         let not_resident = pending_keys.iter().filter(|k| !self.slot_map.contains_key(k));
         for key in self.slot_map.keys().chain(not_resident) {
             if let Some(count) = usize::try_from(self.distance(key)).ok().and_then(|d| taken.get_mut(d)) {
@@ -926,12 +954,9 @@ impl VirtualTextureData {
             if room == 0 {
                 break; // there's even less for later ones
             }
-            let t = i64::from(self.desired_t) + i64::from(offset);
-            if self.t_count > 1 && t >= i64::from(self.t_count) {
-                break;
-            }
+            let t = self.desired_t + offset;
             let mut missing: Vec<TileKey> = self.visible_tile_keys.iter()
-                .map(|spatial| TileKey { t: t as u32, ..*spatial })
+                .map(|spatial| spatial.at(t))
                 .filter(|key| {
                     !self.slot_map.contains_key(key)
                         && !pending_keys.contains(key)
@@ -942,7 +967,7 @@ impl VirtualTextureData {
                 missing.sort_by_key(|key| Reverse(key.lod_level)); // coarse ones cover more
                 missing.truncate(room);
             }
-            next.extend(missing.into_iter().map(|key| (key, offset)));
+            next.extend(missing.into_iter().map(|key| (key, offset as i32)));
         }
 
         // Both locked, in this order, so that what's pushed meanwhile isn't asked for
@@ -970,22 +995,20 @@ impl VirtualTextureData {
     /// O(visible) per call; cheap enough to run every prepare.
     fn refresh_page_table(&mut self, queue: &Queue) {
         let t0 = web_time::Instant::now();
-        let target = self.desired_t;
-        let mut writes = 0usize;
-        let visible: Vec<TileKey> =
-            self.visible_tile_keys.iter().copied().collect();
-        for spatial in &visible {
-            let key = TileKey { lod_level: spatial.lod_level, t: target,
-                                z: spatial.z, y: spatial.y, x: spatial.x };
-            let Some(&(atlas_id, slot)) = self.slot_map.get(&key) else { continue; };
-            if self.last_written_slot.get(spatial) == Some(&(atlas_id, slot)) { continue; }
+        let outdated: Vec<TileKey> = self.visible_tile_keys.iter()
+            .map(|spatial| spatial.at(self.desired_t))
+            .filter(|key| {
+                let slot = self.slot_map.get(key);
+                slot.is_some() && slot != self.last_written_slot.get(&key.spatial())
+            })
+            .collect();
+        for &key in &outdated {
             self.write_page_table_entry(queue, key);
-            writes += 1;
         }
         self.stats.refresh_page_table_ns = t0.elapsed().as_nanos() as u64;
         // Add to atlas-vs-page-table breakdown so it's clear how many
         // page-table writes came from this path vs process_pending.
-        self.stats.page_table_writes += writes;
+        self.stats.page_table_writes += outdated.len();
     }
 
     /// Return a slot for a tile at `tile_t`. Free-list first; if
@@ -1063,7 +1086,6 @@ impl VirtualTextureData {
             info.tile_dims = xyz(level.tile_size);
             for a in 0..3 {
                 info.uv_to_voxel[a] = base_dims[a] as f32 * base_voxel[a] / voxel[a];
-                info.tile_scale[a] = info.tile_dims[a] as f32 / info.uv_to_voxel[a];
             }
         }
         lods
@@ -1077,11 +1099,9 @@ impl VirtualTextureData {
         const MAX_STEPS: i32 = 16;
         self.fit_bias = 0.0;
         update(self);
-        if self.levels.len() == 1 {
-            return;
-        }
         for step in 1..=MAX_STEPS {
-            if self.visible_tile_keys.len() <= self.atlas_capacity {
+            let is_coarsest = self.cached_ideal_lod + 1 == self.levels.len();
+            if is_coarsest || self.visible_tile_keys.len() <= self.atlas_capacity {
                 break;
             }
             self.fit_bias = -step as f32;
@@ -1104,10 +1124,8 @@ impl VirtualTextureData {
                     .model
                     .transform_vector3(position - camera_info.position)
                     .length();
-                let min_distance = tile_world_size * 0.1;
-                if distance < min_distance {
-                    return 0;
-                }
+                // Not infinitely large, however close it is, so that the biases count.
+                let distance = distance.max(tile_world_size * 0.1);
                 let focal_length = camera_info.viewport_height as f32
                     / (2.0 * (camera_info.fov_y / 2.0).tan());
                 (tile_world_size / distance) * focal_length
@@ -1260,7 +1278,6 @@ impl VirtualTextureData {
         camera_info: &crate::visual::CameraInfo,
     ) {
         self.visible_tile_keys.clear();
-        if self.levels.is_empty() { return; }
 
         // Seed the stack from the coarsest (single or few tile) LOD.
         let coarsest = self.levels.len() - 1;
@@ -1332,29 +1349,8 @@ impl VirtualTextureData {
         frame_number: u64,
         camera_info: &crate::visual::CameraInfo,
     ) {
-        self.stats = PrepareStats { frame: frame_number, ..Default::default() };
-        self.frame_counter = frame_number;
-        self.fit_visible_to_atlas(|vt| vt.update_visible_tiles_volume(camera_info));
-        // Touch LRU for displayed slots (at desired_t — anything else
-        // is shader-filtered out by the page-table t-compare).
-        let target = self.desired_t;
-        for spatial in &self.visible_tile_keys {
-            let key = TileKey { lod_level: spatial.lod_level, t: target,
-                                z: spatial.z, y: spatial.y, x: spatial.x };
-            if self.slot_map.contains_key(&key) {
-                self.lru_map.insert(key, frame_number);
-            }
-        }
-        self.process_pending_chunks(queue);
-        self.refresh_page_table(queue);
-        // Publish what we want; the loader (whoever wired one up) picks
-        // it up on its next poll.
-        self.publish_wanted();
-        self.stats.slot_map_len = self.slot_map.len();
-        self.stats.pending_len = self.pending_chunks.lock().unwrap().len();
+        self.prepare_visible(queue, frame_number, |vt| vt.update_visible_tiles_volume(camera_info));
     }
-
-    // ── Main prepare ─────────────────────────────────────────────────────────
 
     pub(crate) fn prepare(
         &mut self,
@@ -1363,23 +1359,26 @@ impl VirtualTextureData {
         frame_number: u64,
         camera_info: &crate::visual::CameraInfo,
     ) {
+        self.prepare_visible(queue, frame_number, |vt| vt.update_visible_tiles(slice_plane, camera_info));
+    }
+
+    /// `update` fills `visible_tile_keys` and sets `cached_ideal_lod`.
+    fn prepare_visible(&mut self, queue: &Queue, frame_number: u64, update: impl Fn(&mut Self)) {
         self.stats = PrepareStats { frame: frame_number, ..Default::default() };
         self.frame_counter = frame_number;
-        self.fit_visible_to_atlas(|vt| vt.update_visible_tiles(slice_plane, camera_info));
-
+        self.fit_visible_to_atlas(update);
         // Touch LRU for displayed slots (at desired_t — anything else
-        // is shader-filtered).
-        let target = self.desired_t;
+        // is shader-filtered out by the page-table t-compare).
         for spatial in &self.visible_tile_keys {
-            let key = TileKey { lod_level: spatial.lod_level, t: target,
-                                z: spatial.z, y: spatial.y, x: spatial.x };
+            let key = spatial.at(self.desired_t);
             if self.slot_map.contains_key(&key) {
                 self.lru_map.insert(key, frame_number);
             }
         }
-
         self.process_pending_chunks(queue);
         self.refresh_page_table(queue);
+        // Publish what we want; the loader (whoever wired one up) picks
+        // it up on its next poll.
         self.publish_wanted();
         self.stats.slot_map_len = self.slot_map.len();
         self.stats.pending_len = self.pending_chunks.lock().unwrap().len();

@@ -112,7 +112,7 @@ def image_colors(layer):
 def wait_until_loaded(qtbot, viewer):
     def loaded():
         shoot(viewer)
-        adapters = canvas_of(viewer).layer_to_visual.values()
+        adapters = [a for a in canvas_of(viewer).layer_to_visual.values() if hasattr(a, '_loading')]
         assert not any(a._loading or a._visual.wanted_keys() or a._visual.pending_count() for a in adapters)
 
     qtbot.waitUntil(loaded, timeout=10000)

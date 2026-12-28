@@ -232,6 +232,37 @@ def test_size_has_limits(viewer, show):
     assert max(page.session.canvas.native.physical_size()) <= 8192
 
 
+@pytest.mark.parametrize('size', [{'ratio': float('nan')}, {'width': float('nan')}])
+def test_size_has_to_be_a_number(viewer, show, size):
+    with pytest.raises(ValueError):
+        show(viewer, SpectatorSession, SIZE | size)
+
+
+def test_selections_and_text_follow_the_own_zoom(show, qtbot):
+    viewer = ViewerModel()
+    text = {'string': ['a', 'b'], 'scaling': True, 'size': 12}
+    points = viewer.add_points([[10, 10], [50, 50]], size=5, text=text)
+    points.selected_data = {0}
+    viewer.canvas.size = 200, 300
+    viewer.reset_view()
+    page = show(viewer, SpectatorSession)
+    page.last(qtbot)
+    (adapter,) = page.session.canvas.layer_to_visual.values()
+    calls = []
+    for name in ('_update_highlight', '_update_text'):
+        def update(gpu, name=name, original=getattr(adapter, name)):
+            calls.append(name)
+            return original(gpu)
+
+        setattr(adapter, name, update)
+    page.session.view.scene.camera.zoom *= 8
+    page.last(qtbot)
+    assert calls == ['_update_text', '_update_highlight']
+    viewer.camera.zoom *= 2
+    page.last(qtbot)
+    assert len(calls) == 2
+
+
 def test_does_not_load_for_the_viewer(show, qtbot, monkeypatch):
     viewer = ViewerModel()
     layer = viewer.add_image(np.zeros((40, 60)))

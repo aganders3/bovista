@@ -8,9 +8,17 @@ loads in tiles, at the resolution that's needed, so it can be much larger than t
 - You load the data: the renderer says which tiles it wants, and you hand them over
 
 ```rust,ignore
-let renderer = bovista::Renderer::new(device, queue, surface_format).await;
-let mut scene = bovista::Scene::new();
-scene.add(visual);
+use bovista::{scene::share, visual::CameraInfo, Camera, Renderer, Scene};
+
+let renderer = Renderer::new(device, queue, surface_format).await;
+let mut scene = Scene::new();
+let visual = share(visual); // keep a clone to change it later
+scene.add(visual.clone());
+
+// each frame
+renderer.update_camera(&camera);
+scene.prepare(renderer.device(), renderer.queue(), &CameraInfo::new(&camera, width, height));
+renderer.render(&scene, &color_view, &depth_view, wgpu::Color::BLACK);
 ```
 
 It uses [wgpu](https://wgpu.rs) 26, and your app has to use the same version. The

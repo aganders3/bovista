@@ -145,7 +145,7 @@ impl Points {
     /// - `size = 100`: 1,000,000 points (~24 MB)
     pub fn test_cube(renderer: &Renderer, size: u32) -> Self {
         let mut vertices = Vec::new();
-        let step = 2.0 / size as f32;
+        let step = 2.0 / size.saturating_sub(1).max(1) as f32;
 
         for i in 0..size {
             for j in 0..size {

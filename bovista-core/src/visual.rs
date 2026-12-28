@@ -50,21 +50,32 @@ impl VertexFormat {
 /// Describes a vertex attribute for dynamic vertex buffer layouts
 #[derive(Clone, Debug)]
 pub struct VertexAttribute {
-    pub name: String,
-    pub format: VertexFormat,
     pub location: u32,
+    pub format: VertexFormat,
+    /// Where it starts in a vertex, in bytes.
+    pub offset: u64,
 }
 
 /// Describes a complete vertex buffer layout
 #[derive(Clone, Debug)]
 pub struct VertexBufferLayout {
     pub attributes: Vec<VertexAttribute>,
+    /// Bytes from one vertex to the next.
     pub stride: u64,
 }
 
 impl VertexBufferLayout {
-    pub fn new(attributes: Vec<VertexAttribute>) -> Self {
-        let stride = attributes.iter().map(|a| a.format.size()).sum();
+    /// Attributes that follow each other without gaps, as (location, format).
+    pub fn packed(attributes: &[(u32, VertexFormat)]) -> Self {
+        let mut stride = 0;
+        let attributes = attributes
+            .iter()
+            .map(|(location, format)| {
+                let offset = stride;
+                stride += format.size();
+                VertexAttribute { location: *location, format: format.clone(), offset }
+            })
+            .collect();
         Self { attributes, stride }
     }
 
@@ -72,17 +83,10 @@ impl VertexBufferLayout {
         let wgpu_attributes: Vec<wgpu::VertexAttribute> = self
             .attributes
             .iter()
-            .enumerate()
-            .map(|(i, attr)| {
-                let offset = self.attributes[..i]
-                    .iter()
-                    .map(|a| a.format.size())
-                    .sum::<u64>();
-                wgpu::VertexAttribute {
-                    format: attr.format.to_wgpu(),
-                    offset,
-                    shader_location: attr.location,
-                }
+            .map(|attribute| wgpu::VertexAttribute {
+                format: attribute.format.to_wgpu(),
+                offset: attribute.offset,
+                shader_location: attribute.location,
             })
             .collect();
 
@@ -110,10 +114,6 @@ impl Transform {
         Self {
             matrix: Mat4::IDENTITY,
         }
-    }
-
-    pub fn from_matrix(matrix: Mat4) -> Self {
-        Self { matrix }
     }
 
     /// From the rows of a matrix that takes (x, y, z, 1) to world space.

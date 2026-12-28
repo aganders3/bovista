@@ -129,6 +129,6 @@ export function useDraft<T>(value: T, send: (value: T) => void): [T, (value: T) 
       clearTimeout(timer);
     };
     // `send` is new on every render, and `draft` is what matters
-  }, [draft]); // eslint-disable-line
+  }, [draft]);
   return [draft ? draft.value : value, (next) => setDraft({ value: next })];
 }

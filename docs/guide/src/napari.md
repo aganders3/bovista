@@ -29,7 +29,7 @@ uvx --python 3.12 --from 'napari-bovista[web]' python -m napari_bovista.web [fil
 | Option | |
 |--------|--|
 | `files` | What to open: anything that napari and its plugins read. Without any, a sample |
-| `--port` | 8765 if not given |
+| `--port` | 8765 if not given. If that's in use, choose another, or 0 for any |
 | `--render` | What draws: `browser` (the default) or `server`. See [below](#drawing-on-the-server) |
 | `--console` | Have a [Python console](#python-in-the-page) in the page |
 | `--share` | Let others open it: `network` or `tailscale`. See [Sharing](./napari-sharing.md) |
@@ -43,7 +43,7 @@ A script that makes a `napari.Viewer` works too, from a file or a URL. This is [
 python -m napari_bovista.web https://github.com/napari/napari/blob/main/examples/everything.py
 ```
 
-It runs on your computer, as you, so only use scripts you trust. There's no window, so scripts that add widgets to it fail.
+It runs on your computer, as you, so only use scripts you trust. It has to be the only file, and its name has to end in `.py`. If it makes several viewers, the first is shown. There's no window, so scripts that add widgets to it fail.
 
 ## From Python
 
@@ -55,11 +55,21 @@ server = serve(viewer)  # open server.url
 
 `viewer` can be a `napari.Viewer`, which keeps its window, or a `napari.components.ViewerModel`, which has none. The program has to run Qt's event loop, for which `QT_QPA_PLATFORM=offscreen` will do. `server.close()` stops it.
 
+| `serve(viewer, ...)` | |
+|--|--|
+| `port=8765` | 0 for any that's free |
+| `address='127.0.0.1'` | Where to listen. Only that one is `localhost`: for other computers, use `server.share()` instead |
+| `render='browser'` | or `'server'` |
+| `token=None` | For the address; a new one each time if not given |
+| `console=False` | See [below](#python-in-the-page) |
+
+`server.view_url` is the address for others to only watch. `server.share('network')` or `server.share('tailscale')` returns one for [other computers](./napari-sharing.md), with `server.shared_view_url` to only watch, until `server.stop_sharing()`.
+
 ## What's in the page
 
 The page has the layer list, the tools and settings of every layer type, sliders with playback, grid mode, overlays, and napari's shortcuts. On a phone, the settings are below the picture, and the button at the top left hides them.
 
-It leaves out opening and saving files, processing layers, and anything from other plugins: do those in Python, or in napari's window. Browsers keep some shortcuts for themselves, such as Cmd+T.
+It leaves out opening and saving files, processing layers, and anything from other plugins: do those in Python, or in napari's window. Browsers keep some shortcuts for themselves, such as Cmd+T. Playback makes 10 steps a second and starts again at the end, whatever napari's settings.
 
 One page at a time has the controls. If you open the link again, that page takes over. Others can [watch](./napari-sharing.md#for-others-to-only-watch).
 
@@ -69,7 +79,7 @@ With `--console`, or `serve(viewer, console=True)`, the page has a Python consol
 
 It's off by default, because **whoever has the address can then run anything on your computer, as you**.
 
-Code runs in the viewer's thread. Nothing else happens until it's done, but you can stop it, from the page or with Ctrl+C in the terminal. Without a window, `viewer` is a `ViewerModel`, so it has no `window` or `screenshot`. A program that already runs in IPython or Jupyter can't have the console in the page too.
+Code runs in the viewer's thread. Nothing else happens until it's done, but you can stop it, from the page or with Ctrl+C in the terminal. Without a window, `viewer` is a `ViewerModel`, so it has no `window` or `screenshot`. `input()` doesn't work, and each cell keeps about a million characters of output. A program that already runs in IPython or Jupyter can't have the console in the page too.
 
 ## Drawing on the server
 
@@ -79,7 +89,7 @@ Either the browser draws, or the computer that napari runs on does, and sends vi
 |--|--|--|
 | Draws with | the browser's GPU | the GPU where napari runs |
 | Sends | the chunks in view, once | video, whenever the picture changes |
-| Browser needs | WebGPU | WebCodecs |
+| Browser needs | WebGPU | WebCodecs. Both need `https` or `localhost` |
 | Suits | small data | large data, slow connections, weak laptops |
 
 That's what a page starts with. *View* in the page switches between them without a restart, and each browser tab remembers its choice.

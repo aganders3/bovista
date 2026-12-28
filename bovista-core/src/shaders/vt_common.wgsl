@@ -29,9 +29,6 @@ struct VTLodInfo {
     // Number of tiles (ceil) in (x, y, z) at this LOD — used for page-table index.
     grid_dims: vec3<u32>,
     _pad: u32,
-    // Extent of one tile in volume UV.
-    tile_scale: vec3<f32>,
-    _pad2: f32,
     // Voxels of this LOD per unit of volume UV.
     uv_to_voxel: vec3<f32>,
     _pad3: f32,
@@ -43,8 +40,6 @@ struct VTLodInfo {
 }
 
 struct VTUniforms {
-    atlas_cols: u32,
-    atlas_rows: u32,
     lod_count: u32,
     contrast_min: f32,
     contrast_max: f32,
@@ -76,6 +71,8 @@ struct VTUniforms {
     // Voxels of the next tiles that each atlas slot holds after its own, per axis.
     // Only volumes have any.
     apron: u32,
+    // Size of an atlas slot in voxels, including the apron.
+    slot_dims: vec3<u32>,
     lods: array<VTLodInfo, 16>,
     // The visible side of plane i is where dot(xyz, uv) + w >= 0.
     clip_planes: array<vec4<f32>, 8>,
@@ -120,12 +117,33 @@ fn lookup_label(id: u32) -> vec4f {
     return textureLoad(colormap, vec2u(id % 256u, row), 0);
 }
 
-// Hash an integer label ID to a stable coordinate in [0, 1), used as the
-// colormap lookup for LabelHash mode. PCG-style bit mixing: adjacent IDs land
-// far apart so neighbouring segments get distinct colors. `seed` reshuffles.
-fn hash01(id: u32, seed: u32) -> f32 {
-    var h = id * 747796405u + seed * 2891336453u + 2891336453u;
+// LabelHash mode: one of the colormap's 256 entries for label `id`. PCG-style bit mixing:
+// adjacent IDs land far apart so neighbouring segments get distinct colors.
+fn hashed_label(id: u32) -> vec4f {
+    var h = id * 747796405u + bitcast<u32>(vt.label_seed) * 2891336453u + 2891336453u;
     h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
     h = (h >> 22u) ^ h;
-    return f32(h) * (1.0 / 4294967296.0);
+    return textureLoad(colormap, vec2u(h >> 24u, 0u), 0);
+}
+
+// Page-table entry of tile `tc`, or 0 if it isn't resident at the displayed t.
+// page_table.rs has the layout. This runs a lot, so there are no integer divisions: GPUs
+// take long for those.
+fn page_entry(tc: vec3u, lod: i32) -> vec4u {
+    let grid = vt.lods[lod].grid_dims;
+    let linear = (tc.z * grid.y + tc.y) * grid.x + tc.x;
+    let width = vt.page_table_width; // a power of two
+    let texel = vec2u(linear & (width - 1u), linear >> firstTrailingBit(width));
+    let entry = textureLoad(page_table, texel, lod, 0);
+    let resident = (entry.r >> 31u) & 1u;
+    if resident == 0u || (entry.r & 0x1FFFFFFFu) != vt.desired_t { return vec4u(0u); }
+    return entry;
+}
+
+// Which atlas has the tile of a page-table entry, and the position there in slots.
+fn atlas_of(entry: vec4u) -> u32 {
+    return (entry.r >> 29u) & 0x3u;
+}
+fn slot_of(entry: vec4u) -> vec3u {
+    return vec3u(entry.a & 0xFFu, (entry.a >> 8u) & 0xFFu, entry.a >> 16u);
 }

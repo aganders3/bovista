@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-from napari.utils.events import disconnect_events
 
 from napari_bovista.camera import camera_frame_xyz
 from napari_bovista.layers.geometry import BovistaGeometryLayer
@@ -114,7 +113,7 @@ class BovistaSurfaceLayer(BovistaGeometryLayer):
 
     def close(self) -> None:
         for group in self._emitter_groups():
-            disconnect_events(group, self)
+            group.disconnect(self)
         super().close()
 
 

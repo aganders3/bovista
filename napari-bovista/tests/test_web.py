@@ -208,6 +208,45 @@ def test_no_chunk_is_sent_twice(show, qtbot, monkeypatch):
     assert sorted(sent) == [key[:5] for key in keys]
 
 
+@pytest.mark.parametrize('multiscale', [False, True])
+def test_late_answers_get_the_slice_that_is_shown(show, qtbot, multiscale):
+    """The page answers with what the frame before lacked. That may be of another slice by then."""
+    viewer = ViewerModel()
+    data = np.broadcast_to(np.arange(9, dtype=np.uint8)[:, None, None], (9, 40, 40)).copy()
+    viewer.add_image([data, data[:, ::2, ::2]] if multiscale else data, multiscale=multiscale)
+    viewer.dims.set_point(0, 1)
+    page = show(viewer)
+    page.next_frame(qtbot)
+    ((visual_id, _),) = page.frames[-1]['scene']['visuals']
+    (adapter,) = page.session.canvas.layer_to_visual.values()
+    before = adapter._slice_id
+    viewer.dims.set_point(0, 7)
+    wanted = {str(visual_id): [0, before, 0, 0, 0, 0]}
+    page.next_frame(qtbot, wanted)
+    qtbot.waitUntil(lambda: all(future.done() for future in adapter._loading.values()))
+    page.session.receive({'type': 'drawn', 'wanted': {}})
+    qtbot.wait(50)
+    ((*key, chunk),) = [
+        op[-1] for f in page.frames for op in f['operations'] if op[-2] == 'set_chunk_data_u8'
+    ]
+    assert adapter._slice_id != before
+    assert key == [0, adapter._slice_id, 0, 0, 0]
+    assert np.all(chunk == 7)
+
+
+def test_chunks_that_come_after_their_visual_is_gone():
+    viewer = remote.RemoteViewer(10, 10)
+    level = SimpleNamespace(
+        volume_size=(1, 8, 8), chunk_size=(1, 8, 8), voxel_size=(1, 1, 1), scale_factor=1, translation=(0, 0, 0)
+    )
+    visual = viewer.new_visual('Image', [level], 4, atlas_format='r8unorm')
+    viewer.flush()
+    visual.set_chunk_data_u8(0, 0, 0, 0, 0, np.zeros((1, 8, 8), np.uint8))  # from a thread that still has it
+    del visual
+    viewer.on_wanted({})
+    assert decode(viewer.flush())['operations'][-1][0] == 'delete'
+
+
 def test_the_page_uploads_all_it_gets(show, qtbot):
     """Nothing would ask it to draw again for the rest."""
     viewer = ViewerModel()
