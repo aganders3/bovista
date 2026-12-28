@@ -33,7 +33,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use bovista::{SurfaceColor, Volume, VolumeDebug, VolumeRendering};
+use bovista::prelude::*;
+use bovista::{AtlasOptions, SurfaceColor, Volume, VolumeDebug, VolumeRendering};
 use winit::keyboard::Key;
 
 #[path = "../../common/app.rs"]
@@ -156,15 +157,8 @@ impl ExampleApp for VolumeRenderer {
             .max(1e-9);
         self.base_density = 0.5 / voxel_min;
 
-        let r = ctx.renderer;
-        let volume = Volume::new(
-            r.device(),
-            r.surface_format(),
-            r.camera_bind_group_layout(),
-            self.setup.lods.clone(),
-            self.args.cache,
-            self.args.atlas_count,
-        );
+        let atlas = AtlasOptions { count: self.args.atlas_count, ..AtlasOptions::new(self.args.cache) };
+        let volume = Volume::new(ctx.renderer, self.setup.lods.clone(), atlas);
         *self.setup.pending_slot.lock().unwrap() = Some(volume.pending_chunks());
         *self.setup.wanted_slot.lock().unwrap() = Some(volume.wanted_handle());
         let volume = Arc::new(Mutex::new(volume));

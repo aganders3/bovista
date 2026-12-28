@@ -1,7 +1,10 @@
-use crate::visual::{BlendMode, ColorMode, DepthUse, Transform, Visual};
-use crate::visuals::colormap::ColormapLut;
-use crate::visuals::virtual_texture::{LodLevelConfig, PendingChunks, VirtualTextureData};
-use crate::visuals::gpu_structs::{blend_state, depth_range_layout, depth_state, ClipPlanes, VolumeVertex, VolumeUniforms, VTUniforms};
+use crate::renderer::Renderer;
+use crate::visual::{Base, BlendMode, CameraInfo, DepthUse, Style, Styled, Visual};
+use crate::visuals::gpu_structs::{blend_state, depth_range_layout, depth_state, VolumeUniforms, VolumeVertex, VTUniforms};
+use crate::visuals::tiled::{
+    uniform_buffer, wrap_tiled, AtlasOptions, LabelColors, Tiled, TiledState, UNIFORM_BINDING,
+};
+use crate::visuals::virtual_texture::LodLevelConfig;
 use std::collections::HashMap;
 use wgpu::RenderPass;
 
@@ -194,10 +197,10 @@ const BOX_INDICES: &[u16] = &[
 /// TODO: real cross-visual sharing (4-up orthogonal slices +
 /// volume + cut planes against the same atlas) belongs at the
 /// `VirtualTextureData` layer — see the TODO there.
-pub struct VolumeCore {
-    vt: VirtualTextureData,
-
-    colormap: ColormapLut,
+struct VolumeCore {
+    base: Base,
+    style: Style,
+    tiled: TiledState,
 
     // @group(1): atlas + page_table + vt_uniforms + vol_uniforms.
     // @group(2): colormap + colormap sampler. @group(0) is the camera bind
@@ -224,138 +227,49 @@ pub struct VolumeCore {
     pipeline_key: PipelineKey,
     depth_use: DepthUse,
 
-    contrast_limits: (f32, f32),
     relative_step_size: f32,
-    blend_mode: BlendMode,
-    opacity: f32,
-    /// Reshuffle seed for the LabelIso mode's ID→color hash. Unused by the
-    /// intensity modes; written into `VTUniforms.label_seed` each frame.
-    label_seed: f32,
-    color_mode: ColorMode,
-    display_colors: bool,
-    interpolate: bool,
     /// Whether the device can blend voxels of the atlas's format when sampling.
     filterable: bool,
-    clip_planes: ClipPlanes,
-    frame_number: u64,
-
-    transform: Transform,
-    visible: bool,
-    name: String,
 }
 
 impl VolumeCore {
-    #[allow(clippy::too_many_arguments)]
-    fn new(
-        device: &wgpu::Device,
-        surface_format: wgpu::TextureFormat,
-        camera_bind_group_layout: &wgpu::BindGroupLayout,
-        lod_levels: Vec<LodLevelConfig>,
-        max_tiles: usize,
-        atlas_count: usize,
-        atlas_format: wgpu::TextureFormat,
-        mode: RayMode,
-    ) -> Self {
+    fn new(renderer: &Renderer, lod_levels: Vec<LodLevelConfig>, atlas: AtlasOptions, mode: RayMode) -> Self {
+        let device = renderer.device();
         let is_labels = mode == RayMode::Labels;
-        let atlas_format = if is_labels {
-            crate::visuals::labels::label_format(atlas_format)
-        } else {
-            VirtualTextureData::supported_format(device, atlas_format)
-        };
-        let vt = VirtualTextureData::for_volume(
-            device, lod_levels, max_tiles, atlas_count, atlas_format,
-            // Labels are never blended.
-            !is_labels,
-        );
-        let filterable = atlas_format != wgpu::TextureFormat::R32Float
+        // Grayscale with proportional alpha
+        let gray = (0..=255u8).flat_map(|v| [v, v, v, v]).collect();
+        let tiled = TiledState::new(device, lod_levels, atlas, is_labels, true, gray);
+        let filterable = tiled.vt.atlas_format != wgpu::TextureFormat::R32Float
             || device.features().contains(wgpu::Features::FLOAT32_FILTERABLE);
 
-        let vt_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Volume VT Uniform Buffer"),
-            size: std::mem::size_of::<VTUniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let vol_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Volume Vol Uniform Buffer"),
-            size: std::mem::size_of::<VolumeUniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let vt_uniform_buffer = uniform_buffer::<VTUniforms>(device, "Volume VT Uniform Buffer");
+        let vol_uniform_buffer = uniform_buffer::<VolumeUniforms>(device, "Volume Vol Uniform Buffer");
 
-        // Default colormap: grayscale ramp with proportional alpha.
-        let colormap = ColormapLut::new(
-            device,
-            "Volume Colormap",
-            (0..=255u8).flat_map(|v| [v, v, v, v]).collect(),
-        );
-
-        // ── Group 1: atlas[0..=3], atlas_sampler (4), page_table (5), vt_uniforms (6), vol_uniforms (7) ──
-        // All 4 atlas textures are always bound; unused ones are 1×1×1 dummies
-        // (created inside VirtualTextureData). The shader's switch on atlas_id
-        // never indexes them at runtime.
-        use crate::visuals::virtual_texture::MAX_ATLAS_COUNT;
-        let atlas_3d_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable },
-                view_dimension: wgpu::TextureViewDimension::D3,
-                multisampled: false,
+        // ── Group 1: what all tiled visuals have, atlas_sampler (4) and vol_uniforms (7) ──
+        let mut layout_entries = TiledState::layout_entries(filterable);
+        layout_entries.extend([
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(if filterable {
+                    wgpu::SamplerBindingType::Filtering
+                } else {
+                    wgpu::SamplerBindingType::NonFiltering
+                }),
+                count: None,
             },
-            count: None,
-        };
+            wgpu::BindGroupLayoutEntry {
+                binding: 7,
+                // vs reads vol_min/vol_max for the box-vertex world transform.
+                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                ty: UNIFORM_BINDING,
+                count: None,
+            },
+        ]);
         let vt_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Volume VT Bind Group Layout"),
-            entries: &[
-                atlas_3d_entry(0),
-                atlas_3d_entry(1),
-                atlas_3d_entry(2),
-                atlas_3d_entry(3),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(if filterable {
-                        wgpu::SamplerBindingType::Filtering
-                    } else {
-                        wgpu::SamplerBindingType::NonFiltering
-                    }),
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 5,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Uint,
-                        view_dimension: wgpu::TextureViewDimension::D2Array,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 6,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 7,
-                    // vs reads vol_min/vol_max for the box-vertex world transform.
-                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-            ],
+            entries: &layout_entries,
         });
-        assert_eq!(vt.atlas_views.len(), MAX_ATLAS_COUNT);
         let filter = if filterable { wgpu::FilterMode::Linear } else { wgpu::FilterMode::Nearest };
         let atlas_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Volume Atlas Sampler"),
@@ -363,19 +277,15 @@ impl VolumeCore {
             min_filter: filter,
             ..Default::default()
         });
+        let mut entries = tiled.bind_group_entries(&vt_uniform_buffer);
+        entries.extend([
+            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&atlas_sampler) },
+            wgpu::BindGroupEntry { binding: 7, resource: vol_uniform_buffer.as_entire_binding() },
+        ]);
         let vt_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Volume VT Bind Group"),
             layout: &vt_bgl,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&vt.atlas_views[0]) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&vt.atlas_views[1]) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&vt.atlas_views[2]) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&vt.atlas_views[3]) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&atlas_sampler) },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&vt.page_table.texture_view) },
-                wgpu::BindGroupEntry { binding: 6, resource: vt_uniform_buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 7, resource: vol_uniform_buffer.as_entire_binding() },
-            ],
+            entries: &entries,
         });
 
         // ── Box geometry ────────────────────────────────────────────────────
@@ -402,7 +312,7 @@ impl VolumeCore {
         });
 
         // ── Shader and layout; pipelines are built on first use ──────────────────────────────────────────
-        let shader_source = if vt.holds_colors() {
+        let shader_source = if tiled.vt.holds_colors() {
             concat!(
                 include_str!("../shaders/vt_common.wgsl"),
                 include_str!("../shaders/volume_rgba.wgsl"),
@@ -421,19 +331,20 @@ impl VolumeCore {
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Volume Pipeline Layout"),
-            bind_group_layouts: &[camera_bind_group_layout, &vt_bgl, colormap.layout()],
+            bind_group_layouts: &[renderer.camera_bind_group_layout(), &vt_bgl, tiled.colormap.layout()],
             push_constant_ranges: &[],
         });
         let reading_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Depth Reading Volume Pipeline Layout"),
             bind_group_layouts: &[
-                camera_bind_group_layout, &vt_bgl, colormap.layout(), &depth_range_layout(device),
+                renderer.camera_bind_group_layout(), &vt_bgl, tiled.colormap.layout(), &depth_range_layout(device),
             ],
             push_constant_ranges: &[],
         });
         Self {
-            vt,
-            colormap,
+            base: Base::new(if is_labels { "LabelVolume" } else { "Volume" }),
+            style: Style::default(),
+            tiled,
             vt_bind_group,
             vt_uniform_buffer,
             vol_uniform_buffer,
@@ -445,49 +356,37 @@ impl VolumeCore {
             shader,
             pipeline_layout,
             reading_pipeline_layout,
-            surface_format,
+            surface_format: renderer.surface_format(),
             pipelines: HashMap::new(),
             pipeline_key: (("", ""), BlendMode::Normal, false, false),
             depth_use: DepthUse::InOrder,
-            contrast_limits: (0.0, 1.0),
             relative_step_size: 1.0,
-            blend_mode: BlendMode::Normal,
-            opacity: 1.0,
-            label_seed: 0.0,
-            color_mode: ColorMode::Intensity,
-            display_colors: false,
-            interpolate: false,
             filterable,
-            clip_planes: ClipPlanes::default(),
-            frame_number: 0,
-            transform: Transform::identity(),
-            visible: true,
-            name: if is_labels { "LabelVolume" } else { "Volume" }.to_string(),
         }
     }
 
     /// Choose the pipeline, and build it if it doesn't exist yet.
     fn ensure_pipeline(&mut self, device: &wgpu::Device) {
-        let mut depth_stencil = depth_state(self.blend_mode);
+        let mut depth_stencil = depth_state(self.style.blend_mode);
         let uses_depth = depth_stencil.depth_compare != wgpu::CompareFunction::Always;
         let with_depth = uses_depth && self.mode.has_depth();
         // Opaque volumes without a depth of their own count as being where their box ends:
         // hidden by all that's in it, and they hide nothing.
         depth_stencil.depth_write_enabled &= with_depth;
         let colormap_alpha = self.mode.colormap_alpha();
-        let see_through = self.opacity < 1.0 || self.vt.holds_colors() || colormap_alpha;
-        self.depth_use = self.mode.depth_use(self.blend_mode, see_through);
+        let see_through = self.style.opacity < 1.0 || self.tiled.vt.holds_colors() || colormap_alpha;
+        self.depth_use = self.mode.depth_use(self.style.blend_mode, see_through);
         let reads_depth = self.depth_use == DepthUse::Reads;
         let entry = self.mode.fragment_entry(with_depth, self.depth_use);
-        self.pipeline_key = (entry, self.blend_mode, self.interpolate, colormap_alpha);
+        self.pipeline_key = (entry, self.style.blend_mode, self.tiled.interpolate, colormap_alpha);
         if self.pipelines.contains_key(&self.pipeline_key) {
             return;
         }
         let entry = format!("{}{}", entry.0, entry.1);
         let constants = [
-            ("LINEAR", self.interpolate as u32 as f64),
+            ("LINEAR", self.tiled.interpolate as u32 as f64),
             ("FILTERABLE", self.filterable as u32 as f64),
-            ("ATLAS_COUNT", self.vt.atlas_count as f64),
+            ("ATLAS_COUNT", self.tiled.vt.atlas_count as f64),
             ("COLORMAP_ALPHA", colormap_alpha as u32 as f64),
         ];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -504,7 +403,7 @@ impl VolumeCore {
                 entry_point: Some(&entry),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: self.surface_format,
-                    blend: Some(blend_state(self.blend_mode)),
+                    blend: Some(blend_state(self.style.blend_mode)),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
                 compilation_options: wgpu::PipelineCompilationOptions {
@@ -512,56 +411,40 @@ impl VolumeCore {
                     ..Default::default()
                 },
             }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: Some(wgpu::Face::Front),
-                unclipped_depth: false,
-                polygon_mode: wgpu::PolygonMode::Fill,
-                conservative: false,
-            },
+            primitive: wgpu::PrimitiveState { cull_mode: Some(wgpu::Face::Front), ..Default::default() },
             // What reads depth is drawn in a pass without a depth buffer.
             depth_stencil: (!reads_depth).then_some(depth_stencil),
-            multisample: wgpu::MultisampleState { count: 1, mask: !0, alpha_to_coverage_enabled: false },
+            multisample: wgpu::MultisampleState::default(),
             multiview: None,
             cache: None,
         });
         self.pipelines.insert(self.pipeline_key, pipeline);
     }
 
-    fn prepare(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        camera_info: &crate::visual::CameraInfo,
-    ) {
-        self.colormap.upload(device, queue);
+}
+
+impl Visual for VolumeCore {
+    fn base(&self) -> &Base { &self.base }
+    fn base_mut(&mut self) -> &mut Base { &mut self.base }
+    fn stop_loading(&mut self) { self.tiled.vt.stop_loading(); }
+    fn depth_use(&self) -> DepthUse { self.depth_use }
+
+    fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, camera_info: &CameraInfo) {
+        self.tiled.colormap.upload(device, queue);
         self.ensure_pipeline(device);
 
         // Everything below, shader included, works in the volume's local space.
-        let camera_info = &camera_info.in_local_space(&self.transform);
+        let camera_info = &camera_info.in_local_space(&self.style.transform);
         // A normal camera has a left-handed (det < 0) view-projection, because
         // clip-space z points away from the viewer.
         self.mirrored = camera_info.view_proj.as_dmat4().determinant() > 0.0;
 
-        self.frame_number += 1;
-        self.vt.prepare_volume(queue, self.frame_number, camera_info);
+        self.tiled.frame_number += 1;
+        self.tiled.vt.prepare_volume(queue, self.tiled.frame_number, camera_info);
 
-        let vt = &self.vt;
+        let vt = &self.tiled.vt;
         let vol_aabb = vt.volume_aabb();
-        let vt_uniforms = VTUniforms {
-            contrast_min: self.contrast_limits.0 / vt.value_scale(),
-            contrast_max: self.contrast_limits.1 / vt.value_scale(),
-            // Only fs_label_iso reads color_mode and label_seed; the intensity
-            // modes are selected by fragment entry.
-            color_mode: self.color_mode.as_u32(),
-            label_seed: self.label_seed,
-            display_colors: self.display_colors as u32,
-            clip_count: self.clip_planes.len() as u32,
-            clip_planes: self.clip_planes.in_volume_uv(&vol_aabb),
-            ..vt.uniforms()
-        };
+        let vt_uniforms = self.tiled.uniforms(&self.style);
 
         let (depth, height, width) = vt.levels[0].volume_size;
         let mut vol_uniforms = VolumeUniforms {
@@ -575,12 +458,12 @@ impl VolumeCore {
             debug_mode: 0,
             iso_threshold: 0.0,
             attenuation: 0.0,
-            opacity: self.opacity,
+            opacity: self.style.opacity,
             orthographic: (camera_info.projection_mode == crate::ProjectionMode::Orthographic) as u32,
             view_dir: (camera_info.target - camera_info.position).normalize_or_zero().into(),
             iso_colormap: 0,
             iso_color: [0.0; 4],
-            model: self.transform.matrix.to_cols_array_2d(),
+            model: self.style.transform.matrix.to_cols_array_2d(),
         };
         // The shader for a mode only reads the settings of that one.
         match self.mode {
@@ -616,167 +499,21 @@ impl VolumeCore {
         render_pass.set_pipeline(pipeline);
         // @group(0) is the renderer's camera bind group, bound by Scene::render.
         render_pass.set_bind_group(1, &self.vt_bind_group, &[]);
-        render_pass.set_bind_group(2, self.colormap.bind_group(), &[]);
+        render_pass.set_bind_group(2, self.tiled.colormap.bind_group(), &[]);
         render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
         render_pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint16);
         render_pass.draw_indexed(0..BOX_INDICES.len() as u32, 0, 0..1);
     }
-
-    // ── Shared API exposed via impl_common_volume_methods! on each visual ──
-
-    pub fn set_name(&mut self, name: String) { self.name = name; }
-    pub fn set_relative_step_size(&mut self, step: f32) { self.relative_step_size = step; }
-    pub fn set_contrast_limits(&mut self, min: f32, max: f32) { self.contrast_limits = (min, max); }
-    pub fn set_blend_mode(&mut self, mode: BlendMode) { self.blend_mode = mode; }
-    pub fn blend_mode(&self) -> BlendMode { self.blend_mode }
-    pub fn set_opacity(&mut self, opacity: f32) { self.opacity = opacity.clamp(0.0, 1.0); }
-    pub fn opacity(&self) -> f32 { self.opacity }
-    pub fn set_label_seed(&mut self, seed: f32) { self.label_seed = seed; }
-
-    /// Upload a 256-entry RGBA colormap (1024 bytes, values 0–255).
-    /// An empty or wrong-length slice resets to the default grayscale.
-    pub fn set_colormap(&mut self, rgba: &[u8]) {
-        self.colormap.set_ramp(rgba);
-    }
-
-    /// See [`crate::Image::set_label_table`]. Only affects `LabelVolume`.
-    pub fn set_label_table(&mut self, rgba: &[u8]) {
-        self.colormap.set_table(rgba);
-        self.color_mode = ColorMode::LabelTable;
-    }
-    /// See [`crate::Image::set_display_colors`].
-    pub fn set_display_colors(&mut self, enabled: bool) { self.display_colors = enabled; }
-    /// See [`crate::Image::set_interpolation`].
-    pub fn set_interpolation(&mut self, linear: bool) { self.interpolate = linear; }
-    /// See [`crate::Image::set_clip_planes`].
-    pub fn set_clip_planes(&mut self, planes: ClipPlanes) { self.clip_planes = planes; }
-    /// See [`crate::Image::set_max_tiles_per_frame`].
-    pub fn set_max_tiles_per_frame(&mut self, tiles: usize) {
-        self.vt.max_tiles_per_frame = tiles.max(1);
-    }
-
-    pub fn atlas_format(&self) -> wgpu::TextureFormat { self.vt.atlas_format }
-    pub fn set_lod_bias(&mut self, bias: f32) { self.vt.lod_bias = bias; }
-    pub fn get_stats(&self) -> (usize, usize) {
-        (self.vt.slot_map.len(), self.vt.visible_tile_keys.len())
-    }
-    pub fn pending_chunks(&self) -> PendingChunks {
-        self.vt.pending_chunks.clone()
-    }
-    pub fn wanted_handle(&self) -> crate::visuals::virtual_texture::Wanted {
-        self.vt.wanted.clone()
-    }
-    pub fn stats(&self) -> crate::visuals::virtual_texture::PrepareStats {
-        self.vt.stats.clone()
-    }
-    pub fn set_desired_timepoint(&mut self, t: u32) { self.vt.set_desired_timepoint(t); }
-    pub fn set_prefetch(&mut self, lookahead: u32, t_count: u32) {
-        self.vt.set_prefetch(lookahead, t_count);
-    }
-    pub fn desired_t(&self) -> u32 { self.vt.desired_t() }
-    pub fn current_t_load_status(&self) -> (usize, usize) { self.vt.current_t_load_status() }
-    pub fn visible_spatial_keys(&self) -> Vec<crate::visuals::gpu_structs::TileKey> {
-        self.vt.visible_tile_keys.iter().copied().collect()
-    }
 }
 
-// ── Macros: identical Visual trait impl + common API for each volume type ───
-
-/// Implements the `Visual` trait by delegating to `self.core`.
-macro_rules! impl_volume_visual {
-    ($ty:ty) => {
-        impl Visual for $ty {
-            fn prepare(
-                &mut self,
-                device: &wgpu::Device,
-                queue: &wgpu::Queue,
-                camera_info: &crate::visual::CameraInfo,
-            ) {
-                self.core.prepare(device, queue, camera_info);
-            }
-            fn stop_loading(&mut self) { self.core.vt.stop_loading(); }
-            fn render(&self, render_pass: &mut RenderPass) { self.core.render(render_pass); }
-            fn set_transform(&mut self, transform: Transform) { self.core.transform = transform; }
-            fn transform(&self) -> &Transform { &self.core.transform }
-            fn is_visible(&self) -> bool { self.core.visible }
-            fn set_visible(&mut self, visible: bool) { self.core.visible = visible; }
-            fn set_blend_mode(&mut self, mode: BlendMode) { self.core.set_blend_mode(mode); }
-            fn blend_mode(&self) -> BlendMode { self.core.blend_mode() }
-            fn depth_use(&self) -> DepthUse { self.core.depth_use }
-            fn set_opacity(&mut self, opacity: f32) { self.core.set_opacity(opacity); }
-            fn opacity(&self) -> f32 { self.core.opacity() }
-            fn name(&self) -> &str { &self.core.name }
-        }
-    };
+impl Styled for VolumeCore {
+    fn style(&self) -> &Style { &self.style }
+    fn style_mut(&mut self) -> &mut Style { &mut self.style }
 }
 
-/// Forwards the shared setter/getter API from the wrapping type to its `core` field.
-macro_rules! impl_common_volume_methods {
-    ($ty:ty) => {
-        impl $ty {
-            pub fn set_name(&mut self, name: String) { self.core.set_name(name); }
-            pub fn set_relative_step_size(&mut self, step: f32) { self.core.set_relative_step_size(step); }
-            pub fn set_contrast_limits(&mut self, min: f32, max: f32) { self.core.set_contrast_limits(min, max); }
-            pub fn set_colormap(&mut self, rgba: &[u8]) { self.core.set_colormap(rgba); }
-            pub fn set_display_colors(&mut self, enabled: bool) { self.core.set_display_colors(enabled); }
-            pub fn set_interpolation(&mut self, linear: bool) { self.core.set_interpolation(linear); }
-            pub fn set_clip_planes(&mut self, planes: ClipPlanes) { self.core.set_clip_planes(planes); }
-            pub fn set_max_tiles_per_frame(&mut self, tiles: usize) { self.core.set_max_tiles_per_frame(tiles); }
-            /// See [`crate::Image::atlas_format`].
-            pub fn atlas_format(&self) -> wgpu::TextureFormat { self.core.atlas_format() }
-            pub fn set_lod_bias(&mut self, bias: f32) { self.core.set_lod_bias(bias); }
-            pub fn get_stats(&self) -> (usize, usize) { self.core.get_stats() }
-            pub fn pending_chunks(&self) -> PendingChunks { self.core.pending_chunks() }
-            pub fn wanted_handle(&self) -> crate::visuals::virtual_texture::Wanted { self.core.wanted_handle() }
-            pub fn stats(&self) -> crate::visuals::virtual_texture::PrepareStats { self.core.stats() }
-            pub fn set_desired_timepoint(&mut self, t: u32) { self.core.set_desired_timepoint(t); }
-            pub fn set_prefetch(&mut self, lookahead: u32, t_count: u32) { self.core.set_prefetch(lookahead, t_count); }
-            pub fn desired_t(&self) -> u32 { self.core.desired_t() }
-            pub fn current_t_load_status(&self) -> (usize, usize) { self.core.current_t_load_status() }
-            pub fn visible_spatial_keys(&self) -> Vec<crate::visuals::gpu_structs::TileKey> {
-                self.core.visible_spatial_keys()
-            }
-        }
-    };
-}
-
-/// The constructors of a volume type, given its initial mode.
-macro_rules! volume_constructors {
-    ($ty:ident, $mode:expr) => {
-        impl $ty {
-            pub fn new(
-                device: &wgpu::Device,
-                surface_format: wgpu::TextureFormat,
-                camera_bind_group_layout: &wgpu::BindGroupLayout,
-                lod_levels: Vec<LodLevelConfig>,
-                max_tiles: usize,
-                atlas_count: usize,
-            ) -> Self {
-                Self::with_format(
-                    device, surface_format, camera_bind_group_layout, lod_levels,
-                    max_tiles, atlas_count, wgpu::TextureFormat::R16Float,
-                )
-            }
-
-            /// Like `new`, choosing the atlas voxel format; see [`crate::Image::with_format`].
-            #[allow(clippy::too_many_arguments)]
-            pub fn with_format(
-                device: &wgpu::Device,
-                surface_format: wgpu::TextureFormat,
-                camera_bind_group_layout: &wgpu::BindGroupLayout,
-                lod_levels: Vec<LodLevelConfig>,
-                max_tiles: usize,
-                atlas_count: usize,
-                atlas_format: wgpu::TextureFormat,
-            ) -> Self {
-                let core = VolumeCore::new(
-                    device, surface_format, camera_bind_group_layout,
-                    lod_levels, max_tiles, atlas_count, atlas_format, $mode,
-                );
-                Self { core }
-            }
-        }
-    };
+impl Tiled for VolumeCore {
+    fn tiled(&self) -> &TiledState { &self.tiled }
+    fn tiled_mut(&mut self) -> &mut TiledState { &mut self.tiled }
 }
 
 // ── Concrete volume visual types ────────────────────────────────────────────
@@ -787,40 +524,46 @@ pub struct Volume {
     core: VolumeCore,
 }
 
-volume_constructors!(Volume, RayMode::Image(VolumeRendering::default()));
-
 impl Volume {
+    /// `lod_levels` go from high to low resolution.
+    pub fn new(renderer: &Renderer, lod_levels: Vec<LodLevelConfig>, atlas: AtlasOptions) -> Self {
+        Self { core: VolumeCore::new(renderer, lod_levels, atlas, RayMode::Image(VolumeRendering::default())) }
+    }
+
     /// Tiles stay loaded. The settings of the rendering it had before are gone.
     pub fn set_rendering(&mut self, rendering: VolumeRendering) {
         self.core.mode = RayMode::Image(rendering);
     }
+
+    /// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
+    pub fn set_relative_step_size(&mut self, step: f32) {
+        self.core.relative_step_size = step;
+    }
 }
 
-impl_common_volume_methods!(Volume);
-impl_volume_visual!(Volume);
-
-// ────────────────────────────────────────────────────────────────────────────
+wrap_tiled!(Volume, core);
 
 /// 3D segmentation-mask visual: first-hit isosurface of "any nonzero label",
 /// shaded via the label's binary-mask surface and colored by hashing its
-/// integer ID into a categorical palette (napari's 3D-labels behavior). Label
-/// tiles are packed raw-magnitude (see the label bindings), never normalized.
+/// integer ID into a categorical palette (napari's 3D-labels behavior).
 pub struct LabelVolume {
     core: VolumeCore,
 }
 
-volume_constructors!(LabelVolume, RayMode::Labels);
-
 impl LabelVolume {
-    /// Reshuffle the label→color mapping (napari "shuffle colors").
-    pub fn set_label_seed(&mut self, seed: f32) { self.core.set_label_seed(seed); }
+    /// `lod_levels` go from high to low resolution.
+    pub fn new(renderer: &Renderer, lod_levels: Vec<LodLevelConfig>, atlas: AtlasOptions) -> Self {
+        Self { core: VolumeCore::new(renderer, lod_levels, atlas, RayMode::Labels) }
+    }
 
-    /// Color labels by exact lookup; see [`crate::Image::set_label_table`].
-    pub fn set_label_table(&mut self, rgba: &[u8]) { self.core.set_label_table(rgba); }
+    /// See [`Volume::set_relative_step_size`].
+    pub fn set_relative_step_size(&mut self, step: f32) {
+        self.core.relative_step_size = step;
+    }
 }
 
-impl_common_volume_methods!(LabelVolume);
-impl_volume_visual!(LabelVolume);
+wrap_tiled!(LabelVolume, core);
+impl LabelColors for LabelVolume {}
 
 #[cfg(test)]
 mod tests {

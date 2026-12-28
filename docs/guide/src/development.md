@@ -7,14 +7,15 @@
 | `bovista-core/` | The renderer: the crate `bovista` |
 | `bovista-py/` | The Python package `bovista`, with [PyO3](https://pyo3.rs) and maturin. Its `pyproject.toml` is in the root |
 | `bovista-wasm/` | The npm package `bovista`, with [wasm-bindgen](https://wasm-bindgen.github.io/wasm-bindgen/) |
-| `bovista-codegen/` | Macros that both use, for methods that only pass their arguments on |
 | `napari-bovista/` | The napari plugin and renderer, in Python. The page is in its `web-ui/` |
 | `examples/` | Apps for Python, browsers and Rust |
 | `docs/guide/` | This guide |
 
 The core knows nothing of Python or browsers. Code that prepares data for it, like `packing.rs`, is there too, so that the bindings behave the same.
 
-A visual is shared with the scene as `Arc<Mutex<dyn Visual>>`, or as `Rc<RefCell<dyn Visual>>` in browsers, which have one thread. That's what `bovista::scene::VisualRef` is.
+What visuals have in common is in traits: `Visual`, `Styled`, `Tiled`, `Sliced`, `LabelColors` and `Geometry`. In Python, each of them but `LabelColors` is a base class; in `bovista-wasm`, which can't have those, each is a macro that gives a class its methods. So a method that several visuals have is written once in each of the three places.
+
+A visual is shared with the scene as `Arc<Mutex<dyn Visual>>`, or as `Rc<RefCell<dyn Visual>>` in browsers, which have one thread. That's what `bovista::scene::VisualRef` is; `share` makes one.
 
 ## What you need
 

@@ -210,7 +210,7 @@ fn extremes<const N: usize, T: Copy + PartialOrd>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::packing::{pack_rgba8_tile, pack_rgba_f32_tile};
+    use crate::packing::half_float_colors;
     use wgpu::TextureFormat;
 
     /// The tile at `index` of a volume with these voxels: z * 100 + y * 10 + x.
@@ -284,11 +284,11 @@ mod tests {
         let white = [255u8; 4];
         for format in [TextureFormat::Rgba8Unorm, TextureFormat::Rgba16Float] {
             let range = |colors: &[[u8; 4]]| {
-                let tile = pack_rgba8_tile(colors.as_flattened(), 4, 1, 1, colors.len() as u32);
-                let floats: Vec<f32> = tile.data.iter().map(|&v| v as f32 / 255.0).collect();
+                let bytes = colors.as_flattened();
+                let floats: Vec<f32> = bytes.iter().map(|&v| v as f32 / 255.0).collect();
                 match format {
-                    TextureFormat::Rgba8Unorm => value_range(&tile.data, format),
-                    _ => value_range(&pack_rgba_f32_tile(&floats, 4, 1, 1, colors.len() as u32).data, format),
+                    TextureFormat::Rgba8Unorm => value_range(bytes, format),
+                    _ => value_range(&half_float_colors(&floats, 4), format),
                 }
             };
             close(range(&[white, [255, 0, 0, 255]]), (0.2126, 1.0));

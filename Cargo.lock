@@ -311,21 +311,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "bovista-codegen"
-version = "0.1.0-alpha.1"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn",
-]
-
-[[package]]
 name = "bovista-py"
 version = "0.1.0-alpha.1"
 dependencies = [
  "bovista",
- "bovista-codegen",
- "glam",
  "numpy",
  "pollster",
  "pyo3",
@@ -338,10 +327,8 @@ name = "bovista-wasm"
 version = "0.1.0-alpha.1"
 dependencies = [
  "bovista",
- "bovista-codegen",
  "console_error_panic_hook",
  "console_log",
- "glam",
  "js-sys",
  "wasm-bindgen",
  "wasm-bindgen-futures",

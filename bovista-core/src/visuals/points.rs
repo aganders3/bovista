@@ -22,12 +22,7 @@
 //!     ColorVertex { position: [0.0, 1.0, 0.0], color: [0.0, 0.0, 1.0] }, // Blue
 //! ];
 //!
-//! let points = Points::new(
-//!     renderer.device(),
-//!     renderer.surface_format(),
-//!     renderer.camera_bind_group_layout(),
-//!     vertices
-//! );
+//! let points = Points::new(&renderer, vertices);
 //! # }
 //! ```
 //!
@@ -50,7 +45,8 @@
 //! viewer.render_frame()  # drive from your toolkit's render loop
 //! ```
 
-use crate::visuals::primitives::{impl_primitives_visual, ColorVertex, Primitives};
+use crate::renderer::Renderer;
+use crate::visuals::primitives::{wrap_primitives, ColorVertex, Primitives};
 
 /// Visual for rendering point clouds in 3D space.
 ///
@@ -82,12 +78,7 @@ use crate::visuals::primitives::{impl_primitives_visual, ColorVertex, Primitives
 ///     ColorVertex { position: [1.0, 1.0, 1.0], color: [0.0, 1.0, 0.0] },
 /// ];
 ///
-/// let points = Points::new(
-///     renderer.device(),
-///     renderer.surface_format(),
-///     renderer.camera_bind_group_layout(),
-///     vertices
-/// );
+/// let points = Points::new(&renderer, vertices);
 ///
 /// let mut scene = Scene::new();
 /// scene.add(Arc::new(Mutex::new(points)));
@@ -102,9 +93,6 @@ impl Points {
     ///
     /// # Arguments
     ///
-    /// * `device` - GPU device for creating buffers and pipelines
-    /// * `surface_format` - Target surface format for rendering
-    /// * `camera_bind_group_layout` - Shared camera uniform layout
     /// * `vertices` - Vector of point vertices (position + color)
     ///
     /// # Note
@@ -123,23 +111,11 @@ impl Points {
     ///     // ... more vertices
     /// ];
     ///
-    /// let points = Points::new(
-    ///     renderer.device(),
-    ///     renderer.surface_format(),
-    ///     renderer.camera_bind_group_layout(),
-    ///     vertices
-    /// );
+    /// let points = Points::new(&renderer, vertices);
     /// # }
     /// ```
-    pub fn new(
-        device: &wgpu::Device,
-        surface_format: wgpu::TextureFormat,
-        camera_bind_group_layout: &wgpu::BindGroupLayout,
-        vertices: Vec<ColorVertex>,
-    ) -> Self {
-        let topology = wgpu::PrimitiveTopology::PointList;
-        let inner = Primitives::new(device, surface_format, camera_bind_group_layout, topology, &vertices, "Points");
-        Self { inner }
+    pub fn new(renderer: &Renderer, vertices: Vec<ColorVertex>) -> Self {
+        Self { inner: Primitives::colored(renderer, "Points", wgpu::PrimitiveTopology::PointList, &vertices) }
     }
 
     /// Creates a test cube of colored points for demos and testing.
@@ -158,12 +134,7 @@ impl Points {
     /// # use bovista::{Points, Renderer};
     /// # async fn example(renderer: Renderer) {
     /// // Create 20×20×20 = 8,000 colored points
-    /// let cube = Points::test_cube(
-    ///     renderer.device(),
-    ///     renderer.surface_format(),
-    ///     renderer.camera_bind_group_layout(),
-    ///     20
-    /// );
+    /// let cube = Points::test_cube(&renderer, 20);
     /// # }
     /// ```
     ///
@@ -172,12 +143,7 @@ impl Points {
     /// - `size = 10`: 1,000 points (~24 KB)
     /// - `size = 50`: 125,000 points (~3 MB)
     /// - `size = 100`: 1,000,000 points (~24 MB)
-    pub fn test_cube(
-        device: &wgpu::Device,
-        surface_format: wgpu::TextureFormat,
-        camera_bind_group_layout: &wgpu::BindGroupLayout,
-        size: u32,
-    ) -> Self {
+    pub fn test_cube(renderer: &Renderer, size: u32) -> Self {
         let mut vertices = Vec::new();
         let step = 2.0 / size as f32;
 
@@ -199,12 +165,8 @@ impl Points {
             }
         }
 
-        Self::new(device, surface_format, camera_bind_group_layout, vertices)
-    }
-
-    pub fn set_name(&mut self, name: String) {
-        self.inner.name = name;
+        Self::new(renderer, vertices)
     }
 }
 
-impl_primitives_visual!(Points);
+wrap_primitives!(Points);

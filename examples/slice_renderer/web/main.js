@@ -402,7 +402,7 @@ function createVisual() {
             visual.setBlendMode(wasmModule.BlendMode.Additive);
         }
         visual.setContrast(0.0, 1.0);
-        viewer.addImage(visual);
+        visual.addTo(viewer);
         tiledImages.push(visual);
     }
 

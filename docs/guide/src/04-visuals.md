@@ -59,4 +59,4 @@ What a `Volume` looks like is a `VolumeRendering`: `Translucent`, `Mip`, `Minip`
 
 ## Adding a New Visual Type
 
-For a single shader, `Custom` may be enough, from Rust or Python. Otherwise, implement the `Visual` trait in Rust. Construct your struct with what `Renderer::device()`, `surface_format()` and `camera_bind_group_layout()` return. `bovista-core/src/visuals/primitives.rs`, which `Points` and `Lines` share, is the simplest example; `bovista-core/src/visuals/image.rs` shows per-frame GPU updates. All visuals share the camera bind group (`@group(0)`), which `Renderer` sets once per frame before iterating the scene.
+For a single shader, `Custom` may be enough, from Rust or Python. Otherwise, implement the `Visual` trait in Rust. A `Renderer` has the device, surface format and camera bind group layout to make its pipeline with. `bovista-core/src/visuals/primitives.rs`, which `Points`, `Lines` and `Custom` share, is the simplest example; `bovista-core/src/visuals/image.rs` shows per-frame GPU updates. All visuals share the camera bind group (`@group(0)`), which `Renderer` sets once per frame before iterating the scene.

@@ -3,178 +3,167 @@
 //! A tile has to be in its atlas's format, and labels need their exact integers back from
 //! it, so this is here once rather than in each language's bindings.
 
-use crate::visuals::gpu_structs::TileData;
+use crate::visuals::gpu_structs::{TileData, TileKey};
+use crate::visuals::virtual_texture::{push_tile, wanted_sorted, PendingChunks, Wanted};
+use std::borrow::Cow;
+use wgpu::TextureFormat;
 
-/// Pack a uint16 tile into `TileData`, normalizing the full u16 range to
-/// [0, 1] and storing as R16Float (the atlas format).
-pub fn pack_u16_tile(
-    data: impl IntoIterator<Item = u16>,
-    z_shape: u32,
-    y_shape: u32,
-    x_shape: u32,
-) -> TileData {
-    let bytes = data
-        .into_iter()
-        .flat_map(|v| half::f16::from_f32(v as f32 / u16::MAX as f32).to_le_bytes())
-        .collect();
-    TileData { data: bytes, z_shape, y_shape, x_shape, format: wgpu::TextureFormat::R16Float }
+/// Takes the tiles that a [`Tiled`](crate::Tiled) visual wants as arrays. They're `shape`
+/// voxels along z, y and x, with x varying the fastest.
+#[derive(Clone)]
+pub struct TileLoader {
+    pending: PendingChunks,
+    wanted: Wanted,
+    atlas_format: TextureFormat,
+    is_labels: bool,
 }
 
-/// Pack a uint8 tile into `TileData`, normalizing the full u8 range to
-/// [0, 1] and storing as R16Float. Lets callers push native 8-bit data
-/// without pre-scaling it to u16 themselves.
-pub fn pack_u8_tile(
-    data: impl IntoIterator<Item = u8>,
-    z_shape: u32,
-    y_shape: u32,
-    x_shape: u32,
-) -> TileData {
-    let bytes = data
-        .into_iter()
-        .flat_map(|v| half::f16::from_f32(v as f32 / u8::MAX as f32).to_le_bytes())
-        .collect();
-    TileData { data: bytes, z_shape, y_shape, x_shape, format: wgpu::TextureFormat::R16Float }
-}
+impl TileLoader {
+    pub(crate) fn new(pending: PendingChunks, wanted: Wanted, atlas_format: TextureFormat, is_labels: bool) -> Self {
+        Self { pending, wanted, atlas_format, is_labels }
+    }
 
-/// Pack a label tile: store the raw integer ID *by magnitude* into R16Float
-/// (no normalization), so the shader's LabelHash mode can recover the exact
-/// ID. f16 is integer-exact up to 2048 — dense IDs beyond that must be
-/// relabelled loader-side.
-pub fn pack_u16_label_tile(
-    data: impl IntoIterator<Item = u16>,
-    z_shape: u32,
-    y_shape: u32,
-    x_shape: u32,
-) -> TileData {
-    let bytes = data
-        .into_iter()
-        .flat_map(|v| half::f16::from_f32(v as f32).to_le_bytes())
-        .collect();
-    TileData { data: bytes, z_shape, y_shape, x_shape, format: wgpu::TextureFormat::R16Float }
-}
+    /// See [`wanted_sorted`].
+    pub fn wanted(&self) -> Vec<(usize, u32, u32, u32, u32, i32)> {
+        wanted_sorted(&self.wanted)
+    }
 
-/// Pack a uint8 label tile by magnitude (see [`pack_u16_label_tile`]). u8 IDs
-/// are always within the f16-exact range.
-pub fn pack_u8_label_tile(
-    data: impl IntoIterator<Item = u8>,
-    z_shape: u32,
-    y_shape: u32,
-    x_shape: u32,
-) -> TileData {
-    let bytes = data
-        .into_iter()
-        .flat_map(|v| half::f16::from_f32(v as f32).to_le_bytes())
-        .collect();
-    TileData { data: bytes, z_shape, y_shape, x_shape, format: wgpu::TextureFormat::R16Float }
-}
+    /// Number of tiles that were pushed but not uploaded yet. If this is nonzero after a
+    /// frame, draw another one to show more of them.
+    pub fn pending_count(&self) -> usize {
+        self.pending.lock().unwrap().len()
+    }
 
-/// Pack a float tile without any normalization, in the atlas's own format
-/// (`R32Float`; `R16Float`, `R16Unorm` or `R8Unorm` with rounding). Contrast limits and label IDs are
-/// then in the data's own units.
-pub fn pack_f32_tile(
-    data: &[f32],
-    z_shape: u32,
-    y_shape: u32,
-    x_shape: u32,
-    format: wgpu::TextureFormat,
-) -> TileData {
-    let bytes = match format {
-        wgpu::TextureFormat::R32Float => bytemuck::cast_slice(data).to_vec(),
-        wgpu::TextureFormat::R16Unorm => {
-            data.iter().flat_map(|&v| (v.round() as u16).to_le_bytes()).collect()
+    /// In an `R16Float` atlas, the full u8 range maps to 0 to 1, except for labels. An
+    /// `R8Unorm` one stores it as is. Others don't take it.
+    pub fn push_u8(&self, key: TileKey, shape: [u32; 3], data: Cow<[u8]>) -> Result<(), String> {
+        self.check_values(shape, data.len())?;
+        let bytes = match self.atlas_format {
+            TextureFormat::R16Float => half_floats(data.iter().map(|&v| v as f32 / self.full_range(u8::MAX as f32))),
+            TextureFormat::R8Unorm => data.into_owned(),
+            _ => return Err("only r16float and r8unorm atlases take uint8 tiles; convert them to float32".into()),
+        };
+        self.push(key, shape, bytes);
+        Ok(())
+    }
+
+    /// In an `R16Float` atlas, the full u16 range maps to 0 to 1, except for labels. Others
+    /// store it as is, so that contrast limits are in the data's units.
+    pub fn push_u16(&self, key: TileKey, shape: [u32; 3], data: &[u16]) -> Result<(), String> {
+        self.check_values(shape, data.len())?;
+        let bytes = match self.atlas_format {
+            TextureFormat::R16Float => half_floats(data.iter().map(|&v| v as f32 / self.full_range(u16::MAX as f32))),
+            TextureFormat::R16Unorm => bytemuck::cast_slice(data).to_vec(),
+            _ => self.exact(&data.iter().map(|&v| v as f32).collect::<Vec<_>>()),
+        };
+        self.push(key, shape, bytes);
+        Ok(())
+    }
+
+    /// Stored as is, or rounded to what the atlas holds: contrast limits and label IDs are
+    /// in the data's units.
+    pub fn push_f32(&self, key: TileKey, shape: [u32; 3], data: &[f32]) -> Result<(), String> {
+        self.check_values(shape, data.len())?;
+        self.push(key, shape, self.exact(data));
+        Ok(())
+    }
+
+    /// Colors for an `Rgba8Unorm` atlas: `channels` (3 or 4) bytes per voxel, with straight
+    /// alpha. For the contrast limits, the full u8 range maps to 0 to 1.
+    pub fn push_rgba8(&self, key: TileKey, shape: [u32; 3], channels: usize, data: Cow<[u8]>) -> Result<(), String> {
+        if self.atlas_format != TextureFormat::Rgba8Unorm {
+            return Err("uint8 colors need an rgba8unorm atlas".into());
         }
-        wgpu::TextureFormat::R8Unorm => data.iter().map(|&v| v.round() as u8).collect(),
-        _ => data.iter().flat_map(|&v| half::f16::from_f32(v).to_le_bytes()).collect(),
-    };
-    TileData { data: bytes, z_shape, y_shape, x_shape, format }
-}
-
-/// Pack a uint16 tile without any normalization, for an `R16Unorm` or `R32Float`
-/// atlas. See [`pack_f32_tile`].
-pub fn pack_exact_u16_tile(
-    data: &[u16],
-    z_shape: u32,
-    y_shape: u32,
-    x_shape: u32,
-    format: wgpu::TextureFormat,
-) -> TileData {
-    if format != wgpu::TextureFormat::R16Unorm {
-        let floats: Vec<f32> = data.iter().map(|&v| v as f32).collect();
-        return pack_f32_tile(&floats, z_shape, y_shape, x_shape, format);
+        check_colors(shape, channels, data.len())?;
+        self.push(key, shape, if channels == 4 { data.into_owned() } else { add_alpha(&data) });
+        Ok(())
     }
-    TileData { data: bytemuck::cast_slice(data).to_vec(), z_shape, y_shape, x_shape, format }
-}
 
-/// A uint8 tile without any normalization, for an `R8Unorm` atlas. See [`pack_f32_tile`].
-pub fn pack_exact_u8_tile(data: Vec<u8>, z_shape: u32, y_shape: u32, x_shape: u32) -> TileData {
-    TileData { data, z_shape, y_shape, x_shape, format: wgpu::TextureFormat::R8Unorm }
-}
+    /// Colors for an `Rgba16Float` atlas: `channels` (3 or 4) values per voxel, with straight
+    /// alpha in 0 to 1. The others may have any range.
+    pub fn push_rgba_f32(&self, key: TileKey, shape: [u32; 3], channels: usize, data: &[f32]) -> Result<(), String> {
+        if self.atlas_format != TextureFormat::Rgba16Float {
+            return Err("float32 colors need an rgba16float atlas".into());
+        }
+        check_colors(shape, channels, data.len())?;
+        self.push(key, shape, half_float_colors(data, channels));
+        Ok(())
+    }
 
-/// The atlas format with this name in the Python and JavaScript packages.
-pub fn atlas_format(name: &str) -> Result<wgpu::TextureFormat, String> {
-    match name {
-        "r16float" => Ok(wgpu::TextureFormat::R16Float),
-        "r32float" => Ok(wgpu::TextureFormat::R32Float),
-        "r8unorm" => Ok(wgpu::TextureFormat::R8Unorm),
-        "r16unorm" => Ok(wgpu::TextureFormat::R16Unorm),
-        "rgba8unorm" => Ok(wgpu::TextureFormat::Rgba8Unorm),
-        "rgba16float" => Ok(wgpu::TextureFormat::Rgba16Float),
-        other => Err(format!(
-            "atlas_format must be 'r16float', 'r32float', 'r16unorm', 'r8unorm', 'rgba8unorm' or 'rgba16float', not '{other}'"
-        )),
+    fn push(&self, key: TileKey, [z_shape, y_shape, x_shape]: [u32; 3], data: Vec<u8>) {
+        let tile = TileData { data, z_shape, y_shape, x_shape, format: self.atlas_format };
+        push_tile(&self.pending, &self.wanted, key, tile);
+    }
+
+    fn check_values(&self, shape: [u32; 3], length: usize) -> Result<(), String> {
+        if self.atlas_format.components() == 4 {
+            return Err("the atlas holds colors, so tiles need to as well".into());
+        }
+        check_length(shape, 1, length)
+    }
+
+    /// What integers of a type that goes up to `max` are divided by. Labels need to stay
+    /// what they are: half floats are exact up to 2048.
+    fn full_range(&self, max: f32) -> f32 {
+        if self.is_labels { 1.0 } else { max }
+    }
+
+    fn exact(&self, data: &[f32]) -> Vec<u8> {
+        match self.atlas_format {
+            TextureFormat::R32Float => bytemuck::cast_slice(data).to_vec(),
+            TextureFormat::R16Unorm => data.iter().flat_map(|&v| (v.round() as u16).to_le_bytes()).collect(),
+            TextureFormat::R8Unorm => data.iter().map(|&v| v.round() as u8).collect(),
+            _ => half_floats(data.iter().copied()),
+        }
     }
 }
 
-/// Pack a color tile for an `Rgba8Unorm` atlas. `data` has `channels` (3 or 4) bytes
-/// per voxel, with straight alpha. In the atlas, they're 0 to 1.
-pub fn pack_rgba8_tile(
-    data: &[u8],
-    channels: usize,
-    z_shape: u32,
-    y_shape: u32,
-    x_shape: u32,
-) -> TileData {
-    let bytes = if channels == 4 {
-        data.to_vec()
-    } else {
-        data.as_chunks::<3>().0.iter().flat_map(|&[r, g, b]| [r, g, b, u8::MAX]).collect()
-    };
-    TileData { data: bytes, z_shape, y_shape, x_shape, format: wgpu::TextureFormat::Rgba8Unorm }
+fn check_length(shape: [u32; 3], channels: usize, length: usize) -> Result<(), String> {
+    let expected = shape.iter().try_fold(channels, |product, &n| product.checked_mul(n as usize));
+    if expected != Some(length) {
+        let of = if channels == 1 { String::new() } else { format!(" of {channels} channels") };
+        return Err(format!("a tile of {shape:?} voxels{of} can't have {length} values"));
+    }
+    Ok(())
 }
 
-/// Pack a color tile for an `Rgba16Float` atlas. `data` has `channels` (3 or 4) values
-/// per voxel, with straight alpha in 0 to 1. The others may have any range.
-pub fn pack_rgba_f32_tile(
-    data: &[f32],
-    channels: usize,
-    z_shape: u32,
-    y_shape: u32,
-    x_shape: u32,
-) -> TileData {
+fn check_colors(shape: [u32; 3], channels: usize, length: usize) -> Result<(), String> {
+    if !(3..=4).contains(&channels) {
+        return Err("data must have 3 or 4 channels".into());
+    }
+    check_length(shape, channels, length)
+}
+
+fn half_floats(data: impl Iterator<Item = f32>) -> Vec<u8> {
+    data.flat_map(|v| half::f16::from_f32(v).to_le_bytes()).collect()
+}
+
+fn add_alpha(rgb: &[u8]) -> Vec<u8> {
+    rgb.as_chunks::<3>().0.iter().flat_map(|&[r, g, b]| [r, g, b, u8::MAX]).collect()
+}
+
+pub(crate) fn half_float_colors(data: &[f32], channels: usize) -> Vec<u8> {
     // Shaders can't count on infinities and NaNs.
     let limit = half::f16::MAX.to_f32();
     let finite = |v: f32| if v.is_nan() { 0.0 } else { v.clamp(-limit, limit) };
-    let mut bytes = Vec::with_capacity(data.len() / channels * 8);
-    for color in data.chunks_exact(channels) {
+    half_floats(data.chunks_exact(channels).flat_map(|color| {
         let alpha = color.get(3).map_or(1.0, |&a| finite(a).clamp(0.0, 1.0));
-        for v in [finite(color[0]), finite(color[1]), finite(color[2]), alpha] {
-            bytes.extend_from_slice(&half::f16::from_f32(v).to_le_bytes());
-        }
-    }
-    TileData { data: bytes, z_shape, y_shape, x_shape, format: wgpu::TextureFormat::Rgba16Float }
+        [finite(color[0]), finite(color[1]), finite(color[2]), alpha]
+    }))
 }
 
-/// Whether color tiles of one format can go in an atlas of another. If not, says why.
-pub fn check_color_tile(
-    atlas: wgpu::TextureFormat, tile: wgpu::TextureFormat, channels: usize,
-) -> Result<(), &'static str> {
-    if !(3..=4).contains(&channels) {
-        return Err("data must have 3 or 4 channels");
-    }
-    match tile {
-        _ if atlas == tile => Ok(()),
-        wgpu::TextureFormat::Rgba8Unorm => Err("uint8 colors need an rgba8unorm atlas"),
-        _ => Err("float32 colors need an rgba16float atlas"),
+/// The atlas format with this name in the Python and JavaScript packages.
+pub fn atlas_format(name: &str) -> Result<TextureFormat, String> {
+    match name {
+        "r16float" => Ok(TextureFormat::R16Float),
+        "r32float" => Ok(TextureFormat::R32Float),
+        "r8unorm" => Ok(TextureFormat::R8Unorm),
+        "r16unorm" => Ok(TextureFormat::R16Unorm),
+        "rgba8unorm" => Ok(TextureFormat::Rgba8Unorm),
+        "rgba16float" => Ok(TextureFormat::Rgba16Float),
+        other => Err(format!(
+            "atlas_format must be 'r16float', 'r32float', 'r16unorm', 'r8unorm', 'rgba8unorm' or 'rgba16float', not '{other}'"
+        )),
     }
 }
 
@@ -182,50 +171,79 @@ pub fn check_color_tile(
 mod tests {
     use super::*;
 
-    fn decode_f16(tile: &TileData) -> Vec<f32> {
-        tile.data
-            .chunks_exact(2)
-            .map(|b| half::f16::from_le_bytes([b[0], b[1]]).to_f32())
-            .collect()
+    const KEY: TileKey = TileKey { lod_level: 0, t: 0, z: 0, y: 0, x: 0 };
+
+    /// What's in the atlas after `push`.
+    fn pushed(
+        format: TextureFormat, is_labels: bool, push: impl FnOnce(&TileLoader) -> Result<(), String>,
+    ) -> Result<Vec<u8>, String> {
+        let loader = TileLoader::new(Default::default(), Default::default(), format, is_labels);
+        push(&loader)?;
+        let tile = loader.pending.lock().unwrap().remove(&KEY).unwrap();
+        assert_eq!(tile.format, format);
+        Ok(tile.data)
+    }
+
+    fn decode_f16(data: Result<Vec<u8>, String>) -> Vec<f32> {
+        data.unwrap().chunks_exact(2).map(|b| half::f16::from_le_bytes([b[0], b[1]]).to_f32()).collect()
     }
 
     #[test]
-    fn label_packer_preserves_integer_ids() {
-        // The whole Labels feature rests on integer identity surviving the
-        // R16Float atlas. f16 is integer-exact up to 2048.
-        let ids: Vec<u16> = vec![0, 1, 2, 5, 42, 255, 2048];
-        let tile = pack_u16_label_tile(ids.iter().copied(), 1, 1, ids.len() as u32);
-        let got = decode_f16(&tile);
-        for (id, v) in ids.iter().zip(got) {
-            assert_eq!(v, *id as f32, "label id {id} must round-trip exactly");
-        }
+    fn labels_keep_their_ids() {
+        // f16 is integer-exact up to 2048.
+        let ids = [0, 1, 2, 5, 42, 255, 2048];
+        let data = pushed(TextureFormat::R16Float, true, |loader| loader.push_u16(KEY, [1, 1, 7], &ids));
+        assert_eq!(decode_f16(data), ids.map(f32::from));
+        let ids = [0, 1, 7, 200, 255];
+        let data = pushed(TextureFormat::R16Float, true, |loader| loader.push_u8(KEY, [1, 1, 5], ids[..].into()));
+        assert_eq!(decode_f16(data), ids.map(f32::from));
     }
 
     #[test]
-    fn normalized_packer_would_destroy_ids() {
-        // Contrast for *why* labels need their own packer: the normalized path
-        // maps id 5 to 5/65535, nothing like an integer id — so it must NOT be
-        // used for labels.
-        let tile = pack_u16_tile([5u16].into_iter(), 1, 1, 1);
-        let v = decode_f16(&tile)[0];
-        assert!(v < 1e-3, "normalized value {v} is nothing like the id 5");
-        assert_ne!(v, 5.0);
+    fn half_floats_hold_the_full_range_as_0_to_1() {
+        let data = pushed(TextureFormat::R16Float, false, |loader| loader.push_u16(KEY, [1, 1, 2], &[0, u16::MAX]));
+        assert_eq!(decode_f16(data), [0.0, 1.0]);
+        let data = pushed(TextureFormat::R16Float, false, |loader| loader.push_u8(KEY, [1, 1, 2], vec![0, 255].into()));
+        assert_eq!(decode_f16(data), [0.0, 1.0]);
     }
 
     #[test]
-    fn u8_label_packer_preserves_ids() {
-        let ids: Vec<u8> = vec![0, 1, 7, 200, 255];
-        let tile = pack_u8_label_tile(ids.iter().copied(), 1, 1, ids.len() as u32);
-        for (id, v) in ids.iter().zip(decode_f16(&tile)) {
-            assert_eq!(v, *id as f32);
-        }
+    fn other_formats_hold_values_as_they_are() {
+        let u16_bytes = |values: [u16; 2]| Ok(bytemuck::cast_slice(&values).to_vec());
+        let f32_bytes = |values: [f32; 2]| Ok(bytemuck::cast_slice(&values).to_vec());
+        let shape = [1, 2, 1];
+        assert_eq!(pushed(TextureFormat::R16Unorm, false, |l| l.push_u16(KEY, shape, &[7, 65535])), u16_bytes([7, 65535]));
+        assert_eq!(pushed(TextureFormat::R16Unorm, false, |l| l.push_f32(KEY, shape, &[6.7, 1e9])), u16_bytes([7, 65535]));
+        assert_eq!(pushed(TextureFormat::R32Float, false, |l| l.push_u16(KEY, shape, &[7, 65535])), f32_bytes([7.0, 65535.0]));
+        assert_eq!(pushed(TextureFormat::R8Unorm, false, |l| l.push_u8(KEY, shape, vec![7, 255].into())), Ok(vec![7, 255]));
+        assert_eq!(pushed(TextureFormat::R8Unorm, false, |l| l.push_f32(KEY, shape, &[6.7, -1.0])), Ok(vec![7, 0]));
     }
 
     #[test]
-    fn color_packers_add_alpha_and_avoid_infinities() {
-        assert_eq!(pack_rgba8_tile(&[1, 2, 3, 4, 5, 6], 3, 1, 1, 2).data, [1, 2, 3, 255, 4, 5, 6, 255]);
-        let tile = pack_rgba_f32_tile(&[0.5, f32::NAN, 1e9, 2.0], 4, 1, 1, 1);
-        assert_eq!(decode_f16(&tile), [0.5, 0.0, 65504.0, 1.0]);
-        assert_eq!(decode_f16(&pack_rgba_f32_tile(&[0.5; 3], 3, 1, 1, 1)), [0.5, 0.5, 0.5, 1.0]);
+    fn colors_get_alpha_and_no_infinities() {
+        let data = pushed(TextureFormat::Rgba8Unorm, false, |loader| {
+            loader.push_rgba8(KEY, [1, 1, 2], 3, vec![1, 2, 3, 4, 5, 6].into())
+        });
+        assert_eq!(data.unwrap(), [1, 2, 3, 255, 4, 5, 6, 255]);
+        let color = |channels, data: &[f32]| {
+            decode_f16(pushed(TextureFormat::Rgba16Float, false, |l| l.push_rgba_f32(KEY, [1; 3], channels, data)))
+        };
+        assert_eq!(color(4, &[0.5, f32::NAN, 1e9, 2.0]), [0.5, 0.0, 65504.0, 1.0]);
+        assert_eq!(color(3, &[0.5; 3]), [0.5, 0.5, 0.5, 1.0]);
+    }
+
+    #[test]
+    fn what_does_not_fit_is_refused() {
+        use TextureFormat::{R16Float, R32Float, Rgba16Float, Rgba8Unorm};
+        let refused = |format, push: fn(&TileLoader) -> Result<(), String>| {
+            assert!(pushed(format, false, push).is_err());
+        };
+        refused(R16Float, |l| l.push_f32(KEY, [1, 1, 2], &[0.0; 3]));
+        refused(R16Float, |l| l.push_f32(KEY, [u32::MAX; 3], &[0.0; 3]));
+        refused(R32Float, |l| l.push_u8(KEY, [1; 3], vec![0].into()));
+        refused(Rgba8Unorm, |l| l.push_u8(KEY, [1; 3], vec![0].into()));
+        refused(R16Float, |l| l.push_rgba8(KEY, [1; 3], 4, vec![0; 4].into()));
+        refused(Rgba16Float, |l| l.push_rgba_f32(KEY, [1; 3], 2, &[0.0; 2]));
+        refused(Rgba16Float, |l| l.push_rgba_f32(KEY, [1; 3], 4, &[0.0; 3]));
     }
 }

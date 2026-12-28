@@ -55,7 +55,7 @@ const viewer = await Viewer.new('canvas');  // the id of a <canvas>
 const n = 1000;
 const positions = new Float32Array(3 * n).map(() => 2 * Math.random() - 1);
 const colors = new Float32Array(3 * n).map(() => Math.random());
-viewer.addPoints(new Points(viewer, positions, colors));
+new Points(viewer, positions, colors).addTo(viewer);
 viewer.renderFrame();
 ```
 

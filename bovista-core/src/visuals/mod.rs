@@ -11,6 +11,7 @@ pub mod points;
 pub mod primitives;
 pub mod gpu_structs;
 mod tile_border;
+pub mod tiled;
 pub mod virtual_texture;
 pub mod volume;
 
@@ -28,11 +29,12 @@ pub const OPTIONAL_FEATURES: wgpu::Features = {
 };
 
 pub use custom::Custom;
-pub use geometry::{Markers, Mesh, Segments, Sprites};
-pub use image::{Image, SlicePlane};
+pub use geometry::{Geometry, Markers, Mesh, Segments, Sprites};
+pub use image::{Image, SlicePlane, Sliced};
 pub use labels::Labels;
 pub use lines::Lines;
 pub use points::Points;
+pub use tiled::{AtlasOptions, LabelColors, Tiled};
 pub use virtual_texture::LodLevelConfig;
 pub use volume::{
     LabelVolume, SurfaceColor, Volume, VolumeDebug, VolumeRendering,
