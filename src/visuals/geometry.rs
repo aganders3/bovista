@@ -343,8 +343,11 @@ impl GeometryCore {
             antialias: self.antialias,
             matte: match self.blend_mode {
                 BlendMode::Minimum | BlendMode::Multiplicative => 1,
-                BlendMode::Opaque => 2,
-                BlendMode::Normal | BlendMode::NormalNoDepth | BlendMode::Additive => 0,
+                BlendMode::Opaque | BlendMode::OpaqueNoDepth => 2,
+                BlendMode::Normal
+                | BlendMode::NormalNoDepth
+                | BlendMode::Additive
+                | BlendMode::AdditiveNoDepth => 0,
             },
             clip_count: self.clip_planes.len() as u32,
             _pad: [0; 3],

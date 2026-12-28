@@ -116,7 +116,7 @@ pub use camera::{Camera, FrustumPlanes, ProjectionMode};
 pub use renderer::{CameraUniforms, Renderer};
 pub use scene::{Scene, Viewport};
 pub use spatial::VolumeGrid;
-pub use visual::{BlendMode, Transform, VertexAttribute, VertexBufferLayout, VertexFormat, Visual};
+pub use visual::{BlendMode, DepthUse, Transform, VertexAttribute, VertexBufferLayout, VertexFormat, Visual};
 pub use visuals::gpu_structs::ClipPlanes;
 pub use visuals::{
     AverageVolume, Custom, DirectVolume, Image, IsosurfaceVolume, LabelVolume, Labels,

@@ -19,6 +19,7 @@
 //   0 — camera (view_proj matrix; shared with all other visuals)
 //   1 — atlas[0..=3], atlas_sampler, page_table, vt_uniforms, vol_uniforms
 //   2 — colormap, colormap_sampler
+//   3 — depths to draw between (only for fs_..._between)
 //
 // Multiple fragment entry points, one render pipeline per mode:
 //   fs_translucent    — front-to-back alpha compositing (Beer-Lambert, default).
@@ -148,6 +149,8 @@ override LINEAR: bool = false;
 override FILTERABLE: bool = true;
 // and how many of the atlases are in use.
 override ATLAS_COUNT: u32 = 4u;
+// Whether the colormap's alpha counts in modes that are opaque otherwise.
+override COLORMAP_ALPHA: bool = false;
 
 // Exact texel fetch: `texel` is an integer position in the atlas texture.
 fn load_atlas(atlas_id: u32, texel: vec3u) -> Voxel {
@@ -167,6 +170,12 @@ fn load_atlas(atlas_id: u32, texel: vec3u) -> Voxel {
 // (alpha is preserved).
 @group(2) @binding(0) var colormap: texture_2d<f32>;
 @group(2) @binding(1) var colormap_sampler: sampler;
+
+// ── Group 3: depths to draw between ──────────────────────────────────────────
+
+// Either can also be a single texel for the whole canvas.
+@group(3) @binding(0) var depth_from: texture_2d<f32>;
+@group(3) @binding(1) var depth_to: texture_2d<f32>;
 
 // ── Vertex stage ──────────────────────────────────────────────────────────────
 
@@ -360,6 +369,10 @@ fn sample_at(vol_uv: vec3f, linear: bool) -> Sample {
 }
 
 // ── Shared ray-setup helpers ──────────────────────────────────────────────────
+//
+// Always return after `discard`, which only drops the result: without that, the code goes
+// on. For a ray that misses the volume, distances can be anything, so a loop over them may
+// take so long that the GPU gets reset.
 
 struct RaySetup {
     /// Where the ray enters the volume.
@@ -423,6 +436,67 @@ fn setup_ray(exit_pos: vec3f) -> RaySetup {
     s.step_size = max(vol.relative_step_size / length(s.ray_dir / voxel_world), t_exit * 5e-7);
     s.t_start = s.t_enter + 0.5 * min(s.step_size, s.t_exit - s.t_enter);
     return s;
+}
+
+// ── Drawing between two depths ───────────────────────────────────────────────
+//
+// Translucent and average volumes fill space, so other visuals can be in them. Those
+// are drawn first, and the volume in two parts: what's behind them, then what's in
+// front. That's what fs_..._between are for. It goes for MIPs too, if they're see-through.
+
+// The ray without the depths.
+var<private> whole: RaySetup;
+
+// Whether the ray ends at depth_to instead of at the end of the volume,
+var<private> is_cut: bool;
+// and how much of what's left of the ray from depth_from on is before that.
+var<private> coverage: f32;
+
+fn load_depth(depths: texture_2d<f32>, pixel: vec2f) -> f32 {
+    return textureLoad(depths, min(vec2u(pixel), textureDimensions(depths) - vec2u(1u)), 0).r;
+}
+
+fn setup_ray_between(in: VertexOutput) -> RaySetup {
+    whole = setup_ray(in.local_pos);
+    var s = whole;
+    let from_depth = load_depth(depth_from, in.clip_position.xy);
+    let to_depth = load_depth(depth_to, in.clip_position.xy);
+    // Nothing is at 1, which is what depth buffers are cleared to.
+    if !s.hit || from_depth >= 1.0 || from_depth >= to_depth {
+        s.hit = false;
+        return s;
+    }
+    // Clip coordinates change linearly along the ray.
+    let start = camera.view_proj * (vol.model * vec4f(s.ray_origin, 1.0));
+    let change = camera.view_proj * (vol.model * vec4f(s.ray_dir, 0.0));
+    if from_depth > 0.0 { s.t_enter = max(s.t_enter, t_at_depth(from_depth, start, change)); }
+    let end = s.t_exit;
+    if to_depth < 1.0 { s.t_exit = min(end, t_at_depth(to_depth, start, change)); }
+
+    s.hit = s.t_exit > s.t_enter;
+    s.t_start = s.t_enter + 0.5 * min(s.step_size, s.t_exit - s.t_enter);
+    is_cut = s.t_exit < end;
+    coverage = clamp((s.t_exit - s.t_enter) / max(end - s.t_enter, 1e-9), 0.0, 1.0);
+    return s;
+}
+
+// The part of the ray before `s`, which something is behind. Without that, it's empty.
+fn before(s: RaySetup) -> RaySetup {
+    var part = whole;
+    part.t_exit = s.t_enter;
+    return part;
+}
+
+// What to draw behind an object, given what a projection shows for the part of the ray
+// in front of it and for both parts together, so that the more see-through the object is,
+// the more the result looks like the latter. Drawing each part's own would add them up.
+fn rest(front: vec4f, both: vec4f) -> vec4f {
+    return clamp((both - front) / max(1.0 - front.a, 1e-3), vec4f(0.0), vec4f(1.0));
+}
+
+fn t_at_depth(depth: f32, start: vec4f, change: vec4f) -> f32 {
+    let speed = change.z - depth * change.w;
+    return (depth * start.w - start.z) / select(speed, 1e-20, abs(speed) < 1e-20);
 }
 
 // The samples that a ray takes in one tile.
@@ -522,23 +596,59 @@ fn sample_colormap(adjusted: f32) -> vec4f {
     return textureSampleLevel(colormap, colormap_sampler, vec2f(lut_coord(adjusted), 0.5), 0.0);
 }
 
+// ── Depth ────────────────────────────────────────────────────────────────────
+//
+// Modes that show one place along the ray (all but translucent and average) also have
+// an entry point that gives its depth, fs_..._depth. That's for blend modes that use
+// depth. For the others, keeping track of it would only cost time.
+
+struct WithDepth {
+    @location(0) color: vec4f,
+    @builtin(frag_depth) depth: f32,
+}
+
+// The place that a ray shows, in local space. Set by the functions of these modes.
+var<private> shown: vec3f;
+
+fn with_depth(color: vec4f) -> WithDepth {
+    let clip = camera.view_proj * (vol.model * vec4f(shown, 1.0));
+    return WithDepth(color, clamp(clip.z / clip.w, 0.0, 1.0));
+}
+
+// Which of four samples has this value.
+fn index_of(v: Four, wanted: f32) -> i32 {
+    if value(v.a) == wanted { return 0; }
+    if value(v.b) == wanted { return 1; }
+    if value(v.c) == wanted { return 2; }
+    return 3;
+}
+
 // ── Mode: translucent (also hosts debug modes 1/2/3) ─────────────────────────
 
 @fragment
 fn fs_translucent(in: VertexOutput) -> @location(0) vec4<f32> {
-    return translucent(in, 0u);
+    return translucent(setup_ray(in.local_pos), 0u, false);
+}
+
+@fragment
+fn fs_translucent_between(in: VertexOutput) -> @location(0) vec4<f32> {
+    return translucent(setup_ray_between(in), 0u, true);
 }
 
 @fragment
 fn fs_translucent_debug(in: VertexOutput) -> @location(0) vec4<f32> {
-    return translucent(in, vol.debug_mode);
+    return translucent(setup_ray(in.local_pos), vol.debug_mode, false);
 }
 
-// With a constant for `debug_mode`, the compiler can leave out the rest. Code that
+@fragment
+fn fs_translucent_debug_between(in: VertexOutput) -> @location(0) vec4<f32> {
+    return translucent(setup_ray_between(in), vol.debug_mode, true);
+}
+
+// With constants for `debug_mode` and `between`, the compiler can leave out the rest. Code that
 // never runs still costs registers, and with that, speed.
-fn translucent(in: VertexOutput, debug_mode: u32) -> vec4<f32> {
-    let s = setup_ray(in.local_pos);
-    if !s.hit { discard; }
+fn translucent(s: RaySetup, debug_mode: u32, between: bool) -> vec4<f32> {
+    if !s.hit { discard; return vec4f(0.0); }
 
     var accum_color = vec3f(0.0);
     var accum_alpha = 0.0;
@@ -585,6 +695,17 @@ fn translucent(in: VertexOutput, debug_mode: u32) -> vec4<f32> {
             ray = translucent_step(ray, sample_run(run, i, linear), run, debug_mode);
             step_count += 1u;
         }
+
+        // Each sample stands for a whole step, so the last one reaches up to half a step
+        // too far or not far enough. That would show as bands on what the ray ends at, so
+        // add what's missing. If that's less than nothing, this takes it away again.
+        if between && is_cut && t >= s.t_exit && ray.a < vol.early_exit_alpha {
+            let voxel = sample_run(run, run.count - 1, linear);
+            let last_t = max(t - run.advance, s.t_enter + 0.5 * s.step_size);
+            if !is_clear(voxel) {
+                ray = behind(ray, translucent_color(voxel, s.t_exit - last_t - 0.5 * run.advance));
+            }
+        }
     }
 
     if debug_mode == 3u {
@@ -624,10 +745,33 @@ fn translucent_step(ray: vec4f, voxel: Voxel, run: Run, debug_mode: u32) -> vec4
 
 @fragment
 fn fs_mip(in: VertexOutput) -> @location(0) vec4<f32> {
-    let s = setup_ray(in.local_pos);
-    if !s.hit { discard; }
+    return mip(in, false);
+}
 
-    var highest = LOWEST;
+@fragment
+fn fs_mip_depth(in: VertexOutput) -> WithDepth {
+    return with_depth(mip(in, true));
+}
+
+@fragment
+fn fs_mip_between(in: VertexOutput) -> @location(0) vec4<f32> {
+    let s = setup_ray_between(in);
+    if !s.hit { discard; return vec4f(0.0); }
+    let front = highest_along(before(s), LOWEST, false);
+    let both = highest_along(s, front, false);
+    return rest(maximum_or_clear(front), maximum_or_clear(both));
+}
+
+fn mip(in: VertexOutput, needs_place: bool) -> vec4f {
+    let s = setup_ray(in.local_pos);
+    if !s.hit { discard; return vec4f(0.0); }
+    return maximum_color(highest_along(s, LOWEST, needs_place));
+}
+
+// The highest voxel along a ray, or `start` if that's higher.
+fn highest_along(s: RaySetup, start: Voxel, needs_place: bool) -> Voxel {
+    var highest = start;
+    var highest_t = s.t_start;
     var t = s.t_start;
     let linear = LINEAR;
 
@@ -640,12 +784,20 @@ fn fs_mip(in: VertexOutput) -> @location(0) vec4<f32> {
         var i = 0;
         for (; i + 3 < run.count; i += 4) {
             let v = sample_four(run, i, linear);
-            highest = higher(highest, higher(higher(v.a, v.b), higher(v.c, v.d)));
+            let best = higher(higher(v.a, v.b), higher(v.c, v.d));
+            if needs_place && value(best) > value(highest) {
+                highest_t = run.t + run.advance * f32(i + index_of(v, value(best)));
+            }
+            highest = higher(highest, best);
         }
-        for (; i < run.count; i++) { highest = higher(highest, sample_run(run, i, linear)); }
+        for (; i < run.count; i++) {
+            let voxel = sample_run(run, i, linear);
+            if needs_place && value(voxel) > value(highest) { highest_t = run.t + run.advance * f32(i); }
+            highest = higher(highest, voxel);
+        }
     }
-
-    return maximum_color(highest);
+    shown = s.ray_origin + s.ray_dir * highest_t;
+    return highest;
 }
 
 // vispy-style attenuated MIP. Attenuation is driven by accumulated *contrast-
@@ -653,13 +805,39 @@ fn fs_mip(in: VertexOutput) -> @location(0) vec4<f32> {
 // through the attenuation budget.
 @fragment
 fn fs_attenuated_mip(in: VertexOutput) -> @location(0) vec4<f32> {
-    let s = setup_ray(in.local_pos);
-    if !s.hit { discard; }
+    return attenuated_mip(in);
+}
 
-    var ray = AttenuatedRay(LOWEST, 0.0);
+@fragment
+fn fs_attenuated_mip_depth(in: VertexOutput) -> WithDepth {
+    return with_depth(attenuated_mip(in));
+}
+
+@fragment
+fn fs_attenuated_mip_between(in: VertexOutput) -> @location(0) vec4<f32> {
+    let s = setup_ray_between(in);
+    if !s.hit { discard; return vec4f(0.0); }
+    let front = attenuate_along(before(s), AttenuatedRay(LOWEST, 0.0, 0.0), length_of(whole));
+    let both = attenuate_along(s, front, length_of(whole));
+    return rest(maximum_or_clear(front.highest), maximum_or_clear(both.highest));
+}
+
+fn length_of(s: RaySetup) -> f32 { return max(s.t_exit - s.t_start, 1e-9); }
+
+fn attenuated_mip(in: VertexOutput) -> vec4f {
+    let s = setup_ray(in.local_pos);
+    if !s.hit { discard; return vec4f(0.0); }
+    let ray = attenuate_along(s, AttenuatedRay(LOWEST, 0.0, s.t_start), length_of(s));
+    shown = s.ray_origin + s.ray_dir * ray.t;
+    return maximum_color(ray.highest);
+}
+
+// Goes on from `start`. Attenuation depends on the length of the whole ray.
+fn attenuate_along(s: RaySetup, start: AttenuatedRay, ray_length: f32) -> AttenuatedRay {
+    var ray = start;
     var t = s.t_start;
     let linear = LINEAR;
-    let inv_ray_len = 1.0 / max(s.t_exit - s.t_start, 1e-9);
+    let inv_ray_len = 1.0 / ray_length;
 
     while t < s.t_exit && !is_done(ray) {
         let run = start_run(s, t, linear);
@@ -672,15 +850,16 @@ fn fs_attenuated_mip(in: VertexOutput) -> @location(0) vec4<f32> {
         var i = 0;
         for (; i + 3 < run.count && !is_done(ray); i += 4) {
             let v = sample_four(run, i, linear);
-            ray = attenuated_step(ray, v.a, weight);
-            ray = attenuated_step(ray, v.b, weight);
-            ray = attenuated_step(ray, v.c, weight);
-            ray = attenuated_step(ray, v.d, weight);
+            ray = attenuated_step(ray, v.a, weight, run.t + run.advance * f32(i));
+            ray = attenuated_step(ray, v.b, weight, run.t + run.advance * f32(i + 1));
+            ray = attenuated_step(ray, v.c, weight, run.t + run.advance * f32(i + 2));
+            ray = attenuated_step(ray, v.d, weight, run.t + run.advance * f32(i + 3));
         }
-        for (; i < run.count; i++) { ray = attenuated_step(ray, sample_run(run, i, linear), weight); }
+        for (; i < run.count; i++) {
+            ray = attenuated_step(ray, sample_run(run, i, linear), weight, run.t + run.advance * f32(i));
+        }
     }
-
-    return maximum_color(ray.highest);
+    return ray;
 }
 
 struct AttenuatedRay {
@@ -688,6 +867,8 @@ struct AttenuatedRay {
     highest: Voxel,
     // Normalised density so far.
     sum: f32,
+    // Where the highest is along the ray.
+    t: f32,
 }
 
 // Whether further samples can't beat the highest: attenuation only grows.
@@ -695,13 +876,20 @@ fn is_done(ray: AttenuatedRay) -> bool {
     return value(ray.highest) > vt.contrast_max * exp(-vol.attenuation * ray.sum);
 }
 
-fn attenuated_step(ray: AttenuatedRay, voxel: Voxel, weight: f32) -> AttenuatedRay {
+fn attenuated_step(ray: AttenuatedRay, voxel: Voxel, weight: f32, t: f32) -> AttenuatedRay {
     let sum = ray.sum + weight * contrast_normalise(value(voxel));
     let scale = exp(-vol.attenuation * sum);
     // The same as is_done, for each sample: voxels above the contrast limits could still
     // beat it, so the result would depend on how samples are grouped.
-    if value(ray.highest) > vt.contrast_max * scale { return AttenuatedRay(ray.highest, sum); }
-    return AttenuatedRay(higher(ray.highest, dimmed(voxel, scale)), sum);
+    if value(ray.highest) > vt.contrast_max * scale { return AttenuatedRay(ray.highest, sum, ray.t); }
+    let seen = dimmed(voxel, scale);
+    return AttenuatedRay(higher(ray.highest, seen), sum, select(ray.t, t, value(seen) > value(ray.highest)));
+}
+
+// Like maximum_color, but for a part of a ray.
+fn maximum_or_clear(highest: Voxel) -> vec4f {
+    if value(highest) <= vt.contrast_min { return vec4f(0.0); }
+    return encode_output(projected_color(highest) * vol.opacity);
 }
 
 fn maximum_color(highest: Voxel) -> vec4f {
@@ -715,10 +903,20 @@ fn maximum_color(highest: Voxel) -> vec4f {
 
 @fragment
 fn fs_minip(in: VertexOutput) -> @location(0) vec4<f32> {
+    return minip(in, false);
+}
+
+@fragment
+fn fs_minip_depth(in: VertexOutput) -> WithDepth {
+    return with_depth(minip(in, true));
+}
+
+fn minip(in: VertexOutput, needs_place: bool) -> vec4f {
     let s = setup_ray(in.local_pos);
-    if !s.hit { discard; }
+    if !s.hit { discard; return vec4f(0.0); }
 
     var lowest = HIGHEST;
+    var lowest_t = s.t_start;
     var t = s.t_start;
     let linear = LINEAR;
 
@@ -730,10 +928,19 @@ fn fs_minip(in: VertexOutput) -> @location(0) vec4<f32> {
         var i = 0;
         for (; i + 3 < run.count; i += 4) {
             let v = sample_four(run, i, linear);
-            lowest = lower(lowest, lower(lower(v.a, v.b), lower(v.c, v.d)));
+            let best = lower(lower(v.a, v.b), lower(v.c, v.d));
+            if needs_place && value(best) < value(lowest) {
+                lowest_t = run.t + run.advance * f32(i + index_of(v, value(best)));
+            }
+            lowest = lower(lowest, best);
         }
-        for (; i < run.count; i++) { lowest = lower(lowest, sample_run(run, i, linear)); }
+        for (; i < run.count; i++) {
+            let voxel = sample_run(run, i, linear);
+            if needs_place && value(voxel) < value(lowest) { lowest_t = run.t + run.advance * f32(i); }
+            lowest = lower(lowest, voxel);
+        }
     }
+    shown = s.ray_origin + s.ray_dir * lowest_t;
 
     // Like MIP: rays that never drop below the contrast ceiling show nothing.
     if value(lowest) >= vt.contrast_max { discard; }
@@ -744,8 +951,18 @@ fn fs_minip(in: VertexOutput) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_average(in: VertexOutput) -> @location(0) vec4<f32> {
-    let s = setup_ray(in.local_pos);
-    if !s.hit { discard; }
+    return average(setup_ray(in.local_pos), 1.0);
+}
+
+// Every part of the ray counts the same, so what a ray ends at counts for the rest of it.
+@fragment
+fn fs_average_between(in: VertexOutput) -> @location(0) vec4<f32> {
+    let s = setup_ray_between(in);
+    return average(s, coverage);
+}
+
+fn average(s: RaySetup, weight: f32) -> vec4f {
+    if !s.hit { discard; return vec4f(0.0); }
 
     var sum = Voxel();
     var n   = 0;
@@ -767,7 +984,8 @@ fn fs_average(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     if n == 0 { discard; }
-    return encode_output(projected_color(sum / f32(n)) * vol.opacity);
+    // The weight isn't part of the color, so it comes after encoding.
+    return encode_output(projected_color(sum / f32(n)) * vol.opacity) * weight;
 }
 
 // ── Mode: isosurface ─────────────────────────────────────────────────────────
@@ -826,8 +1044,17 @@ fn sobel_gradient(loc: vec3f, step: vec3f) -> vec3f {
 
 @fragment
 fn fs_iso(in: VertexOutput) -> @location(0) vec4<f32> {
+    return iso(in);
+}
+
+@fragment
+fn fs_iso_depth(in: VertexOutput) -> WithDepth {
+    return with_depth(iso(in));
+}
+
+fn iso(in: VertexOutput) -> vec4f {
     let s = setup_ray(in.local_pos);
-    if !s.hit { discard; }
+    if !s.hit { discard; return vec4f(0.0); }
 
     var t = s.t_start;
     var t_prev = s.t_enter;
@@ -880,6 +1107,7 @@ fn fs_iso(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     let surface_t  = hi;
     let surface_p  = s.ray_origin + s.ray_dir * surface_t;
+    shown = surface_p;
     let surface_uv = clamp((surface_p - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
 
     // Sobel-3³ gradient sampled at one voxel of the resident LOD per step.
@@ -969,8 +1197,17 @@ fn sobel_gradient_mask(loc: vec3f, step: vec3f) -> vec3f {
 
 @fragment
 fn fs_label_iso(in: VertexOutput) -> @location(0) vec4<f32> {
+    return label_iso(in);
+}
+
+@fragment
+fn fs_label_iso_depth(in: VertexOutput) -> WithDepth {
+    return with_depth(label_iso(in));
+}
+
+fn label_iso(in: VertexOutput) -> vec4f {
     let s = setup_ray(in.local_pos);
-    if !s.hit { discard; }
+    if !s.hit { discard; return vec4f(0.0); }
 
     var t = s.t_start;
     var t_prev = s.t_enter;
@@ -1017,6 +1254,7 @@ fn fs_label_iso(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     let surface_t  = hi;
     let surface_p  = s.ray_origin + s.ray_dir * surface_t;
+    shown = surface_p;
     let surface_uv = clamp((surface_p - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
 
     // Normal from the binary-mask gradient (outward = −∇mask, high inside).

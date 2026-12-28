@@ -196,6 +196,9 @@ impl CameraInfo {
 /// order-independent; it is the basis for multi-channel compositing (render one
 /// visual per channel, additively blended). `Opaque` replaces what's there;
 /// `Minimum` and `Multiplicative` take the per-channel minimum and product.
+/// `AdditiveNoDepth` and `OpaqueNoDepth` are to those what `NormalNoDepth` is to
+/// `Normal`. `Normal` and `Opaque` hide what's behind them if it's drawn later,
+/// `Additive` doesn't; all three are hidden by what's in front.
 /// Visuals that don't support blending (e.g. points/lines) ignore this.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub enum BlendMode {
@@ -206,6 +209,31 @@ pub enum BlendMode {
     Opaque,
     Minimum,
     Multiplicative,
+    AdditiveNoDepth,
+    OpaqueNoDepth,
+}
+
+/// What a visual has to do with depth, which decides when it's drawn.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum DepthUse {
+    /// Drawn after all visuals that come before it, and before all that come after it.
+    InOrder,
+    /// Hides what's behind it. If `see_through`, what's behind it may still show.
+    Writes { see_through: bool },
+    /// Fills space, and reads the depth of visuals that write it, to tell how much of it
+    /// is in front of them. So those are drawn first.
+    Reads,
+}
+
+impl DepthUse {
+    /// For visuals whose blend mode decides whether they write depth.
+    pub fn of(mode: BlendMode) -> Self {
+        match mode {
+            BlendMode::Normal => Self::Writes { see_through: true },
+            BlendMode::Opaque => Self::Writes { see_through: false },
+            _ => Self::InOrder,
+        }
+    }
 }
 
 /// How the virtual-texture fragment shader turns an atlas sample into a color.
@@ -278,6 +306,11 @@ pub trait Visual: Send + Sync + Any {
         BlendMode::Normal
     }
 
+    /// What the visual, as last prepared, does with depth.
+    fn depth_use(&self) -> DepthUse {
+        DepthUse::of(self.blend_mode())
+    }
+
     /// Set the per-visual opacity multiplier in `[0, 1]`. Default: no-op.
     fn set_opacity(&mut self, _opacity: f32) {}
 
@@ -324,6 +357,11 @@ pub trait Visual: Any {
     /// Current blend mode. Default: `Normal`.
     fn blend_mode(&self) -> BlendMode {
         BlendMode::Normal
+    }
+
+    /// What the visual, as last prepared, does with depth.
+    fn depth_use(&self) -> DepthUse {
+        DepthUse::of(self.blend_mode())
     }
 
     /// Set the per-visual opacity multiplier in `[0, 1]`. Default: no-op.

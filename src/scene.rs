@@ -4,7 +4,7 @@
 //! their preparation and rendering. It handles platform-specific threading models
 //! (`Arc<Mutex>` on native, `Rc<RefCell>` on WASM).
 
-use crate::visual::{CameraInfo, Visual};
+use crate::visual::{CameraInfo, DepthUse, Visual};
 use std::borrow::Cow;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -72,7 +72,8 @@ impl Entry {
 ///
 /// The scene manages the lifetime of all visual objects and coordinates their
 /// preparation (updating GPU buffers) and rendering phases. Visuals are stored
-/// in insertion order and rendered in that same order.
+/// in insertion order and rendered in that same order, except that those that read
+/// depth come after those that write it; see [`DepthUse`].
 ///
 /// # Platform Differences
 ///
@@ -92,7 +93,7 @@ impl Entry {
 ///
 /// // Per frame: prepare (updates GPU buffers) then render.
 /// scene.prepare(&device, &queue, &camera_info);
-/// scene.render(&mut render_pass);
+/// renderer.render(&scene, &view, &depth_view, clear_color);
 ///
 /// // Remove a visual by its insertion index.
 /// scene.remove(index);
@@ -209,60 +210,89 @@ impl Scene {
         }
     }
 
-    /// Render all visible visuals in the scene. The renderer is expected to
-    /// have already bound the camera bind group at slot 0; every visual
-    /// reads it via @group(0) and none of them overrides slot 0 themselves.
+    /// Call `f` with a visual, unless it's in use elsewhere.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn render(&self, render_pass: &mut wgpu::RenderPass) {
-        let mut current = None;
-        for entry in &self.visuals {
-            if let Ok(v) = entry.visual.lock() {
-                if v.is_visible() && self.enter_viewport(entry, &mut current, render_pass) {
-                    v.render(render_pass);
-                }
-            }
-        }
+    fn with_visual<R>(visual: &VisualRef, f: impl FnOnce(&dyn Visual) -> R) -> Option<R> {
+        visual.lock().ok().map(|v| f(&*v))
     }
 
-    /// Render all visible visuals in the scene (WASM version)
+    /// Call `f` with a visual, unless it's in use elsewhere (WASM version).
     #[cfg(target_arch = "wasm32")]
-    pub fn render(&self, render_pass: &mut wgpu::RenderPass) {
-        use web_sys::console;
-        use wasm_bindgen::JsValue;
+    fn with_visual<R>(visual: &VisualRef, f: impl FnOnce(&dyn Visual) -> R) -> Option<R> {
+        visual.try_borrow().ok().map(|v| f(&*v))
+    }
 
-        static mut RENDER_COUNT: u32 = 0;
-        static mut LAST_VISUAL_COUNT: usize = 0;
+    /// The visible visuals, in the order to draw them in.
+    pub(crate) fn plan(&self) -> Vec<Wave> {
+        let visible = self.visuals.iter().enumerate().filter_map(|(i, entry)| {
+            let depth_use = Self::with_visual(&entry.visual, |v| v.is_visible().then(|| v.depth_use()))??;
+            Some((i, entry.viewport, depth_use))
+        });
+        plan_waves(visible)
+    }
 
-        unsafe {
-            RENDER_COUNT += 1;
-            let visual_count = self.visuals.len();
-
-            // Log when visual count changes OR on first few frames after change
-            if visual_count != LAST_VISUAL_COUNT || (visual_count > 0 && RENDER_COUNT < LAST_VISUAL_COUNT as u32 + 5) {
-                if visual_count != LAST_VISUAL_COUNT {
-                    LAST_VISUAL_COUNT = visual_count;
-                    console::log_1(&JsValue::from_str(&format!("[Scene::render] Visual count changed: {} visuals", visual_count)));
-                }
-
-                for (i, visual) in self.iter().enumerate() {
-                    if let Ok(v) = visual.try_borrow() {
-                        let msg = format!("  Visual {}: visible={}, name={}",
-                            i, v.is_visible(), v.name());
-                        console::log_1(&JsValue::from_str(&msg));
-                    }
-                }
-            }
-        }
-
+    /// Draw some of the visuals, by index. The renderer is expected to have already bound
+    /// the camera bind group at slot 0, and for visuals that read depth, the depth range
+    /// at slot 3. No visual overrides those itself.
+    pub(crate) fn draw(&self, indices: &[usize], render_pass: &mut wgpu::RenderPass) {
         let mut current = None;
-        for entry in &self.visuals {
-            if let Ok(v) = entry.visual.try_borrow() {
-                if v.is_visible() && self.enter_viewport(entry, &mut current, render_pass) {
-                    v.render(render_pass);
-                }
+        for entry in indices.iter().map(|&i| &self.visuals[i]) {
+            if self.enter_viewport(entry, &mut current, render_pass) {
+                Self::with_visual(&entry.visual, |v| v.render(render_pass));
             }
         }
     }
+}
+
+/// Visuals, by index, that are drawn one group after the other.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Wave {
+    pub in_order: Vec<usize>,
+    /// Those that write depth.
+    pub solids: Vec<usize>,
+    /// Whether anything behind `solids` can still show.
+    pub see_through: bool,
+    /// Those that read depth.
+    pub readers: Vec<usize>,
+}
+
+/// Move visuals that read depth to after those that write it, as far as that's possible
+/// without passing one that has to be drawn in order. Visuals in different viewports
+/// don't affect each other.
+fn plan_waves(visuals: impl Iterator<Item = (usize, Option<Viewport>, DepthUse)>) -> Vec<Wave> {
+    let mut waves: Vec<Wave> = Vec::new();
+    // By viewport: the last wave, and whether it has anything besides `in_order`.
+    let mut last: Vec<(Option<Viewport>, (usize, bool))> = Vec::new();
+    for (index, viewport, depth_use) in visuals {
+        let (mut wave, mut started) = last
+            .iter()
+            .filter(|(other, _)| viewport.is_none() || other.is_none() || *other == viewport)
+            .map(|(_, state)| *state)
+            .max()
+            .unwrap_or_default();
+        if depth_use == DepthUse::InOrder && started {
+            (wave, started) = (wave + 1, false);
+        }
+        started |= depth_use != DepthUse::InOrder;
+        match last.iter_mut().find(|(other, _)| *other == viewport) {
+            Some((_, state)) => *state = (wave, started),
+            None => last.push((viewport, (wave, started))),
+        }
+
+        if wave >= waves.len() {
+            waves.resize_with(wave + 1, Wave::default);
+        }
+        let wave = &mut waves[wave];
+        match depth_use {
+            DepthUse::InOrder => wave.in_order.push(index),
+            DepthUse::Writes { see_through } => {
+                wave.solids.push(index);
+                wave.see_through |= see_through;
+            }
+            DepthUse::Reads => wave.readers.push(index),
+        }
+    }
+    waves
 }
 
 impl Default for Scene {
@@ -307,6 +337,53 @@ mod tests {
         assert!(!viewport(0, 50).fits((100, 9)));
         assert!(!viewport(0, 0).fits((100, 10)));
         assert!(!viewport(u32::MAX, 2).fits((100, 10)));
+    }
+
+    const ORDERED: DepthUse = DepthUse::InOrder;
+    const SOLID: DepthUse = DepthUse::Writes { see_through: false };
+    const GLASS: DepthUse = DepthUse::Writes { see_through: true };
+    const FOG: DepthUse = DepthUse::Reads;
+
+    /// (in_order, solids, see_through, readers) of each wave.
+    fn waves(visuals: &[(Option<Viewport>, DepthUse)]) -> Vec<(Vec<usize>, Vec<usize>, bool, Vec<usize>)> {
+        plan_waves(visuals.iter().enumerate().map(|(i, &(viewport, depth_use))| (i, viewport, depth_use)))
+            .into_iter()
+            .map(|w| (w.in_order, w.solids, w.see_through, w.readers))
+            .collect()
+    }
+
+    #[test]
+    fn readers_come_after_what_they_read() {
+        assert_eq!(
+            waves(&[(None, FOG), (None, SOLID), (None, FOG), (None, GLASS)]),
+            [(vec![], vec![1, 3], true, vec![0, 2])]
+        );
+        assert_eq!(waves(&[(None, SOLID), (None, FOG)]), [(vec![], vec![0], false, vec![1])]);
+        assert_eq!(waves(&[]), []);
+    }
+
+    #[test]
+    fn nothing_passes_what_is_drawn_in_order() {
+        assert_eq!(
+            waves(&[(None, ORDERED), (None, FOG), (None, ORDERED), (None, ORDERED), (None, SOLID)]),
+            [(vec![0], vec![], false, vec![1]), (vec![2, 3], vec![4], false, vec![])]
+        );
+    }
+
+    #[test]
+    fn viewports_are_planned_apart() {
+        let part = |x| Some(Viewport { x, y: 0, width: 10, height: 10 });
+        assert_eq!(
+            waves(&[
+                (part(0), FOG), (part(0), ORDERED), (part(10), FOG), (part(10), SOLID),
+                (None, ORDERED), (part(10), SOLID),
+            ]),
+            [
+                (vec![], vec![3], false, vec![0, 2]),
+                // The whole canvas is above both.
+                (vec![1, 4], vec![5], false, vec![]),
+            ]
+        );
     }
 
     #[test]

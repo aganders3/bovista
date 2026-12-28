@@ -39,8 +39,8 @@ pub fn blend_state(mode: BlendMode) -> wgpu::BlendState {
         BlendMode::Normal | BlendMode::NormalNoDepth => {
             wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING
         }
-        BlendMode::Additive => ADDITIVE_BLENDING,
-        BlendMode::Opaque => wgpu::BlendState {
+        BlendMode::Additive | BlendMode::AdditiveNoDepth => ADDITIVE_BLENDING,
+        BlendMode::Opaque | BlendMode::OpaqueNoDepth => wgpu::BlendState {
             color: BlendComponent::REPLACE,
             alpha: keep_alpha,
         },
@@ -63,15 +63,17 @@ pub fn blend_state(mode: BlendMode) -> wgpu::BlendState {
     }
 }
 
-/// Depth state for flat geometry drawn with `mode`. Order-independent and
+/// Depth state for what is drawn with `mode`. Order-independent and
 /// no-depth modes never write depth, so coplanar layers can't occlude each other.
 pub fn depth_state(mode: BlendMode) -> wgpu::DepthStencilState {
     let (depth_write_enabled, depth_compare) = match mode {
         BlendMode::Normal | BlendMode::Opaque => (true, wgpu::CompareFunction::LessEqual),
         BlendMode::Additive => (false, wgpu::CompareFunction::LessEqual),
-        BlendMode::NormalNoDepth | BlendMode::Minimum | BlendMode::Multiplicative => {
-            (false, wgpu::CompareFunction::Always)
-        }
+        BlendMode::NormalNoDepth
+        | BlendMode::AdditiveNoDepth
+        | BlendMode::OpaqueNoDepth
+        | BlendMode::Minimum
+        | BlendMode::Multiplicative => (false, wgpu::CompareFunction::Always),
     };
     wgpu::DepthStencilState {
         format: wgpu::TextureFormat::Depth24PlusStencil8,
@@ -80,6 +82,28 @@ pub fn depth_state(mode: BlendMode) -> wgpu::DepthStencilState {
         stencil: wgpu::StencilState::default(),
         bias: wgpu::DepthBiasState::default(),
     }
+}
+
+/// Layout of bind group 3 of visuals that read depth ([`DepthUse::Reads`]): two textures
+/// with the depths between which to draw. The renderer binds it.
+///
+/// [`DepthUse::Reads`]: crate::visual::DepthUse::Reads
+pub fn depth_range_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let entry = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            // Not `Depth`, which naga can't load texels of on OpenGL.
+            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("Depth Range Bind Group Layout"),
+        entries: &[entry(0), entry(1)],
+    })
 }
 
 /// Response containing tile/chunk data.
