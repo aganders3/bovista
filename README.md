@@ -120,31 +120,24 @@ Pass `--help`-style flags such as `--zarr`, `--lod-bias`, `--contrast-min/--cont
 The core library is platform-agnostic Rust. Bindings add a thin layer at the edges.
 
 ```
-src/
-  lib.rs                    — crate root, public API
-  renderer.rs               — wgpu device/queue, render pass
-  camera.rs                 — orbit controls, frustum, projection
-  scene.rs                  — collection of visuals
-  visual.rs                 — Visual trait
-  bindings_common.rs        — shared Python/WASM binding logic
-  visuals/
-    image.rs                — Image: slice-plane rendering
-    volume.rs               — Volume, LabelVolume: ray marching
-    virtual_texture.rs      — VirtualTextureData: atlas, page table, LOD
-    atlas.rs                — AtlasAllocator: 3D texture atlas
-    page_table.rs           — PageTable: 2D-array indirection texture
-    gpu_structs.rs          — TileKey, TileData, vertex/uniform structs
-    points.rs               — Points
-    geometry.rs             — Markers, Segments, Mesh, Sprites
-    lines.rs                — Lines
-    custom.rs               — Custom (user-defined shaders)
-  shaders/
-    virtual_tile.wgsl       — slice shader (reads from atlas via page table)
-    volume_raymarch.wgsl    — ray marching DVR shader
-    point_cloud.wgsl
-    lines.wgsl
-  python.rs                 — PyO3 bindings (Viewer, Image, Volume, Lines, ...)
-  wasm.rs                   — wasm-bindgen bindings
+bovista-core/               — the renderer: the Rust crate `bovista`
+  src/
+    renderer.rs             — wgpu device/queue, render pass
+    camera.rs               — orbit controls, frustum, projection
+    scene.rs                — collection of visuals
+    visual.rs               — Visual trait
+    packing.rs              — turns arrays into tiles
+    visuals/
+      image.rs              — Image: slice-plane rendering
+      volume.rs             — Volume, LabelVolume: ray marching
+      virtual_texture.rs    — VirtualTextureData: atlas, page table, LOD
+      geometry.rs           — Markers, Segments, Mesh, Sprites
+      ...
+    shaders/
+bovista-py/                 — the Python package `bovista` (PyO3)
+bovista-wasm/               — the npm package `bovista` (wasm-bindgen)
+bovista-codegen/            — macros that both bindings use
+napari-bovista/             — the napari plugin and backend, in Python, and its web page
 
 examples/
   slice_renderer/             — arbitrary-orientation slice plane
@@ -261,14 +254,14 @@ There's an add method for each class (`addVolume`, `addImage`, …); see `exampl
 ## Development
 
 ```bash
-# Build the core library and native examples
-cargo build
+# Build and test the core library and native examples
+cargo test
 
 # Build the WASM bindings (outputs to examples/pkg/)
 ./build_wasm.sh
 
 # Build the Python extension in dev mode
-uv run maturin develop --features python
+uv run maturin develop --release
 
 # Build and serve the mdBook docs
 ./serve_docs.sh

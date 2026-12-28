@@ -95,7 +95,6 @@ wheels = [
 
 [[package]]
 name = "bovista"
-version = "0.1.0a1"
 source = { editable = "." }
 default-groups = ["dev", "examples"]
 dependencies = [

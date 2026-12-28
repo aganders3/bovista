@@ -1,6 +1,8 @@
-//! WebAssembly bindings for Bovista
+//! JavaScript bindings for bovista
 //!
-//! This module provides JavaScript bindings using wasm-bindgen.
+//! The `bovista` package on npm: thin wrappers around the `bovista` crate, made with
+//! wasm-bindgen. Empty on other targets, where visuals are shared in another way.
+#![cfg(target_arch = "wasm32")]
 
 use wasm_bindgen::prelude::*;
 
@@ -14,20 +16,20 @@ pub enum JsProjectionMode {
     Orthographic = 1,
 }
 
-impl From<JsProjectionMode> for crate::ProjectionMode {
+impl From<JsProjectionMode> for bovista_core::ProjectionMode {
     fn from(mode: JsProjectionMode) -> Self {
         match mode {
-            JsProjectionMode::Perspective => crate::ProjectionMode::Perspective,
-            JsProjectionMode::Orthographic => crate::ProjectionMode::Orthographic,
+            JsProjectionMode::Perspective => bovista_core::ProjectionMode::Perspective,
+            JsProjectionMode::Orthographic => bovista_core::ProjectionMode::Orthographic,
         }
     }
 }
 
-impl From<crate::ProjectionMode> for JsProjectionMode {
-    fn from(mode: crate::ProjectionMode) -> Self {
+impl From<bovista_core::ProjectionMode> for JsProjectionMode {
+    fn from(mode: bovista_core::ProjectionMode) -> Self {
         match mode {
-            crate::ProjectionMode::Perspective => JsProjectionMode::Perspective,
-            crate::ProjectionMode::Orthographic => JsProjectionMode::Orthographic,
+            bovista_core::ProjectionMode::Perspective => JsProjectionMode::Perspective,
+            bovista_core::ProjectionMode::Orthographic => JsProjectionMode::Orthographic,
         }
     }
 }
@@ -88,8 +90,9 @@ use std::cell::RefCell;
 use js_sys::Uint8Array;
 use web_sys::console;
 
-use crate::{
-    bindings_common::{self, VisualRef},
+use bovista_core::{
+    packing,
+    scene::{self, VisualRef},
     BlendMode, Camera, Image, Labels, Lines, Markers, Mesh, Points, Renderer, Scene, Segments,
     SlicePlane, Sprites, Visual,
     LabelVolume, SurfaceColor, Volume, VolumeDebug, VolumeRendering,
@@ -138,7 +141,10 @@ fn rows<'a, const N: usize, T>(name: &str, flat: &'a [T]) -> Result<&'a [[T; N]]
 }
 
 fn check_length(name: &str, length: usize, expected: usize) -> Result<(), JsValue> {
-    bindings_common::check_length(name, length, expected).map_err(js_error)
+    if length != expected {
+        return Err(js_error(format!("{name} has {length} rows, expected {expected}")));
+    }
+    Ok(())
 }
 
 /// `N` values, as in a vector or a color.
@@ -147,18 +153,18 @@ fn fixed<const N: usize>(name: &str, values: &[f32]) -> Result<[f32; N], JsValue
 }
 
 /// A row-major 4x4 matrix as a transform.
-fn transform(matrix: &[f32]) -> Result<crate::Transform, JsValue> {
+fn transform(matrix: &[f32]) -> Result<bovista_core::Transform, JsValue> {
     let matrix = glam::Mat4::from_cols_array(&fixed::<16>("matrix", matrix)?).transpose();
-    Ok(crate::Transform::from_matrix(matrix))
+    Ok(bovista_core::Transform::from_matrix(matrix))
 }
 
 /// Six values per plane: a position and a normal, each (x, y, z).
-fn clip_planes(flat: &[f32]) -> Result<crate::ClipPlanes, JsValue> {
+fn clip_planes(flat: &[f32]) -> Result<bovista_core::ClipPlanes, JsValue> {
     let planes: Vec<[[f32; 3]; 2]> = rows::<6, _>("planes", flat)?
         .iter()
         .map(|&[x, y, z, nx, ny, nz]| [[x, y, z], [nx, ny, nz]])
         .collect();
-    bindings_common::clip_planes(&planes).map_err(js_error)
+    bovista_core::ClipPlanes::try_new(&planes).map_err(js_error)
 }
 
 /// Draw `visual` in the whole canvas, or in the part of it given by
@@ -167,7 +173,7 @@ fn add_to(viewer: &mut JsViewer, visual: VisualRef, viewport: Option<Vec<u32>>) 
     Ok(match viewport.as_deref() {
         None => viewer.scene.add(visual),
         Some(&[x, y, width, height]) => {
-            viewer.scene.add_in_viewport(visual, crate::Viewport { x, y, width, height })
+            viewer.scene.add_in_viewport(visual, bovista_core::Viewport { x, y, width, height })
         }
         Some(_) => return Err(js_error("viewport must be [x, y, width, height]")),
     })
@@ -228,7 +234,7 @@ impl JsViewer {
             .request_device(
                 &wgpu::DeviceDescriptor {
                     label: None,
-                    required_features: adapter.features() & crate::visuals::OPTIONAL_FEATURES,
+                    required_features: adapter.features() & bovista_core::visuals::OPTIONAL_FEATURES,
                     required_limits: wgpu::Limits {
                         // Inherit the adapter's buffer size limit so large atlas textures
                         // and staging buffers don't hit the conservative 256 MB default.
@@ -297,7 +303,7 @@ impl JsViewer {
         self.renderer.update_camera(&self.camera);
 
         // Prepare scene (this triggers chunk loading callbacks)
-        let camera_info = crate::visual::CameraInfo::new(&self.camera, self.config.width, self.config.height);
+        let camera_info = bovista_core::visual::CameraInfo::new(&self.camera, self.config.width, self.config.height);
         self.scene.prepare(self.renderer.device(), self.renderer.queue(), &camera_info);
 
         // Get current frame
@@ -563,7 +569,7 @@ macro_rules! js_vt_visual {
     ) => {
         js_vt_visual!(
             @full $wrapper, $js_name, $rust_ty,
-            bindings_common::pack_u16_tile, bindings_common::pack_u8_tile
+            packing::pack_u16_tile, packing::pack_u8_tile
             $(, extra: { $($extra)* })?
         );
     };
@@ -582,7 +588,7 @@ macro_rules! js_vt_visual {
         pub struct $wrapper {
             inner: VisualRef,
             pending_chunks: PendingChunks,
-            wanted: crate::visuals::virtual_texture::Wanted,
+            wanted: bovista_core::visuals::virtual_texture::Wanted,
             atlas_format: wgpu::TextureFormat,
         }
 
@@ -615,7 +621,7 @@ macro_rules! js_vt_visual {
                 atlas_format: Option<String>,
             ) -> Result<Self, JsValue> {
                 let atlas_format =
-                    bindings_common::atlas_format(atlas_format.as_deref().unwrap_or("r16float"))
+                    packing::atlas_format(atlas_format.as_deref().unwrap_or("r16float"))
                         .map_err(js_error)?;
                 let rust_levels: Vec<LodLevelConfig> =
                     levels.iter().map(|l| l.to_lod_level_config()).collect();
@@ -641,7 +647,7 @@ macro_rules! js_vt_visual {
             /// sorted by priority.
             #[wasm_bindgen(js_name = wantedKeys)]
             pub fn wanted_keys(&self) -> js_sys::Uint32Array {
-                let flat: Vec<u32> = crate::visuals::virtual_texture::wanted_sorted(&self.wanted)
+                let flat: Vec<u32> = bovista_core::visuals::virtual_texture::wanted_sorted(&self.wanted)
                     .into_iter()
                     .flat_map(|(lod, t, z, y, x, p)| [lod as u32, t, z, y, x, p as u32])
                     .collect();
@@ -650,7 +656,7 @@ macro_rules! js_vt_visual {
 
             #[wasm_bindgen(js_name = setContrast)]
             pub fn set_contrast(&self, min: f32, max: f32) -> Result<(), JsValue> {
-                bindings_common::with_visual_mut::<$rust_ty, _, _>(
+                scene::with_visual_mut::<$rust_ty, _, _>(
                     &self.inner, |v| v.set_contrast_limits(min, max)
                 ).map_err(|e| JsValue::from_str(&e))
             }
@@ -659,7 +665,7 @@ macro_rules! js_vt_visual {
             /// order-independent multi-channel compositing.
             #[wasm_bindgen(js_name = setBlendMode)]
             pub fn set_blend_mode(&self, mode: JsBlendMode) -> Result<(), JsValue> {
-                bindings_common::with_visual_mut::<$rust_ty, _, _>(
+                scene::with_visual_mut::<$rust_ty, _, _>(
                     &self.inner, |v| v.set_blend_mode(mode.into())
                 ).map_err(|e| JsValue::from_str(&e))
             }
@@ -667,7 +673,7 @@ macro_rules! js_vt_visual {
             /// Set per-visual opacity in [0, 1].
             #[wasm_bindgen(js_name = setOpacity)]
             pub fn set_opacity(&self, opacity: f32) -> Result<(), JsValue> {
-                bindings_common::with_visual_mut::<$rust_ty, _, _>(
+                scene::with_visual_mut::<$rust_ty, _, _>(
                     &self.inner, |v| v.set_opacity(opacity)
                 ).map_err(|e| JsValue::from_str(&e))
             }
@@ -677,7 +683,7 @@ macro_rules! js_vt_visual {
             #[wasm_bindgen(js_name = setColormap)]
             pub fn set_colormap(&self, rgba: &Uint8Array) -> Result<(), JsValue> {
                 let bytes = rgba.to_vec();
-                bindings_common::with_visual_mut::<$rust_ty, _, _>(
+                scene::with_visual_mut::<$rust_ty, _, _>(
                     &self.inner, |v| v.set_colormap(&bytes)
                 ).map_err(|e| JsValue::from_str(&e))
             }
@@ -689,7 +695,7 @@ macro_rules! js_vt_visual {
             #[wasm_bindgen(js_name = setTransform)]
             pub fn set_transform(&self, matrix: &[f32]) -> Result<(), JsValue> {
                 let transform = transform(matrix)?;
-                bindings_common::with_visual_mut::<$rust_ty, _, _>(
+                scene::with_visual_mut::<$rust_ty, _, _>(
                     &self.inner, |v| v.set_transform(transform)
                 ).map_err(js_error)
             }
@@ -700,7 +706,7 @@ macro_rules! js_vt_visual {
             #[wasm_bindgen(js_name = setClipPlanes)]
             pub fn set_clip_planes(&self, planes: &[f32]) -> Result<(), JsValue> {
                 let planes = clip_planes(planes)?;
-                bindings_common::with_visual_mut::<$rust_ty, _, _>(
+                scene::with_visual_mut::<$rust_ty, _, _>(
                     &self.inner, |v| v.set_clip_planes(planes)
                 ).map_err(js_error)
             }
@@ -751,7 +757,7 @@ macro_rules! js_vt_visual {
                 if !check_chunk_len(data.len() as u32, lod, t, z, y, x, z_shape, y_shape, x_shape) {
                     return;
                 }
-                let tile = bindings_common::pack_f32_tile(data, z_shape, y_shape, x_shape, self.atlas_format);
+                let tile = packing::pack_f32_tile(data, z_shape, y_shape, x_shape, self.atlas_format);
                 self.push_tile(lod, t, z, y, x, tile);
             }
 
@@ -776,7 +782,7 @@ macro_rules! js_vt_visual {
                 let tile = if self.atlas_format == wgpu::TextureFormat::R16Float {
                     $pack16(values, z_shape, y_shape, x_shape)
                 } else {
-                    bindings_common::pack_exact_u16_tile(&values, z_shape, y_shape, x_shape, self.atlas_format)
+                    packing::pack_exact_u16_tile(&values, z_shape, y_shape, x_shape, self.atlas_format)
                 };
                 self.push_tile(lod, t, z, y, x, tile);
                 Ok(())
@@ -793,7 +799,7 @@ macro_rules! js_vt_visual {
                 data: &[u8],
                 z_shape: u32, y_shape: u32, x_shape: u32, channels: usize,
             ) -> Result<(), JsValue> {
-                bindings_common::check_color_tile(self.atlas_format, wgpu::TextureFormat::Rgba8Unorm, channels)
+                packing::check_color_tile(self.atlas_format, wgpu::TextureFormat::Rgba8Unorm, channels)
                     .map_err(js_error)?;
                 if !data.len().is_multiple_of(channels) {
                     return Err(js_error("data has part of a voxel"));
@@ -801,7 +807,7 @@ macro_rules! js_vt_visual {
                 if !check_chunk_len((data.len() / channels) as u32, lod, t, z, y, x, z_shape, y_shape, x_shape) {
                     return Ok(());
                 }
-                let tile = bindings_common::pack_rgba8_tile(data, channels, z_shape, y_shape, x_shape);
+                let tile = packing::pack_rgba8_tile(data, channels, z_shape, y_shape, x_shape);
                 self.push_tile(lod, t, z, y, x, tile);
                 Ok(())
             }
@@ -817,7 +823,7 @@ macro_rules! js_vt_visual {
                 data: &[f32],
                 z_shape: u32, y_shape: u32, x_shape: u32, channels: usize,
             ) -> Result<(), JsValue> {
-                bindings_common::check_color_tile(self.atlas_format, wgpu::TextureFormat::Rgba16Float, channels)
+                packing::check_color_tile(self.atlas_format, wgpu::TextureFormat::Rgba16Float, channels)
                     .map_err(js_error)?;
                 if !data.len().is_multiple_of(channels) {
                     return Err(js_error("data has part of a voxel"));
@@ -825,7 +831,7 @@ macro_rules! js_vt_visual {
                 if !check_chunk_len((data.len() / channels) as u32, lod, t, z, y, x, z_shape, y_shape, x_shape) {
                     return Ok(());
                 }
-                let tile = bindings_common::pack_rgba_f32_tile(data, channels, z_shape, y_shape, x_shape);
+                let tile = packing::pack_rgba_f32_tile(data, channels, z_shape, y_shape, x_shape);
                 self.push_tile(lod, t, z, y, x, tile);
                 Ok(())
             }
@@ -847,7 +853,7 @@ macro_rules! js_vt_visual {
                     return Ok(());
                 }
                 let tile = if self.atlas_format == wgpu::TextureFormat::R8Unorm {
-                    bindings_common::pack_exact_u8_tile(data.to_vec(), z_shape, y_shape, x_shape)
+                    packing::pack_exact_u8_tile(data.to_vec(), z_shape, y_shape, x_shape)
                 } else {
                     $pack8(data.to_vec(), z_shape, y_shape, x_shape)
                 };
@@ -858,7 +864,7 @@ macro_rules! js_vt_visual {
             /// Returns [loaded, visible] tile counts.
             #[wasm_bindgen(js_name = getStats)]
             pub fn get_stats(&self) -> Vec<usize> {
-                bindings_common::with_visual_ref::<$rust_ty, _, _>(&self.inner, |v| {
+                scene::with_visual_ref::<$rust_ty, _, _>(&self.inner, |v| {
                     let (loaded, visible) = v.get_stats();
                     vec![loaded, visible]
                 })
@@ -887,7 +893,7 @@ js_vt_visual!(JsImage, "Image", Image, extra: {
     /// Set an arbitrary slice plane from a point and normal.
     #[wasm_bindgen(js_name = setSlicePlane)]
     pub fn set_slice_plane(&self, px: f32, py: f32, pz: f32, nx: f32, ny: f32, nz: f32) -> Result<(), JsValue> {
-        bindings_common::with_visual_mut::<Image, _, _>(
+        scene::with_visual_mut::<Image, _, _>(
             &self.inner,
             |v| v.set_slice_plane(SlicePlane::new([px, py, pz], [nx, ny, nz]))
         ).map_err(|e| JsValue::from_str(&e))
@@ -901,7 +907,7 @@ js_vt_visual!(JsImage, "Image", Image, extra: {
         &self, cx: f32, cy: f32, cz: f32, angle_x: f32, angle_y: f32, offset: f32,
     ) -> Result<Vec<f32>, JsValue> {
         let plane = SlicePlane::from_angles([cx, cy, cz], angle_x, angle_y, offset);
-        bindings_common::with_visual_mut::<Image, _, _>(
+        scene::with_visual_mut::<Image, _, _>(
             &self.inner,
             |v| { v.set_slice_plane(plane); vec![plane.normal[0], plane.normal[1], plane.normal[2]] }
         ).map_err(|e| JsValue::from_str(&e))
@@ -916,7 +922,7 @@ js_vt_visual!(JsImage, "Image", Image, extra: {
 // data is packed by magnitude (raw integer IDs) and the shader renders each ID
 // as a flat hashed color (ID 0 transparent). setContrast is inherited but inert.
 js_vt_visual!(@full JsLabels, "Labels", Labels,
-    bindings_common::pack_u16_label_tile, bindings_common::pack_u8_label_tile,
+    packing::pack_u16_label_tile, packing::pack_u8_label_tile,
     extra: {
         #[wasm_bindgen(js_name = setSliceZ)]
         pub fn set_slice_z(&self, z: f32) -> Result<(), JsValue> {}
@@ -928,7 +934,7 @@ js_vt_visual!(@full JsLabels, "Labels", Labels,
         /// Set an arbitrary slice plane from a point and normal.
         #[wasm_bindgen(js_name = setSlicePlane)]
         pub fn set_slice_plane(&self, px: f32, py: f32, pz: f32, nx: f32, ny: f32, nz: f32) -> Result<(), JsValue> {
-            bindings_common::with_visual_mut::<Labels, _, _>(
+            scene::with_visual_mut::<Labels, _, _>(
                 &self.inner,
                 |v| v.set_slice_plane(SlicePlane::new([px, py, pz], [nx, ny, nz]))
             ).map_err(|e| JsValue::from_str(&e))
@@ -941,7 +947,7 @@ js_vt_visual!(@full JsLabels, "Labels", Labels,
             &self, cx: f32, cy: f32, cz: f32, angle_x: f32, angle_y: f32, offset: f32,
         ) -> Result<Vec<f32>, JsValue> {
             let plane = SlicePlane::from_angles([cx, cy, cz], angle_x, angle_y, offset);
-            bindings_common::with_visual_mut::<Labels, _, _>(
+            scene::with_visual_mut::<Labels, _, _>(
                 &self.inner,
                 |v| { v.set_slice_plane(plane); vec![plane.normal[0], plane.normal[1], plane.normal[2]] }
             ).map_err(|e| JsValue::from_str(&e))
@@ -955,7 +961,7 @@ js_vt_visual!(@full JsLabels, "Labels", Labels,
         /// ID `i` gets entry `i`. Alpha 0 makes a label background.
         #[wasm_bindgen(js_name = setLabelTable)]
         pub fn set_label_table(&self, rgba: &[u8]) -> Result<(), JsValue> {
-            bindings_common::with_visual_mut::<Labels, _, _>(&self.inner, |v| v.set_label_table(rgba))
+            scene::with_visual_mut::<Labels, _, _>(&self.inner, |v| v.set_label_table(rgba))
                 .map_err(js_error)
         }
 
@@ -1141,7 +1147,7 @@ js_vt_visual!(JsVolume, "Volume", Volume, extra: {
     #[wasm_bindgen(js_name = setRendering)]
     pub fn set_rendering(&self, rendering: &JsVolumeRendering) -> Result<(), JsValue> {
         let rendering = Settings::new(rendering)?.rendering()?;
-        bindings_common::with_visual_mut::<Volume, _, _>(&self.inner, |v| v.set_rendering(rendering))
+        scene::with_visual_mut::<Volume, _, _>(&self.inner, |v| v.set_rendering(rendering))
             .map_err(js_error)
     }
     pub fn set_relative_step_size(&self, step: f32) -> Result<(), JsValue> {}
@@ -1150,7 +1156,7 @@ js_vt_visual!(JsVolume, "Volume", Volume, extra: {
 // LabelVolume: 3D segmentation as a first-hit isosurface colored per label.
 // Tiles packed raw-magnitude (integer IDs).
 js_vt_visual!(@full JsLabelVolume, "LabelVolume", LabelVolume,
-    bindings_common::pack_u16_label_tile, bindings_common::pack_u8_label_tile,
+    packing::pack_u16_label_tile, packing::pack_u8_label_tile,
     extra: {
         pub fn set_relative_step_size(&self, step: f32) -> Result<(), JsValue> {}
 
@@ -1162,7 +1168,7 @@ js_vt_visual!(@full JsLabelVolume, "LabelVolume", LabelVolume,
         /// ID `i` gets entry `i`. Alpha 0 makes a label background.
         #[wasm_bindgen(js_name = setLabelTable)]
         pub fn set_label_table(&self, rgba: &[u8]) -> Result<(), JsValue> {
-            bindings_common::with_visual_mut::<LabelVolume, _, _>(&self.inner, |v| v.set_label_table(rgba))
+            scene::with_visual_mut::<LabelVolume, _, _>(&self.inner, |v| v.set_label_table(rgba))
                 .map_err(js_error)
         }
 
@@ -1318,7 +1324,7 @@ macro_rules! js_geometry_visual {
 
         impl $wrapper {
             fn with_visual<R>(&self, f: impl FnOnce(&mut $rust_ty) -> R) -> Result<R, JsValue> {
-                bindings_common::with_visual_mut::<$rust_ty, _, _>(&self.inner, f).map_err(js_error)
+                scene::with_visual_mut::<$rust_ty, _, _>(&self.inner, f).map_err(js_error)
             }
         }
 

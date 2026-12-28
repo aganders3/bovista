@@ -1,0 +1,27 @@
+{
+  "name": "bovista",
+  "version": "0.1.0-alpha.1",
+  "description": "A WebGPU renderer for large volumes, images and annotations",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aganders3/bovista.git",
+    "directory": "bovista-wasm"
+  },
+  "homepage": "https://aganders3.github.io/bovista/",
+  "keywords": ["webgpu", "volume-rendering", "visualization", "microscopy", "wasm"],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./pkg/bovista.d.ts",
+      "default": "./pkg/bovista.js"
+    },
+    "./bovista_bg.wasm": "./pkg/bovista_bg.wasm"
+  },
+  "types": "./pkg/bovista.d.ts",
+  "files": ["pkg"],
+  "scripts": {
+    "build": "cd .. && ./build_wasm.sh bovista-wasm/pkg",
+    "prepack": "test -f pkg/bovista_bg.wasm && cp ../LICENSE LICENSE"
+  }
+}

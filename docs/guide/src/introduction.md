@@ -27,7 +27,7 @@ It provides:
 
 ### One Codebase, Multiple Targets
 
-The core library has no Python or browser dependencies. Target-specific code lives in `src/python.rs` and `src/wasm.rs`, which are intended to be thin wrappers.
+The core library has no Python or browser dependencies. The Python and JavaScript packages are thin wrappers around it, in `bovista-py/` and `bovista-wasm/`.
 
 ### Pull-Based Loading
 

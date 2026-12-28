@@ -55,7 +55,7 @@ It also runs a script that makes a `napari.Viewer`, like
 gallery: give the file or its URL as the only one. There's no window, so scripts that add
 widgets to it fail. With `--console`, the page has a box to run a script from a URL too.
 
-Pushing a tag that starts with `v` makes a release (`.github/workflows/wheels.yml`). To build it
+Pushing a tag that starts with `v` makes a release (`.github/workflows/packages.yml`). To build it
 yourself:
 
 ```sh

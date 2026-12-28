@@ -1,0 +1,55 @@
+[package]
+name = "bovista"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "A WebGPU renderer for large volumes, images and annotations, for native apps and browsers"
+readme = "README.md"
+keywords = ["visualization", "volume-rendering", "webgpu", "microscopy", "imaging"]
+categories = ["graphics", "rendering", "science", "visualization", "wasm"]
+
+[dependencies]
+wgpu.workspace = true
+bytemuck = { version = "1.14", features = ["derive"] }
+glam.workspace = true
+half = "2"
+log = "0.4"
+# std::time::Instant panics on wasm32; web-time is a drop-in that delegates
+# to performance.now() in the browser and to std on native.
+web-time = "1"
+
+# Only for the examples, on native
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+winit = "0.30"
+pollster = "0.3"
+env_logger = "0.11"
+# OME-Zarr loading. zarrs default features cover filesystem + common codecs (blosc, gzip,
+# zstd, sharding, crc32c); zarrs_http adds a synchronous HTTP store so we can stream remote
+# datasets directly.
+#
+# Note: zarrs_http → reqwest → openssl-sys. On hosts that don't ship
+# libssl-dev, point the build at a prebuilt OpenSSL via env vars, e.g.:
+#
+#   export OPENSSL_DIR=$HOME/.pixi/envs/openssl
+#
+# or set features = ["vendored"] on openssl-sys to build OpenSSL from source.
+zarrs = "0.23"
+zarrs_http = "0.3"
+serde_json = "1"
+# zarrs uses the global rayon pool internally for chunked reads. We init
+# it explicitly at startup so we can cap the pool size (default 8) and
+# compute MAX_INFLIGHT against a known budget.
+rayon = "1"
+
+[[example]]
+name = "slice_renderer"
+path = "../examples/slice_renderer/rust/main.rs"
+
+[[example]]
+name = "volume_renderer"
+path = "../examples/volume_renderer/rust/main.rs"
+
+[[example]]
+name = "remote_volume_renderer"
+path = "../examples/remote_volume_renderer/rust/main.rs"

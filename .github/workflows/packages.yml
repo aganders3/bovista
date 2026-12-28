@@ -1,7 +1,8 @@
-name: Tests and wheels
+name: Tests and packages
 
-# Runs the tests, builds the wheels of bovista and napari-bovista, and checks that they install and
-# start on each system. For a tag like v0.1.0, it also puts them in a GitHub release.
+# Runs the tests, packs the crate and the npm package, builds the wheels of bovista and
+# napari-bovista, and checks that they install and start on each system. For a tag like
+# v0.1.0, it also puts the wheels in a GitHub release.
 
 on:
   pull_request:
@@ -26,10 +27,11 @@ jobs:
       - name: Install a GPU in software
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
       - name: Test, and build the examples
-        run: cargo test --workspace --locked
+        # only the crate has tests; the bindings can't be linked without maturin or build_wasm.sh
+        run: cargo test --locked
       - name: Lint
         # only what clippy is sure is wrong fails, so that a new version of it can't break this
-        run: cargo clippy --workspace --all-targets --features python --locked
+        run: cargo clippy --workspace --all-targets --locked
 
   python:
     name: tests (Python)
@@ -55,6 +57,38 @@ jobs:
           uv pip install --find-links dist 'napari-bovista[web,testing]'
       - name: Test
         run: uv run --no-project pytest napari-bovista/tests
+
+  crate-npm:
+    name: crate and npm package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - name: Check that the versions match
+        run: |
+          crate=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "bovista") | .version')
+          npm=$(jq -r .version bovista-wasm/package.json)
+          test "$crate" = "$npm" || { echo "::error::the crate is $crate, but the npm package is $npm"; exit 1; }
+      - name: Pack the crate, and build it from that
+        # without the patched wgpu-hal, like for those who depend on it
+        run: cargo package --locked -p bovista
+      - name: Find the wasm-bindgen version
+        # the tool's version has to match the crate's exactly
+        id: bindgen
+        run: |
+          version=$(awk '/^name = "wasm-bindgen"$/{getline; print}' Cargo.lock | sed 's/.*"\(.*\)"/\1/')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.bindgen.outputs.version }}
+      - name: Pack the npm package
+        working-directory: bovista-wasm
+        run: npm run build && npm pack
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-bovista
+          path: bovista-wasm/*.tgz
+          if-no-files-found: error
 
   bovista:
     name: bovista (${{ matrix.name }})
@@ -210,7 +244,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [rust, python, try, plugin]
+    needs: [rust, python, crate-npm, try, plugin]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -268,6 +268,14 @@ impl ClipPlanes {
         Self { planes }
     }
 
+    /// Like [`ClipPlanes::new`], but says so if there are too many.
+    pub fn try_new(planes: &[[[f32; 3]; 2]]) -> Result<Self, String> {
+        if planes.len() > MAX_CLIP_PLANES {
+            return Err(format!("at most {MAX_CLIP_PLANES} clip planes are supported, got {}", planes.len()));
+        }
+        Ok(Self::new(planes))
+    }
+
     pub fn len(&self) -> usize {
         self.planes.len()
     }

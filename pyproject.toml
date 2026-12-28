@@ -4,8 +4,9 @@ build-backend = "maturin"
 
 [project]
 name = "bovista"
-version = "0.1.0a1"
-description = "High-performance 3D visualization library for scientific computing"
+dynamic = ["version"]  # from Cargo.toml
+description = "A WebGPU renderer for large volumes, images and annotations"
+readme = "bovista-py/README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -18,8 +19,12 @@ dependencies = [
     "numpy>=1.20",
 ]
 
+[project.urls]
+Repository = "https://github.com/aganders3/bovista"
+Documentation = "https://aganders3.github.io/bovista/"
+
 [tool.maturin]
-features = ["pyo3/extension-module", "python"]
+manifest-path = "bovista-py/Cargo.toml"
 module-name = "bovista"
 
 [dependency-groups]
@@ -38,6 +43,8 @@ default-groups = ["dev", "examples"]
 # Cache keys for automatic Rust rebuilds — include shaders so uv rebuilds on .wgsl changes too
 cache-keys = [
     {file = "Cargo.toml"},
-    {file = "src/**/*.rs"},
-    {file = "src/**/*.wgsl"},
+    {file = "Cargo.lock"},
+    {file = "bovista-*/Cargo.toml"},
+    {file = "bovista-*/src/**/*.rs"},
+    {file = "bovista-core/src/**/*.wgsl"},
 ]
