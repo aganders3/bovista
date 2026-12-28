@@ -72,12 +72,31 @@ The first two steps are for the page, and git ignores what they make. The tests 
 |--|--|--|
 | Crate | `cargo package -p bovista` | `Cargo.toml` |
 | `bovista` wheel | `maturin build --release` | the same |
-| npm package | `npm run build && npm pack` in `bovista-wasm/` | `bovista-wasm/package.json`, which has to match |
+| npm package | `npm run build && npm pack` in `bovista-wasm/` | `bovista-wasm/package.json` |
 | `napari-bovista` wheel | `uv build --wheel napari-bovista`, after building the page | `napari_bovista/__init__.py` |
 
-Only the core goes to crates.io.
+The versions have to match, which CI checks. Python writes `0.1.0-alpha.1` as `0.1.0a1`. Only the core goes to crates.io.
 
-`.github/workflows/packages.yml` runs the tests and builds all of them for each pull request, and tries the wheels on macOS, Windows and Linux. For a tag that starts with `v`, it also makes a GitHub release with the wheels.
+`.github/workflows/packages.yml` runs the tests and builds all of them for each pull request, and tries the wheels on macOS, Windows and Linux. For a tag that starts with `v`, it also publishes them.
+
+### Releases
+
+1. Set the new version in the three files above, and run `cargo update --workspace` for `Cargo.lock`. If `napari-bovista` needs the new `bovista`, raise that in its `pyproject.toml` too. Update the version of `cargo add` in Getting Started.
+2. Merge that, and push a tag of the merged commit with the same version: `git tag v0.1.0-alpha.2 && git push origin v0.1.0-alpha.2`.
+3. When all the tests have passed, CI publishes to crates.io, npm and PyPI, then makes the GitHub release.
+
+A version can't be replaced once it's published, only yanked or deprecated. If publishing to one registry fails, choose *Re-run failed jobs*, which leaves the others alone. On npm, a version like `0.1.0-alpha.2` gets the tag `alpha`, and one without a suffix gets `latest`.
+
+CI has no passwords for the registries. They trust the workflow `packages.yml` of this repository, in an environment of its own for each package:
+
+| Package | Environment |
+|--|--|
+| `bovista` on crates.io | `crates-io` |
+| `bovista` on npm, which has to allow `npm publish` | `npm` |
+| `bovista` on PyPI | `pypi-bovista` |
+| `napari-bovista` on PyPI | `pypi-napari-bovista` |
+
+PyPI can trust a workflow with a project that doesn't exist yet. crates.io and npm can't, so the first version needs a token: `CARGO_REGISTRY_TOKEN` and `NPM_TOKEN`, as secrets of those environments. Afterwards, add the workflow as a trusted publisher in the settings of both packages, and delete the secrets and the tokens.
 
 ### The patched `wgpu-hal`
 
