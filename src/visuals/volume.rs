@@ -627,6 +627,7 @@ macro_rules! impl_volume_visual {
                 let extras = $extras;
                 self.core.upload_uniforms(device, queue, camera_info, extras);
             }
+            fn stop_loading(&mut self) { self.core.vt.stop_loading(); }
             fn render(&self, render_pass: &mut RenderPass) { self.core.render(render_pass); }
             fn set_transform(&mut self, transform: Transform) { self.core.transform = transform; }
             fn transform(&self) -> &Transform { &self.core.transform }
@@ -855,6 +856,7 @@ pub struct Volume {
     attenuation: f32,
     iso_threshold: f32,
     use_colormap: bool,
+    debug_mode: u32,
 }
 
 volume_constructors!(Volume, Mip {
@@ -863,6 +865,7 @@ volume_constructors!(Volume, Mip {
     attenuation: 0.0,
     iso_threshold: 0.5,
     use_colormap: false,
+    debug_mode: 0,
 });
 
 impl Volume {
@@ -895,6 +898,9 @@ impl Volume {
 
     /// See [`IsosurfaceVolume::set_use_colormap`].
     pub fn set_use_colormap(&mut self, enabled: bool) { self.use_colormap = enabled; }
+
+    /// See [`DirectVolume::set_debug_mode`].
+    pub fn set_debug_mode(&mut self, enabled: bool) { self.debug_mode = enabled as u32; }
 }
 
 impl_common_volume_methods!(Volume);
@@ -904,7 +910,7 @@ impl_volume_visual!(Volume, |me| VolumeUniformExtras {
     attenuation: me.attenuation,
     iso_threshold: me.iso_threshold,
     iso_colormap: me.use_colormap,
-    debug_mode: 0,
+    debug_mode: me.debug_mode,
 });
 
 // ────────────────────────────────────────────────────────────────────────────

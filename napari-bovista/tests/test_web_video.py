@@ -217,11 +217,11 @@ def test_a_page_chooses_what_draws(qtbot, monkeypatch):
             ({'render': 'elsewhere'}, RemoteWidget),
         ]:
             server.viewer.camera.zoom = 3
-            server._on_message(SimpleNamespace(is_view=False), {'type': 'hello', **SIZE, **asked})
+            server._on_message(SimpleNamespace(is_view=False, is_over=False), {'type': 'hello', **SIZE, **asked})
             assert isinstance(server.session.canvas.native, widget)
         assert server.viewer.camera.zoom == 3  # only the first page fits the view
         server.renders = ['browser']
-        server._on_message(SimpleNamespace(is_view=False), {'type': 'hello', **SIZE, 'render': 'server'})
+        server._on_message(SimpleNamespace(is_view=False, is_over=False), {'type': 'hello', **SIZE, 'render': 'server'})
         assert isinstance(server.session.canvas.native, RemoteWidget)
     finally:
         server.close()

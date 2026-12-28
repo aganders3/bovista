@@ -6,6 +6,7 @@ use crate::visuals::atlas::AtlasAllocator;
 use crate::visuals::page_table::PageTable;
 use crate::visuals::tile_border::{padded_tile, value_range, LowFaces, NEIGHBORS};
 use glam::Vec3;
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use wgpu::{Device, Queue};
@@ -33,15 +34,26 @@ pub type Wanted = Arc<Mutex<HashMap<TileKey, i32>>>;
 
 /// Snapshot of the wanted set as `(lod_level, t, z, y, x, priority)`
 /// tuples, sorted by priority (lower = more urgent; 0 = "user is looking
-/// at this t now", positive = prefetch offset). Shared by every language
+/// at this t now", positive = prefetch offset), then from coarse to fine. Shared by every language
 /// binding so the sort + projection lives in one place.
 pub fn wanted_sorted(wanted: &Wanted) -> Vec<(usize, u32, u32, u32, u32, i32)> {
     let w = wanted.lock().unwrap();
     let mut v: Vec<_> = w.iter()
         .map(|(k, p)| (k.lod_level, k.t, k.z, k.y, k.x, *p))
         .collect();
-    v.sort_by_key(|e| e.5);
+    v.sort_by_key(|e| (e.5, Reverse(e.0)));
     v
+}
+
+/// Hand over a tile that was fetched. Use this rather than inserting it into `pending`:
+/// it also takes the tile off the `wanted` list, which is only made again by the next
+/// prepare, so that loaders don't fetch it another time until then.
+pub fn push_tile(pending: &PendingChunks, wanted: &Wanted, key: TileKey, data: TileData) {
+    // Locked in the same order as in `publish_wanted`, which would otherwise put the
+    // key back.
+    let mut pending = pending.lock().unwrap();
+    pending.insert(key, data);
+    wanted.lock().unwrap().remove(&key);
 }
 
 /// Per-prepare timing + counts. Refreshed by every `prepare` /
@@ -87,7 +99,7 @@ pub struct LodLevelConfig {
     /// Effective resolution ratio relative to LOD 0 (1.0, 2.0, 4.0, ...).
     /// For isotropic downsampling this equals the per-axis ratio. For anisotropic
     /// downsampling (e.g. 2× in XY but not Z) use max(sz_i/sz_0, sy_i/sy_0, sx_i/sx_0).
-    /// TODO: replace with per-axis (f32, f32, f32) and make `select_lod_for_tile`
+    /// TODO: replace with per-axis (f32, f32, f32) and make `select_lod_at`
     /// weight the axes by the projected viewing direction so LOD selection is
     /// accurate regardless of orientation.
     pub scale_factor: f32,
@@ -189,7 +201,7 @@ pub struct VirtualTextureData {
     /// Total slot count across every real atlas. With a 4096-slot per-atlas
     /// cap on the L40 and atlas_count=4, this can reach 16384. Used to bound
     /// `publish_wanted` so we never publish more keys than the atlases can
-    /// physically hold — pending would otherwise grow unbounded at LOD0.
+    /// physically hold.
     pub atlas_capacity: usize,
 
     // Page table (owns its own texture + view)
@@ -217,6 +229,8 @@ pub struct VirtualTextureData {
     last_written_slot: HashMap<TileKey, (u32, u32)>,
     // TileKey → last frame the tile was accessed
     lru_map: HashMap<TileKey, u64>,
+    /// Tiles that turned out to be malformed. They aren't asked for again.
+    rejected: HashSet<TileKey>,
 
     /// Tile bytes that have been fetched (by whoever the consumer
     /// wired up) and are waiting to be uploaded to the atlas. Drained
@@ -454,6 +468,7 @@ impl VirtualTextureData {
             slot_map: HashMap::new(),
             last_written_slot: HashMap::new(),
             lru_map: HashMap::new(),
+            rejected: HashSet::new(),
             pending_chunks: Arc::new(Mutex::new(HashMap::new())),
             wanted: Arc::new(Mutex::new(HashMap::new())),
             stats: PrepareStats::default(),
@@ -539,6 +554,11 @@ impl VirtualTextureData {
 
     // ── Tile management ──────────────────────────────────────────────────────
 
+    /// Ask for nothing until the next prepare.
+    pub fn stop_loading(&mut self) {
+        self.wanted.lock().unwrap().clear();
+    }
+
     /// Drop all resident tiles. Now that `TileKey` includes `t`, the
     /// preferred way to switch timepoints is `set_desired_timepoint(t)` —
     /// adjacent t's stay resident in the atlas as cache and the page table
@@ -554,6 +574,7 @@ impl VirtualTextureData {
         self.slot_map.clear();
         self.tile_info.clear();
         self.lru_map.clear();
+        self.rejected.clear();
         self.wanted.lock().unwrap().clear();
         self.pending_chunks.lock().unwrap().clear();
         for alloc in &mut self.atlas_allocators {
@@ -579,15 +600,10 @@ impl VirtualTextureData {
 
         // Build the eviction candidate list ONCE
         // (single O(N log N) sort vs O(N) scan per tile).
-        let current_t = self.desired_t;
         let frame_counter = self.frame_counter;
         let mut candidates: Vec<(u64, u64, TileKey, (u32, u32))> = self.slot_map.iter()
             .map(|(k, &id_slot)| {
-                let eff = if self.visible_tile_keys.contains(&k.spatial()) {
-                    (k.t as i64 - current_t as i64).unsigned_abs()
-                } else {
-                    u64::MAX
-                };
+                let eff = self.distance(k);
                 let age = frame_counter
                     .saturating_sub(*self.lru_map.get(k).unwrap_or(&0));
                 (eff, age, *k, id_slot)
@@ -601,16 +617,9 @@ impl VirtualTextureData {
         // (effectively random) — and when pending is dominated by
         // prefetch entries, current-t tiles starve and `loaded N/M`
         // stays well below M even though the missing tiles are sitting
-        // in pending.
+        // in pending. Coarse tiles come first, as they cover more.
         let mut pending = pending;
-        pending.sort_by_key(|(k, _)| {
-            let eff = if self.visible_tile_keys.contains(&k.spatial()) {
-                (k.t as i64 - current_t as i64).unsigned_abs()
-            } else {
-                u64::MAX
-            };
-            (eff, k.lod_level as u64)
-        });
+        pending.sort_by_key(|(k, _)| (self.distance(k), Reverse(k.lod_level)));
 
         let mut installed = 0usize;
         let mut dropped = 0usize;
@@ -621,12 +630,26 @@ impl VirtualTextureData {
         let mut installs: Vec<(TileKey, TileData)> = Vec::new();
 
         for (key, data) in pending {
+            // A bad shape can come from a caller that supplies it separately from the
+            // data (the WASM binding), e.g. with transposed axes. Writing that would
+            // panic, which in WASM breaks the viewer for good.
+            if !self.is_well_formed(&data) {
+                log::warn!(
+                    "skipping malformed tile {key:?}: {} bytes, shape {}x{}x{}, {:?}, for slots of {:?}, {:?}",
+                    data.data.len(), data.z_shape, data.y_shape, data.x_shape,
+                    data.format, self.tile_size, self.atlas_format,
+                );
+                self.rejected.insert(key);
+                dropped += 1;
+                continue;
+            }
             if installed >= self.max_tiles_per_frame {
                 // Frame budget spent — defer the rest. Lower-priority
                 // tiles fall to the back of next frame's sort.
                 deferred.push((key, data));
                 continue;
             }
+            self.rejected.remove(&key);
             // New data for a resident tile replaces it in place, so edits
             // (e.g. painting labels) show without a gap. Loaders are never
             // asked for resident tiles, so this isn't duplicate work.
@@ -672,7 +695,8 @@ impl VirtualTextureData {
         if !deferred.is_empty() {
             let mut guard = self.pending_chunks.lock().unwrap();
             for (key, data) in deferred {
-                guard.insert(key, data);
+                // unless a newer version came in the meantime
+                guard.entry(key).or_insert(data);
             }
         }
         self.stats.process_pending_ns = started.elapsed().as_nanos() as u64;
@@ -684,7 +708,7 @@ impl VirtualTextureData {
 
     /// Note what later tiles and the shader need to know about a new tile.
     fn describe_tile(&mut self, key: TileKey, data: &TileData) {
-        if !self.track_ranges || !self.is_well_formed(data) {
+        if !self.track_ranges {
             return;
         }
         let low_faces = (self.apron > 0).then(|| LowFaces::new(data));
@@ -706,9 +730,6 @@ impl VirtualTextureData {
     fn update_aprons_before(
         &mut self, queue: &Queue, key: TileKey, data: &TileData, new: &HashSet<TileKey>,
     ) -> usize {
-        if !self.is_well_formed(data) {
-            return 0;
-        }
         let mut writes = 0;
         for (dz, dy, dx) in NEIGHBORS {
             let (Some(z), Some(y), Some(x)) =
@@ -761,6 +782,16 @@ impl VirtualTextureData {
         }
     }
 
+    /// How many timepoints a tile is from the one that's shown, or `u64::MAX` if it's
+    /// out of view.
+    fn distance(&self, key: &TileKey) -> u64 {
+        if self.visible_tile_keys.contains(&key.spatial()) {
+            u64::from(key.t.abs_diff(self.desired_t))
+        } else {
+            u64::MAX
+        }
+    }
+
     /// Whether a tile has the atlas's format, fits a slot, and has as many bytes
     /// as its shape says.
     fn is_well_formed(&self, data: &TileData) -> bool {
@@ -795,34 +826,12 @@ impl VirtualTextureData {
         );
     }
 
+    /// `data` has to be well-formed.
     fn write_tile_to_atlas(&mut self, queue: &Queue, key: TileKey, data: &TileData) {
         let Some(&(atlas_id, slot)) = self.slot_map.get(&key) else { return };
         let (tile_d, tile_h, tile_w) = self.tile_size;
         let origin = self.slot_origin(slot);
         let bpv = data.bytes_per_voxel() as usize;
-
-        // Defensive: reject a tile we can't safely upload, rather than panic.
-        // A bad shape can come from a caller that supplies the shape separately
-        // from the data (the WASM binding) — e.g. transposed axes. Two ways it
-        // bites, both of which would otherwise panic on an out-of-range slice
-        // (and in WASM a panic aborts the module and poisons the viewer for
-        // every later call):
-        //   1. byte count != z*y*x  → the source row read below overruns;
-        //   2. any extent > the slot → the padded *destination* row write
-        //      overruns, even when the byte count happens to match (e.g. axes
-        //      transposed to the same total). Boundary tiles are always <= the
-        //      slot, so a larger extent is by definition malformed.
-        // Native/Python derive the shape from the array and never hit either.
-        if !self.is_well_formed(data) {
-            log::warn!(
-                "write_tile_to_atlas: skipping malformed tile — {} bytes, shape \
-                 z={} y={} x={}, {:?} (slot \
-                 {tile_d}x{tile_h}x{tile_w}, {:?})",
-                data.data.len(), data.z_shape, data.y_shape, data.x_shape,
-                data.format, self.atlas_format,
-            );
-            return;
-        }
 
         if self.apron > 0 {
             let next = |(dz, dy, dx): (u32, u32, u32)| {
@@ -864,24 +873,11 @@ impl VirtualTextureData {
         }
     }
 
-    /// For every visible spatial, point the page table at the slot
-    /// holding the `desired_t` tile if resident. Tiles at other
-    /// timepoints sit in slot_map silently — the shader's `desired_t`
-    /// compare rejects any page-table entries left at other t's, so no
-    /// explicit clear is needed when desired_t changes.
-    ///
-    /// Two cheap gates keep the GL traffic bounded:
-    ///   - skip spatials with no resident `desired_t` tile (slot_map miss),
-    ///   - skip spatials where `last_written_slot` already shows this slot.
-    ///
-    /// In steady state (page table fully wired for desired_t), this runs
-    /// zero `queue.write_texture` calls.
-    ///
     /// Rebuild `wanted` atomically from current state: every visible
     /// spatial at `desired_t` (priority 0), plus the next N prefetch
     /// timepoints (priority = offset), skipping anything already in
-    /// `slot_map`. Loaders read this map and decide what to fetch and
-    /// in what order.
+    /// `slot_map`, and anything there'd be no slot for. Loaders read this map
+    /// and decide what to fetch and in what order.
     fn publish_wanted(&mut self) {
         let t0 = web_time::Instant::now();
         let lookahead = self.prefetch_lookahead as i32;
@@ -912,29 +908,6 @@ impl VirtualTextureData {
             guard.keys().copied().collect()
         };
 
-        // Collect candidates with priority = offset (0 = current t).
-        // We may build more than `atlas_capacity`; we sort + truncate
-        // below so the published set fits.
-        let mut candidates: Vec<(TileKey, i32)> = Vec::with_capacity(
-            self.visible_tile_keys.len() * (1 + lookahead.max(0) as usize),
-        );
-        for spatial in &self.visible_tile_keys {
-            for offset in 0..=lookahead {
-                let t_i = self.desired_t as i32 + offset;
-                if t_i < 0 || (self.t_count > 1 && t_i >= self.t_count as i32) {
-                    continue;
-                }
-                let key = TileKey {
-                    lod_level: spatial.lod_level,
-                    t: t_i as u32,
-                    z: spatial.z, y: spatial.y, x: spatial.x,
-                };
-                if self.slot_map.contains_key(&key) { continue; }
-                if pending_keys.contains(&key) { continue; }
-                candidates.push((key, offset));
-            }
-        }
-
         // Bound the wanted set so pending doesn't accumulate to host
         // RAM OOM. The earlier `atlas_capacity - pending` cap kept
         // pending bounded but it plateaued near atlas_capacity (~4 GB+
@@ -954,22 +927,69 @@ impl VirtualTextureData {
         // install buffer.
         const PENDING_TARGET: usize = 512;
         let effective_cap = PENDING_TARGET.saturating_sub(pending_keys.len());
-        if candidates.len() > effective_cap {
-            // Sort by (priority, lod_level desc) so we keep current-t
-            // tiles first, then nearest-t prefetch; among same-priority
-            // ties, prefer coarser LOD (which blocks in faster).
-            candidates.sort_by_key(|&(k, p)| (p, -(k.lod_level as i32)));
-            candidates.truncate(effective_cap);
+
+        // A tile only replaces those further from the current timepoint, see
+        // `alloc_or_evict`. So tiles that are as close as it, or closer, use up
+        // what it could have. If it were asked for regardless, it would be
+        // fetched and dropped again every frame.
+        let mut taken = vec![0usize; lookahead.max(0) as usize + 1];
+        let not_resident = pending_keys.iter().filter(|k| !self.slot_map.contains_key(k));
+        for key in self.slot_map.keys().chain(not_resident) {
+            if let Some(count) = usize::try_from(self.distance(key)).ok().and_then(|d| taken.get_mut(d)) {
+                *count += 1;
+            }
         }
 
-        let mut next: HashMap<TileKey, i32> = HashMap::with_capacity(candidates.len());
-        for (key, prio) in candidates {
-            next.insert(key, prio);
+        let mut next: HashMap<TileKey, i32> = HashMap::new();
+        let mut taken_until = 0;
+        for offset in 0..=lookahead {
+            taken_until += taken[offset as usize];
+            let room = self.atlas_capacity.saturating_sub(taken_until).min(effective_cap)
+                .saturating_sub(next.len());
+            if room == 0 {
+                break; // there's even less for later ones
+            }
+            let t = i64::from(self.desired_t) + i64::from(offset);
+            if self.t_count > 1 && t >= i64::from(self.t_count) {
+                break;
+            }
+            let mut missing: Vec<TileKey> = self.visible_tile_keys.iter()
+                .map(|spatial| TileKey { t: t as u32, ..*spatial })
+                .filter(|key| {
+                    !self.slot_map.contains_key(key)
+                        && !pending_keys.contains(key)
+                        && !self.rejected.contains(key)
+                })
+                .collect();
+            if missing.len() > room {
+                missing.sort_by_key(|key| Reverse(key.lod_level)); // coarse ones cover more
+                missing.truncate(room);
+            }
+            next.extend(missing.into_iter().map(|key| (key, offset)));
         }
+
+        // Both locked, in this order, so that what's pushed meanwhile isn't asked for
+        // again; see `push_tile`.
+        let pending = self.pending_chunks.lock().unwrap();
+        next.retain(|key, _| !pending.contains_key(key));
         *self.wanted.lock().unwrap() = next;
+        drop(pending);
         self.stats.publish_wanted_ns = t0.elapsed().as_nanos() as u64;
     }
 
+    /// For every visible spatial, point the page table at the slot
+    /// holding the `desired_t` tile if resident. Tiles at other
+    /// timepoints sit in slot_map silently — the shader's `desired_t`
+    /// compare rejects any page-table entries left at other t's, so no
+    /// explicit clear is needed when desired_t changes.
+    ///
+    /// Two cheap gates keep the GL traffic bounded:
+    ///   - skip spatials with no resident `desired_t` tile (slot_map miss),
+    ///   - skip spatials where `last_written_slot` already shows this slot.
+    ///
+    /// In steady state (page table fully wired for desired_t), this runs
+    /// zero `queue.write_texture` calls.
+    ///
     /// O(visible) per call; cheap enough to run every prepare.
     fn refresh_page_table(&mut self, queue: &Queue) {
         let t0 = web_time::Instant::now();
@@ -991,22 +1011,18 @@ impl VirtualTextureData {
         self.stats.page_table_writes += writes;
     }
 
-    /// Return an atlas slot suitable for storing a tile at `tile_t`. If the
-    /// allocator has a free slot, use it. Otherwise pick the worst-priority
-    /// resident slot and evict it — but only if it really is lower-priority
-    /// than the incoming tile.
+    /// Return a slot for a tile at `tile_t`. Free-list first; if
+    /// exhausted, evict the worst-priority entry from `candidates`
+    /// (a sorted-ascending list built once per `process_pending`
+    /// batch).
     ///
-    /// Effective distance per slot:
+    /// Effective distance per slot, see [`Self::distance`]:
     ///   non-visible spatial → u64::MAX (always evictable)
     ///   visible spatial     → |slot.t - desired_t|
     /// Within a tier, oldest LRU loses. The incoming tile claims the slot
     /// iff `eff > |tile_t - desired_t|`, so a current-t arrival (dist 0)
     /// can claim any non-current slot; a prefetch at distance D can only
     /// claim slots at distance > D.
-    /// Return a slot for a tile at `tile_t`. Free-list first; if
-    /// exhausted, evict the worst-priority entry from `candidates`
-    /// (a sorted-ascending list built once per `process_pending`
-    /// batch — see there for the priority rule).
     fn alloc_or_evict(
         &mut self,
         queue: &Queue,
@@ -1096,12 +1112,11 @@ impl VirtualTextureData {
         }
     }
 
-    fn select_lod_for_tile(
-        &self,
-        tile_center: Vec3,
-        tile_world_size: f32,
-        camera_info: &crate::visual::CameraInfo,
-    ) -> usize {
+    /// The LOD that's fine enough at `position`, going by how large LOD 0's voxels
+    /// would be there on screen.
+    fn select_lod_at(&self, position: Vec3, camera_info: &crate::visual::CameraInfo) -> usize {
+        let lod0 = &self.levels[0];
+        let tile_world_size = lod0.tile_size.2 as f32 * lod0.voxel_size.2;
         // Tile geometry and camera are in the visual's local space; sizes on
         // screen depend on world units.
         let tile_world_size =
@@ -1110,7 +1125,7 @@ impl VirtualTextureData {
             crate::ProjectionMode::Perspective => {
                 let distance = camera_info
                     .model
-                    .transform_vector3(tile_center - camera_info.position)
+                    .transform_vector3(position - camera_info.position)
                     .length();
                 let min_distance = tile_world_size * 0.1;
                 if distance < min_distance {
@@ -1125,7 +1140,6 @@ impl VirtualTextureData {
             }
         };
 
-        let lod0 = &self.levels[0];
         let voxels_per_tile = lod0.tile_size.2 as f32;
         let pixels_per_voxel = screen_pixels / voxels_per_tile;
         let target = self.target_pixels_per_voxel * 2.0_f32.powf(-(self.lod_bias + self.fit_bias));
@@ -1199,9 +1213,6 @@ impl VirtualTextureData {
     ) {
         self.visible_tile_keys.clear();
 
-        let lod0 = &self.levels[0];
-        let typical_tile_size = lod0.tile_size.2 as f32 * lod0.voxel_size.2;
-
         let plane_normal = Vec3::from_array(slice_plane.normal);
         let plane_point = Vec3::from_array(slice_plane.position);
         // Signed distance: positive = camera on the normal-facing side.
@@ -1209,7 +1220,7 @@ impl VirtualTextureData {
 
         // Project the camera position onto the slice plane.
         let center_point = camera_info.position - plane_normal * signed_dist;
-        let ideal_lod = self.select_lod_for_tile(center_point, typical_tile_size, camera_info);
+        let ideal_lod = self.select_lod_at(center_point, camera_info);
         self.cached_ideal_lod = ideal_lod;
 
         // Hierarchical traversal from the coarsest LOD down to ideal_lod.
@@ -1315,11 +1326,8 @@ impl VirtualTextureData {
                 continue;
             }
 
-            // How fine does the camera need this tile? Use the tile's own centre
-            // and full X-extent, even if the volume ends partway through it.
-            let tile_center = (aabb.min + aabb.max) * 0.5;
-            let tile_size   = self.levels[lod].tile_size.2 as f32 * self.levels[lod].voxel_size.2;
-            let ideal_for_tile = self.select_lod_for_tile(tile_center, tile_size, camera_info);
+            // How fine does the camera need this tile?
+            let ideal_for_tile = self.select_lod_at((aabb.min + aabb.max) * 0.5, camera_info);
 
             if lod <= ideal_for_tile {
                 // Current LOD is fine enough (camera is far away enough) — use this tile.

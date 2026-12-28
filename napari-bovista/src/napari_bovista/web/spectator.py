@@ -110,6 +110,7 @@ class SpectatorCanvas(BovistaCanvas):
 
     has_pointer = False
     is_main = False
+    has_tools = False
 
     def _process_mouse_event(self, mouse_callbacks: Any, event: MouseEvent) -> None:
         pressed = event.press_event

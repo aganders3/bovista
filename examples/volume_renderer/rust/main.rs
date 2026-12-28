@@ -13,7 +13,7 @@
 //! ```text
 //!   Left-drag    orbit camera          Scroll       zoom
 //!   Right/Middle-drag  window / level (horizontal = level, vertical = width)
-//!   M            cycle render mode (rebuilds the atlas — brief reload)
+//!   M            cycle render mode
 //!   [ / ]        LOD bias coarser / finer
 //!   - / =        density (Direct mode)
 //!   , / .        step size (finer / coarser)
@@ -34,10 +34,7 @@
 use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Mutex};
 
-use bovista::visuals::virtual_texture::{PendingChunks, PrepareStats, Wanted};
-use bovista::visuals::{
-    AverageVolume, DirectVolume, IsosurfaceVolume, LodLevelConfig, MinipVolume, MipVolume,
-};
+use bovista::Volume;
 use winit::keyboard::Key;
 
 #[path = "../../common/app.rs"]
@@ -84,6 +81,16 @@ impl VolumeMode {
             _ => None,
         }
     }
+    /// What bovista calls it.
+    fn rendering(self) -> &'static str {
+        match self {
+            Self::Direct => "translucent",
+            Self::Mip => "mip",
+            Self::Minip => "minip",
+            Self::Average => "average",
+            Self::Iso => "iso",
+        }
+    }
     fn next(self) -> Self {
         match self {
             Self::Direct => Self::Mip,
@@ -92,130 +99,6 @@ impl VolumeMode {
             Self::Average => Self::Iso,
             Self::Iso => Self::Direct,
         }
-    }
-}
-
-/// Wraps any of the five volume visual types behind a single Visual impl. The
-/// common bovista methods dispatch through `volume_dispatch!`; the few
-/// mode-specific ones (density on Direct, attenuation on MIP, iso on Iso) are
-/// no-ops on the variants that don't carry that parameter.
-enum Volume {
-    Direct(DirectVolume),
-    Mip(MipVolume),
-    Minip(MinipVolume),
-    Average(AverageVolume),
-    Iso(IsosurfaceVolume),
-}
-
-macro_rules! volume_dispatch {
-    ($self:ident, $v:ident => $body:expr) => {
-        match $self {
-            Volume::Direct($v) => $body,
-            Volume::Mip($v) => $body,
-            Volume::Minip($v) => $body,
-            Volume::Average($v) => $body,
-            Volume::Iso($v) => $body,
-        }
-    };
-}
-
-impl Volume {
-    #[allow(clippy::too_many_arguments)]
-    fn new(
-        mode: VolumeMode,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        surface_format: wgpu::TextureFormat,
-        camera_bgl: &wgpu::BindGroupLayout,
-        lod_levels: Vec<LodLevelConfig>,
-        cache_capacity: usize,
-        atlas_count: usize,
-    ) -> Self {
-        match mode {
-            VolumeMode::Direct => Volume::Direct(DirectVolume::new(
-                device, queue, surface_format, camera_bgl, lod_levels, cache_capacity, atlas_count,
-            )),
-            VolumeMode::Mip => Volume::Mip(MipVolume::new(
-                device, queue, surface_format, camera_bgl, lod_levels, cache_capacity, atlas_count,
-            )),
-            VolumeMode::Minip => Volume::Minip(MinipVolume::new(
-                device, queue, surface_format, camera_bgl, lod_levels, cache_capacity, atlas_count,
-            )),
-            VolumeMode::Average => Volume::Average(AverageVolume::new(
-                device, queue, surface_format, camera_bgl, lod_levels, cache_capacity, atlas_count,
-            )),
-            VolumeMode::Iso => Volume::Iso(IsosurfaceVolume::new(
-                device, queue, surface_format, camera_bgl, lod_levels, cache_capacity, atlas_count,
-            )),
-        }
-    }
-
-    fn set_contrast_limits(&mut self, min: f32, max: f32) {
-        volume_dispatch!(self, v => v.set_contrast_limits(min, max));
-    }
-    fn set_lod_bias(&mut self, bias: f32) {
-        volume_dispatch!(self, v => v.set_lod_bias(bias));
-    }
-    fn set_relative_step_size(&mut self, step: f32) {
-        volume_dispatch!(self, v => v.set_relative_step_size(step));
-    }
-    fn pending_chunks(&self) -> Option<PendingChunks> {
-        volume_dispatch!(self, v => v.pending_chunks())
-    }
-    fn wanted_handle(&self) -> Wanted {
-        volume_dispatch!(self, v => v.wanted_handle())
-    }
-    fn stats(&self) -> PrepareStats {
-        volume_dispatch!(self, v => v.stats())
-    }
-    fn get_stats(&self) -> (usize, usize) {
-        volume_dispatch!(self, v => v.get_stats())
-    }
-
-    // Mode-specific: only the applicable variant does anything.
-    fn try_set_density_scale(&mut self, scale: f32) {
-        if let Volume::Direct(v) = self {
-            v.set_density_scale(scale);
-        }
-    }
-    fn try_set_attenuation(&mut self, attenuation: f32) {
-        if let Volume::Mip(v) = self {
-            v.set_attenuation(attenuation);
-        }
-    }
-    fn try_set_iso_threshold(&mut self, threshold: f32) {
-        if let Volume::Iso(v) = self {
-            v.set_iso_threshold(threshold);
-        }
-    }
-    fn try_set_debug_mode(&mut self, enabled: bool) {
-        if let Volume::Direct(v) = self {
-            v.set_debug_mode(enabled);
-        }
-    }
-}
-
-impl bovista::Visual for Volume {
-    fn prepare(&mut self, d: &wgpu::Device, q: &wgpu::Queue, ci: &bovista::visual::CameraInfo) {
-        volume_dispatch!(self, v => v.prepare(d, q, ci));
-    }
-    fn render(&self, rp: &mut wgpu::RenderPass) {
-        volume_dispatch!(self, v => v.render(rp));
-    }
-    fn set_transform(&mut self, t: bovista::Transform) {
-        volume_dispatch!(self, v => v.set_transform(t));
-    }
-    fn transform(&self) -> &bovista::Transform {
-        volume_dispatch!(self, v => v.transform())
-    }
-    fn is_visible(&self) -> bool {
-        volume_dispatch!(self, v => v.is_visible())
-    }
-    fn set_visible(&mut self, vis: bool) {
-        volume_dispatch!(self, v => v.set_visible(vis));
-    }
-    fn name(&self) -> &str {
-        volume_dispatch!(self, v => v.name())
     }
 }
 
@@ -249,41 +132,14 @@ impl VolumeRenderer {
     fn apply_all(&mut self) {
         let Some(vol) = &self.volume else { return };
         let mut v = vol.lock().unwrap();
+        v.set_rendering(self.mode.rendering()).unwrap();
         v.set_contrast_limits(self.contrast_min, self.contrast_max);
         v.set_lod_bias(self.lod_bias);
         v.set_relative_step_size(self.step);
-        v.try_set_density_scale(self.base_density * self.density_mult);
-        v.try_set_attenuation(self.attenuation);
-        v.try_set_iso_threshold(self.iso_threshold);
-        v.try_set_debug_mode(self.debug);
-    }
-
-    /// Construct a Volume in the current mode, wire the loader slots, and apply
-    /// settings. Used by both `build` and the `M` mode-cycle rebuild.
-    fn make_volume(&mut self, ctx_renderer: &bovista::Renderer) -> Arc<Mutex<Volume>> {
-        let r = ctx_renderer;
-        let mut volume = Volume::new(
-            self.mode,
-            r.device(),
-            r.queue(),
-            r.surface_format(),
-            r.camera_bind_group_layout(),
-            self.setup.lods.clone(),
-            self.args.cache,
-            self.args.atlas_count,
-        );
-        // Re-wire the loader to this volume's handles.
-        *self.setup.pending_slot.lock().unwrap() = volume.pending_chunks();
-        *self.setup.wanted_slot.lock().unwrap() = Some(volume.wanted_handle());
-
-        volume.set_contrast_limits(self.contrast_min, self.contrast_max);
-        volume.set_lod_bias(self.lod_bias);
-        volume.set_relative_step_size(self.step);
-        volume.try_set_density_scale(self.base_density * self.density_mult);
-        volume.try_set_attenuation(self.attenuation);
-        volume.try_set_iso_threshold(self.iso_threshold);
-        volume.try_set_debug_mode(self.debug);
-        Arc::new(Mutex::new(volume))
+        v.set_density_scale(self.base_density * self.density_mult);
+        v.set_attenuation(self.attenuation);
+        v.set_iso_threshold(self.iso_threshold);
+        v.set_debug_mode(self.debug);
     }
 }
 
@@ -300,9 +156,22 @@ impl ExampleApp for VolumeRenderer {
             .max(1e-9);
         self.base_density = 0.5 / voxel_min;
 
-        let volume = self.make_volume(ctx.renderer);
+        let r = ctx.renderer;
+        let volume = Volume::new(
+            r.device(),
+            r.queue(),
+            r.surface_format(),
+            r.camera_bind_group_layout(),
+            self.setup.lods.clone(),
+            self.args.cache,
+            self.args.atlas_count,
+        );
+        *self.setup.pending_slot.lock().unwrap() = volume.pending_chunks();
+        *self.setup.wanted_slot.lock().unwrap() = Some(volume.wanted_handle());
+        let volume = Arc::new(Mutex::new(volume));
         ctx.scene.add(volume.clone());
         self.volume = Some(volume);
+        self.apply_all();
 
         *ctx.camera = camera_setup::camera_for_extents(
             ctx.width as f32 / ctx.height as f32,
@@ -315,19 +184,13 @@ impl ExampleApp for VolumeRenderer {
         );
     }
 
-    fn on_key(&mut self, key: &Key, ctx: &mut FrameCtx) {
+    fn on_key(&mut self, key: &Key, _ctx: &mut FrameCtx) {
         let Some(ch) = app::char_key(key) else { return };
         match ch {
             'm' | 'M' => {
                 self.mode = self.mode.next();
-                // Rebuild the visual in the new mode and swap it into the scene.
-                // The atlas resets, so there's a brief tile reload — acceptable
-                // for this light UI (in-place switch needs the backend split).
-                let volume = self.make_volume(ctx.renderer);
-                ctx.scene.clear();
-                ctx.scene.add(volume.clone());
-                self.volume = Some(volume);
-                println!("[volume] mode → {:?} (atlas reloading)", self.mode);
+                self.apply_all();
+                println!("[volume] mode → {:?}", self.mode);
             }
             '[' => {
                 self.lod_bias -= 0.5;

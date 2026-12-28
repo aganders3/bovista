@@ -276,6 +276,10 @@ pub trait Visual: Send + Sync + Any {
     /// Camera info is provided for visuals that need LOD selection or culling
     fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, camera_info: &CameraInfo);
 
+    /// Called when the scene no longer prepares the visual, as it was hidden or removed.
+    /// Visuals that load data should stop asking for it. `prepare` starts that again.
+    fn stop_loading(&mut self) {}
+
     /// Render the visual to the given render pass
     /// Note: This method cannot take 'self by reference with a lifetime
     /// because it needs to work with Mutex guards in the scene graph
@@ -328,6 +332,10 @@ pub trait Visual: Any {
     /// This is where uniform buffers should be updated, etc.
     /// Camera info is provided for visuals that need LOD selection or culling
     fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, camera_info: &CameraInfo);
+
+    /// Called when the scene no longer prepares the visual, as it was hidden or removed.
+    /// Visuals that load data should stop asking for it. `prepare` starts that again.
+    fn stop_loading(&mut self) {}
 
     /// Render the visual to the given render pass
     /// Note: This method cannot take 'self by reference with a lifetime

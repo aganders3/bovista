@@ -6,6 +6,7 @@
 
 use crate::visual::{CameraInfo, DepthUse, Visual};
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, Mutex};
@@ -18,10 +19,19 @@ use std::cell::RefCell;
 /// Platform-appropriate reference type for visual objects (thread-safe on native)
 #[cfg(not(target_arch = "wasm32"))]
 type VisualRef = Arc<Mutex<dyn Visual>>;
+#[cfg(not(target_arch = "wasm32"))]
+type WeakVisualRef = std::sync::Weak<Mutex<dyn Visual>>;
 
 /// Platform-appropriate reference type for visual objects (single-threaded on WASM)
 #[cfg(target_arch = "wasm32")]
 type VisualRef = Rc<RefCell<dyn Visual>>;
+#[cfg(target_arch = "wasm32")]
+type WeakVisualRef = std::rc::Weak<RefCell<dyn Visual>>;
+
+/// Tells visuals apart.
+fn address(visual: &VisualRef) -> usize {
+    VisualRef::as_ptr(visual).cast::<()>() as usize
+}
 
 /// Part of the canvas, in physical pixels from its top left corner.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -102,6 +112,9 @@ pub struct Scene {
     visuals: Vec<Entry>,
     /// Size of the canvas, as of the last `prepare`.
     canvas_size: (u32, u32),
+    /// The visuals that were shown by the last `prepare`, by address. A weak reference
+    /// keeps the address from being used again.
+    prepared: HashMap<usize, WeakVisualRef>,
 }
 
 impl Scene {
@@ -109,6 +122,7 @@ impl Scene {
         Self {
             visuals: Vec::new(),
             canvas_size: (0, 0),
+            prepared: HashMap::new(),
         }
     }
 
@@ -185,29 +199,42 @@ impl Scene {
     }
 
     /// Prepare all visuals in the scene for rendering
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, camera_info: &CameraInfo) {
         self.canvas_size = (camera_info.viewport_width, camera_info.viewport_height);
+        let mut prepared = HashMap::new();
         for entry in &self.visuals {
-            if let Ok(mut v) = entry.visual.lock() {
+            let is_shown = Self::with_visual_mut(&entry.visual, |v| {
                 if v.is_visible() {
                     v.prepare(device, queue, &entry.camera_info(camera_info));
                 }
+                v.is_visible()
+            });
+            if is_shown != Some(false) {
+                prepared.insert(address(&entry.visual), VisualRef::downgrade(&entry.visual));
+            }
+        }
+        // Not when they're hidden or removed: scenes may be cleared and filled again for
+        // every frame.
+        for (address, visual) in std::mem::replace(&mut self.prepared, prepared) {
+            if self.prepared.contains_key(&address) {
+                continue;
+            }
+            if let Some(visual) = visual.upgrade() {
+                Self::with_visual_mut(&visual, |v| v.stop_loading());
             }
         }
     }
 
-    /// Prepare all visuals in the scene for rendering (WASM version)
+    /// Call `f` with a visual, unless it's in use elsewhere.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn with_visual_mut<R>(visual: &VisualRef, f: impl FnOnce(&mut dyn Visual) -> R) -> Option<R> {
+        visual.lock().ok().map(|mut v| f(&mut *v))
+    }
+
+    /// Call `f` with a visual, unless it's in use elsewhere (WASM version).
     #[cfg(target_arch = "wasm32")]
-    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, camera_info: &CameraInfo) {
-        self.canvas_size = (camera_info.viewport_width, camera_info.viewport_height);
-        for entry in &self.visuals {
-            if let Ok(mut v) = entry.visual.try_borrow_mut() {
-                if v.is_visible() {
-                    v.prepare(device, queue, &entry.camera_info(camera_info));
-                }
-            }
-        }
+    fn with_visual_mut<R>(visual: &VisualRef, f: impl FnOnce(&mut dyn Visual) -> R) -> Option<R> {
+        visual.try_borrow_mut().ok().map(|mut v| f(&mut *v))
     }
 
     /// Call `f` with a visual, unless it's in use elsewhere.

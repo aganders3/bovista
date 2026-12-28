@@ -53,7 +53,8 @@ def test_share_in_the_network(server, qtbot, tmp_path):
 
     url = server.share('network')
     assert url.startswith('https://127.0.0.1:')
-    assert server.token in url
+    token = url.split('token=')[1]
+    assert server.token not in url  # that one is for this computer
     trusted = ssl.create_default_context(cafile=str(tmp_path / 'certificates' / '127.0.0.1.pem'))
 
     async def connect(token):
@@ -65,7 +66,7 @@ def test_share_in_the_network(server, qtbot, tmp_path):
 
     with pytest.raises(Exception, match='403'):
         run(connect('wrong')).result(5)
-    page = run(connect(server.token)).result(5)
+    page = run(connect(token)).result(5)
 
     async def hello():
         await page.write_message(json.dumps({'type': 'hello', 'width': 300, 'height': 200, 'ratio': 1}))
@@ -76,8 +77,91 @@ def test_share_in_the_network(server, qtbot, tmp_path):
     qtbot.waitUntil(lambda: server.session is None)  # that page is gone
     assert server.shared_url is None
     with pytest.raises(OSError):
-        run(connect(server.token)).result(5)
-    assert server.share('network') == server.shared_url  # again
+        run(connect(token)).result(5)
+
+
+@pytest.mark.parametrize('is_view', [False, True])
+def test_shared_links_only_work_until_sharing_stops(server, is_view):
+    import asyncio
+
+    from tornado.httpclient import AsyncHTTPClient, HTTPRequest
+
+    async def fetch(url, **options):
+        request = HTTPRequest(url, validate_cert=False, follow_redirects=False, **options)
+        return await AsyncHTTPClient().fetch(request, raise_error=False)
+
+    def get(url, **options):
+        return asyncio.run_coroutine_threadsafe(fetch(url, **options), server._loop).result(5)
+
+    def link():
+        return server.shared_view_url if is_view else server.shared_url
+
+    def settings(page, token):
+        return get(f'{page}settings.json?token={token}').code
+
+    server.share('network')
+    own_page, own = (server.view_url if is_view else server.url).split('?token=')
+    page, old = link().split('?token=')
+    cookie = {'Cookie': get(link()).headers['Set-Cookie'].split(';')[0]}
+    assert settings(page, old) == get(f'{page}settings.json', headers=cookie).code == 200
+    other = (server.shared_url if is_view else server.shared_view_url).split('?token=')[1]
+    assert settings(page, other) == 403  # each only for its own
+
+    server.stop_sharing()
+    assert settings(own_page, old) == 403
+    server.share('network')
+    page, new = link().split('?token=')
+    assert settings(page, old) == get(f'{page}settings.json', headers=cookie).code == 403
+    assert settings(page, new) == 200
+    assert settings(own_page, own) == 200  # stays the same
+
+
+def test_only_the_page_in_control_stays_connected(server, qtbot):
+    """Others can't take over later, neither those that were replaced nor those that never were in control."""
+    import asyncio
+
+    from tornado.httpclient import HTTPRequest
+    from tornado.websocket import websocket_connect
+
+    hello = {'type': 'hello', 'width': 300, 'height': 200, 'ratio': 1}
+
+    def wait_for(coroutine):
+        future = asyncio.run_coroutine_threadsafe(coroutine, server._loop)
+        qtbot.waitUntil(future.done)
+        return future.result()
+
+    async def connect(url):
+        address = url.replace('http', 'ws', 1).replace('/?', '/socket?')
+        return await websocket_connect(HTTPRequest(address, validate_cert=False))
+
+    async def rest(page):
+        """What the page gets until it's disconnected."""
+        messages = []
+        while (message := await page.read_message()) is not None:
+            messages.append(message)
+        return messages
+
+    async def say_hello(page):
+        await page.write_message(json.dumps(hello))
+
+    def take_over(page):
+        before = server._socket
+        wait_for(say_hello(page))
+        qtbot.waitUntil(lambda: server._socket is not before)
+        return server._socket
+
+    server.share('network')
+    first, idle = wait_for(connect(server.shared_url)), wait_for(connect(server.shared_url))
+    replaced = take_over(first)
+    in_control = take_over(wait_for(connect(server.url)))
+    assert json.loads(wait_for(rest(first))[-1]) == {'type': 'replaced'}
+    server._on_message(replaced, hello)  # was on its way
+    assert server._socket is in_control
+
+    server.stop_sharing()
+    assert wait_for(rest(idle)) == []
+    assert server._socket is in_control
+    assert server.session is not None
 
 
 FAKE = """#!{python}
@@ -117,7 +201,7 @@ def is_group_alive(pid):
 
 def test_share_with_tailscale(server, tailscale, qtbot):
     tailscale()
-    assert server.share('tailscale') == f'https://me.tail.ts.net:{server.port}/?token={server.token}'
+    assert server.share('tailscale').startswith(f'https://me.tail.ts.net:{server.port}/?token=')
     process = server._tailscale._process
     assert process.args[1:] == ['serve', f'--https={server.port}', f'http://127.0.0.1:{server.port}']
     server.stop_sharing()

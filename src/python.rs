@@ -17,6 +17,8 @@ use crate::{
     BlendMode, Camera, Custom, Image, Labels, Lines, Markers, Mesh, Points, Segments, Sprites, Renderer, Scene, SlicePlane,
     AverageVolume, DirectVolume, IsosurfaceVolume, LabelVolume, MinipVolume, MipVolume, Volume,
     VertexBufferLayout, Visual,
+    visuals::gpu_structs::{TileData, TileKey},
+    visuals::virtual_texture::push_tile,
 };
 use bovista_codegen::{camera_methods, visual_methods};
 
@@ -904,8 +906,8 @@ fn color_tile<T: numpy::Element>(
     atlas_format: wgpu::TextureFormat,
     data: &PyReadonlyArray4<T>,
     tile_format: wgpu::TextureFormat,
-    pack: impl Fn(&[T], usize, u32, u32, u32) -> crate::visuals::gpu_structs::TileData,
-) -> PyResult<crate::visuals::gpu_structs::TileData> {
+    pack: impl Fn(&[T], usize, u32, u32, u32) -> TileData,
+) -> PyResult<TileData> {
     let value_error = pyo3::exceptions::PyValueError::new_err::<&str>;
     let shape = data.shape();
     bindings_common::check_color_tile(atlas_format, tile_format, shape[3]).map_err(value_error)?;
@@ -958,6 +960,12 @@ macro_rules! py_vt_visual {
 
         impl PyVisualWrapper for $wrapper {
             fn get_inner(&self) -> VisualRef { self.inner.clone() }
+        }
+
+        impl $wrapper {
+            fn push_tile(&self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, tile: TileData) {
+                push_tile(&self.pending_chunks, &self.wanted, TileKey { lod_level, t, z, y, x }, tile);
+            }
         }
 
         #[visual_methods($rust_ty)]
@@ -1111,8 +1119,7 @@ macro_rules! py_vt_visual {
                 let tile = bindings_common::pack_f32_tile(
                     slice, dz as u32, dy as u32, dx as u32, self.atlas_format,
                 );
-                self.pending_chunks.lock().unwrap()
-                    .insert(crate::visuals::gpu_structs::TileKey { lod_level, t, z, y, x }, tile);
+                self.push_tile(lod_level, t, z, y, x, tile);
                 Ok(())
             }
 
@@ -1135,8 +1142,7 @@ macro_rules! py_vt_visual {
                     })?;
                     bindings_common::pack_exact_u16_tile(values, z_shape, y_shape, x_shape, self.atlas_format)
                 };
-                self.pending_chunks.lock().unwrap()
-                    .insert(crate::visuals::gpu_structs::TileKey { lod_level, t, z, y, x }, tile);
+                self.push_tile(lod_level, t, z, y, x, tile);
                 Ok(())
             }
 
@@ -1150,8 +1156,7 @@ macro_rules! py_vt_visual {
             ) -> PyResult<()> {
                 let tile = color_tile(self.atlas_format, &data, wgpu::TextureFormat::Rgba8Unorm,
                                       bindings_common::pack_rgba8_tile)?;
-                self.pending_chunks.lock().unwrap()
-                    .insert(crate::visuals::gpu_structs::TileKey { lod_level, t, z, y, x }, tile);
+                self.push_tile(lod_level, t, z, y, x, tile);
                 Ok(())
             }
 
@@ -1165,8 +1170,7 @@ macro_rules! py_vt_visual {
             ) -> PyResult<()> {
                 let tile = color_tile(self.atlas_format, &data, wgpu::TextureFormat::Rgba16Float,
                                       bindings_common::pack_rgba_f32_tile)?;
-                self.pending_chunks.lock().unwrap()
-                    .insert(crate::visuals::gpu_structs::TileKey { lod_level, t, z, y, x }, tile);
+                self.push_tile(lod_level, t, z, y, x, tile);
                 Ok(())
             }
 
@@ -1188,8 +1192,7 @@ macro_rules! py_vt_visual {
                         "only r16float and r8unorm atlases take uint8 tiles; use set_chunk_data_f32",
                     )),
                 };
-                self.pending_chunks.lock().unwrap()
-                    .insert(crate::visuals::gpu_structs::TileKey { lod_level, t, z, y, x }, tile);
+                self.push_tile(lod_level, t, z, y, x, tile);
                 Ok(())
             }
 

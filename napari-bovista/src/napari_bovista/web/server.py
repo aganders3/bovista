@@ -37,11 +37,17 @@ _PING_SECONDS = 20
 logger = logging.getLogger(__name__)
 
 
+def _links(origin: str, tokens: tuple[str, str]) -> tuple[str, str]:
+    """To control the viewer, and to only look."""
+    token, view_token = map(urllib.parse.quote, tokens)
+    return f'{origin}/?token={token}', f'{origin}/view/?token={view_token}'
+
+
 class _Access:
     """What the handlers have in common.
 
     Those that control the viewer are at the top, and those that only look below ``view/``. Each has a
-    token of its own, which doesn't work for the other.
+    token of its own, which doesn't work for the other. So do links that are shared.
     """
 
     request: Any
@@ -49,13 +55,15 @@ class _Access:
     def _set_up(self, server: WebServer, is_view: bool) -> None:
         self._server = server
         self.is_view = is_view
-        self._token = server.view_token if is_view else server.token
         self._cookie = server._cookie + ('-view' if is_view else '')
 
     def _is_allowed(self) -> bool:
-        """Whether the request has the token, in the address or as the cookie it was swapped for."""
+        """Whether the request has a token, in the address or as the cookie it was swapped for."""
         given = self.get_query_argument('token', None) or self.get_cookie(self._cookie) or ''
-        return hmac.compare_digest(given.encode(), self._token.encode())
+        links = [self._server._own_tokens]
+        if (shared := self._server._shared_tokens) is not None:
+            links.append(shared)
+        return any(hmac.compare_digest(given.encode(), tokens[self.is_view].encode()) for tokens in links)
 
 
 def _why_not(render: str) -> Exception | None:
@@ -77,6 +85,7 @@ class _Socket(_Access, tornado.websocket.WebSocketHandler):
 
     def initialize(self, server: WebServer, is_view: bool) -> None:
         self._set_up(server, is_view)
+        self.is_over = False  # what it still sends doesn't count
 
     async def get(self, *args: Any, **kwargs: Any) -> None:
         if not self._is_allowed():
@@ -95,8 +104,16 @@ class _Socket(_Access, tornado.websocket.WebSocketHandler):
 
     def open(self) -> None:
         self.set_nodelay(True)
+        self._server._open_sockets.add(self)
+
+    def end(self) -> None:
+        """Close it, and ignore it from now on, as the page may take a while to close too."""
+        self.is_over = True
+        self.close()
 
     def on_message(self, message: str | bytes) -> None:
+        if self.is_over:
+            return
         message = json.loads(message)
         if message['type'] == 'console_interrupt' and not self.is_view:  # the viewer's thread is busy with what to interrupt
             if self._server.console is not None:
@@ -105,6 +122,7 @@ class _Socket(_Access, tornado.websocket.WebSocketHandler):
         self._server._received.emit(self, message)
 
     def on_close(self) -> None:
+        self._server._open_sockets.discard(self)
         self._server._received.emit(self, {'type': 'closed'})
 
 
@@ -134,10 +152,10 @@ class _Files(_Access, tornado.web.StaticFileHandler):
         super().initialize(**kwargs)
 
     def prepare(self) -> None:
-        if self.get_query_argument('token', None) and self._is_allowed():
+        if (token := self.get_query_argument('token', None)) and self._is_allowed():
             # keeps it out of the address bar and history
             path = '/view/' if self.is_view else '/'
-            self.set_cookie(self._cookie, self._token, path=path, httponly=True, samesite='Strict')
+            self.set_cookie(self._cookie, token, path=path, httponly=True, samesite='Strict')
             self.redirect('./')
 
     def set_extra_headers(self, path: str) -> None:
@@ -175,8 +193,12 @@ class WebServer(QtCore.QObject):
         self.view_renders = self.renders if render == 'browser' else ['server']
         self.token = token or secrets.token_urlsafe(18)
         self.view_token = secrets.token_urlsafe(18)
+        # Each for control, then for only looking
+        self._own_tokens = self.token, self.view_token
+        self._shared_tokens: tuple[str, str] | None = None
         self.session: Session | None = None
         self._socket: _Socket | None = None
+        self._open_sockets: set[_Socket] = set()  # all that are open, for the server's thread
         self.spectators: dict[_Socket, SpectatorSession] = {}
         self._was_shown = False
         self.shared: str | None = None
@@ -220,7 +242,8 @@ class WebServer(QtCore.QObject):
 
         ``way`` is 'network', for the local one, with a certificate that browsers warn about the
         first time, or 'tailscale', for your tailnet. Whoever has the link controls the viewer. The one for those
-        who may only look is the ``shared_view_url``.
+        who may only look is the ``shared_view_url``. Both are new each time, and work until
+        :meth:`stop_sharing`.
         """
         if way not in share.WAYS:
             raise ValueError(f"way must be 'network' or 'tailscale', not {way!r}")
@@ -233,8 +256,9 @@ class WebServer(QtCore.QObject):
             certificate = share.certificate_for(address)
             port = asyncio.run_coroutine_threadsafe(self._listen(address, certificate), self._loop).result(10)
             origin = f'https://{address}:{port}'
-        self.shared, self.shared_url = way, f'{origin}/{self._query}'
-        self.shared_view_url = f'{origin}/{self._view_query}'
+        self._shared_tokens = secrets.token_urlsafe(18), secrets.token_urlsafe(18)
+        self.shared = way
+        self.shared_url, self.shared_view_url = _links(origin, self._shared_tokens)
         return self.shared_url
 
     async def _listen(self, address: str, certificate: ssl.SSLContext) -> int:
@@ -247,16 +271,14 @@ class WebServer(QtCore.QObject):
         return next(iter(server._sockets.values())).getsockname()[1]
 
     def stop_sharing(self) -> None:
-        """Only this computer can open the page again. Pages that are open elsewhere stop."""
-        if self.shared is not None:
-            # not once they've closed, as that waits for the page
-            watching = [socket for socket in self.spectators if socket.is_shared]
-            self._end_spectators(watching)
-            for socket in watching:
-                self._loop.call_soon_threadsafe(socket.close)
-            if self._socket is not None and self._socket.is_shared:
-                self._loop.call_soon_threadsafe(self._socket.close)
-                self._end_session()
+        """Only this computer can open the page again. Pages that are open elsewhere stop.
+
+        The links that were shared don't work again, also if it's shared again.
+        """
+        was_shared = self.shared is not None
+        self._shared_tokens = None
+        if was_shared:
+            self._disconnect_shared()
         if self._tailscale is not None:
             self._tailscale.close()
             self._tailscale = None
@@ -268,7 +290,22 @@ class WebServer(QtCore.QObject):
                 await server.close_all_connections()
 
             asyncio.run_coroutine_threadsafe(stop(), self._loop).result(10)
+        if was_shared:
+            self._disconnect_shared()  # those that came while it stopped
         self.shared = self.shared_url = self.shared_view_url = None
+
+    def _disconnect_shared(self) -> None:
+        """Also those that don't show anything, as they could ask to at any time."""
+        async def end() -> list[_Socket]:
+            shared = [socket for socket in self._open_sockets if socket.is_shared]
+            for socket in shared:
+                socket.end()
+            return shared
+
+        ended = asyncio.run_coroutine_threadsafe(end(), self._loop).result(10)
+        self._end_spectators(ended)
+        if self._socket in ended:
+            self._end_session()
 
     def _close_console(self) -> None:
         if self.console is not None:
@@ -297,11 +334,8 @@ class WebServer(QtCore.QObject):
             server.listen(port, address)
             actual = self.port = next(iter(server._sockets.values())).getsockname()[1]
             self._cookie = f'napari-bovista-{actual}'  # cookies are shared between ports
-            self._query = f'?token={urllib.parse.quote(self.token)}'
-            self._view_query = f'view/?token={self.view_token}'
             host = 'localhost' if address in ('', '0.0.0.0') else address  # those are all addresses
-            self.url = f'http://{host}:{actual}/{self._query}'
-            self.view_url = f'http://{host}:{actual}/{self._view_query}'
+            self.url, self.view_url = _links(f'http://{host}:{actual}', self._own_tokens)
             started.set()
             await self._stop.wait()
             server.stop()
@@ -315,7 +349,7 @@ class WebServer(QtCore.QObject):
             started.set()
 
     # -- viewer thread ------------------------------------------------------------------
-    def _send(self, socket: _Socket, message: Any) -> None:
+    def _send(self, socket: _Socket, message: Any, is_last: bool = False) -> None:
         binary = isinstance(message, bytes)
 
         async def write() -> None:
@@ -323,6 +357,8 @@ class WebServer(QtCore.QObject):
                 await socket.write_message(message if binary else json.dumps(message), binary=binary)
             except tornado.websocket.WebSocketClosedError:
                 pass  # we'll hear about it
+            if is_last:
+                socket.end()
 
         self._loop.call_soon_threadsafe(lambda: asyncio.ensure_future(write()))
 
@@ -331,11 +367,15 @@ class WebServer(QtCore.QObject):
             self._send(socket, message)
 
     def _on_message(self, socket: _Socket, message: dict[str, Any]) -> None:
+        if socket.is_over and message['type'] != 'closed':
+            return  # it was sent before that
         if socket.is_view:
             self._on_spectator_message(socket, message)
         elif message['type'] == 'hello':
+            if socket is self._socket:
+                return
             if self._socket is not None:
-                self._send(self._socket, {'type': 'replaced'})
+                self._send(self._socket, {'type': 'replaced'}, is_last=True)
             self._end_session()
             self._socket = socket
             render = message.get('render')
@@ -376,7 +416,7 @@ class WebServer(QtCore.QObject):
                 session.receive(message)
             elif message['type'] == 'hello':
                 if len(self.spectators) >= MAX_SPECTATORS:
-                    self._send(socket, {'type': 'full'})
+                    self._send(socket, {'type': 'full'}, is_last=True)
                     return
                 render = message.get('render')
                 self.spectators[socket] = SpectatorSession(

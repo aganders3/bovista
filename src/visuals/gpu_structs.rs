@@ -658,14 +658,13 @@ pub fn compute_plane_aabb_intersection(
         return None;
     }
 
-    // Remove ALL duplicate points (not just consecutive ones)
-    // Use epsilon relative to AABB size for scale-independence
-    let aabb_diagonal = (max - min).length();
-    let epsilon = aabb_diagonal * 0.001; // 0.1% of AABB diagonal
+    // Remove ALL duplicate points (not just consecutive ones). Compared as a fraction
+    // of each axis: next to the diagonal, a thin box's opposite sides are the same.
+    const TOLERANCE: f32 = 1e-5;
     let mut unique_points = Vec::new();
     for point in intersection_points {
-        let is_duplicate = unique_points.iter().any(|(p, _): &(Vec3, Vec3)| {
-            p.distance(point.0) < epsilon
+        let is_duplicate = unique_points.iter().any(|(_, texcoord): &(Vec3, Vec3)| {
+            texcoord.distance(point.1) < TOLERANCE
         });
         if !is_duplicate {
             unique_points.push(point);
@@ -708,8 +707,8 @@ fn line_plane_intersection(p0: Vec3, p1: Vec3, plane_pos: Vec3, plane_normal: Ve
     let ray_dir = p1 - p0;
     let denom = plane_normal.dot(ray_dir);
 
-    // Line is parallel to plane
-    if denom.abs() < 1e-6 {
+    // Line is parallel to plane, whatever the length of either vector
+    if denom.abs() <= 1e-6 * ray_dir.length() * plane_normal.length() {
         return None;
     }
 
@@ -785,6 +784,37 @@ mod tests {
         }
         assert!(local.dot(Vec4::new(1.0, 2.0, 3.0, 1.0)).abs() < 1e-6);
         assert!(local.dot(Vec4::new(2.0, 2.0, 3.0, 1.0)) > 0.0);
+    }
+
+    #[test]
+    fn slices_of_any_size_have_four_corners() {
+        for size in [
+            [1e4, 1e4, 100.0], [1e4, 1e4, 10.0], [1e5, 1e5, 0.1], // much thinner than wide
+            [1e-4, 1e-4, 1e-5], [1e-4, 1e-4, 5e-7], [1e-9; 3], // micrometers, in meters
+            [1.0; 3], [1e6; 3],
+        ] {
+            let size = Vec3::from(size);
+            for normal in [Vec3::X, Vec3::Y, Vec3::Z] {
+                for depth in [0.0, 0.5, 1.0] {
+                    let plane = SlicePlane { position: (size * depth).into(), normal: normal.into() };
+                    let (vertices, indices) =
+                        compute_plane_aabb_intersection(&plane, &AABB::new(Vec3::ZERO, size))
+                            .unwrap_or_else(|| panic!("no slice: {size} along {normal} at {depth}"));
+                    assert_eq!((vertices.len(), indices.len()), (4, 6), "{size} along {normal} at {depth}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn slices_through_corners_have_no_duplicates() {
+        let count = |normal: [f32; 3]| {
+            let plane = SlicePlane { position: [0.5; 3], normal };
+            compute_plane_aabb_intersection(&plane, &AABB::new(Vec3::ZERO, Vec3::ONE)).unwrap().0.len()
+        };
+        assert_eq!(count([1.0, 1.0, 0.0]), 4); // along two edges
+        assert_eq!(count([1.0, 1.0, 1.0]), 6);
+        assert_eq!(count([1.0, 1.0, 2.0]), 4); // through two corners
     }
 
     #[test]

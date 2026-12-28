@@ -283,21 +283,25 @@ def test_tokens_only_open_their_own(server):
 class Socket:
     """One that nobody is at the other end of."""
 
-    def __init__(self, is_view, is_shared=False):
-        self.is_view, self.is_shared = is_view, is_shared
+    is_over = False
+
+    def __init__(self, is_view):
+        self.is_view = is_view
 
     async def write_message(self, message, binary=False):
         pass
 
-    def close(self):
+    def end(self):
         pass
 
 
 def connect(server, url, qtbot, count):
+    from tornado.httpclient import HTTPRequest
     from tornado.websocket import websocket_connect
 
     async def go():
-        page = await websocket_connect(url.replace('http', 'ws', 1).replace('/?', '/socket?'))
+        address = url.replace('http', 'ws', 1).replace('/?', '/socket?')
+        page = await websocket_connect(HTTPRequest(address, validate_cert=False))
         await page.write_message(json.dumps({'type': 'hello', **SIZE}))
         return page
 
@@ -335,20 +339,19 @@ def test_only_so_many(server, qtbot, monkeypatch):
     page = connect(server, server.view_url, qtbot, 1)
 
     async def read():
-        return json.loads(await page.read_message())
+        return json.loads(await page.read_message()), await page.read_message()
 
     future = asyncio.run_coroutine_threadsafe(read(), server._loop)
     qtbot.waitUntil(future.done)
-    assert future.result() == {'type': 'full'}
+    assert future.result() == ({'type': 'full'}, None)  # and closed, so it can't try again later
 
 
 def test_stops_with_sharing(server, qtbot):
     server.share('network')
-    assert server.shared_view_url.endswith(f'/view/?token={server.view_token}')
+    assert '/view/?token=' in server.shared_view_url
     connect(server, server.view_url, qtbot, 1)
     (here,) = server.spectators
-    server._on_message(Socket(is_view=True, is_shared=True), {'type': 'hello', **SIZE})
-    assert len(server.spectators) == 2
+    connect(server, server.shared_view_url, qtbot, 2)
     server.stop_sharing()
     assert list(server.spectators) == [here]
     assert server.shared_view_url is None
@@ -380,6 +383,33 @@ def test_the_command_can_start():
     )
     assert done.returncode == 0, done.stderr
     assert 'a link to only watch' in ' '.join(done.stdout.split())
+
+
+@pytest.mark.parametrize('has_window', [False, True])
+def test_label_tools_act_once(viewer, make_viewer, show, has_window):
+    """Every canvas shows them, but the layer only has one mouse."""
+    if has_window:
+        viewer = make_viewer()
+    layer = viewer.add_labels(np.zeros((40, 60), int))
+    viewer.reset_view()
+    page = show(viewer, Session)
+    show(viewer, SpectatorSession)
+
+    def click(x, y, button=0, bit=1):
+        for event, buttons in (('move', 0), ('press', bit), ('release', 0)):
+            page.session.canvas._translator._last_move_time = 0  # moves are throttled
+            page.session.receive({
+                'type': 'mouse', 'event': event, 'x': x, 'y': y, 'button': -1 if event == 'move' else button,
+                'buttons': buttons,
+            })
+
+    layer.mode = 'polygon'
+    for x, y in ((100, 60), (200, 60), (200, 140), (100, 140)):
+        click(x, y)
+    points = layer._overlays['polygon'].points
+    assert len(points) == 5  # the last one follows the mouse
+    click(100, 140, button=2, bit=2)  # takes one back
+    assert layer._overlays['polygon'].points[:-1] == points[:3]
 
 
 def test_next_to_a_window(make_viewer, show, qtbot):

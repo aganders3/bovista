@@ -552,6 +552,10 @@ impl Visual for Image {
         }
     }
 
+    fn stop_loading(&mut self) {
+        self.vt.stop_loading();
+    }
+
     fn render(&self, render_pass: &mut RenderPass) {
         if self.vt_index_count == 0 {
             return;

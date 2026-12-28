@@ -9,8 +9,8 @@
 //! queue, and cancellation is implicit (keys that vanish are simply never
 //! picked again).
 //!
-//! Tiles are pushed via the native `PendingChunks` insert path, NOT the
-//! pyo3-only `set_chunk_data_u16`.
+//! Tiles are pushed with the native `push_tile`, NOT the pyo3-only
+//! `set_chunk_data_u16`.
 //!
 //! `#[path]`-included into each example binary; self-contained (no `super::`).
 
@@ -23,7 +23,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use bovista::visuals::gpu_structs::TileKey;
-use bovista::visuals::virtual_texture::{PendingChunks, Wanted};
+use bovista::visuals::virtual_texture::{push_tile, PendingChunks, Wanted};
 use bovista::visuals::LodLevelConfig;
 
 use crate::ome_zarr::{read_tile, Level, TileHook};
@@ -123,10 +123,8 @@ pub fn spawn_workers(handles: LoaderHandles, n_workers: usize) {
             match result {
                 Ok(data) if still_wanted => {
                     if let Some(p) = pending_slot.lock().unwrap().clone() {
-                        let mut guard = p.lock().unwrap();
-                        if guard.len() < PENDING_BACKSTOP {
-                            guard.insert(key, data);
-                            drop(guard);
+                        if p.lock().unwrap().len() < PENDING_BACKSTOP {
+                            push_tile(&p, &wanted, key, data);
                             let now_ns = origin.elapsed().as_nanos() as u64;
                             (tile_hook)(now_ns, decode_ns);
                         }
