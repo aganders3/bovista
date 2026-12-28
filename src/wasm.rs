@@ -92,7 +92,7 @@ use crate::{
     bindings_common::{self, VisualRef},
     BlendMode, Camera, Image, Labels, Lines, Markers, Mesh, Points, Renderer, Scene, Segments,
     SlicePlane, Sprites, Visual,
-    AverageVolume, DirectVolume, IsosurfaceVolume, LabelVolume, MinipVolume, MipVolume, Volume,
+    LabelVolume, Volume, VolumeDebug, VolumeRendering,
     visuals::virtual_texture::{push_tile, LodLevelConfig, PendingChunks},
     visuals::geometry::{Marker, MeshVertex, Segment, Sprite, Symbol},
     visuals::gpu_structs::{TileData, TileKey},
@@ -374,31 +374,6 @@ impl JsViewer {
         self.scene.add(visual.get_inner())
     }
 
-    #[wasm_bindgen(js_name = addDirectVolume)]
-    pub fn add_direct_volume(&mut self, visual: &JsDirectVolume) -> usize {
-        self.scene.add(visual.get_inner())
-    }
-
-    #[wasm_bindgen(js_name = addMipVolume)]
-    pub fn add_mip_volume(&mut self, visual: &JsMipVolume) -> usize {
-        self.scene.add(visual.get_inner())
-    }
-
-    #[wasm_bindgen(js_name = addMinipVolume)]
-    pub fn add_minip_volume(&mut self, visual: &JsMinipVolume) -> usize {
-        self.scene.add(visual.get_inner())
-    }
-
-    #[wasm_bindgen(js_name = addAverageVolume)]
-    pub fn add_average_volume(&mut self, visual: &JsAverageVolume) -> usize {
-        self.scene.add(visual.get_inner())
-    }
-
-    #[wasm_bindgen(js_name = addIsosurfaceVolume)]
-    pub fn add_isosurface_volume(&mut self, visual: &JsIsosurfaceVolume) -> usize {
-        self.scene.add(visual.get_inner())
-    }
-
     #[wasm_bindgen(js_name = addVolume)]
     pub fn add_volume(&mut self, visual: &JsVolume) -> usize {
         self.scene.add(visual.get_inner())
@@ -590,7 +565,7 @@ impl JsLevelMetadata {
 // per-type knobs go in each invocation's `extra` block.
 
 /// Generate the JS wrapper struct + `#[wasm_bindgen]` impl for a
-/// virtual-texture-backed visual (the slice `Image` and every volume mode).
+/// virtual-texture-backed visual (`Image`, `Labels`, `Volume` and `LabelVolume`).
 macro_rules! js_vt_visual {
     // Public arm: default (normalized) u16/u8 packers — full-range → [0, 1].
     (
@@ -1028,69 +1003,127 @@ js_vt_visual!(@full JsLabels, "Labels", Labels,
     }
 );
 
-js_vt_visual!(JsDirectVolume, "DirectVolume", DirectVolume, extra: {
-    pub fn set_relative_step_size(&self, step: f32) -> Result<(), JsValue> {}
-    pub fn set_density_scale(&self, scale: f32) -> Result<(), JsValue> {}
-    pub fn set_early_exit_alpha(&self, alpha: f32) -> Result<(), JsValue> {}
-    pub fn set_debug_mode(&self, enabled: bool) -> Result<(), JsValue> {}
-    pub fn set_atlas_debug_mode(&self, enabled: bool) -> Result<(), JsValue> {}
-    pub fn set_step_debug_mode(&self, enabled: bool) -> Result<(), JsValue> {}
-});
+#[wasm_bindgen(typescript_custom_section)]
+const VOLUME_RENDERING_TYPE: &str = r#"
+/** How a `Volume` is drawn, with the settings that has. */
+export type VolumeRendering =
+    | {
+        type: 'translucent',
+        /** Opacity per world unit, for the colormap's alpha. By default 0.01. */
+        densityScale?: number,
+        /** Opacity at which rays stop. By default 0.9. */
+        earlyExitAlpha?: number,
+        /** Shows how it's drawn. */
+        debug?: 'lodTint' | 'atlas' | 'steps' | null,
+    }
+    | {
+        type: 'mip',
+        /** More than 0, the default, makes what's near the camera stand out. */
+        attenuation?: number,
+    }
+    | { type: 'minip' }
+    | { type: 'average' }
+    | {
+        type: 'iso',
+        /** From 0 to 1 within the contrast limits. By default 0.5. */
+        threshold?: number,
+        /** Color the surface by its value, instead of white. */
+        useColormap?: boolean,
+    };
+"#;
 
-js_vt_visual!(JsMipVolume, "MipVolume", MipVolume, extra: {
-    /// Whether the colormap's alpha counts; if not, the volume is opaque (the default).
-    /// If it does, a MIP is drawn around what's inside it.
-    #[wasm_bindgen(js_name = setColormapAlpha)]
-    pub fn set_colormap_alpha(&self, enabled: bool) -> Result<(), JsValue> {}
-    pub fn set_relative_step_size(&self, step: f32) -> Result<(), JsValue> {}
-    pub fn set_attenuation(&self, attenuation: f32) -> Result<(), JsValue> {}
-});
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(typescript_type = "VolumeRendering")]
+    pub type JsVolumeRendering;
+}
 
-js_vt_visual!(JsMinipVolume, "MinipVolume", MinipVolume, extra: {
-    /// Whether the colormap's alpha counts; if not, the volume is opaque (the default).
-    #[wasm_bindgen(js_name = setColormapAlpha)]
-    pub fn set_colormap_alpha(&self, enabled: bool) -> Result<(), JsValue> {}
-    pub fn set_relative_step_size(&self, step: f32) -> Result<(), JsValue> {}
-});
-js_vt_visual!(JsAverageVolume, "AverageVolume", AverageVolume, extra: {
-    /// Whether the colormap's alpha counts; if not, the volume is opaque (the default).
-    #[wasm_bindgen(js_name = setColormapAlpha)]
-    pub fn set_colormap_alpha(&self, enabled: bool) -> Result<(), JsValue> {}
-    pub fn set_relative_step_size(&self, step: f32) -> Result<(), JsValue> {}
-});
+/// The settings that are given in a `VolumeRendering` object.
+struct Settings {
+    kind: String,
+    given: Vec<(String, JsValue)>,
+}
 
-js_vt_visual!(JsIsosurfaceVolume, "IsosurfaceVolume", IsosurfaceVolume, extra: {
-    /// Whether the colormap's alpha counts; if not, the volume is opaque (the default).
-    #[wasm_bindgen(js_name = setColormapAlpha)]
-    pub fn set_colormap_alpha(&self, enabled: bool) -> Result<(), JsValue> {}
-    pub fn set_relative_step_size(&self, step: f32) -> Result<(), JsValue> {}
-    pub fn set_iso_threshold(&self, threshold: f32) -> Result<(), JsValue> {}
-    /// Color the surface by its value through the colormap (default: white).
-    #[wasm_bindgen(js_name = setUseColormap)]
-    pub fn set_use_colormap(&self, enabled: bool) -> Result<(), JsValue> {}
-});
+impl Settings {
+    fn new(object: &JsValue) -> Result<Self, JsValue> {
+        let object = object.dyn_ref::<js_sys::Object>()
+            .ok_or_else(|| js_error("rendering must be an object, like { type: 'mip' }"))?;
+        let mut settings = Self { kind: String::new(), given: Vec::new() };
+        for entry in js_sys::Object::entries(object).iter() {
+            let entry: js_sys::Array = entry.unchecked_into();
+            let (name, value) = (entry.get(0).as_string().unwrap_or_default(), entry.get(1));
+            if name == "type" {
+                settings.kind = value.as_string().unwrap_or_default();
+            } else if !value.is_undefined() {
+                settings.given.push((name, value));
+            }
+        }
+        Ok(settings)
+    }
 
-// Volume: any of the above, switching between them without loading tiles again.
+    /// The setting `name`, converted by `convert`, if it's given.
+    fn take<T>(&mut self, name: &str, what: &str, convert: impl Fn(&JsValue) -> Option<T>) -> Result<Option<T>, JsValue> {
+        let Some(index) = self.given.iter().position(|(given, _)| given == name) else { return Ok(None) };
+        let (_, value) = self.given.swap_remove(index);
+        convert(&value).map(Some).ok_or_else(|| js_error(format!("{name} must be {what}")))
+    }
+
+    fn number(&mut self, name: &str, default: f32) -> Result<f32, JsValue> {
+        Ok(self.take(name, "a number", JsValue::as_f64)?.map_or(default, |value| value as f32))
+    }
+
+    fn debug(&mut self) -> Result<Option<VolumeDebug>, JsValue> {
+        let debug = self.take("debug", "'lodTint', 'atlas', 'steps' or null", |value| {
+            if value.is_null() { return Some(None); }
+            match value.as_string()?.as_str() {
+                "lodTint" => Some(Some(VolumeDebug::LodTint)),
+                "atlas" => Some(Some(VolumeDebug::Atlas)),
+                "steps" => Some(Some(VolumeDebug::Steps)),
+                _ => None,
+            }
+        })?;
+        Ok(debug.flatten())
+    }
+
+    fn rendering(mut self) -> Result<VolumeRendering, JsValue> {
+        let rendering = match self.kind.as_str() {
+            "translucent" => VolumeRendering::Translucent {
+                density_scale: self.number("densityScale", VolumeRendering::DEFAULT_DENSITY_SCALE)?,
+                early_exit_alpha: self.number("earlyExitAlpha", VolumeRendering::DEFAULT_EARLY_EXIT_ALPHA)?,
+                debug: self.debug()?,
+            },
+            "mip" => VolumeRendering::Mip { attenuation: self.number("attenuation", 0.0)? },
+            "minip" => VolumeRendering::Minip,
+            "average" => VolumeRendering::Average,
+            "iso" => VolumeRendering::Iso {
+                threshold: self.number("threshold", VolumeRendering::DEFAULT_ISO_THRESHOLD)?,
+                use_colormap: self.take("useColormap", "true or false", JsValue::as_bool)?.unwrap_or(false),
+            },
+            other => return Err(js_error(format!(
+                "a rendering's type must be 'translucent', 'mip', 'minip', 'average' or 'iso', not '{other}'"
+            ))),
+        };
+        match self.given.first() {
+            Some((name, _)) => Err(js_error(format!("'{}' has no {name}", self.kind))),
+            None => Ok(rendering),
+        }
+    }
+}
+
 js_vt_visual!(JsVolume, "Volume", Volume, extra: {
-    /// "translucent", "mip" (default), "minip", "average" or "iso", like the classes for
-    /// each. Tiles stay loaded. The settings below only matter to one rendering.
+    /// What it looks like, such as `{ type: 'mip', attenuation: 0.5 }`: a MIP at first.
+    /// Tiles stay loaded.
     #[wasm_bindgen(js_name = setRendering)]
-    pub fn set_rendering(&self, name: &str) -> Result<(), JsValue> {
-        bindings_common::with_visual_mut::<Volume, _, _>(&self.inner, |v| v.set_rendering(name))
-            .map_err(js_error)?
+    pub fn set_rendering(&self, rendering: &JsVolumeRendering) -> Result<(), JsValue> {
+        let rendering = Settings::new(rendering)?.rendering()?;
+        bindings_common::with_visual_mut::<Volume, _, _>(&self.inner, |v| v.set_rendering(rendering))
             .map_err(js_error)
     }
     /// Whether the colormap's alpha counts; if not, the volume is opaque (the default).
+    /// If it does, a MIP is drawn around what's inside it. It always does for 'translucent'.
     #[wasm_bindgen(js_name = setColormapAlpha)]
     pub fn set_colormap_alpha(&self, enabled: bool) -> Result<(), JsValue> {}
     pub fn set_relative_step_size(&self, step: f32) -> Result<(), JsValue> {}
-    pub fn set_density_scale(&self, scale: f32) -> Result<(), JsValue> {}
-    pub fn set_early_exit_alpha(&self, alpha: f32) -> Result<(), JsValue> {}
-    pub fn set_attenuation(&self, attenuation: f32) -> Result<(), JsValue> {}
-    pub fn set_iso_threshold(&self, threshold: f32) -> Result<(), JsValue> {}
-    /// iso: color the surface by its value through the colormap (default: white).
-    #[wasm_bindgen(js_name = setUseColormap)]
-    pub fn set_use_colormap(&self, enabled: bool) -> Result<(), JsValue> {}
 });
 
 // LabelVolume: 3D segmentation as a first-hit isosurface colored per label.

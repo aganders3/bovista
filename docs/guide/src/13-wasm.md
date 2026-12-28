@@ -23,12 +23,11 @@ The WASM module exposes camelCase names that mirror the Python API:
 |--------|-----------|
 | `bv.Viewer(w, h)` | `await Viewer.new("canvas-id")` |
 | `bv.Image(viewer, ...)` | `new Image(viewer, ...)` |
-| `bv.DirectVolume(viewer, ...)` | `new DirectVolume(viewer, ...)` |
-| `bv.MipVolume(viewer, ...)` | `new MipVolume(viewer, ...)` |
-| `bv.IsosurfaceVolume(viewer, ...)` | `new IsosurfaceVolume(viewer, ...)` |
+| `bv.Volume(viewer, ...)` | `new Volume(viewer, ...)` |
+| `volume.set_rendering(bv.Mip(attenuation=0.5))` | `volume.setRendering({ type: 'mip', attenuation: 0.5 })` |
 | `bv.LevelMetadata(...)` | `new LevelMetadata(...)` |
 | `viewer.add(image)` | `viewer.addImage(image)` |
-| `viewer.add(volume)` | `viewer.addDirectVolume(volume)` |
+| `viewer.add(volume)` | `viewer.addVolume(volume)` |
 | `viewer.add(points)` | `viewer.addPoints(points)` |
 | `viewer.add(lines)` | `viewer.addLines(lines)` |
 | `viewer.render_frame()` | `viewer.renderFrame()` |
@@ -38,8 +37,7 @@ The WASM module exposes camelCase names that mirror the Python API:
 ## `Viewer`
 
 ```javascript
-import init, { Viewer, Image, DirectVolume, MipVolume, MinipVolume,
-               AverageVolume, IsosurfaceVolume, Points, Lines,
+import init, { Viewer, Image, Volume, Points, Lines,
                LevelMetadata, ProjectionMode } from './bovista.js';
 
 await init();
@@ -61,10 +59,7 @@ viewer.getCameraDistance();
 
 // Scene
 viewer.addImage(image);            // returns index
-viewer.addDirectVolume(volume);    // one add* per volume mode:
-viewer.addMipVolume(volume);       //   addMipVolume / addMinipVolume /
-viewer.addAverageVolume(volume);   //   addAverageVolume / addIsosurfaceVolume
-viewer.addIsosurfaceVolume(volume);
+viewer.addVolume(volume);
 viewer.clearScene();
 viewer.visualCount();
 
@@ -126,15 +121,12 @@ image.wantedKeys();                // Uint32Array [lod,t,z,y,x,prio, ...] (6 int
 image.setChunkDataU16(lod, t, z, y, x, uint16Array, zShape, yShape, xShape);
 ```
 
-## Volume (`DirectVolume`, `MipVolume`, `MinipVolume`, `AverageVolume`, `IsosurfaceVolume`)
-
-Five classes, each constructed the same way and each exposing only the parameters that apply to it. `DirectVolume` is the default (front-to-back alpha-compositing DVR).
+## `Volume`
 
 ```javascript
-const volume = new DirectVolume(viewer, levels, maxChunks, atlasCount);
-viewer.addDirectVolume(volume);
+const volume = new Volume(viewer, levels, maxChunks, atlasCount);
+viewer.addVolume(volume);
 
-// Shared by all five volume classes
 volume.setContrast(min, max);
 volume.setColormap(uint8Array);
 volume.setRelativeStepSize(step);   // 1.0 = Nyquist
@@ -145,17 +137,15 @@ volume.getStats();                  // [loaded, visible]
 volume.wantedKeys();                // Uint32Array [lod,t,z,y,x,prio, ...] (6 ints/key)
 volume.setChunkDataU16(lod, t, z, y, x, uint16Array, zShape, yShape, xShape);
 
-// DirectVolume extras
-volume.setDensityScale(scale);
-volume.setEarlyExitAlpha(alpha);
-volume.setDebugMode(true);          // LOD tint
-volume.setAtlasDebugMode(true);     // raw atlas
-volume.setStepDebugMode(true);      // step count heatmap
-
-// MipVolume extra:        mip.setAttenuation(attenuation);   // >0 = attenuated MIP
-// IsosurfaceVolume extra: iso.setIsoThreshold(threshold);
-// MinipVolume / AverageVolume: no extras
+// What it looks like is one of these. All but `type` is optional
+volume.setRendering({ type: 'translucent', densityScale, earlyExitAlpha, debug });  // debug: 'lodTint', 'atlas' or 'steps'
+volume.setRendering({ type: 'mip', attenuation });       // the default; > 0 = attenuated MIP
+volume.setRendering({ type: 'minip' });
+volume.setRendering({ type: 'average' });
+volume.setRendering({ type: 'iso', threshold, useColormap });
 ```
+
+Tiles stay loaded when the rendering changes. It's set as a whole, and a setting that its `type` doesn't have is an error. In TypeScript, it's the `VolumeRendering` type. The [Python page](./12-python.md#volume) says what each setting does.
 
 ## Tile loading (pull-based)
 
@@ -189,7 +179,7 @@ requestAnimationFrame(frame);
 ## Differences from the Python API
 
 - **Initialization:** `Viewer.new()` is async and takes a canvas element ID; Python's `Viewer()` is sync, with a separate `initialize` call.
-- **`add*` methods:** JS has one method per visual type (`addImage()`, `addDirectVolume()`, etc.) since wasm-bindgen can't overload via `PyAny`; Python uses a single polymorphic `add()`.
+- **`add*` methods:** JS has one method per visual type (`addImage()`, `addVolume()`, etc.) since wasm-bindgen can't overload via `PyAny`; Python uses a single polymorphic `add()`.
 - **`wantedKeys()` return type:** JS returns a flat `Uint32Array` (6 ints per key); Python returns a list of tuples. Both are sorted by priority.
 - **Error handling:** JS methods return `Result<T, JsValue>` (thrown exception); Python returns `PyResult<T>` (Python exception).
 - **`getStats()` return type:** JS returns `number[]`; Python returns an `(int, int)` tuple.

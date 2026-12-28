@@ -3,18 +3,14 @@
 OME-Zarr Volume Renderer
 
 Demonstrates direct volume rendering (DVR) of multi-resolution OME-Zarr
-datasets with bovista.DirectVolume.
+datasets with bovista.Volume. What it looks like is one of these, which can change
+while it's shown, without loading anything again:
 
-bovista also exposes the other render modes as separate classes — swap
-`bv.DirectVolume(...)` below for any of:
-
-    bv.DirectVolume      — front-to-back alpha compositing (default).
-    bv.MipVolume         — Maximum Intensity Projection (set_attenuation>0
-                           for napari-style attenuated MIP).
-    bv.MinipVolume       — Minimum Intensity Projection.
-    bv.AverageVolume     — mean intensity along the ray.
-    bv.IsosurfaceVolume  — first-hit isosurface with Phong shading
-                           (set_iso_threshold).
+    volume.set_rendering(bv.Translucent(density_scale=..., debug=...))
+    volume.set_rendering(bv.Mip(attenuation=...))
+    volume.set_rendering(bv.Minip())
+    volume.set_rendering(bv.Average())
+    volume.set_rendering(bv.Iso(threshold=...))
 """
 
 import sys
@@ -171,7 +167,7 @@ class MainWindow(QMainWindow):
         self.density_slider.setRange(-20, 20)
         self.density_slider.setValue(0)
         self.density_slider.setFixedWidth(100)
-        self.density_slider.valueChanged.connect(self._update_density)
+        self.density_slider.valueChanged.connect(self._update_rendering)
         ctrl1.addWidget(self.density_slider)
         self.density_label = QLabel("1.00×")
         self.density_label.setFixedWidth(44)
@@ -190,16 +186,9 @@ class MainWindow(QMainWindow):
 
         ctrl1.addWidget(QLabel("  Mode:"))
         self.mode_combo = QComboBox()
-        # (label, key, ctor) — key matches the bv.XVolume class names.
-        self._modes = [
-            ("Direct (DVR)", "direct",   bv.DirectVolume),
-            ("MIP",          "mip",      bv.MipVolume),
-            ("minIP",        "minip",    bv.MinipVolume),
-            ("Average",      "average",  bv.AverageVolume),
-            ("Isosurface",   "iso",      bv.IsosurfaceVolume),
-        ]
-        for label, _, _ in self._modes:
-            self.mode_combo.addItem(label)
+        for label, mode in [("Direct (DVR)", "direct"), ("MIP", "mip"), ("minIP", "minip"),
+                            ("Average", "average"), ("Isosurface", "iso")]:
+            self.mode_combo.addItem(label, mode)
         self.mode_combo.currentIndexChanged.connect(self._switch_mode)
         ctrl1.addWidget(self.mode_combo)
 
@@ -207,7 +196,7 @@ class MainWindow(QMainWindow):
 
         self.debug_combo = QComboBox()
         self.debug_combo.addItems(["Debug: Off", "Debug: LOD tint", "Debug: Atlas", "Debug: Steps"])
-        self.debug_combo.currentIndexChanged.connect(self._update_debug)
+        self.debug_combo.currentIndexChanged.connect(self._update_rendering)
         ctrl1.addWidget(self.debug_combo)
 
         layout.addLayout(ctrl1)
@@ -220,7 +209,7 @@ class MainWindow(QMainWindow):
         self.atten_slider.setRange(0, 100)    # 0.0 – 10.0
         self.atten_slider.setValue(0)
         self.atten_slider.setFixedWidth(100)
-        self.atten_slider.valueChanged.connect(self._update_attenuation)
+        self.atten_slider.valueChanged.connect(self._update_rendering)
         ctrl1b.addWidget(self.atten_slider)
         self.atten_value = QLabel("0.0")
         self.atten_value.setFixedWidth(32)
@@ -232,7 +221,7 @@ class MainWindow(QMainWindow):
         self.iso_slider.setRange(1, 999)      # 0.001 – 0.999
         self.iso_slider.setValue(500)
         self.iso_slider.setFixedWidth(100)
-        self.iso_slider.valueChanged.connect(self._update_iso_threshold)
+        self.iso_slider.valueChanged.connect(self._update_rendering)
         ctrl1b.addWidget(self.iso_slider)
         self.iso_value = QLabel("0.500")
         self.iso_value.setFixedWidth(40)
@@ -288,7 +277,6 @@ class MainWindow(QMainWindow):
         self.volume = None
         self.level_info = []
         self._base_density = 1.0
-        self._density_exp = 0
 
         for w in [self.lod_slider, self.density_slider, self.step_slider, self.debug_combo,
                   self.floor_slider, self.ceiling_slider, self.auto_button]:
@@ -453,13 +441,8 @@ class MainWindow(QMainWindow):
 
             def setup_scene(viewer):
                 # Drop the previous volume (and axis helper) before rebuilding.
-                # TODO: when bovista exposes shareable VolumeCore (atlas survives
-                # mode swap), this clear + reload should become an in-place
-                # mode switch that keeps the atlas resident.
                 viewer.clear_visuals()
-                # Build the visual for the active mode (set via the Mode dropdown).
-                ctor = self._modes[self.mode_combo.currentIndex()][2]
-                volume = ctor(viewer, lod_levels, 2000)
+                volume = bv.Volume(viewer, lod_levels, 2000)
                 start_loader_thread(volume)
 
                 lod0 = lod_levels[0]
@@ -474,12 +457,7 @@ class MainWindow(QMainWindow):
                 # Auto density scale: ~0.5× traversal opacity over max dimension
                 base_density = 0.5 * max(lod0.volume_size) / max(max_dim, 1e-9)
                 self._base_density = base_density
-                self._density_exp = 0
                 self.density_slider.setValue(0)
-                # Density only applies to Direct; MIP / minIP / Avg / Iso
-                # don't expose set_density_scale on their wrapper class.
-                if hasattr(volume, "set_density_scale"):
-                    volume.set_density_scale(base_density)
 
                 viewer.add(bv.Lines.axis_helper(viewer, max(lod0.volume_size) * 0.3))
                 viewer.add(volume)
@@ -502,6 +480,7 @@ class MainWindow(QMainWindow):
                 self.lod_slider.setValue(0)
                 self.step_slider.setValue(10)
                 self.debug_combo.setCurrentIndex(0)
+                self._update_rendering()
                 self.load_button.setEnabled(True)
                 self.status_label.setText("Loaded! Orbit: left-drag  |  Contrast: middle-drag  |  Zoom: scroll")
                 print("✓ Ready")
@@ -522,14 +501,31 @@ class MainWindow(QMainWindow):
             self.lod_label.setText(f"{bias:.1f}")
             self.volume.set_lod_bias(bias)
 
-    def _update_density(self):
-        if not self.volume or not hasattr(self.volume, "set_density_scale"):
+    def _update_rendering(self):
+        """Show what the Mode dropdown says, with the sliders that belong to it."""
+        multiplier = math.pow(10, self.density_slider.value() / 10)
+        attenuation = self.atten_slider.value() / 10.0
+        threshold = self.iso_slider.value() / 1000.0
+        self.density_label.setText(f"{multiplier:.2f}×" if multiplier < 10 else f"{multiplier:.1f}×")
+        self.atten_value.setText(f"{attenuation:.1f}")
+        self.iso_value.setText(f"{threshold:.3f}")
+        if not self.volume:
             return
-        self._density_exp = self.density_slider.value()
-        multiplier = math.pow(10, self._density_exp / 10)
-        self.volume.set_density_scale(self._base_density * multiplier)
-        label = f"{multiplier:.2f}×" if multiplier < 10 else f"{multiplier:.1f}×"
-        self.density_label.setText(label)
+        mode = self.mode_combo.currentData()
+        if mode == "direct":
+            debug = [None, bv.VolumeDebug.LodTint, bv.VolumeDebug.Atlas, bv.VolumeDebug.Steps]
+            rendering = bv.Translucent(
+                density_scale=self._base_density * multiplier, debug=debug[self.debug_combo.currentIndex()]
+            )
+        elif mode == "mip":
+            rendering = bv.Mip(attenuation=attenuation)
+        elif mode == "minip":
+            rendering = bv.Minip()
+        elif mode == "average":
+            rendering = bv.Average()
+        else:
+            rendering = bv.Iso(threshold=threshold)
+        self.volume.set_rendering(rendering)
 
     def _update_step(self):
         if self.volume:
@@ -563,18 +559,9 @@ class MainWindow(QMainWindow):
         self.ceiling_slider.setValue(1000)
         self._update_contrast()
 
-    def _update_debug(self):
-        if not self.volume or not hasattr(self.volume, "set_debug_mode"):
-            return
-        mode = self.debug_combo.currentIndex()
-        self.volume.set_debug_mode(mode == 1)
-        self.volume.set_atlas_debug_mode(mode == 2)
-        self.volume.set_step_debug_mode(mode == 3)
-
     def _apply_mode_caps(self):
         """Show/hide mode-specific sliders + enable the debug combo only when applicable."""
-        idx = self.mode_combo.currentIndex()
-        key = self._modes[idx][1]
+        key = self.mode_combo.currentData()
         has_density = key == "direct"
         has_atten   = key == "mip"
         has_iso     = key == "iso"
@@ -592,36 +579,10 @@ class MainWindow(QMainWindow):
         self.iso_value.setVisible(has_iso)
 
         self.debug_combo.setEnabled(has_debug)
-        if not has_debug:
-            self.debug_combo.blockSignals(True)
-            self.debug_combo.setCurrentIndex(0)
-            self.debug_combo.blockSignals(False)
 
     def _switch_mode(self):
-        """Tear down the current volume and rebuild in the selected mode.
-        Preserves the camera, contrast, step size, and LOD bias; density,
-        attenuation, iso-threshold are re-applied by setup_scene + the
-        mode-specific sliders if applicable."""
         self._apply_mode_caps()
-        if not self.volume:
-            return
-        # Trigger a reload via the existing load_zarr path so setup_scene runs
-        # with the new mode. The dataset's already cached at the network layer.
-        self.load_zarr()
-
-    def _update_attenuation(self):
-        if not self.volume or not hasattr(self.volume, "set_attenuation"):
-            return
-        v = self.atten_slider.value() / 10.0
-        self.atten_value.setText(f"{v:.1f}")
-        self.volume.set_attenuation(v)
-
-    def _update_iso_threshold(self):
-        if not self.volume or not hasattr(self.volume, "set_iso_threshold"):
-            return
-        v = self.iso_slider.value() / 1000.0
-        self.iso_value.setText(f"{v:.3f}")
-        self.volume.set_iso_threshold(v)
+        self._update_rendering()
 
     def _update_stats(self):
         if self.volume:

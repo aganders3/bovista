@@ -928,3 +928,32 @@ def test_plugin_panel(make_viewer, monkeypatch, qtbot):
     viewer.close()
     qtbot.waitUntil(lambda: not server._thread.is_alive())
     assert not panel._servers
+
+
+def test_renderings_are_sent_as_javascript_takes_them():
+    import bovista as bv
+
+    from napari_bovista.web.remote import RemoteViewer
+
+    viewer = RemoteViewer(10, 10)
+    level = bv.LevelMetadata((8, 8, 8), (8, 8, 8), (1, 1, 1), 1)
+    volume = viewer.new_visual('Volume', [level], 1, atlas_format='r16float')
+
+    def sent(*renderings):
+        viewer._operations.clear()
+        for rendering in renderings:
+            volume.set_rendering(rendering)
+        return [args for _, _, name, args in viewer._operations if name == 'set_rendering']
+
+    assert sent(bv.Mip(attenuation=0.5), bv.Mip(attenuation=0.5)) == [[{'type': 'mip', 'attenuation': 0.5}]]
+    assert sent(bv.Mip()) == [[{'type': 'mip', 'attenuation': 0.0}]]
+    assert sent(bv.Minip(), bv.Average()) == [[{'type': 'minip'}], [{'type': 'average'}]]
+    assert sent(bv.Iso(threshold=0.25)) == [[{'type': 'iso', 'threshold': 0.25, 'useColormap': False}]]
+    assert sent(bv.Translucent(density_scale=2, early_exit_alpha=0.5)) == [
+        [{'type': 'translucent', 'densityScale': 2.0, 'earlyExitAlpha': 0.5}]
+    ]
+    viewer.flush()
+    with pytest.raises(TypeError):
+        volume.set_rendering(bv.Translucent(debug=bv.VolumeDebug.Steps))  # nothing uses it
+    with pytest.raises(TypeError):
+        bv.Mip(threshold=0.5)

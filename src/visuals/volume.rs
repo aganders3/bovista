@@ -8,26 +8,76 @@ use crate::visuals::gpu_structs::{blend_state, depth_range_layout, depth_state, 
 use std::collections::HashMap;
 use wgpu::RenderPass;
 
-// ── Internal: rendering modes (one pipeline per mode) ───────────────────────
+// ── What a volume looks like ─────────────────────────────────────────────────
 
-/// Which fragment-shader entry point to use. Each concrete public visual fixes
-/// a single variant at construction; users never see this enum.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-enum VolumeRenderMode {
-    Translucent,
-    /// Plain or attenuated.
-    Mip,
+/// How a [`Volume`] is drawn, with the settings that has. Values out of range count as
+/// the nearest that isn't.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum VolumeRendering {
+    /// Front-to-back alpha compositing (Beer-Lambert).
+    Translucent {
+        /// Opacity per world unit, for the colormap's alpha. Higher is denser.
+        density_scale: f32,
+        /// Opacity (0..1) at which rays stop. Lower is faster, but can show as rings in
+        /// smooth data.
+        early_exit_alpha: f32,
+        debug: Option<VolumeDebug>,
+    },
+    /// Maximum intensity projection.
+    Mip {
+        /// 0 for a plain MIP. If it's more, each sample is scaled by `exp(-attenuation * sum)`,
+        /// where `sum` is that of the normalised values before it, so that what's near the
+        /// camera stands out ("attenuated MIP" in napari).
+        attenuation: f32,
+    },
+    /// Minimum intensity projection.
     Minip,
+    /// Mean intensity along the ray.
     Average,
-    Iso,
-    /// First-hit isosurface of a segmentation, colored per label.
-    LabelIso,
+    /// The first surface that rays hit, with Phong shading.
+    Iso {
+        /// Where the surface is, from 0 to 1 within the contrast limits.
+        threshold: f32,
+        /// Color it by its value through the colormap, instead of white.
+        use_colormap: bool,
+    },
 }
 
-impl VolumeRenderMode {
+/// What a translucent volume shows instead, to see how it's drawn.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum VolumeDebug {
+    /// Tiles have a wireframe, and a tint for their level of detail.
+    LodTint = 1,
+    /// The atlas as it is, without the page table.
+    Atlas = 2,
+    /// How many steps each ray takes.
+    Steps = 3,
+}
+
+impl VolumeRendering {
+    pub const DEFAULT_DENSITY_SCALE: f32 = 0.01;
+    /// The last 10% of opacity makes no difference to speak of, but takes many steps in
+    /// dense regions.
+    pub const DEFAULT_EARLY_EXIT_ALPHA: f32 = 0.9;
+    pub const DEFAULT_ISO_THRESHOLD: f32 = 0.5;
+}
+
+impl Default for VolumeRendering {
+    fn default() -> Self { Self::Mip { attenuation: 0.0 } }
+}
+
+/// What the rays do.
+#[derive(Copy, Clone, Debug, PartialEq)]
+enum RayMode {
+    Image(VolumeRendering),
+    /// First-hit isosurface of a segmentation, colored per label.
+    Labels,
+}
+
+impl RayMode {
     /// Whether rays show one place in the volume, which then has a depth.
     fn has_depth(self) -> bool {
-        !matches!(self, Self::Translucent | Self::Average)
+        !matches!(self, Self::Image(VolumeRendering::Translucent { .. } | VolumeRendering::Average))
     }
 
     /// What to do with depth. The other modes could stop at what's in front of them
@@ -36,7 +86,9 @@ impl VolumeRenderMode {
     /// Unless the colormap has alpha, for `colormap_alpha`.
     fn depth_use(self, blend_mode: BlendMode, see_through: bool, colormap_alpha: bool) -> DepthUse {
         match blend_mode {
-            BlendMode::Normal if self == Self::Mip && colormap_alpha => DepthUse::Reads,
+            BlendMode::Normal if colormap_alpha && matches!(self, Self::Image(VolumeRendering::Mip { .. })) => {
+                DepthUse::Reads
+            }
             BlendMode::Normal | BlendMode::Additive if !self.has_depth() => DepthUse::Reads,
             BlendMode::Normal | BlendMode::Opaque if self.has_depth() => {
                 DepthUse::Writes { see_through: see_through && blend_mode == BlendMode::Normal }
@@ -47,18 +99,17 @@ impl VolumeRenderMode {
 
     /// The name of the fragment entry point, in two parts. Extras and depth only get a
     /// pipeline of their own because they slow down the others.
-    fn fragment_entry(
-        self, extras: &VolumeUniformExtras, with_depth: bool, depth_use: DepthUse,
-    ) -> (&'static str, &'static str) {
+    fn fragment_entry(self, with_depth: bool, depth_use: DepthUse) -> (&'static str, &'static str) {
+        use VolumeRendering::*;
         let mode = match self {
-            Self::Translucent if extras.debug_mode != 0 => "fs_translucent_debug",
-            Self::Translucent => "fs_translucent",
-            Self::Mip if extras.attenuation != 0.0 => "fs_attenuated_mip",
-            Self::Mip => "fs_mip",
-            Self::Minip => "fs_minip",
-            Self::Average => "fs_average",
-            Self::Iso => "fs_iso",
-            Self::LabelIso => "fs_label_iso",
+            Self::Image(Translucent { debug: Some(_), .. }) => "fs_translucent_debug",
+            Self::Image(Translucent { .. }) => "fs_translucent",
+            Self::Image(Mip { attenuation }) if attenuation > 0.0 => "fs_attenuated_mip",
+            Self::Image(Mip { .. }) => "fs_mip",
+            Self::Image(Minip) => "fs_minip",
+            Self::Image(Average) => "fs_average",
+            Self::Image(Iso { .. }) => "fs_iso",
+            Self::Labels => "fs_label_iso",
         };
         let depth = match depth_use {
             DepthUse::Reads => "_between",
@@ -72,30 +123,6 @@ impl VolumeRenderMode {
 /// Fragment entry point, blend mode, whether to interpolate, and whether the colormap's
 /// alpha counts.
 type PipelineKey = ((&'static str, &'static str), BlendMode, bool, bool);
-
-/// Mode-specific values that go into the volume uniform buffer each frame.
-/// Each concrete visual fills only the fields its shader actually reads.
-struct VolumeUniformExtras {
-    density_scale: f32,
-    early_exit_alpha: f32,
-    iso_threshold: f32,
-    iso_colormap: bool,
-    attenuation: f32,
-    debug_mode: u32,
-}
-
-impl Default for VolumeUniformExtras {
-    fn default() -> Self {
-        Self {
-            density_scale: 0.01,
-            early_exit_alpha: 0.95,
-            iso_threshold: 0.5,
-            iso_colormap: false,
-            attenuation: 0.0,
-            debug_mode: 0,
-        }
-    }
-}
 
 // ── Box geometry shared by all volume types ─────────────────────────────────
 
@@ -121,11 +148,8 @@ const BOX_INDICES: &[u16] = &[
 
 // ── VolumeCore: shared GPU state for all volume visual types ────────────────
 
-/// Shared GPU state for every volume rendering visual. Each concrete public
-/// type (`DirectVolume`, `MipVolume`, `IsosurfaceVolume`, …) owns one of these
-/// plus its mode-specific parameters. The pipeline inside the core is fixed
-/// at construction to the right mode's fragment entry point, except that
-/// [`Volume`] can change its mode: all but labels keep the same tiles.
+/// What [`Volume`] and [`LabelVolume`] have in common, which is nearly all of it. They
+/// aren't one type since labels are stored in the atlas in another way.
 ///
 /// TODO: real cross-visual sharing (4-up orthogonal slices +
 /// volume + cut planes against the same atlas) belongs at the
@@ -150,7 +174,7 @@ pub struct VolumeCore {
     mirrored: bool,
 
     /// Pipelines for this visual's mode. The one for `pipeline_key` is built on first use, in prepare.
-    mode: VolumeRenderMode,
+    mode: RayMode,
     shader: wgpu::ShaderModule,
     pipeline_layout: wgpu::PipelineLayout,
     /// The same, plus the bind group with depths to draw between.
@@ -191,9 +215,10 @@ impl VolumeCore {
         max_tiles: usize,
         atlas_count: usize,
         atlas_format: wgpu::TextureFormat,
-        mode: VolumeRenderMode,
+        mode: RayMode,
     ) -> Self {
-        let atlas_format = if mode == VolumeRenderMode::LabelIso {
+        let is_labels = mode == RayMode::Labels;
+        let atlas_format = if is_labels {
             crate::visuals::labels::label_format(atlas_format)
         } else {
             VirtualTextureData::supported_format(device, atlas_format)
@@ -201,7 +226,7 @@ impl VolumeCore {
         let vt = VirtualTextureData::for_volume(
             device, lod_levels, max_tiles, atlas_count, atlas_format,
             // Labels are never blended.
-            mode != VolumeRenderMode::LabelIso,
+            !is_labels,
         );
         let filterable = atlas_format != wgpu::TextureFormat::R32Float
             || device.features().contains(wgpu::Features::FLOAT32_FILTERABLE);
@@ -367,15 +392,6 @@ impl VolumeCore {
             ],
             push_constant_ranges: &[],
         });
-        let default_name = match mode {
-            VolumeRenderMode::Translucent   => "DirectVolume",
-            VolumeRenderMode::Mip           => "MipVolume",
-            VolumeRenderMode::Minip         => "MinipVolume",
-            VolumeRenderMode::Average       => "AverageVolume",
-            VolumeRenderMode::Iso           => "IsosurfaceVolume",
-            VolumeRenderMode::LabelIso      => "LabelVolume",
-        };
-
         Self {
             vt,
             colormap,
@@ -408,12 +424,12 @@ impl VolumeCore {
             frame_number: 0,
             transform: Transform::identity(),
             visible: true,
-            name: default_name.to_string(),
+            name: if is_labels { "LabelVolume" } else { "Volume" }.to_string(),
         }
     }
 
     /// Choose the pipeline, and build it if it doesn't exist yet.
-    fn ensure_pipeline(&mut self, device: &wgpu::Device, extras: &VolumeUniformExtras) {
+    fn ensure_pipeline(&mut self, device: &wgpu::Device) {
         let mut depth_stencil = depth_state(self.blend_mode);
         let uses_depth = depth_stencil.depth_compare != wgpu::CompareFunction::Always;
         let with_depth = uses_depth && self.mode.has_depth();
@@ -423,7 +439,7 @@ impl VolumeCore {
         let see_through = self.opacity < 1.0 || self.vt.holds_colors() || self.colormap_alpha;
         self.depth_use = self.mode.depth_use(self.blend_mode, see_through, self.colormap_alpha);
         let reads_depth = self.depth_use == DepthUse::Reads;
-        let entry = self.mode.fragment_entry(extras, with_depth, self.depth_use);
+        let entry = self.mode.fragment_entry(with_depth, self.depth_use);
         self.pipeline_key = (entry, self.blend_mode, self.interpolate, self.colormap_alpha);
         if self.pipelines.contains_key(&self.pipeline_key) {
             return;
@@ -475,17 +491,14 @@ impl VolumeCore {
         self.pipelines.insert(self.pipeline_key, pipeline);
     }
 
-    /// Upload all uniforms for this frame. `extras` carries the mode-specific
-    /// fields; the caller passes defaults for fields its shader doesn't read.
-    fn upload_uniforms(
+    fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         camera_info: &crate::visual::CameraInfo,
-        extras: VolumeUniformExtras,
     ) {
         self.colormap.upload(device, queue);
-        self.ensure_pipeline(device, &extras);
+        self.ensure_pipeline(device);
 
         // Everything below, shader included, works in the volume's local space.
         let camera_info = &camera_info.in_local_space(&self.transform);
@@ -512,23 +525,39 @@ impl VolumeCore {
         };
 
         let (depth, height, width) = vt.levels[0].volume_size;
-        let vol_uniforms = VolumeUniforms {
+        let mut vol_uniforms = VolumeUniforms {
             vol_min: vol_aabb.min.into(),
             relative_step_size: self.relative_step_size,
             vol_max: vol_aabb.max.into(),
-            density_scale: extras.density_scale,
+            density_scale: 0.0,
             camera_pos: camera_info.position.into(),
-            early_exit_alpha: extras.early_exit_alpha,
+            early_exit_alpha: 0.0,
             lod0_dims: [width, height, depth],
-            debug_mode: extras.debug_mode,
-            iso_threshold: extras.iso_threshold,
-            attenuation: extras.attenuation,
+            debug_mode: 0,
+            iso_threshold: 0.0,
+            attenuation: 0.0,
             opacity: self.opacity,
             orthographic: (camera_info.projection_mode == crate::ProjectionMode::Orthographic) as u32,
             view_dir: (camera_info.target - camera_info.position).normalize_or_zero().into(),
-            iso_colormap: extras.iso_colormap as u32,
+            iso_colormap: 0,
             model: self.transform.matrix.to_cols_array_2d(),
         };
+        // The shader for a mode only reads the settings of that one.
+        match self.mode {
+            RayMode::Image(VolumeRendering::Translucent { density_scale, early_exit_alpha, debug }) => {
+                vol_uniforms.density_scale = density_scale.max(0.0);
+                vol_uniforms.early_exit_alpha = early_exit_alpha.clamp(0.0, 1.0);
+                vol_uniforms.debug_mode = debug.map_or(0, |debug| debug as u32);
+            }
+            RayMode::Image(VolumeRendering::Mip { attenuation }) => {
+                vol_uniforms.attenuation = attenuation.max(0.0);
+            }
+            RayMode::Image(VolumeRendering::Iso { threshold, use_colormap }) => {
+                vol_uniforms.iso_threshold = threshold.clamp(0.0, 1.0);
+                vol_uniforms.iso_colormap = use_colormap as u32;
+            }
+            RayMode::Image(VolumeRendering::Minip | VolumeRendering::Average) | RayMode::Labels => {}
+        }
 
         queue.write_buffer(&self.vt_uniform_buffer,  0, bytemuck::cast_slice(&[vt_uniforms]));
         queue.write_buffer(&self.vol_uniform_buffer, 0, bytemuck::cast_slice(&[vol_uniforms]));
@@ -612,10 +641,9 @@ impl VolumeCore {
 
 // ── Macros: identical Visual trait impl + common API for each volume type ───
 
-/// Implements the `Visual` trait by delegating to `self.core`. The `$extras`
-/// closure pulls the mode-specific fields off the wrapping type.
+/// Implements the `Visual` trait by delegating to `self.core`.
 macro_rules! impl_volume_visual {
-    ($ty:ty, |$me:ident| $extras:expr) => {
+    ($ty:ty) => {
         impl Visual for $ty {
             fn prepare(
                 &mut self,
@@ -623,9 +651,7 @@ macro_rules! impl_volume_visual {
                 queue: &wgpu::Queue,
                 camera_info: &crate::visual::CameraInfo,
             ) {
-                let $me: &$ty = self;
-                let extras = $extras;
-                self.core.upload_uniforms(device, queue, camera_info, extras);
+                self.core.prepare(device, queue, camera_info);
             }
             fn stop_loading(&mut self) { self.core.vt.stop_loading(); }
             fn render(&self, render_pass: &mut RenderPass) { self.core.render(render_pass); }
@@ -675,10 +701,9 @@ macro_rules! impl_common_volume_methods {
     };
 }
 
-/// The constructors of a volume type, given its mode and the initial values of its fields
-/// other than `core`.
+/// The constructors of a volume type, given its initial mode.
 macro_rules! volume_constructors {
-    ($ty:ident, $mode:ident { $($fields:tt)* }) => {
+    ($ty:ident, $mode:expr) => {
         impl $ty {
             pub fn new(
                 device: &wgpu::Device,
@@ -709,9 +734,9 @@ macro_rules! volume_constructors {
             ) -> Self {
                 let core = VolumeCore::new(
                     device, surface_format, camera_bind_group_layout,
-                    lod_levels, max_tiles, atlas_count, atlas_format, VolumeRenderMode::$mode,
+                    lod_levels, max_tiles, atlas_count, atlas_format, $mode,
                 );
-                Self { core, $($fields)* }
+                Self { core }
             }
         }
     };
@@ -719,199 +744,23 @@ macro_rules! volume_constructors {
 
 // ── Concrete volume visual types ────────────────────────────────────────────
 
-/// Direct volume rendering with front-to-back alpha compositing (Beer-Lambert).
-/// napari's `Image.rendering = "translucent"` equivalent.
-pub struct DirectVolume {
-    core: VolumeCore,
-    density_scale: f32,
-    early_exit_alpha: f32,
-    debug_mode: u32,
-}
-
-volume_constructors!(DirectVolume, Translucent {
-    density_scale: 0.01,
-    // 0.90 (vs the classic 0.95): terminate once the ray is 90% opaque.
-    // The last 10% of transmittance contributes negligibly to the final
-    // pixel, so this trims tail steps in dense regions for ~no visible
-    // change. Tunable per-visual via set_early_exit_alpha.
-    early_exit_alpha: 0.90,
-    debug_mode: 0,
-});
-
-impl DirectVolume {
-    /// Per-step extinction multiplier. Higher = denser/more opaque volume.
-    pub fn set_density_scale(&mut self, scale: f32) { self.density_scale = scale; }
-
-    /// Front-to-back accumulation cutoff. Default 0.95.
-    pub fn set_early_exit_alpha(&mut self, alpha: f32) {
-        self.early_exit_alpha = alpha.clamp(0.0, 1.0);
-    }
-
-    /// Enable LOD tinting + tile wireframes (mode 1). False restores normal DVR.
-    pub fn set_debug_mode(&mut self, enabled: bool) {
-        self.debug_mode = if enabled { 1 } else { 0 };
-    }
-    /// Bypass page table and sample raw atlas (mode 2). False restores normal DVR.
-    pub fn set_atlas_debug_mode(&mut self, enabled: bool) {
-        self.debug_mode = if enabled { 2 } else { 0 };
-    }
-    /// Step-count heatmap (mode 3). False restores normal DVR.
-    pub fn set_step_debug_mode(&mut self, enabled: bool) {
-        self.debug_mode = if enabled { 3 } else { 0 };
-    }
-}
-
-impl_common_volume_methods!(DirectVolume);
-impl_volume_visual!(DirectVolume, |me| VolumeUniformExtras {
-    density_scale: me.density_scale,
-    early_exit_alpha: me.early_exit_alpha,
-    debug_mode: me.debug_mode,
-    ..VolumeUniformExtras::default()
-});
-
-// ────────────────────────────────────────────────────────────────────────────
-
-/// Maximum Intensity Projection. With `attenuation == 0` this is plain MIP;
-/// with `attenuation > 0` each sample is scaled by `exp(-attenuation * sumval)`
-/// where `sumval` is the running normalised density along the ray — weighting
-/// near-camera regions more heavily ("attenuated MIP" in napari).
-pub struct MipVolume {
-    core: VolumeCore,
-    attenuation: f32,
-}
-
-volume_constructors!(MipVolume, Mip { attenuation: 0.0 });
-
-impl MipVolume {
-    /// Falloff coefficient per accumulated normalised density.
-    /// 0.0 = plain MIP. Larger = stronger near-camera emphasis.
-    pub fn set_attenuation(&mut self, attenuation: f32) {
-        self.attenuation = attenuation.max(0.0);
-    }
-}
-
-impl_common_volume_methods!(MipVolume);
-impl_volume_visual!(MipVolume, |me| VolumeUniformExtras {
-    attenuation: me.attenuation,
-    ..VolumeUniformExtras::default()
-});
-
-// ────────────────────────────────────────────────────────────────────────────
-
-/// Minimum Intensity Projection.
-pub struct MinipVolume { core: VolumeCore }
-
-volume_constructors!(MinipVolume, Minip {});
-impl_common_volume_methods!(MinipVolume);
-impl_volume_visual!(MinipVolume, |_me| VolumeUniformExtras::default());
-
-// ────────────────────────────────────────────────────────────────────────────
-
-/// Mean intensity along the ray.
-pub struct AverageVolume { core: VolumeCore }
-
-volume_constructors!(AverageVolume, Average {});
-impl_common_volume_methods!(AverageVolume);
-impl_volume_visual!(AverageVolume, |_me| VolumeUniformExtras::default());
-
-// ────────────────────────────────────────────────────────────────────────────
-
-/// First-hit isosurface raymarching with Phong shading.
-/// `iso_threshold` is in contrast-normalised raw-data units, 0..1.
-pub struct IsosurfaceVolume {
-    core: VolumeCore,
-    iso_threshold: f32,
-    use_colormap: bool,
-}
-
-volume_constructors!(IsosurfaceVolume, Iso { iso_threshold: 0.5, use_colormap: false });
-
-impl IsosurfaceVolume {
-    pub fn set_iso_threshold(&mut self, threshold: f32) {
-        self.iso_threshold = threshold.clamp(0.0, 1.0);
-    }
-
-    /// Color the surface by its value through the colormap, instead of white.
-    pub fn set_use_colormap(&mut self, enabled: bool) {
-        self.use_colormap = enabled;
-    }
-}
-
-impl_common_volume_methods!(IsosurfaceVolume);
-impl_volume_visual!(IsosurfaceVolume, |me| VolumeUniformExtras {
-    iso_threshold: me.iso_threshold,
-    iso_colormap: me.use_colormap,
-    ..VolumeUniformExtras::default()
-});
-
-// ────────────────────────────────────────────────────────────────────────────
-
-/// A volume whose rendering can change without loading its tiles again. It draws like
-/// `DirectVolume`, `MipVolume`, `MinipVolume`, `AverageVolume` or `IsosurfaceVolume`, and
-/// has the settings of all of them; those of other renderings have no effect.
+/// Ray marching through a volume. Its [`VolumeRendering`] says what that looks like, a
+/// maximum intensity projection at first.
 pub struct Volume {
     core: VolumeCore,
-    density_scale: f32,
-    early_exit_alpha: f32,
-    attenuation: f32,
-    iso_threshold: f32,
-    use_colormap: bool,
-    debug_mode: u32,
 }
 
-volume_constructors!(Volume, Mip {
-    density_scale: 0.01,
-    early_exit_alpha: 0.90,
-    attenuation: 0.0,
-    iso_threshold: 0.5,
-    use_colormap: false,
-    debug_mode: 0,
-});
+volume_constructors!(Volume, RayMode::Image(VolumeRendering::default()));
 
 impl Volume {
-    /// "translucent", "mip" (the default), "minip", "average" or "iso".
-    pub fn set_rendering(&mut self, name: &str) -> Result<(), String> {
-        self.core.mode = match name {
-            "translucent" => VolumeRenderMode::Translucent,
-            "mip" => VolumeRenderMode::Mip,
-            "minip" => VolumeRenderMode::Minip,
-            "average" => VolumeRenderMode::Average,
-            "iso" => VolumeRenderMode::Iso,
-            other => return Err(format!(
-                "rendering must be 'translucent', 'mip', 'minip', 'average' or 'iso', not '{other}'"
-            )),
-        };
-        Ok(())
+    /// Tiles stay loaded. The settings of the rendering it had before are gone.
+    pub fn set_rendering(&mut self, rendering: VolumeRendering) {
+        self.core.mode = RayMode::Image(rendering);
     }
-
-    /// See [`DirectVolume::set_density_scale`].
-    pub fn set_density_scale(&mut self, scale: f32) { self.density_scale = scale; }
-
-    /// See [`DirectVolume::set_early_exit_alpha`].
-    pub fn set_early_exit_alpha(&mut self, alpha: f32) { self.early_exit_alpha = alpha.clamp(0.0, 1.0); }
-
-    /// See [`MipVolume::set_attenuation`].
-    pub fn set_attenuation(&mut self, attenuation: f32) { self.attenuation = attenuation.max(0.0); }
-
-    /// See [`IsosurfaceVolume::set_iso_threshold`].
-    pub fn set_iso_threshold(&mut self, threshold: f32) { self.iso_threshold = threshold.clamp(0.0, 1.0); }
-
-    /// See [`IsosurfaceVolume::set_use_colormap`].
-    pub fn set_use_colormap(&mut self, enabled: bool) { self.use_colormap = enabled; }
-
-    /// See [`DirectVolume::set_debug_mode`].
-    pub fn set_debug_mode(&mut self, enabled: bool) { self.debug_mode = enabled as u32; }
 }
 
 impl_common_volume_methods!(Volume);
-impl_volume_visual!(Volume, |me| VolumeUniformExtras {
-    density_scale: me.density_scale,
-    early_exit_alpha: me.early_exit_alpha,
-    attenuation: me.attenuation,
-    iso_threshold: me.iso_threshold,
-    iso_colormap: me.use_colormap,
-    debug_mode: me.debug_mode,
-});
+impl_volume_visual!(Volume);
 
 // ────────────────────────────────────────────────────────────────────────────
 
@@ -923,7 +772,7 @@ pub struct LabelVolume {
     core: VolumeCore,
 }
 
-volume_constructors!(LabelVolume, LabelIso {});
+volume_constructors!(LabelVolume, RayMode::Labels);
 
 impl LabelVolume {
     /// Reshuffle the label→color mapping (napari "shuffle colors").
@@ -934,7 +783,7 @@ impl LabelVolume {
 }
 
 impl_common_volume_methods!(LabelVolume);
-impl_volume_visual!(LabelVolume, |_me| VolumeUniformExtras::default());
+impl_volume_visual!(LabelVolume);
 
 #[cfg(test)]
 mod tests {

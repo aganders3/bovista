@@ -39,7 +39,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use bovista::visual::CameraInfo;
-use bovista::{Camera, ProjectionMode, Renderer, Scene, Volume};
+use bovista::{Camera, ProjectionMode, Renderer, Scene, Volume, VolumeRendering};
 
 // Shared OME-Zarr loader machinery, lifted out of this file into examples/common/
 // and dedup'd across the native examples. `loader` and `ome_zarr` are mutually
@@ -67,17 +67,6 @@ impl VolumeMode {
             "average"    => Some(Self::Average),
             "iso" | "isosurface" => Some(Self::Iso),
             _ => None,
-        }
-    }
-
-    /// What bovista calls it.
-    fn rendering(self) -> &'static str {
-        match self {
-            Self::Direct => "translucent",
-            Self::Mip => "mip",
-            Self::Minip => "minip",
-            Self::Average => "average",
-            Self::Iso => "iso",
         }
     }
 }
@@ -251,9 +240,15 @@ fn main() {
         renderer.camera_bind_group_layout(),
         setup.lods.clone(), cache_capacity as usize, atlas_count,
     );
-    volume.set_rendering(mode.rendering()).unwrap();
-    volume.set_attenuation(mip_attenuation);
-    volume.set_iso_threshold(iso_threshold);
+    let rendering = move |density_scale: f32| match mode {
+        VolumeMode::Direct => VolumeRendering::Translucent {
+            density_scale, early_exit_alpha: VolumeRendering::DEFAULT_EARLY_EXIT_ALPHA, debug: None,
+        },
+        VolumeMode::Mip => VolumeRendering::Mip { attenuation: mip_attenuation },
+        VolumeMode::Minip => VolumeRendering::Minip,
+        VolumeMode::Average => VolumeRendering::Average,
+        VolumeMode::Iso => VolumeRendering::Iso { threshold: iso_threshold, use_colormap: false },
+    };
     println!(
         "[orbit] render mode: {:?} (--attenuation={} --iso-threshold={})",
         mode, mip_attenuation, iso_threshold,
@@ -391,8 +386,7 @@ fn main() {
         {
             let mut v = volume_arc.lock().unwrap();
             v.set_contrast_limits(view_state.contrast_min(), view_state.contrast_max());
-            // No-op on modes that don't use density (MIP / minIP / Average / Iso).
-            v.set_density_scale(base_density * view_state.density_mult());
+            v.set_rendering(rendering(base_density * view_state.density_mult()));
             v.set_lod_bias(view_state.lod_bias());
             let gen = view_state.t_generation();
             if gen != last_t_gen {

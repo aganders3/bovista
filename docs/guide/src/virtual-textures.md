@@ -2,7 +2,7 @@
 
 Volumetric datasets routinely dwarf VRAM — light-sheet and whole-brain imaging reach tens of terabytes, and 4D time-series go further. Bovista renders them by streaming through a **virtual texture**: the volume is divided into tiles at multiple LOD levels, and only the visible ones — typically tens resident out of millions virtual — ever reach the GPU. VRAM stays fixed (a bounded atlas with LRU eviction) regardless of dataset size, so terabyte-scale data renders interactively straight from remote storage (S3 / Zarr / HTTP).
 
-This back-end (`src/visuals/virtual_texture.rs`) is shared by `Image` (slice rendering) and the volume visuals (`DirectVolume`, `MipVolume`, `MinipVolume`, `AverageVolume`, `IsosurfaceVolume`). `Points`, `Lines`, and `Custom` visuals don't use it.
+This back-end (`src/visuals/virtual_texture.rs`) is shared by `Image` (slice rendering) and the volume visuals (`Volume`, `LabelVolume`). `Points`, `Lines`, and `Custom` visuals don't use it.
 
 ## Atlas and Page Table
 
@@ -63,11 +63,11 @@ The web examples convert a GB budget into a tile count (`floor(budgetBytes * 0.8
 
 ## Debug Modes
 
-Both `Image` and the volume visuals support debug visualizations:
+`Image` has the first of these, with `set_debug_mode(true)`. A translucent `Volume` has all of them, as the `debug` setting of its rendering:
 
-- **LOD tint** (`set_debug_mode(true)`) — colors tiles by loaded LOD (green = finest, red = coarsest).
-- **Atlas debug** (`set_atlas_debug_mode(true)`, volume only) — bypasses the page table to sample the raw atlas, showing tile packing.
-- **Step count heatmap** (`set_step_debug_mode(true)`, volume only) — colors pixels by ray-march step count.
+- **LOD tint** (`VolumeDebug::LodTint`) — colors tiles by loaded LOD (green = finest, red = coarsest).
+- **Atlas debug** (`VolumeDebug::Atlas`) — bypasses the page table to sample the raw atlas, showing tile packing.
+- **Step count heatmap** (`VolumeDebug::Steps`) — colors pixels by ray-march step count.
 
 ## Summary
 
