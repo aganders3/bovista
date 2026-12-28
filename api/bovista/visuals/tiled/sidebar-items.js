@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"struct":["AtlasOptions","TiledState"],"trait":["LabelColors","Tiled"]};

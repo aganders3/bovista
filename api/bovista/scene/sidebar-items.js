@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["with_visual_mut","with_visual_ref"],"struct":["Scene","Viewport"],"type":["VisualRef"]};
+window.SIDEBAR_ITEMS = {"fn":["borrow","borrow_mut","share"],"struct":["Scene","Viewport"],"type":["Shared","VisualRef"]};

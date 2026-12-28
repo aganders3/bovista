@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["atlas_format","check_color_tile","pack_exact_u16_tile","pack_exact_u8_tile","pack_f32_tile","pack_rgba8_tile","pack_rgba_f32_tile","pack_u16_label_tile","pack_u16_tile","pack_u8_label_tile","pack_u8_tile"]};
+window.SIDEBAR_ITEMS = {"fn":["atlas_format"],"struct":["TileLoader"]};

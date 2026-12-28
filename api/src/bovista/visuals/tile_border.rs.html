@@ -210,7 +210,7 @@
 <a href=#210 id=210 data-nosnippet>210</a><span class="attr">#[cfg(test)]
 <a href=#211 id=211 data-nosnippet>211</a></span><span class="kw">mod </span>tests {
 <a href=#212 id=212 data-nosnippet>212</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
-<a href=#213 id=213 data-nosnippet>213</a>    <span class="kw">use </span><span class="kw">crate</span>::packing::{pack_rgba8_tile, pack_rgba_f32_tile};
+<a href=#213 id=213 data-nosnippet>213</a>    <span class="kw">use </span><span class="kw">crate</span>::packing::half_float_colors;
 <a href=#214 id=214 data-nosnippet>214</a>    <span class="kw">use </span>wgpu::TextureFormat;
 <a href=#215 id=215 data-nosnippet>215</a>
 <a href=#216 id=216 data-nosnippet>216</a>    <span class="doccomment">/// The tile at `index` of a volume with these voxels: z * 100 + y * 10 + x.
@@ -284,11 +284,11 @@
 <a href=#284 id=284 data-nosnippet>284</a>        <span class="kw">let </span>white = [<span class="number">255u8</span>; <span class="number">4</span>];
 <a href=#285 id=285 data-nosnippet>285</a>        <span class="kw">for </span>format <span class="kw">in </span>[TextureFormat::Rgba8Unorm, TextureFormat::Rgba16Float] {
 <a href=#286 id=286 data-nosnippet>286</a>            <span class="kw">let </span>range = |colors: <span class="kw-2">&amp;</span>[[u8; <span class="number">4</span>]]| {
-<a href=#287 id=287 data-nosnippet>287</a>                <span class="kw">let </span>tile = pack_rgba8_tile(colors.as_flattened(), <span class="number">4</span>, <span class="number">1</span>, <span class="number">1</span>, colors.len() <span class="kw">as </span>u32);
-<a href=#288 id=288 data-nosnippet>288</a>                <span class="kw">let </span>floats: Vec&lt;f32&gt; = tile.data.iter().map(|<span class="kw-2">&amp;</span>v| v <span class="kw">as </span>f32 / <span class="number">255.0</span>).collect();
+<a href=#287 id=287 data-nosnippet>287</a>                <span class="kw">let </span>bytes = colors.as_flattened();
+<a href=#288 id=288 data-nosnippet>288</a>                <span class="kw">let </span>floats: Vec&lt;f32&gt; = bytes.iter().map(|<span class="kw-2">&amp;</span>v| v <span class="kw">as </span>f32 / <span class="number">255.0</span>).collect();
 <a href=#289 id=289 data-nosnippet>289</a>                <span class="kw">match </span>format {
-<a href=#290 id=290 data-nosnippet>290</a>                    TextureFormat::Rgba8Unorm =&gt; value_range(<span class="kw-2">&amp;</span>tile.data, format),
-<a href=#291 id=291 data-nosnippet>291</a>                    <span class="kw">_ </span>=&gt; value_range(<span class="kw-2">&amp;</span>pack_rgba_f32_tile(<span class="kw-2">&amp;</span>floats, <span class="number">4</span>, <span class="number">1</span>, <span class="number">1</span>, colors.len() <span class="kw">as </span>u32).data, format),
+<a href=#290 id=290 data-nosnippet>290</a>                    TextureFormat::Rgba8Unorm =&gt; value_range(bytes, format),
+<a href=#291 id=291 data-nosnippet>291</a>                    <span class="kw">_ </span>=&gt; value_range(<span class="kw-2">&amp;</span>half_float_colors(<span class="kw-2">&amp;</span>floats, <span class="number">4</span>), format),
 <a href=#292 id=292 data-nosnippet>292</a>                }
 <a href=#293 id=293 data-nosnippet>293</a>            };
 <a href=#294 id=294 data-nosnippet>294</a>            close(range(<span class="kw-2">&amp;</span>[white, [<span class="number">255</span>, <span class="number">0</span>, <span class="number">0</span>, <span class="number">255</span>]]), (<span class="number">0.2126</span>, <span class="number">1.0</span>));

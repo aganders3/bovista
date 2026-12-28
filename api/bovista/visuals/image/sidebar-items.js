@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["Image","SlicePlane"]};
+window.SIDEBAR_ITEMS = {"struct":["Image","Slice","SlicePlane"],"trait":["Sliced"]};

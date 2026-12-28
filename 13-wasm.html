@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-b5ae3d9a.js";
+            window.path_to_searchindex_js = "searchindex-b0ff5e4d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -192,7 +192,7 @@ const viewer = await Viewer.new('canvas');  // the id of a &lt;canvas&gt;
 <ul>
 <li><strong>Arrays are flat typed arrays.</strong> Methods that need a shape take it as numbers after the data.</li>
 <li><strong><code>Viewer.new()</code> is async</strong> and takes the id of a canvas. Python makes a viewer first, and then initializes it.</li>
-<li><strong>Adding visuals:</strong> there’s a method for each type, such as <code>viewer.addImage(image)</code>. All but <code>Points</code> and <code>Lines</code> also have <code>visual.addTo(viewer, viewport)</code>.</li>
+<li><strong>Adding visuals:</strong> it’s the visual that has the method, <code>visual.addTo(viewer, viewport)</code>. The viewport is optional.</li>
 <li><strong><code>wantedKeys()</code></strong> returns a flat <code>Uint32Array</code>, with 6 numbers per tile.</li>
 <li><strong>One thread:</strong> use visuals from the thread that made them.</li>
 <li><strong>Memory:</strong> call <code>free()</code> on what you don’t need anymore, as WebAssembly memory isn’t always garbage collected.</li>
@@ -217,7 +217,7 @@ viewer.getCameraProjectionMode();
 viewer.setCamera(position, target, up, near, far, orthoHeight, fovY, mirrored, aspectRatio);
 
 // Scene
-viewer.addImage(image);        // and addLabels, addPoints, addLines, addVolume, addLabelVolume
+image.addTo(viewer);
 image.addTo(viewer, viewport); // in all of the canvas, or in a Uint32Array [x, y, width, height] in pixels
 viewer.visualCount();
 viewer.clearScene();
@@ -227,7 +227,6 @@ viewer.setBackgroundColor(r, g, b);  // 0–1
 viewer.renderFrame();                // from requestAnimationFrame
 viewer.resize(width, height);        // when the canvas changes size
 </code></pre>
-<p><code>Markers</code>, <code>Segments</code>, <code>Mesh</code> and <code>Sprites</code> only have <code>addTo</code>. <code>Points</code> and <code>Lines</code> only have <code>addPoints</code> and <code>addLines</code>.</p>
 <h2 id="levelmetadata"><a class="header" href="#levelmetadata"><code>LevelMetadata</code></a></h2>
 <pre><code class="language-javascript">const level = new LevelMetadata(
     [depth, height, width],               // voxels at this level
@@ -317,11 +316,10 @@ requestAnimationFrame(frame);
 <tr><td><code>setChunkDataF32</code></td><td><code>Float32Array</code></td><td><code>r16float</code>, <code>r32float</code>, and the others, rounded</td></tr>
 <tr><td><code>setChunkDataRgba8</code></td><td><code>Uint8Array</code>; the number of channels (3 or 4) comes after the shape</td><td><code>rgba8unorm</code></td></tr>
 <tr><td><code>setChunkDataRgbaF32</code></td><td><code>Float32Array</code>; the same</td><td><code>rgba16float</code></td></tr>
-<tr><td><code>setLabelDataU8</code>, <code>setLabelDataU16</code></td><td>IDs, for labels</td><td><code>r16float</code></td></tr>
 </tbody>
 </table>
 </div>
-<p><a href="./12-python.html#atlas-formats">Atlas formats</a> has more about them. A tile whose length doesn’t match its shape is skipped, with a warning in the console.</p>
+<p><a href="./12-python.html#atlas-formats">Atlas formats</a> has more about them. It’s an error if a tile’s length doesn’t match its shape.</p>
 <h2 id="geometry"><a class="header" href="#geometry">Geometry</a></h2>
 <p>Colors are 0–1. All but <code>Points</code> and <code>Lines</code> have an alpha, and <code>setTransform</code>, <code>setOpacity</code>, <code>setBlendMode</code>, <code>setClipPlanes</code> and <code>setScreenSpace(true)</code>, which takes positions as pixels from the top left. Their data can be replaced at any time with <code>setData</code>. The arrays are <code>Float32Array</code>, except as noted.</p>
 <pre><code class="language-javascript">const points = new Points(viewer, positions, colors);     // 3 numbers per point in both

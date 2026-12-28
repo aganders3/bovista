@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-b5ae3d9a.js";
+            window.path_to_searchindex_js = "searchindex-b0ff5e4d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -230,6 +230,7 @@ rgba = viewer.render_to_array()  # draw offscreen -&gt; numpy (height, width, 4)
 viewer.prepare()                 # update wanted_keys() without drawing
 </code></pre>
 <p>There is one camera, and its image fills every viewport. So a grid of views needs viewports of the same size, and <code>aspect_ratio</code> set to match.</p>
+<p>What visuals have in common is in base classes, for <code>isinstance</code>: <code>Visual</code>, then <code>StyledVisual</code> for all but <code>Points</code>, <code>Lines</code> and <code>Custom</code>, and of those <code>TiledVisual</code> (<code>Image</code>, <code>Labels</code>, <code>Volume</code> and <code>LabelVolume</code>; the first two are a <code>SliceVisual</code> too) and <code>GeometryVisual</code> (<code>Markers</code>, <code>Segments</code>, <code>Mesh</code> and <code>Sprites</code>).</p>
 <h2 id="levelmetadata"><a class="header" href="#levelmetadata"><code>LevelMetadata</code></a></h2>
 <p>Describes one resolution level in a multi-resolution pyramid.</p>
 <pre><code class="language-python">level = bv.LevelMetadata(
@@ -264,7 +265,7 @@ nx, ny, nz = image.set_slice_from_angles(cx, cy, cz, angle_x, angle_y, offset)
 </code></pre>
 <p>Appearance:</p>
 <pre><code class="language-python">image.set_contrast(min_val, max_val)              # 0–1, or the data's units; see Atlas formats
-image.set_colormap(rgba_array)                    # numpy (1, 256, 4) uint8; None = grayscale
+image.set_colormap(rgba_array)                    # numpy (256, 4) uint8; None = grayscale
 image.set_lod_bias(bias)                          # positive = finer LOD
 image.set_opacity(opacity)
 image.set_blend_mode(bv.BlendMode.Additive)       # see Visual System for all of them
@@ -281,7 +282,7 @@ loaded, visible = image.get_stats()               # tile counts
 <h2 id="labels"><a class="header" href="#labels"><code>Labels</code></a></h2>
 <p>A slice of a label image. It’s an <code>Image</code> in every other way, but each ID has its own color, and 0 is transparent.</p>
 <pre><code class="language-python">labels = bv.Labels(viewer, levels, max_tiles=500)
-labels.set_label_data_u16(lod, t, z, y, x, array)  # or set_label_data_u8; the IDs themselves
+labels.set_chunk_data_u16(lod, t, z, y, x, array)  # or set_chunk_data_u8; the IDs themselves
 labels.set_label_seed(0.5)                         # shuffle the colors
 labels.set_label_table(rgba_bytes)                 # or choose them: 4 bytes per ID, from 0; alpha 0 hides one
 </code></pre>

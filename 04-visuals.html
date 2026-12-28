@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-b5ae3d9a.js";
+            window.path_to_searchindex_js = "searchindex-b0ff5e4d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -239,7 +239,7 @@
 </div>
 <p>What a <code>Volume</code> looks like is a <code>VolumeRendering</code>: <code>Translucent</code>, <code>Mip</code>, <code>Minip</code>, <code>Average</code> or <code>Iso</code>. Each has only the settings that apply to it, and <code>Volume::set_rendering</code> switches between them without loading tiles again. <code>Image</code>, <code>Labels</code> and the volume visuals share the virtual texture system; see <a href="./virtual-textures.html">Virtual Textures</a>.</p>
 <h2 id="adding-a-new-visual-type"><a class="header" href="#adding-a-new-visual-type">Adding a New Visual Type</a></h2>
-<p>For a single shader, <code>Custom</code> may be enough, from Rust or Python. Otherwise, implement the <code>Visual</code> trait in Rust. Construct your struct with what <code>Renderer::device()</code>, <code>surface_format()</code> and <code>camera_bind_group_layout()</code> return. <code>bovista-core/src/visuals/primitives.rs</code>, which <code>Points</code> and <code>Lines</code> share, is the simplest example; <code>bovista-core/src/visuals/image.rs</code> shows per-frame GPU updates. All visuals share the camera bind group (<code>@group(0)</code>), which <code>Renderer</code> sets once per frame before iterating the scene.</p>
+<p>For a single shader, <code>Custom</code> may be enough, from Rust or Python. Otherwise, implement the <code>Visual</code> trait in Rust. A <code>Renderer</code> has the device, surface format and camera bind group layout to make its pipeline with. <code>bovista-core/src/visuals/primitives.rs</code>, which <code>Points</code>, <code>Lines</code> and <code>Custom</code> share, is the simplest example; <code>bovista-core/src/visuals/image.rs</code> shows per-frame GPU updates. All visuals share the camera bind group (<code>@group(0)</code>), which <code>Renderer</code> sets once per frame before iterating the scene.</p>
 
                     </main>
 

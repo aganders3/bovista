@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["Symbol"],"struct":["Marker","Markers","Mesh","MeshVertex","Segment","Segments","Sprite","Sprites"]};
+window.SIDEBAR_ITEMS = {"enum":["Symbol"],"struct":["Marker","Markers","Mesh","MeshVertex","Segment","Segments","Sprite","Sprites"],"trait":["Geometry"]};

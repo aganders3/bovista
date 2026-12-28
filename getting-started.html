@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-b5ae3d9a.js";
+            window.path_to_searchindex_js = "searchindex-b0ff5e4d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -217,7 +217,7 @@ const viewer = await Viewer.new('canvas');  // the id of a &lt;canvas&gt;
 const n = 1000;
 const positions = new Float32Array(3 * n).map(() =&gt; 2 * Math.random() - 1);
 const colors = new Float32Array(3 * n).map(() =&gt; Math.random());
-viewer.addPoints(new Points(viewer, positions, colors));
+new Points(viewer, positions, colors).addTo(viewer);
 viewer.renderFrame();
 </code></pre>
 <p>Types for TypeScript are included. See the <a href="./13-wasm.html">JavaScript API</a>, which also says which browsers will do.</p>

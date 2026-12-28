@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-b5ae3d9a.js";
+            window.path_to_searchindex_js = "searchindex-b0ff5e4d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -269,7 +269,7 @@ const viewer = await Viewer.new('canvas');  // the id of a &lt;canvas&gt;
 const n = 1000;
 const positions = new Float32Array(3 * n).map(() =&gt; 2 * Math.random() - 1);
 const colors = new Float32Array(3 * n).map(() =&gt; Math.random());
-viewer.addPoints(new Points(viewer, positions, colors));
+new Points(viewer, positions, colors).addTo(viewer);
 viewer.renderFrame();
 </code></pre>
 <p>Types for TypeScript are included. See the <a href="#javascript-api">JavaScript API</a>, which also says which browsers will do.</p>
@@ -572,7 +572,7 @@ as textures.</p>
 </div>
 <p>What a <code>Volume</code> looks like is a <code>VolumeRendering</code>: <code>Translucent</code>, <code>Mip</code>, <code>Minip</code>, <code>Average</code> or <code>Iso</code>. Each has only the settings that apply to it, and <code>Volume::set_rendering</code> switches between them without loading tiles again. <code>Image</code>, <code>Labels</code> and the volume visuals share the virtual texture system; see <a href="#virtual-textures">Virtual Textures</a>.</p>
 <h2 id="adding-a-new-visual-type"><a class="header" href="#adding-a-new-visual-type">Adding a New Visual Type</a></h2>
-<p>For a single shader, <code>Custom</code> may be enough, from Rust or Python. Otherwise, implement the <code>Visual</code> trait in Rust. Construct your struct with what <code>Renderer::device()</code>, <code>surface_format()</code> and <code>camera_bind_group_layout()</code> return. <code>bovista-core/src/visuals/primitives.rs</code>, which <code>Points</code> and <code>Lines</code> share, is the simplest example; <code>bovista-core/src/visuals/image.rs</code> shows per-frame GPU updates. All visuals share the camera bind group (<code>@group(0)</code>), which <code>Renderer</code> sets once per frame before iterating the scene.</p>
+<p>For a single shader, <code>Custom</code> may be enough, from Rust or Python. Otherwise, implement the <code>Visual</code> trait in Rust. A <code>Renderer</code> has the device, surface format and camera bind group layout to make its pipeline with. <code>bovista-core/src/visuals/primitives.rs</code>, which <code>Points</code>, <code>Lines</code> and <code>Custom</code> share, is the simplest example; <code>bovista-core/src/visuals/image.rs</code> shows per-frame GPU updates. All visuals share the camera bind group (<code>@group(0)</code>), which <code>Renderer</code> sets once per frame before iterating the scene.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="virtual-textures"><a class="header" href="#virtual-textures">Virtual Textures</a></h1>
 <p>Volumetric datasets routinely dwarf VRAM — light-sheet and whole-brain imaging reach tens of terabytes, and 4D time-series go further. Bovista renders them by streaming through a <strong>virtual texture</strong>: the volume is divided into tiles at multiple LOD levels, and only the visible ones — typically hundreds out of millions — ever reach the GPU. The atlas has a fixed size, whatever that of the dataset, and evicts what was used the longest ago, so terabyte-scale data renders interactively straight from remote storage (S3 / Zarr / HTTP).</p>
@@ -744,6 +744,7 @@ rgba = viewer.render_to_array()  # draw offscreen -&gt; numpy (height, width, 4)
 viewer.prepare()                 # update wanted_keys() without drawing
 </code></pre>
 <p>There is one camera, and its image fills every viewport. So a grid of views needs viewports of the same size, and <code>aspect_ratio</code> set to match.</p>
+<p>What visuals have in common is in base classes, for <code>isinstance</code>: <code>Visual</code>, then <code>StyledVisual</code> for all but <code>Points</code>, <code>Lines</code> and <code>Custom</code>, and of those <code>TiledVisual</code> (<code>Image</code>, <code>Labels</code>, <code>Volume</code> and <code>LabelVolume</code>; the first two are a <code>SliceVisual</code> too) and <code>GeometryVisual</code> (<code>Markers</code>, <code>Segments</code>, <code>Mesh</code> and <code>Sprites</code>).</p>
 <h2 id="levelmetadata"><a class="header" href="#levelmetadata"><code>LevelMetadata</code></a></h2>
 <p>Describes one resolution level in a multi-resolution pyramid.</p>
 <pre><code class="language-python">level = bv.LevelMetadata(
@@ -778,7 +779,7 @@ nx, ny, nz = image.set_slice_from_angles(cx, cy, cz, angle_x, angle_y, offset)
 </code></pre>
 <p>Appearance:</p>
 <pre><code class="language-python">image.set_contrast(min_val, max_val)              # 0–1, or the data's units; see Atlas formats
-image.set_colormap(rgba_array)                    # numpy (1, 256, 4) uint8; None = grayscale
+image.set_colormap(rgba_array)                    # numpy (256, 4) uint8; None = grayscale
 image.set_lod_bias(bias)                          # positive = finer LOD
 image.set_opacity(opacity)
 image.set_blend_mode(bv.BlendMode.Additive)       # see Visual System for all of them
@@ -795,7 +796,7 @@ loaded, visible = image.get_stats()               # tile counts
 <h2 id="labels"><a class="header" href="#labels"><code>Labels</code></a></h2>
 <p>A slice of a label image. It’s an <code>Image</code> in every other way, but each ID has its own color, and 0 is transparent.</p>
 <pre><code class="language-python">labels = bv.Labels(viewer, levels, max_tiles=500)
-labels.set_label_data_u16(lod, t, z, y, x, array)  # or set_label_data_u8; the IDs themselves
+labels.set_chunk_data_u16(lod, t, z, y, x, array)  # or set_chunk_data_u8; the IDs themselves
 labels.set_label_seed(0.5)                         # shuffle the colors
 labels.set_label_table(rgba_bytes)                 # or choose them: 4 bytes per ID, from 0; alpha 0 hides one
 </code></pre>
@@ -996,7 +997,7 @@ const viewer = await Viewer.new('canvas');  // the id of a &lt;canvas&gt;
 <ul>
 <li><strong>Arrays are flat typed arrays.</strong> Methods that need a shape take it as numbers after the data.</li>
 <li><strong><code>Viewer.new()</code> is async</strong> and takes the id of a canvas. Python makes a viewer first, and then initializes it.</li>
-<li><strong>Adding visuals:</strong> there’s a method for each type, such as <code>viewer.addImage(image)</code>. All but <code>Points</code> and <code>Lines</code> also have <code>visual.addTo(viewer, viewport)</code>.</li>
+<li><strong>Adding visuals:</strong> it’s the visual that has the method, <code>visual.addTo(viewer, viewport)</code>. The viewport is optional.</li>
 <li><strong><code>wantedKeys()</code></strong> returns a flat <code>Uint32Array</code>, with 6 numbers per tile.</li>
 <li><strong>One thread:</strong> use visuals from the thread that made them.</li>
 <li><strong>Memory:</strong> call <code>free()</code> on what you don’t need anymore, as WebAssembly memory isn’t always garbage collected.</li>
@@ -1021,7 +1022,7 @@ viewer.getCameraProjectionMode();
 viewer.setCamera(position, target, up, near, far, orthoHeight, fovY, mirrored, aspectRatio);
 
 // Scene
-viewer.addImage(image);        // and addLabels, addPoints, addLines, addVolume, addLabelVolume
+image.addTo(viewer);
 image.addTo(viewer, viewport); // in all of the canvas, or in a Uint32Array [x, y, width, height] in pixels
 viewer.visualCount();
 viewer.clearScene();
@@ -1031,7 +1032,6 @@ viewer.setBackgroundColor(r, g, b);  // 0–1
 viewer.renderFrame();                // from requestAnimationFrame
 viewer.resize(width, height);        // when the canvas changes size
 </code></pre>
-<p><code>Markers</code>, <code>Segments</code>, <code>Mesh</code> and <code>Sprites</code> only have <code>addTo</code>. <code>Points</code> and <code>Lines</code> only have <code>addPoints</code> and <code>addLines</code>.</p>
 <h2 id="levelmetadata-1"><a class="header" href="#levelmetadata-1"><code>LevelMetadata</code></a></h2>
 <pre><code class="language-javascript">const level = new LevelMetadata(
     [depth, height, width],               // voxels at this level
@@ -1121,11 +1121,10 @@ requestAnimationFrame(frame);
 <tr><td><code>setChunkDataF32</code></td><td><code>Float32Array</code></td><td><code>r16float</code>, <code>r32float</code>, and the others, rounded</td></tr>
 <tr><td><code>setChunkDataRgba8</code></td><td><code>Uint8Array</code>; the number of channels (3 or 4) comes after the shape</td><td><code>rgba8unorm</code></td></tr>
 <tr><td><code>setChunkDataRgbaF32</code></td><td><code>Float32Array</code>; the same</td><td><code>rgba16float</code></td></tr>
-<tr><td><code>setLabelDataU8</code>, <code>setLabelDataU16</code></td><td>IDs, for labels</td><td><code>r16float</code></td></tr>
 </tbody>
 </table>
 </div>
-<p><a href="#atlas-formats">Atlas formats</a> has more about them. A tile whose length doesn’t match its shape is skipped, with a warning in the console.</p>
+<p><a href="#atlas-formats">Atlas formats</a> has more about them. It’s an error if a tile’s length doesn’t match its shape.</p>
 <h2 id="geometry"><a class="header" href="#geometry">Geometry</a></h2>
 <p>Colors are 0–1. All but <code>Points</code> and <code>Lines</code> have an alpha, and <code>setTransform</code>, <code>setOpacity</code>, <code>setBlendMode</code>, <code>setClipPlanes</code> and <code>setScreenSpace(true)</code>, which takes positions as pixels from the top left. Their data can be replaced at any time with <code>setData</code>. The arrays are <code>Float32Array</code>, except as noted.</p>
 <pre><code class="language-javascript">const points = new Points(viewer, positions, colors);     // 3 numbers per point in both
@@ -1183,7 +1182,6 @@ it in; just don't delete it.
 <tr><td><code>bovista-core/</code></td><td>The renderer: the crate <code>bovista</code></td></tr>
 <tr><td><code>bovista-py/</code></td><td>The Python package <code>bovista</code>, with <a href="https://pyo3.rs">PyO3</a> and maturin. Its <code>pyproject.toml</code> is in the root</td></tr>
 <tr><td><code>bovista-wasm/</code></td><td>The npm package <code>bovista</code>, with <a href="https://wasm-bindgen.github.io/wasm-bindgen/">wasm-bindgen</a></td></tr>
-<tr><td><code>bovista-codegen/</code></td><td>Macros that both use, for methods that only pass their arguments on</td></tr>
 <tr><td><code>napari-bovista/</code></td><td>The napari plugin and renderer, in Python. The page is in its <code>web-ui/</code></td></tr>
 <tr><td><code>examples/</code></td><td>Apps for Python, browsers and Rust</td></tr>
 <tr><td><code>docs/guide/</code></td><td>This guide</td></tr>
@@ -1191,7 +1189,8 @@ it in; just don't delete it.
 </table>
 </div>
 <p>The core knows nothing of Python or browsers. Code that prepares data for it, like <code>packing.rs</code>, is there too, so that the bindings behave the same.</p>
-<p>A visual is shared with the scene as <code>Arc&lt;Mutex&lt;dyn Visual&gt;&gt;</code>, or as <code>Rc&lt;RefCell&lt;dyn Visual&gt;&gt;</code> in browsers, which have one thread. That’s what <code>bovista::scene::VisualRef</code> is.</p>
+<p>What visuals have in common is in traits: <code>Visual</code>, <code>Styled</code>, <code>Tiled</code>, <code>Sliced</code>, <code>LabelColors</code> and <code>Geometry</code>. In Python, each of them but <code>LabelColors</code> is a base class; in <code>bovista-wasm</code>, which can’t have those, each is a macro that gives a class its methods. So a method that several visuals have is written once in each of the three places.</p>
+<p>A visual is shared with the scene as <code>Arc&lt;Mutex&lt;dyn Visual&gt;&gt;</code>, or as <code>Rc&lt;RefCell&lt;dyn Visual&gt;&gt;</code> in browsers, which have one thread. That’s what <code>bovista::scene::VisualRef</code> is; <code>share</code> makes one.</p>
 <h2 id="what-you-need"><a class="header" href="#what-you-need">What you need</a></h2>
 <ul>
 <li><a href="https://rustup.rs">Rust</a>, stable</li>
