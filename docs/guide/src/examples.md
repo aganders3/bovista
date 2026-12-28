@@ -7,7 +7,7 @@ Two browser demos run bovista live against remote OME-Zarr datasets. Each demo's
 An arbitrary-orientation cross-section through a volume.
 
 <div class="live-demo-container">
-<iframe src="examples/live/slice_renderer/" title="Slice Renderer — live demo"></iframe>
+<iframe src="examples/live/slice_renderer/web/" title="Slice Renderer — live demo"></iframe>
 <div class="live-demo-links">
 <a href="https://github.com/aganders3/bovista/tree/main/examples/slice_renderer">Source &amp; README →</a>
 </div>
@@ -18,7 +18,7 @@ An arbitrary-orientation cross-section through a volume.
 Direct volume rendering with selectable projection modes — DVR, MIP, MinIP, average, and isosurface.
 
 <div class="live-demo-container">
-<iframe src="examples/live/volume_renderer/" title="Volume Renderer — live demo"></iframe>
+<iframe src="examples/live/volume_renderer/web/" title="Volume Renderer — live demo"></iframe>
 <div class="live-demo-links">
 <a href="https://github.com/aganders3/bovista/tree/main/examples/volume_renderer">Source &amp; README →</a>
 </div>

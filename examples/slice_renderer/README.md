@@ -19,7 +19,7 @@ Renders an arbitrary-orientation cross-section through a remote OME-Zarr volume 
 | Right-drag ↕ | Rotate the slice, about Y or with Shift about X |
 | Middle-drag | Contrast: ↔ moves the window, ↕ changes its width |
 | Scroll | Zoom |
-| D | Tint tiles by level. In Python, that's a button |
+| D | Tint tiles by level. In Python, that's a checkbox |
 
 Perspective or orthographic, and the LOD bias, are in the window or page. In Rust, they're P and `[` / `]`, and R resets the slice and contrast.
 

@@ -2,9 +2,9 @@
 """
 OME-Zarr Volume Renderer
 
-Demonstrates direct volume rendering (DVR) of multi-resolution OME-Zarr
-datasets with bovista.Volume. What it looks like is one of these, which can change
-while it's shown, without loading anything again:
+Demonstrates bovista.Volume: ray marching through a volume that's streamed from a server.
+What it looks like is one of these, which can change while it's shown, without loading
+anything again:
 
     volume.set_rendering(bv.Translucent(density_scale=..., debug=...))
     volume.set_rendering(bv.Mip(attenuation=...))
@@ -14,591 +14,180 @@ while it's shown, without loading anything again:
 """
 
 import sys
-import math
-import numpy as np
-from concurrent.futures import ThreadPoolExecutor
-from threading import Lock
-import threading
-from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
-                             QHBoxLayout, QPushButton, QLabel, QSlider, QComboBox,
-                             QSizePolicy)
+from pathlib import Path
+
 from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtWidgets import (
+    QApplication, QComboBox, QGridLayout, QLabel, QMainWindow, QPushButton, QSlider, QVBoxLayout, QWidget,
+)
 
 import bovista as bv
-import zarr
 
-# Logical atlas tile size (z, y, x), uniform across all LOD levels and
-# decoupled from the dataset's on-disk chunk shape. See chunk_shape below.
-LOGICAL_TILE = (64, 64, 64)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "common" / "python"))
+from dataset_picker import DatasetPicker
+from tile_loader import TileLoader
+from viewer_widget import ViewerWidget
+
+TILE_MEMORY = 2 * 1024**3
+
+DEBUG_VIEWS = {
+    "Off": None,
+    "Tint by level": bv.VolumeDebug.LodTint,
+    "Atlas": bv.VolumeDebug.Atlas,
+    "Number of steps": bv.VolumeDebug.Steps,
+}
 
 
-class ViewerWidget(QWidget):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        # Minimum is small enough to let the window shrink; the canvas
-        # actively claims any remaining vertical space via the Expanding
-        # size policy so resizing the QMainWindow grows the viewer rather
-        # than the control rows.
-        self.setMinimumSize(320, 240)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.viewer = bv.Viewer(800, 600)
-        self._initialized = False
-        self._setup_callbacks = []
-        self._volume = None
+class Slider:
+    """A slider with its name and value. The slider counts in steps of `1 / scale`."""
 
-        self.setMouseTracking(True)
-        self.left_pressed = False
-        self.last_x = 0
-        self.last_y = 0
+    def __init__(self, grid, row, column, name, low, high, value, scale, on_change):
+        self.scale = scale
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.setRange(low, high)
+        self.slider.setValue(value)
+        self.label = QLabel()
+        self.widgets = [QLabel(name), self.slider, self.label]
+        for i, widget in enumerate(self.widgets):
+            grid.addWidget(widget, row, column + i)
+        self.slider.valueChanged.connect(self._show_value)
+        self.slider.valueChanged.connect(on_change)
+        self._show_value()
 
-        self.volume_scale = 1.0
+    @property
+    def value(self):
+        return self.slider.value() / self.scale
 
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self._render)
-        self.timer.start(16)
+    def set_value(self, value):
+        self.slider.setValue(round(value * self.scale))
 
-    def showEvent(self, event):
-        super().showEvent(event)
-        if not self._initialized:
-            try:
-                handle = int(self.winId())
-                size = self.size()
-                self.viewer.initialize_with_window(handle, size.width(), size.height())
-                self._initialized = True
-                for cb in self._setup_callbacks:
-                    cb(self.viewer)
-                self._setup_callbacks.clear()
-            except Exception as e:
-                print(f"Init error: {e}")
+    def set_visible(self, visible):
+        for widget in self.widgets:
+            widget.setVisible(visible)
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if self._initialized:
-            size = event.size()
-            self.viewer.resize(size.width(), size.height())
-
-    def _render(self):
-        if self._initialized:
-            try:
-                self.viewer.render_frame()
-            except Exception as e:
-                print(f"Render error: {e}")
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.left_pressed = True
-        self.last_x = event.position().x()
-        self.last_y = event.position().y()
-
-    def mouseReleaseEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.left_pressed = False
-
-    def mouseMoveEvent(self, event):
-        dx = event.position().x() - self.last_x
-        dy = event.position().y() - self.last_y
-        if self.left_pressed and self._initialized:
-            self.viewer.orbit_camera(dx * 0.005, dy * 0.005)
-        self.last_x = event.position().x()
-        self.last_y = event.position().y()
-
-    def wheelEvent(self, event):
-        if self._initialized:
-            self.viewer.zoom_camera(-event.angleDelta().y())
-
-    def on_ready(self, callback):
-        if self._initialized:
-            callback(self.viewer)
-        else:
-            self._setup_callbacks.append(callback)
+    def _show_value(self):
+        self.label.setText(f"{self.value:g}")
 
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("OME-Zarr Volume Renderer")
-        self.setGeometry(100, 100, 1024, 820)
+        self.resize(1024, 820)
+        self.volume = None
+        self.loader = None
+        self.voxel_density = 1.0
+        self.suggested_contrast = (0.0, 1.0)
 
+        self.picker = DatasetPicker()
+        self.picker.opened.connect(self.show_dataset)
+        self.viewer_widget = ViewerWidget()
+
+        grid = QGridLayout()
+        self.mode = QComboBox()
+        for label in ("Translucent", "MIP", "minIP", "Average", "Isosurface"):
+            self.mode.addItem(label)
+        self.debug = QComboBox()
+        self.debug.addItems(DEBUG_VIEWS)
+        self.debug_label = QLabel("Debug")
+        for column, widget in enumerate((QLabel("Mode"), self.mode)):
+            grid.addWidget(widget, 0, column)
+        for column, widget in enumerate((self.debug_label, self.debug)):
+            grid.addWidget(widget, 0, 3 + column)
+
+        change = self.apply_settings
+        self.lod_bias = Slider(grid, 1, 0, "LOD bias", -50, 50, 0, 10, change)
+        self.step = Slider(grid, 1, 3, "Step (voxels)", 2, 30, 10, 10, change)
+        self.low = Slider(grid, 2, 0, "Contrast min", 0, 1000, 0, 1000, change)
+        self.high = Slider(grid, 2, 3, "Contrast max", 0, 1000, 1000, 1000, change)
+        # Those of one mode each, in the same place
+        self.density = Slider(grid, 3, 0, "Density (10^x)", -20, 20, 0, 10, change)
+        self.attenuation = Slider(grid, 3, 0, "Attenuation", 0, 100, 0, 10, change)
+        self.threshold = Slider(grid, 3, 0, "Threshold", 1, 999, 500, 1000, change)
+        auto = QPushButton("Auto contrast")
+        auto.clicked.connect(self.auto_contrast)
+        grid.addWidget(auto, 3, 4)
+        self.mode.currentIndexChanged.connect(change)
+        self.debug.currentIndexChanged.connect(change)
+
+        self.status_label = QLabel("Select a dataset and click Load")
+        self.picker.status.connect(self.status_label.setText)
+        self.stats_label = QLabel()
         central = QWidget()
         self.setCentralWidget(central)
         layout = QVBoxLayout(central)
-
-        self.datasets = {
-            "Beechnut - CT scan": ("https://ome-zarr-scivis.s3.us-east-1.amazonaws.com/v0.5/96x2/beechnut.ome.zarr", 0.06),
-            "Pawpawsaurus - CT scan fossil": ("https://ome-zarr-scivis.s3.us-east-1.amazonaws.com/v0.5/96x2/pawpawsaurus.ome.zarr", 700.0),
-            "Marmoset Neurons - 3D microscopy": ("https://ome-zarr-scivis.s3.us-east-1.amazonaws.com/v0.5/96x2/marmoset_neurons.ome.zarr", 400.0),
-            "Platybrowser - Embryo, 10 LODs": ("https://s3.embl.de/i2k-2020/platy-raw.ome.zarr", 300.0),
-        }
-
-        # Dataset row
-        ds_row = QHBoxLayout()
-        ds_row.addWidget(QLabel("Dataset:"))
-        self.dataset_combo = QComboBox()
-        for name in self.datasets:
-            self.dataset_combo.addItem(name)
-        ds_row.addWidget(self.dataset_combo)
-        self.load_button = QPushButton("Load")
-        self.load_button.clicked.connect(self.load_zarr)
-        ds_row.addWidget(self.load_button)
-        layout.addLayout(ds_row)
-
-        # Viewer
-        self.viewer_widget = ViewerWidget()
-        # stretch=1 → the viewer absorbs all extra vertical space; the
-        # control rows below stay at their natural fixed height.
+        layout.addWidget(self.picker)
         layout.addWidget(self.viewer_widget, 1)
-
-        # Row 1: LOD bias, density, step, debug
-        ctrl1 = QHBoxLayout()
-
-        ctrl1.addWidget(QLabel("LOD Bias:"))
-        self.lod_slider = QSlider(Qt.Orientation.Horizontal)
-        self.lod_slider.setRange(-50, 50)
-        self.lod_slider.setValue(0)
-        self.lod_slider.setFixedWidth(100)
-        self.lod_slider.valueChanged.connect(self._update_lod_bias)
-        ctrl1.addWidget(self.lod_slider)
-        self.lod_label = QLabel("0.0")
-        self.lod_label.setFixedWidth(32)
-        ctrl1.addWidget(self.lod_label)
-
-        ctrl1.addWidget(QLabel("  Density:"))
-        self.density_slider = QSlider(Qt.Orientation.Horizontal)
-        self.density_slider.setRange(-20, 20)
-        self.density_slider.setValue(0)
-        self.density_slider.setFixedWidth(100)
-        self.density_slider.valueChanged.connect(self._update_rendering)
-        ctrl1.addWidget(self.density_slider)
-        self.density_label = QLabel("1.00×")
-        self.density_label.setFixedWidth(44)
-        ctrl1.addWidget(self.density_label)
-
-        ctrl1.addWidget(QLabel("  Step:"))
-        self.step_slider = QSlider(Qt.Orientation.Horizontal)
-        self.step_slider.setRange(2, 30)   # 0.2 – 3.0 voxels, ×0.1
-        self.step_slider.setValue(10)       # default 1.0
-        self.step_slider.setFixedWidth(80)
-        self.step_slider.valueChanged.connect(self._update_step)
-        ctrl1.addWidget(self.step_slider)
-        self.step_label = QLabel("1.0")
-        self.step_label.setFixedWidth(28)
-        ctrl1.addWidget(self.step_label)
-
-        ctrl1.addWidget(QLabel("  Mode:"))
-        self.mode_combo = QComboBox()
-        for label, mode in [("Direct (DVR)", "direct"), ("MIP", "mip"), ("minIP", "minip"),
-                            ("Average", "average"), ("Isosurface", "iso")]:
-            self.mode_combo.addItem(label, mode)
-        self.mode_combo.currentIndexChanged.connect(self._switch_mode)
-        ctrl1.addWidget(self.mode_combo)
-
-        ctrl1.addStretch()
-
-        self.debug_combo = QComboBox()
-        self.debug_combo.addItems(["Debug: Off", "Debug: LOD tint", "Debug: Atlas", "Debug: Steps"])
-        self.debug_combo.currentIndexChanged.connect(self._update_rendering)
-        ctrl1.addWidget(self.debug_combo)
-
-        layout.addLayout(ctrl1)
-
-        # Row 1b: mode-specific sliders (shown only when the active mode uses them).
-        ctrl1b = QHBoxLayout()
-        self.atten_label = QLabel("Attenuation:")
-        ctrl1b.addWidget(self.atten_label)
-        self.atten_slider = QSlider(Qt.Orientation.Horizontal)
-        self.atten_slider.setRange(0, 100)    # 0.0 – 10.0
-        self.atten_slider.setValue(0)
-        self.atten_slider.setFixedWidth(100)
-        self.atten_slider.valueChanged.connect(self._update_rendering)
-        ctrl1b.addWidget(self.atten_slider)
-        self.atten_value = QLabel("0.0")
-        self.atten_value.setFixedWidth(32)
-        ctrl1b.addWidget(self.atten_value)
-
-        self.iso_label = QLabel("  Iso Threshold:")
-        ctrl1b.addWidget(self.iso_label)
-        self.iso_slider = QSlider(Qt.Orientation.Horizontal)
-        self.iso_slider.setRange(1, 999)      # 0.001 – 0.999
-        self.iso_slider.setValue(500)
-        self.iso_slider.setFixedWidth(100)
-        self.iso_slider.valueChanged.connect(self._update_rendering)
-        ctrl1b.addWidget(self.iso_slider)
-        self.iso_value = QLabel("0.500")
-        self.iso_value.setFixedWidth(40)
-        ctrl1b.addWidget(self.iso_value)
-
-        ctrl1b.addStretch()
-        layout.addLayout(ctrl1b)
-        self._apply_mode_caps()
-
-        # Row 2: contrast floor / ceiling / auto
-        ctrl2 = QHBoxLayout()
-
-        ctrl2.addWidget(QLabel("Floor:"))
-        self.floor_slider = QSlider(Qt.Orientation.Horizontal)
-        self.floor_slider.setRange(0, 1000)
-        self.floor_slider.setValue(0)
-        self.floor_slider.setFixedWidth(120)
-        self.floor_slider.valueChanged.connect(self._update_contrast)
-        ctrl2.addWidget(self.floor_slider)
-        self.floor_label = QLabel("0.000")
-        self.floor_label.setFixedWidth(40)
-        ctrl2.addWidget(self.floor_label)
-
-        ctrl2.addWidget(QLabel("  Ceiling:"))
-        self.ceiling_slider = QSlider(Qt.Orientation.Horizontal)
-        self.ceiling_slider.setRange(0, 1000)
-        self.ceiling_slider.setValue(1000)
-        self.ceiling_slider.setFixedWidth(120)
-        self.ceiling_slider.valueChanged.connect(self._update_contrast)
-        ctrl2.addWidget(self.ceiling_slider)
-        self.ceiling_label = QLabel("1.000")
-        self.ceiling_label.setFixedWidth(40)
-        ctrl2.addWidget(self.ceiling_label)
-
-        self.auto_button = QPushButton("Auto")
-        self.auto_button.setFixedWidth(50)
-        self.auto_button.clicked.connect(self._auto_contrast)
-        ctrl2.addWidget(self.auto_button)
-
-        ctrl2.addStretch()
-        layout.addLayout(ctrl2)
-
-        layout.addWidget(QLabel("Left-drag: Orbit  |  Scroll: Zoom"))
-
-        self.status_label = QLabel("Select dataset and click Load")
+        layout.addLayout(grid)
+        layout.addWidget(QLabel("Left-drag: Orbit | Scroll: Zoom"))
         layout.addWidget(self.status_label)
+        layout.addWidget(self.stats_label)
+        self.apply_settings()
 
         self.stats_timer = QTimer()
-        self.stats_timer.timeout.connect(self._update_stats)
+        self.stats_timer.timeout.connect(self.update_stats)
         self.stats_timer.start(100)
 
-        self.executor = None
-        self.volume = None
-        self.level_info = []
-        self._base_density = 1.0
+    def show_dataset(self, dataset, contrast):
+        if self.loader:
+            self.loader.stop()
+        viewer = self.viewer_widget.viewer
+        viewer.clear_visuals()
+        self.volume = bv.Volume(viewer, dataset.levels, dataset.tiles_that_fit(TILE_MEMORY))
+        self.loader = TileLoader(self.volume, dataset.read_tile)
+        viewer.add(self.volume)
+        viewer.add(bv.Lines.axis_helper(viewer, dataset.extent * 0.3))
 
-        for w in [self.lod_slider, self.density_slider, self.step_slider, self.debug_combo,
-                  self.floor_slider, self.ceiling_slider, self.auto_button]:
-            w.setEnabled(False)
+        # Density is per unit of length. This makes it 0.5 per voxel.
+        self.voxel_density = 0.5 * max(dataset.finest_size) / dataset.extent
+        self.suggested_contrast = contrast
+        self.low.set_value(0)
+        self.high.set_value(1)
+        self.viewer_widget.frame(dataset.center, dataset.extent)
+        self.apply_settings()
+        self.status_label.setText(f"{len(dataset.levels)} levels, finest {dataset.finest_size}")
 
-    # ── loaders ───────────────────────────────────────────────────────────────
-
-    def load_zarr(self):
-        try:
-            dataset_name = self.dataset_combo.currentText()
-            url, camera_distance = self.datasets[dataset_name]
-            print(f"\n{'='*60}\nLoading: {url}\n{'='*60}")
-            self.status_label.setText("Loading...")
-            self.load_button.setEnabled(False)
-
-            try:
-                store = zarr.open_group(url, mode="r", zarr_format=3)
-            except Exception:
-                try:
-                    store = zarr.open_group(url, mode="r", zarr_format=2)
-                except Exception:
-                    store = zarr.open_group(url, mode="r")
-
-            attrs = dict(store.attrs)
-            if "ome" in attrs:
-                multiscales = attrs["ome"]["multiscales"][0]
-            else:
-                multiscales = attrs.get("multiscales", [{}])[0]
-            datasets = multiscales.get("datasets", [])
-            axes = multiscales.get("axes", [])
-            axis_names = [ax.get("name", "?") for ax in axes]
-
-            if not datasets:
-                path = "0" if "0" in store else (list(store.keys())[0] if store else "")
-                datasets = [{"path": path}]
-                axis_names = ["z", "y", "x"]
-
-            print(f"Found {len(datasets)} LOD levels, axes: {axis_names}")
-
-            spatial_map = {name: i for i, name in enumerate(axis_names) if name in ("z", "y", "x")}
-            if len(spatial_map) != 3:
-                ndim = len(store[datasets[0]["path"]].shape)
-                spatial_map = {"z": ndim - 3, "y": ndim - 2, "x": ndim - 1}
-            z_idx, y_idx, x_idx = spatial_map["z"], spatial_map["y"], spatial_map["x"]
-
-            lod_levels = []
-            lod0_spacing = None
-            for i, ds_info in enumerate(datasets):
-                path = ds_info.get("path", str(i))
-                arr = store[path]
-                volume_shape = (arr.shape[z_idx], arr.shape[y_idx], arr.shape[x_idx])
-                # Logical atlas tile, uniform across LODs and decoupled from the
-                # dataset's on-disk chunk shape — the slice read in load_chunk()
-                # assembles any region from the stored chunks. bovista's virtual
-                # texture assumes one tile size for all LODs; datasets like
-                # marmoset_neurons store a different chunk shape per level, which
-                # would otherwise break that. Tuning toward the dataset chunking
-                # reduces over-fetch but isn't required for correctness.
-                chunk_shape  = LOGICAL_TILE
-                transforms = ds_info.get("coordinateTransformations", [])
-                scale_t = next((t for t in transforms if t.get("type") == "scale"), None)
-                voxel_spacing = tuple(scale_t["scale"][i] for i in [z_idx, y_idx, x_idx]) if scale_t else (1.0, 1.0, 1.0)
-                if i == 0:
-                    lod0_spacing = voxel_spacing
-                    scale_factor = 1.0
-                else:
-                    scale_factor = max(voxel_spacing[k] / lod0_spacing[k] for k in range(3))
-
-                level = bv.LevelMetadata(
-                    volume_size=volume_shape,
-                    chunk_size=chunk_shape,
-                    voxel_size=voxel_spacing,
-                    scale_factor=scale_factor,
-                    translation=(0.0, 0.0, 0.0),
-                )
-                lod_levels.append(level)
-                print(f"  LOD {i}: {volume_shape} @ {scale_factor:.1f}×")
-
-            if not lod_levels:
-                raise ValueError("No LOD levels found in dataset!")
-
-            self.level_info = lod_levels
-
-            if self.executor:
-                self.executor.shutdown(wait=False)
-            self.executor = ThreadPoolExecutor(max_workers=8)
-
-            def load_chunk(lod, t, z, y, x):
-                try:
-                    path = datasets[lod].get("path", str(lod))
-                    arr = store[path]
-                    level = lod_levels[lod]
-                    cz, cy, cx = level.chunk_size
-                    slices = [0] * len(arr.shape)
-                    slices[z_idx] = slice(z * cz, min((z + 1) * cz, level.volume_size[0]))
-                    slices[y_idx] = slice(y * cy, min((y + 1) * cy, level.volume_size[1]))
-                    slices[x_idx] = slice(x * cx, min((x + 1) * cx, level.volume_size[2]))
-                    # This example doesn't expose t to the UI — t is always 0.
-                    data = arr[tuple(slices)]
-                    if data.dtype == np.uint8:
-                        return np.ascontiguousarray(data)
-                    elif data.dtype == np.uint16:
-                        return np.ascontiguousarray(data)
-                    elif np.issubdtype(data.dtype, np.integer):
-                        info = np.iinfo(data.dtype)
-                        data = ((data.astype(np.float32) - info.min) /
-                                (info.max - info.min) * 65535).astype(np.uint16)
-                        return np.ascontiguousarray(data)
-                    else:
-                        lo, hi = data.min(), data.max()
-                        if hi > lo:
-                            data = ((data - lo) / (hi - lo) * 65535).astype(np.uint16)
-                        else:
-                            data = np.zeros_like(data, dtype=np.uint16)
-                        return np.ascontiguousarray(data)
-                except Exception as e:
-                    print(f"Error loading chunk LOD{lod} t={t} ({z},{y},{x}): {e}")
-                    return None
-
-            # Pull-based loader. A background thread polls
-            # `volume.wanted_keys()` and dispatches fetches via the
-            # ThreadPoolExecutor; results are pushed via
-            # `set_chunk_data_u16`. Cancellation is implicit.
-            def start_loader_thread(volume):
-                in_flight = set()
-                lock = Lock()
-                stop = self.loader_stop = threading.Event()
-
-                def on_loaded(lod, t, z, y, x, future):
-                    with lock:
-                        in_flight.discard((lod, t, z, y, x))
-                    if future.cancelled():
-                        return
-                    data = future.result()
-                    if data is None:
-                        return
-                    # bovista normalizes the full dtype range to [0, 1] itself,
-                    # so just hand it the native uint8/uint16 tile.
-                    if data.dtype == np.uint8:
-                        volume.set_chunk_data_u8(lod, t, z, y, x, data)
-                    else:
-                        volume.set_chunk_data_u16(lod, t, z, y, x, data)
-
-                def poll():
-                    while not stop.is_set():
-                        try:
-                            wanted = volume.wanted_keys()
-                        except Exception:
-                            return
-                        for lod, t, z, y, x, _pri in wanted:
-                            key = (lod, t, z, y, x)
-                            with lock:
-                                if key in in_flight or len(in_flight) >= 8:
-                                    continue
-                                in_flight.add(key)
-                            future = self.executor.submit(load_chunk, lod, t, z, y, x)
-                            future.add_done_callback(
-                                lambda f, k=key: on_loaded(*k, f))
-                        stop.wait(0.02)
-
-                threading.Thread(target=poll, daemon=True).start()
-
-            def setup_scene(viewer):
-                # Drop the previous volume (and axis helper) before rebuilding.
-                viewer.clear_visuals()
-                volume = bv.Volume(viewer, lod_levels, 2000)
-                start_loader_thread(volume)
-
-                lod0 = lod_levels[0]
-                world_size = tuple(s * v for s, v in zip(lod0.volume_size, lod0.voxel_size))
-                center = [world_size[2] / 2, world_size[1] / 2, world_size[0] / 2]
-                max_dim = max(world_size)
-
-                self.floor_slider.setValue(0)
-                self.ceiling_slider.setValue(1000)
-                volume.set_contrast(0.0, 1.0)
-
-                # Auto density scale: ~0.5× traversal opacity over max dimension
-                base_density = 0.5 * max(lod0.volume_size) / max(max_dim, 1e-9)
-                self._base_density = base_density
-                self.density_slider.setValue(0)
-
-                viewer.add(bv.Lines.axis_helper(viewer, max(lod0.volume_size) * 0.3))
-                viewer.add(volume)
-                self.viewer_widget._volume = volume
-                self.viewer_widget.volume_scale = max_dim
-                self.volume = volume
-
-                near = max_dim * 0.001
-                far  = max_dim * 100
-                viewer.set_camera_clip_planes(near, far)
-
-                viewer.set_camera_position(center[0], center[1], center[2] + camera_distance)
-                viewer.set_camera_target(*center)
-
-                for w in [self.lod_slider, self.density_slider, self.step_slider, self.debug_combo,
-                          self.floor_slider, self.ceiling_slider, self.auto_button,
-                          self.mode_combo, self.atten_slider, self.iso_slider]:
-                    w.setEnabled(True)
-                self._apply_mode_caps()
-                self.lod_slider.setValue(0)
-                self.step_slider.setValue(10)
-                self.debug_combo.setCurrentIndex(0)
-                self._update_rendering()
-                self.load_button.setEnabled(True)
-                self.status_label.setText("Loaded! Orbit: left-drag  |  Contrast: middle-drag  |  Zoom: scroll")
-                print("✓ Ready")
-
-            self.viewer_widget.on_ready(setup_scene)
-
-        except Exception as e:
-            self.status_label.setText(f"Error: {e}")
-            print(f"ERROR: {e}")
-            import traceback; traceback.print_exc()
-            self.load_button.setEnabled(True)
-
-    # ── control slots ─────────────────────────────────────────────────────────
-
-    def _update_lod_bias(self):
-        if self.volume:
-            bias = self.lod_slider.value() / 10.0
-            self.lod_label.setText(f"{bias:.1f}")
-            self.volume.set_lod_bias(bias)
-
-    def _update_rendering(self):
-        """Show what the Mode dropdown says, with the sliders that belong to it."""
-        multiplier = math.pow(10, self.density_slider.value() / 10)
-        attenuation = self.atten_slider.value() / 10.0
-        threshold = self.iso_slider.value() / 1000.0
-        self.density_label.setText(f"{multiplier:.2f}×" if multiplier < 10 else f"{multiplier:.1f}×")
-        self.atten_value.setText(f"{attenuation:.1f}")
-        self.iso_value.setText(f"{threshold:.3f}")
+    def apply_settings(self):
+        """Show the controls of the chosen mode, and draw the volume as they say."""
+        mode = self.mode.currentText()
+        self.density.set_visible(mode == "Translucent")
+        self.debug.setVisible(mode == "Translucent")
+        self.debug_label.setVisible(mode == "Translucent")
+        self.attenuation.set_visible(mode == "MIP")
+        self.threshold.set_visible(mode == "Isosurface")
         if not self.volume:
             return
-        mode = self.mode_combo.currentData()
-        if mode == "direct":
-            debug = [None, bv.VolumeDebug.LodTint, bv.VolumeDebug.Atlas, bv.VolumeDebug.Steps]
-            rendering = bv.Translucent(
-                density_scale=self._base_density * multiplier, debug=debug[self.debug_combo.currentIndex()]
-            )
-        elif mode == "mip":
-            rendering = bv.Mip(attenuation=attenuation)
-        elif mode == "minip":
-            rendering = bv.Minip()
-        elif mode == "average":
-            rendering = bv.Average()
-        else:
-            rendering = bv.Iso(threshold=threshold)
-        self.volume.set_rendering(rendering)
+        self.volume.set_lod_bias(self.lod_bias.value)
+        self.volume.set_relative_step_size(self.step.value)
+        self.volume.set_contrast(self.low.value, max(self.high.value, self.low.value + 0.001))
+        self.volume.set_rendering(self.rendering(mode))
 
-    def _update_step(self):
+    def rendering(self, mode):
+        match mode:
+            case "Translucent":
+                density = self.voxel_density * 10**self.density.value
+                return bv.Translucent(density_scale=density, debug=DEBUG_VIEWS[self.debug.currentText()])
+            case "MIP":
+                return bv.Mip(attenuation=self.attenuation.value)
+            case "minIP":
+                return bv.Minip()
+            case "Average":
+                return bv.Average()
+            case "Isosurface":
+                return bv.Iso(threshold=self.threshold.value)
+
+    def auto_contrast(self):
+        low, high = self.suggested_contrast
+        self.low.set_value(low)
+        self.high.set_value(high)
+
+    def update_stats(self):
         if self.volume:
-            step = self.step_slider.value() / 10.0
-            self.step_label.setText(f"{step:.1f}")
-            self.volume.set_relative_step_size(step)
-
-    def _update_contrast(self):
-        if not self.volume:
-            return
-        floor   = self.floor_slider.value() / 1000.0
-        ceiling = self.ceiling_slider.value() / 1000.0
-        # Keep floor < ceiling
-        if floor >= ceiling:
-            if self.sender() is self.floor_slider:
-                floor = max(0.0, ceiling - 0.001)
-                self.floor_slider.blockSignals(True)
-                self.floor_slider.setValue(int(floor * 1000))
-                self.floor_slider.blockSignals(False)
-            else:
-                ceiling = min(1.0, floor + 0.001)
-                self.ceiling_slider.blockSignals(True)
-                self.ceiling_slider.setValue(int(ceiling * 1000))
-                self.ceiling_slider.blockSignals(False)
-        self.floor_label.setText(f"{floor:.3f}")
-        self.ceiling_label.setText(f"{ceiling:.3f}")
-        self.volume.set_contrast(floor, ceiling)
-
-    def _auto_contrast(self):
-        self.floor_slider.setValue(0)
-        self.ceiling_slider.setValue(1000)
-        self._update_contrast()
-
-    def _apply_mode_caps(self):
-        """Show/hide mode-specific sliders + enable the debug combo only when applicable."""
-        key = self.mode_combo.currentData()
-        has_density = key == "direct"
-        has_atten   = key == "mip"
-        has_iso     = key == "iso"
-        has_debug   = key == "direct"
-
-        self.density_slider.setVisible(has_density)
-        self.density_label.setVisible(has_density)
-
-        self.atten_label.setVisible(has_atten)
-        self.atten_slider.setVisible(has_atten)
-        self.atten_value.setVisible(has_atten)
-
-        self.iso_label.setVisible(has_iso)
-        self.iso_slider.setVisible(has_iso)
-        self.iso_value.setVisible(has_iso)
-
-        self.debug_combo.setEnabled(has_debug)
-
-    def _switch_mode(self):
-        self._apply_mode_caps()
-        self._update_rendering()
-
-    def _update_stats(self):
-        if self.volume:
-            try:
-                loaded, visible = self.volume.get_stats()
-                self.status_label.setText(
-                    f"{len(self.level_info)} LODs  |  {loaded} tiles loaded, {visible} visible"
-                )
-            except Exception:
-                pass
+            loaded, visible = self.volume.get_stats()
+            self.stats_label.setText(f"Tiles: {loaded} loaded, {visible} visible")
 
 
 def main():
-    print("=" * 60)
-    print("OME-Zarr Volume Renderer")
-    print("=" * 60)
     app = QApplication(sys.argv)
     window = MainWindow()
     window.show()

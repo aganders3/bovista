@@ -21,7 +21,7 @@ A visual is shared with the scene as `Arc<Mutex<dyn Visual>>`, or as `Rc<RefCell
 
 - [Rust](https://rustup.rs), stable
 - [uv](https://docs.astral.sh/uv/), for Python
-- `wasm-bindgen`, for browsers, in the version that's in `Cargo.lock`: `cargo install wasm-bindgen-cli --version <version>`
+- `wasm-bindgen`, for browsers, in the version that's in `Cargo.lock`. `build_wasm.sh` installs it in `target/tools` if you don't have it
 - [Node](https://nodejs.org) 20.19+ or 22.12+, for napari's page and the npm package
 
 ## Build and test
@@ -33,7 +33,7 @@ uv sync                                           # the Python package, and what
 uv run python examples/slice_renderer/python/remote_ome_zarr.py
 
 ./build_wasm.sh                                   # for the browser examples, in examples/pkg/
-python -m http.server 8000 --directory examples   # then open http://localhost:8000/slice_renderer/web/
+python -m http.server 8000 --directory examples   # then open http://localhost:8000
 ```
 
 `uv sync` builds the extension again when Rust code or shaders have changed. To put it in another environment, activate that and run `maturin develop --release` in the root.
