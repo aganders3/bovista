@@ -217,6 +217,16 @@ export class AverageVolume {
         }
     }
     /**
+     * r" Whether the colormap's alpha counts; if not, the volume is opaque (the default).
+     * @param {boolean} enabled
+     */
+    setColormapAlpha(enabled) {
+        const ret = wasm.jsaveragevolume_setColormapAlpha(this.__wbg_ptr, enabled);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * @param {number} min
      * @param {number} max
      */
@@ -326,7 +336,7 @@ if (Symbol.dispose) AverageVolume.prototype[Symbol.dispose] = AverageVolume.prot
 /**
  * How a visual composites with the framebuffer. `Additive` (order-independent)
  * is the basis for multi-channel compositing.
- * @enum {0 | 1 | 2 | 3 | 4 | 5}
+ * @enum {0 | 1 | 2 | 3 | 4 | 5 | 6 | 7}
  */
 export const BlendMode = Object.freeze({
     Normal: 0, "0": "Normal",
@@ -347,6 +357,14 @@ export const BlendMode = Object.freeze({
      * Per-channel product with what's already drawn.
      */
     Multiplicative: 5, "5": "Multiplicative",
+    /**
+     * Like Additive but ignores depth.
+     */
+    AdditiveNoDepth: 6, "6": "AdditiveNoDepth",
+    /**
+     * Like Opaque but ignores depth.
+     */
+    OpaqueNoDepth: 7, "7": "OpaqueNoDepth",
 });
 
 export class DirectVolume {
@@ -1322,6 +1340,16 @@ export class IsosurfaceVolume {
      */
     setColormap(rgba) {
         const ret = wasm.jsisosurfacevolume_setColormap(this.__wbg_ptr, rgba);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * r" Whether the colormap's alpha counts; if not, the volume is opaque (the default).
+     * @param {boolean} enabled
+     */
+    setColormapAlpha(enabled) {
+        const ret = wasm.jsisosurfacevolume_setColormapAlpha(this.__wbg_ptr, enabled);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -2989,6 +3017,16 @@ export class MinipVolume {
         }
     }
     /**
+     * r" Whether the colormap's alpha counts; if not, the volume is opaque (the default).
+     * @param {boolean} enabled
+     */
+    setColormapAlpha(enabled) {
+        const ret = wasm.jsminipvolume_setColormapAlpha(this.__wbg_ptr, enabled);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * @param {number} min
      * @param {number} max
      */
@@ -3318,6 +3356,17 @@ export class MipVolume {
      */
     setColormap(rgba) {
         const ret = wasm.jsmipvolume_setColormap(this.__wbg_ptr, rgba);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * r" Whether the colormap's alpha counts; if not, the volume is opaque (the default).
+     * r" If it does, a MIP is drawn around what's inside it.
+     * @param {boolean} enabled
+     */
+    setColormapAlpha(enabled) {
+        const ret = wasm.jsmipvolume_setColormapAlpha(this.__wbg_ptr, enabled);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -5108,7 +5157,7 @@ function __wbg_get_imports() {
             arg0.writeTexture(arg1, arg2, arg3, arg4);
         }, arguments); },
         __wbindgen_cast_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 185, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 186, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue__core_37adf5fa73ae8b92___result__Result_____wasm_bindgen_a0c3c95190c59f21___JsError___true_);
             return ret;
         },

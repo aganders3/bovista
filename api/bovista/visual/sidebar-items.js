@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["BlendMode","ColorMode","VertexFormat"],"struct":["CameraInfo","Transform","VertexAttribute","VertexBufferLayout"],"trait":["Visual"]};
+window.SIDEBAR_ITEMS = {"enum":["BlendMode","ColorMode","DepthUse","VertexFormat"],"struct":["CameraInfo","Transform","VertexAttribute","VertexBufferLayout"],"trait":["Visual"]};
