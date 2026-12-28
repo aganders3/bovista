@@ -4,29 +4,48 @@ build-backend = "hatchling.build"
 
 [project]
 name = "napari-bovista"
-version = "0.1.0.dev1"
+dynamic = ["version"]
 description = "Experimental bovista (WebGPU) rendering backend for napari"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Framework :: napari",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Visualization",
+]
+# Not a Qt binding: napari's window has one already, and a second can break it
 dependencies = [
-    "bovista",
+    "av>=14",
+    "bovista>=0.1.0a1",
+    "ipython>=8",
     "napari>=0.10",
     "numpy",
     "pint",
     "qtpy",
     "scipy",
+    "tornado>=6.1",
 ]
 
 [project.optional-dependencies]
-web = ["av>=14", "ipython>=8", "tornado>=6.1"]
-testing = ["av>=14", "ipython>=8", "matplotlib", "pytest", "pytest-qt", "dask[array]", "zarr>=3", "tornado>=6.1"]
+web = ["napari[pyqt6]"]  # to run it without napari's window, in an environment of its own
+testing = ["matplotlib", "pytest", "pytest-qt", "dask[array]", "zarr>=3"]
+
+[project.entry-points."napari.manifest"]
+napari-bovista = "napari_bovista:napari.yaml"
+
+[project.urls]
+Repository = "https://github.com/aganders3/bovista"
 
 [project.scripts]
 napari-bovista = "napari_bovista.__main__:main"
 
 [tool.uv.sources]
 bovista = { path = ".." }
+
+[tool.hatch.version]
+path = "src/napari_bovista/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/napari_bovista"]

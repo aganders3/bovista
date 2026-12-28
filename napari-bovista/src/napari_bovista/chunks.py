@@ -225,6 +225,7 @@ class PyramidSource:
             data_slice=state.data_slice,
             dask_indexer=nullcontext,
         )
+        self._data = layer.data
         self._convert = convert
         self._channels = getattr(layer, 'rgb', False)
         self._displayed = tuple(state._slice_input.displayed)
@@ -251,10 +252,16 @@ class PyramidSource:
             for i, shape in zip(self._level_indices, shapes, strict=True)
         ]
         self.position = tuple(
-            repr(self._request._indices(self._request._thick_slice_at_level(i)))
-            for i in self._level_indices
+            repr(self._indices(self._request._thick_slice_at_level(i))) for i in self._level_indices
         )
         """Identifies the slice: equal positions load equal data."""
+
+    def _indices(self, data_slice: Any) -> Any:
+        """What napari indexes the data with. Many positions of a slider can be the same slice."""
+        request = self._request
+        if request.projection_mode == 'none':
+            return request._point_to_slices(data_slice.point)
+        return request._data_slice_to_slices(data_slice, request.slice_input.displayed)
 
     def _block_shape(self, array: Any, level_shape: tuple[int, ...], voxel_bytes: int) -> tuple[int, int, int]:
         """The shape to read a level in. That's bovista's, except along axes where
@@ -304,7 +311,7 @@ class PyramidSource:
         first = 3 - len(self._displayed)
         for axis, d in enumerate(self._displayed, start=first):
             crop[d] = slice(start[axis], stop[axis])
-        data = request._project_thick_slice(request.data[i], request._thick_slice_at_level(i), crop)
+        data = request._project_thick_slice(self._data[i], request._thick_slice_at_level(i), crop)
         data = np.transpose(data, request._get_order())
         if self._convert is not None:
             data = self._convert(data)

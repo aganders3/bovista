@@ -855,3 +855,75 @@ def test_console_of_a_server(qtbot, server):
         other.close()
     assert output['outputs'] == [{'kind': 'text', 'text': 'on\n'}]
     assert [o['kind'] for o in everything['cells'][0]['outputs']] == ['text', 'error']
+
+
+def test_window_decides_the_size(make_viewer, qtbot):
+    """A viewer with a window too: the page fits that size, rather than change it."""
+    viewer = make_viewer()
+    viewer.add_image(np.zeros((50, 100)))
+    viewer.canvas.size = (400, 600)
+    page = Page(viewer)  # half as wide and high
+    try:
+        canvas = page.session.canvas
+        page.next_frame(qtbot)
+        assert tuple(viewer.canvas.size) == canvas.size == (400, 600)
+        assert page.state['size'] == [400, 600]
+        assert canvas.pixel_ratio == 0.5
+        page.session.receive({'type': 'resize', 'width': 1200, 'height': 400, 'ratio': 2})
+        assert tuple(viewer.canvas.size) == (400, 600)
+        assert canvas.pixel_ratio == 2
+        viewer.canvas.size = (200, 600)
+        page.next_frame(qtbot)
+        assert canvas.size == (200, 600)
+        assert canvas.pixel_ratio == 4
+        assert page.state['size'] == [200, 600]
+    finally:
+        page.session.close()
+
+
+def test_page_decides_the_size_without_a_window(qtbot):
+    viewer = ViewerModel()
+    page = Page(viewer)
+    try:
+        page.next_frame(qtbot)
+        assert page.state['size'] is None
+        page.session.receive({'type': 'resize', 'width': 500, 'height': 400, 'ratio': 2})
+        assert tuple(viewer.canvas.size) == (400, 500)
+        assert page.session.canvas.pixel_ratio == 2
+    finally:
+        page.session.close()
+
+
+def test_plugin_panel(make_viewer, monkeypatch, qtbot):
+    from npe2 import PluginManager, PluginManifest
+
+    from napari_bovista.web import panel
+
+    manifest = PluginManifest.from_distribution('napari-bovista')
+    assert not PluginManager.instance().is_disabled(manifest.name)
+    (widget,) = manifest.contributions.widgets
+    (command,) = [c for c in manifest.contributions.commands if c.id == widget.command]
+    assert command.python_name == f'{panel.BrowserPanel.__module__}:{panel.BrowserPanel.__qualname__}'
+
+    opened = []
+    monkeypatch.setattr(panel.webbrowser, 'open', opened.append)
+    viewer = make_viewer()
+    browser_panel = panel.BrowserPanel(viewer)
+    browser_panel._open_button.click()
+    server = browser_panel._server
+    assert server.viewer is viewer
+    assert server.console is None
+    browser_panel._open_button.click()
+    assert opened == [server.url] * 2
+    browser_panel._stop_button.click()
+    assert not server._thread.is_alive()
+    assert browser_panel._open_button.isEnabled()
+    browser_panel._open_button.click()  # again
+    server = browser_panel._server
+    browser_panel.deleteLater()
+    reopened = panel.BrowserPanel(viewer)
+    assert reopened._server is server
+    assert reopened._stop_button.isEnabled()
+    viewer.close()
+    qtbot.waitUntil(lambda: not server._thread.is_alive())
+    assert not panel._servers

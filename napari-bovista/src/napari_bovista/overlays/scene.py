@@ -154,7 +154,8 @@ class CrosshairOverlay(SceneOverlay):
         if not lines:
             return []
         lines = np.array(lines)
-        return self.segments(gpu, 'lines', lines[:, 0], lines[:, 1], np.array(line_colors, float), overlay.width)
+        width = getattr(overlay, 'width', 2)  # new in napari 0.10.1
+        return self.segments(gpu, 'lines', lines[:, 0], lines[:, 1], np.array(line_colors, float), width)
 
 
 class CoordinateGridOverlay(SceneOverlay):

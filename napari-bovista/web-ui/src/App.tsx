@@ -29,6 +29,10 @@ export function App() {
     if (isOpen && !isWide()) setIsPanelOpen(false);
   };
   const cursor = useStore((s) => s.viewer?.cursor);
+  const height = useStore((s) => s.viewer?.size?.[0]);
+  const width = useStore((s) => s.viewer?.size?.[1]);
+  // napari's window decides the size if there is one, so fit that in the page
+  const fit = width && height ? { width: `min(100cqw, ${(100 * width) / height}cqh)`, aspectRatio: `${width} / ${height}` } : {};
   const problem = useStore((s) => s.problem);
   const other = useStore((s) => s.renders.find((render) => render !== s.render));
   const isReady = useStore((s) => s.viewer !== null);
@@ -47,10 +51,10 @@ export function App() {
             </aside>
           )}
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <main className="relative min-h-0 flex-1 bg-black">
+            <main className={`@container-size relative min-h-0 flex-1 ${width ? 'bg-neutral-700' : 'bg-black'}`}>
               <canvas
-                ref={canvas} id="canvas" tabIndex={0} aria-label="Viewer" style={{ cursor }}
-                className="absolute size-full touch-none"
+                ref={canvas} id="canvas" tabIndex={0} aria-label="Viewer" style={{ cursor, ...fit }}
+                className={`absolute touch-none ${width ? 'inset-0 m-auto' : 'size-full'}`}
               />
               <ToolStrip />
               {!isReady && !problem && <Notice title="Starting…" />}

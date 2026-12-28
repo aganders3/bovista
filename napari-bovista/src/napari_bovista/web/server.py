@@ -19,7 +19,7 @@ import tornado.websocket
 from qtpy import QtCore
 
 from napari_bovista.web.script import download, run_script
-from napari_bovista.web.session import Session
+from napari_bovista.web.session import Session, has_window
 
 if TYPE_CHECKING:
     from napari.components import ViewerModel
@@ -236,7 +236,7 @@ class WebServer(QtCore.QObject):
             )
             if self.console is not None:
                 self.console.send_all()
-            if not self._was_shown:
+            if not self._was_shown and not has_window(self.viewer):
                 self._was_shown = True
                 # the canvas has its real size now, but the angles may have been chosen
                 self.viewer.reset_view(reset_camera_angle=False)
@@ -309,7 +309,8 @@ def serve(
 ) -> WebServer:
     """Show ``viewer`` at the returned server's ``url``, until its ``close()``.
 
-    ``viewer`` is a ``ViewerModel``, without a window. Port 0 picks a free one.
+    ``viewer`` is a ``ViewerModel``, or a ``napari.Viewer``, whose window then shows the same.
+    Port 0 picks a free one.
     ``render`` is what draws the frames: the page ('browser', which gets the data that's
     in view), or this process ('server', which sends video). It's only what a page starts
     with: its View menu can change it.

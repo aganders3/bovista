@@ -21,15 +21,27 @@ napari_bovista.install()
 viewer = napari.Viewer()
 ```
 
-Works with napari 0.10.1 and with the `CanvasBackend` protocol proposed for
-later versions.
+Works with napari 0.10.0 and later, and with the `CanvasBackend` protocol proposed for
+later versions. It's also a napari plugin, which doesn't change what draws the window: see below.
+
+## Open napari's window in a browser too
+
+Installed next to napari, this adds *Open in browser* to the Plugins menu. It opens a panel whose
+button shows the same viewer in a web page: layers, sliders, camera, tools and all. The window
+keeps working, and what you do in one shows in the other. The page goes on until you press Stop
+or close the window, even if you close the panel.
+
+A viewer has one canvas size, and the window decides it. So the page shows the canvas in the
+window's proportions, as large as fits. Give the window more room, for example by hiding this
+panel, and the page's canvas follows.
 
 ## In a web page
 
 An experiment: napari runs in Python, without a window. A browser shows its controls, and
 bovista draws the canvas there with WebGPU.
 
-With [uv](https://docs.astral.sh/uv/) and a browser that has WebGPU, this runs the wheels of a
+`[web]` below adds PyQt6, for an environment without a Qt binding. With
+[uv](https://docs.astral.sh/uv/) and a browser that has WebGPU, this runs the wheels of a
 [release](https://github.com/aganders3/bovista/releases); replace `TAG` with its name. Without
 files it opens a sample:
 
@@ -62,6 +74,8 @@ from napari_bovista.web import serve
 viewer = ViewerModel()
 server = serve(viewer)  # open server.url
 ```
+
+A `napari.Viewer` will do too, and then keeps its window.
 
 Node and Rust are only for building. `uv build --wheel napari-bovista` after the two build
 steps makes a wheel with the page in it, to install elsewhere.
