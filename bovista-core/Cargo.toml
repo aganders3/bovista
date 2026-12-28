@@ -53,3 +53,7 @@ path = "../examples/volume_renderer/rust/main.rs"
 [[example]]
 name = "remote_volume_renderer"
 path = "../examples/remote_volume_renderer/rust/main.rs"
+
+[[example]]
+name = "label_bench"
+path = "../examples/label_bench/main.rs"

@@ -659,16 +659,20 @@ fn styled<T: Styled + 'static>(visual: &Shared<T>) -> PyClassInitializer<PyStyle
 }
 
 /// A visual that loads tiles as they're needed: it says which with `wanted_keys()`, and takes
-/// them with `set_chunk_data_*`. It keeps up to `max_tiles` in `atlas_count` textures of this
-/// `atlas_format`:
+/// them with `set_chunk_data_*`.
+///
+/// Images and volumes keep up to `max_tiles` in `atlas_count` textures of this `atlas_format`:
 ///
 /// - "r16float", the default, takes all but colors.
 /// - "r32float" holds uint16 and float32 data exactly, at twice the memory.
 /// - "r16unorm" holds uint16 data exactly at no extra memory. Where the device or visual
 ///   doesn't support it, it means r32float.
-/// - "r8unorm" holds uint8 data exactly at half the memory. For labels, it means r16float.
+/// - "r8unorm" holds uint8 data exactly at half the memory.
 /// - "rgba8unorm" and "rgba16float" hold colors: the contrast limits and the colormap then
-///   apply to each channel. Labels can't be colors.
+///   apply to each channel.
+///
+/// Labels are compressed, and any ID up to 2^32 - 1 is exact. They take up to `max_bytes` of
+/// GPU memory, but no more than there's need for.
 #[pyclass(name = "TiledVisual", extends = PyStyledVisual, subclass)]
 pub struct PyTiledVisual {
     visual: Shared<dyn Tiled>,
@@ -747,13 +751,21 @@ impl PyTiledVisual {
     }
 
     /// Provide uint16 tile data, shaped (z, y, x). In an r16float atlas, the full u16 range
-    /// maps to [0, 1], except for labels, whose IDs stay what they are up to 2048. Others
+    /// maps to [0, 1], except for labels, whose IDs stay what they are. Others
     /// store it as is, so that contrast limits are in the data's units.
     fn set_chunk_data_u16(
         &self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, data: PyReadonlyArray3<u16>,
     ) -> PyResult<()> {
         let key = TileKey { lod_level, t, z, y, x };
         self.loader.push_u16(key, tile_shape(data.shape()), &values(&data)).map_err(value_error)
+    }
+
+    /// Provide uint32 tile data for labels, shaped (z, y, x).
+    fn set_chunk_data_u32(
+        &self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, data: PyReadonlyArray3<u32>,
+    ) -> PyResult<()> {
+        let key = TileKey { lod_level, t, z, y, x };
+        self.loader.push_u32(key, tile_shape(data.shape()), values(&data)).map_err(value_error)
     }
 
     /// Provide float32 tile data, shaped (z, y, x) and stored as is (rounded to half floats
@@ -788,8 +800,23 @@ impl PyTiledVisual {
     }
 }
 
-/// Make a visual with the arguments that all with tiles have.
+/// Make a visual with tiles.
 fn tiled<T: Tiled + 'static>(
+    viewer: &PyViewer, levels: Vec<PyLevelMetadata>, create: impl FnOnce(&Renderer, Vec<LodLevelConfig>) -> T,
+) -> PyResult<(Shared<T>, PyClassInitializer<PyTiledVisual>)> {
+    if levels.is_empty() {
+        return Err(value_error("Must provide at least one LOD level"));
+    }
+    let levels = levels.iter().map(PyLevelMetadata::to_lod_level_config).collect();
+    let visual = create(viewer.initialized_renderer()?, levels);
+    let loader = visual.loader();
+    let visual = share(visual);
+    let class = styled(&visual).add_subclass(PyTiledVisual { visual: visual.clone(), loader });
+    Ok((visual, class))
+}
+
+/// The same for one that keeps them in an atlas.
+fn with_atlas<T: Tiled + 'static>(
     create: fn(&Renderer, Vec<LodLevelConfig>, AtlasOptions) -> T,
     viewer: &PyViewer,
     levels: Vec<PyLevelMetadata>,
@@ -798,15 +825,7 @@ fn tiled<T: Tiled + 'static>(
     format: &str,
 ) -> PyResult<(Shared<T>, PyClassInitializer<PyTiledVisual>)> {
     let format = packing::atlas_format(format).map_err(value_error)?;
-    if levels.is_empty() {
-        return Err(value_error("Must provide at least one LOD level"));
-    }
-    let levels = levels.iter().map(PyLevelMetadata::to_lod_level_config).collect();
-    let visual = create(viewer.initialized_renderer()?, levels, AtlasOptions { max_tiles, count, format });
-    let loader = visual.loader();
-    let visual = share(visual);
-    let class = styled(&visual).add_subclass(PyTiledVisual { visual: visual.clone(), loader });
-    Ok((visual, class))
+    tiled(viewer, levels, |renderer, levels| create(renderer, levels, AtlasOptions { max_tiles, count, format }))
 }
 
 // ── Slices and volumes ───────────────────────────────────────────────────────
@@ -865,7 +884,7 @@ impl PyImage {
     fn new(
         viewer: &PyViewer, levels: Vec<PyLevelMetadata>, max_tiles: usize, atlas_count: usize, atlas_format: &str,
     ) -> PyResult<PyClassInitializer<Self>> {
-        let (visual, class) = tiled(Image::new, viewer, levels, max_tiles, atlas_count, atlas_format)?;
+        let (visual, class) = with_atlas(Image::new, viewer, levels, max_tiles, atlas_count, atlas_format)?;
         Ok(class.add_subclass(PySliceVisual(visual)).add_subclass(Self))
     }
 }
@@ -878,11 +897,11 @@ pub struct PyLabels(Shared<Labels>);
 #[pymethods]
 impl PyLabels {
     #[new]
-    #[pyo3(signature = (viewer, levels, max_tiles, atlas_count = 1, atlas_format = "r16float"))]
+    #[pyo3(signature = (viewer, levels, max_bytes = 268435456))]
     fn new(
-        viewer: &PyViewer, levels: Vec<PyLevelMetadata>, max_tiles: usize, atlas_count: usize, atlas_format: &str,
+        viewer: &PyViewer, levels: Vec<PyLevelMetadata>, max_bytes: u64,
     ) -> PyResult<PyClassInitializer<Self>> {
-        let (visual, class) = tiled(Labels::new, viewer, levels, max_tiles, atlas_count, atlas_format)?;
+        let (visual, class) = tiled(viewer, levels, |renderer, levels| Labels::new(renderer, levels, max_bytes))?;
         Ok(class.add_subclass(PySliceVisual(visual.clone())).add_subclass(Self(visual)))
     }
 
@@ -1026,7 +1045,7 @@ impl PyVolume {
     fn new(
         viewer: &PyViewer, levels: Vec<PyLevelMetadata>, max_tiles: usize, atlas_count: usize, atlas_format: &str,
     ) -> PyResult<PyClassInitializer<Self>> {
-        let (visual, class) = tiled(Volume::new, viewer, levels, max_tiles, atlas_count, atlas_format)?;
+        let (visual, class) = with_atlas(Volume::new, viewer, levels, max_tiles, atlas_count, atlas_format)?;
         Ok(class.add_subclass(Self(visual)))
     }
 
@@ -1049,17 +1068,12 @@ pub struct PyLabelVolume(Shared<LabelVolume>);
 #[pymethods]
 impl PyLabelVolume {
     #[new]
-    #[pyo3(signature = (viewer, levels, max_tiles, atlas_count = 1, atlas_format = "r16float"))]
+    #[pyo3(signature = (viewer, levels, max_bytes = 268435456))]
     fn new(
-        viewer: &PyViewer, levels: Vec<PyLevelMetadata>, max_tiles: usize, atlas_count: usize, atlas_format: &str,
+        viewer: &PyViewer, levels: Vec<PyLevelMetadata>, max_bytes: u64,
     ) -> PyResult<PyClassInitializer<Self>> {
-        let (visual, class) = tiled(LabelVolume::new, viewer, levels, max_tiles, atlas_count, atlas_format)?;
+        let (visual, class) = tiled(viewer, levels, |renderer, levels| LabelVolume::new(renderer, levels, max_bytes))?;
         Ok(class.add_subclass(Self(visual)))
-    }
-
-    /// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
-    fn set_relative_step_size(&self, step: f32) -> PyResult<()> {
-        with(&self.0, |v| v.set_relative_step_size(step))
     }
 
     /// See `Labels.set_label_table`.

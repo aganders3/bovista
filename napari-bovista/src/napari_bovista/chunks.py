@@ -70,7 +70,7 @@ class Geometry:
     levels: tuple[Level, ...]
     tile: tuple[int, int, int]
     atlas_format: str
-    """How bovista stores voxels."""
+    """How bovista stores voxels, or for labels, what they're handed over as."""
 
     @property
     def tile_count(self) -> int:

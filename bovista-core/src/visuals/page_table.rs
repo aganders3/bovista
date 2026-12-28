@@ -5,14 +5,19 @@
 //   - Width  = max_linear rounded up to a power of two (which volume_raymarch.wgsl
 //     relies on), at most max_texture_dimension_2d.
 //   - Height = ceil(max_linear / width).
-//   - Each texel encodes a single tile. Green and blue hold its lowest and highest
-//     value (f32 bits), so that ray marching can skip it. Alpha is the position of
-//     its slot in the atlas, in slots: 8 bits x, 8 bits y, 16 bits z. Red:
+//   - Each texel encodes a single tile. Red:
 //       bit 31     : resident
+//       bits 16-28 : timepoint `t` (13 bits, 0..=8191)
+//     The rest depends on how tiles are kept. In an atlas (atlas.rs), green and blue hold
+//     the tile's lowest and highest value (f32 bits), so that ray marching can skip it.
+//     Alpha is the position of its slot in the atlas, in slots: 8 bits x, 8 bits y, 16
+//     bits z. Red also has:
 //       bits 29-30 : atlas_id (2 bits, 0..=3) — which of up to MAX_ATLAS_COUNT
 //                    physical atlas textures holds this tile's voxel data
-//       bits 16-28 : timepoint `t` (13 bits, 0..=8191)
 //       bits  0-15 : atlas slot index (16 bits, 0..=65535)
+//     In a pool of trees (tree_pool.rs), green is the texel of the pool where its tree
+//     starts, and the low bits of red are how many levels that has. If they're 0, the tile
+//     has just one label, which is what green is then.
 //     The shader compares the texel's t against a `desired_t` uniform; a
 //     mismatch is treated identically to non-resident, so the LOD fallback
 //     walks to a coarser tile rather than displaying stale-t data.
@@ -26,7 +31,14 @@
 // while the atlas is read via `textureSampleLevel` (Nearest filter for
 // data fidelity, but with linear blending available if we ever want it).
 
+use crate::visuals::gpu_structs::TileKey;
 use crate::visuals::virtual_texture::LodLevelConfig;
+
+/// Set in the first word of entries of tiles that are there.
+pub(crate) const RESIDENT: u32 = 1 << 31;
+
+/// A timepoint in the first word of an entry.
+pub(crate) fn time_bits(t: u32) -> u32 { (t & 0x1FFF) << 16 }
 
 pub struct PageTable {
     pub texture: wgpu::Texture,
@@ -84,31 +96,20 @@ impl PageTable {
         Self { texture, texture_view, width: pt_width, lod_grids }
     }
 
-    /// Mark a tile as resident at the given atlas slot, tagged with the
-    /// timepoint `t` whose data the slot currently holds. The shader
-    /// compares `t` to its `desired_t` uniform; mismatched-t reads are
+    /// Set the entry of a tile. The shader compares the timepoint in it to its `desired_t`
+    /// uniform; mismatched-t reads are
     /// treated as non-resident, so stale-t entries left behind after a
     /// scrub gracefully fall through to coarser LODs without needing
     /// explicit clearing on every desired_t change.
-    #[allow(clippy::too_many_arguments)]
-    pub fn update(&self, queue: &wgpu::Queue, lod: usize, tz: u32, ty: u32, tx: u32,
-                  atlas_id: u32, t: u32, slot: u32, slot_position: [u32; 3], range: (f32, f32)) {
-        let (gx, gy, _gz) = self.lod_grids[lod];
-        let linear = tz * gy * gx + ty * gx + tx;
-        let value: u32 = (1u32 << 31)
-                       | ((atlas_id & 0x3) << 29)
-                       | ((t & 0x1FFF) << 16)
-                       | (slot & 0xFFFF);
-        let [x, y, z] = slot_position;
-        let value = [value, range.0.to_bits(), range.1.to_bits(), x | y << 8 | z << 16];
-        self.write_texel(queue, lod as u32, linear, value);
+    pub fn write(&self, queue: &wgpu::Queue, key: &TileKey, entry: [u32; 4]) {
+        let (gx, gy, _gz) = self.lod_grids[key.lod_level];
+        let linear = key.z * gy * gx + key.y * gx + key.x;
+        self.write_texel(queue, key.lod_level as u32, linear, entry);
     }
 
     /// Mark a tile as non-resident (clear its entry).
-    pub fn clear(&self, queue: &wgpu::Queue, lod: usize, tz: u32, ty: u32, tx: u32) {
-        let (gx, gy, _gz) = self.lod_grids[lod];
-        let linear = tz * gy * gx + ty * gx + tx;
-        self.write_texel(queue, lod as u32, linear, [0; 4]);
+    pub fn clear(&self, queue: &wgpu::Queue, key: &TileKey) {
+        self.write(queue, key, [0; 4]);
     }
 
     fn write_texel(&self, queue: &wgpu::Queue, layer: u32, linear: u32, value: [u32; 4]) {

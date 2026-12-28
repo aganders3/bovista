@@ -74,18 +74,19 @@ If levels aren't scaled the same in each direction, use the largest factor of th
 
 ## Images, labels and volumes
 
-These load in tiles, and have the same constructor:
+These load in tiles. `Volume` has the same constructor as `Image`, and `LabelVolume` as `Labels`:
 
 ```javascript
 const image = new Image(viewer, levels, maxTiles, atlasCount, atlasFormat);  // the last two are optional
+const labels = new Labels(viewer, levels, maxBytes);  // optional: GPU memory it may take, 256 MiB if not set
 ```
 
 | Class | What it draws | Its own settings |
 |-------|---------------|------------------|
 | `Image` | A slice | `setSliceZ`, `setSliceY`, `setSliceX`, `setSlicePlane`, `setSliceFromAngles` |
-| `Labels` | A slice of a label image | the same, and `setLabelSeed`, `setLabelTable` |
+| `Labels` | A slice of a label image | the same, and `setLabelSeed`, `setLabelTable`, `setChunkDataU32` |
 | `Volume` | A ray-marched volume | `setRendering`: see [below](#what-a-volume-looks-like) |
-| `LabelVolume` | Surfaces of labels | `setLabelSeed`, `setLabelTable` |
+| `LabelVolume` | Surfaces of labels | `setLabelSeed`, `setLabelTable`, `setChunkDataU32` |
 
 All of them have:
 
@@ -105,7 +106,7 @@ image.getStats();                     // [loaded, visible] tiles
 image.pendingCount();                 // tiles to upload; if not 0, draw another frame
 ```
 
-Volumes also have `setRelativeStepSize(step)`, where larger is faster and coarser. `Image` and `Labels` have `setDebugMode(true)`, which tints tiles by level.
+`Volume` also has `setRelativeStepSize(step)`, where larger is faster and coarser. `Image` and `Labels` have `setDebugMode(true)`, which tints tiles by level.
 
 ### What a volume looks like
 

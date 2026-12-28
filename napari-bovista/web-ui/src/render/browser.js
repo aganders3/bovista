@@ -2,6 +2,7 @@
 
 let bovista; // its module, which is built and served apart from the rest of the page
 let viewer;
+let finishing; // a timer
 const visuals = new Map(); // by the id Python gave them
 
 /** bovista has the same methods in both languages, in the usual style of each. */
@@ -31,6 +32,16 @@ const operations = {
   },
 };
 
+/** Labels are compressed again when some get hidden, a few in each frame. Nothing looks different. */
+function finish(ids) {
+  clearTimeout(finishing);
+  if (!ids.some((id) => visuals.get(id)?.pendingCount?.())) return;
+  finishing = setTimeout(() => {
+    viewer.renderFrame();
+    finish(ids);
+  });
+}
+
 function draw(canvas, fail, { operations: list, scene }) {
   viewer.clearScene();
   for (const [kind, ...args] of list) {
@@ -53,6 +64,7 @@ function draw(canvas, fail, { operations: list, scene }) {
   }
   for (const [id, viewport] of scene.visuals) visuals.get(id)?.addTo(viewer, viewport ?? undefined);
   viewer.renderFrame();
+  finish(scene.visuals.map(([id]) => id));
 
   const wanted = {};
   for (const [id] of scene.visuals) {

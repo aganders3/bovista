@@ -216,14 +216,14 @@ class RemoteViewer:
         if not args:
             self._record('create', visual_id, class_name, [])
             return RemoteVisual(self, visual_id)
-        levels, max_tiles = args
-        atlas_format = kwargs['atlas_format']
+        levels, most = args  # tiles, or bytes for labels
+        atlas_format = kwargs.get('atlas_format')
         self._record('create', visual_id, class_name, [
             [
                 [*map(list, (v.volume_size, v.chunk_size, v.voxel_size)), v.scale_factor, list(v.translation)]
                 for v in levels
             ],
-            int(max_tiles), 1, atlas_format,
+            int(most), *([1, atlas_format] if atlas_format else []),
         ])
         voxel_bytes = {'r8unorm': 1, 'r16unorm': 2, 'rgba16float': 16}.get(atlas_format, 4)  # as they're sent
         visual = RemoteVisual(

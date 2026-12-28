@@ -4,7 +4,7 @@ use crate::visuals::gpu_structs::{blend_state, depth_range_layout, depth_state, 
 use crate::visuals::tiled::{
     uniform_buffer, wrap_tiled, AtlasOptions, LabelColors, Tiled, TiledState, UNIFORM_BINDING,
 };
-use crate::visuals::virtual_texture::LodLevelConfig;
+use crate::visuals::virtual_texture::{LodLevelConfig, Storage};
 use std::collections::HashMap;
 use wgpu::RenderPass;
 
@@ -83,6 +83,15 @@ pub enum VolumeDebug {
     Steps = 3,
 }
 
+/// What a [`LabelVolume`] shows instead of shaded surfaces.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum LabelDebug {
+    /// The lowest 24 bits of the label at the surface, as a color.
+    Ids = 1,
+    /// How many lookups each ray took, as `red + 256 * green`. Blue is 1 where it hit something.
+    Lookups = 2,
+}
+
 impl VolumeRendering {
     pub const DEFAULT_DENSITY_SCALE: f32 = 0.01;
     /// The last 10% of opacity makes no difference to speak of, but takes many steps in
@@ -100,7 +109,7 @@ impl Default for VolumeRendering {
 enum RayMode {
     Image(VolumeRendering),
     /// First-hit isosurface of a segmentation, colored per label.
-    Labels,
+    Labels(Option<LabelDebug>),
 }
 
 impl RayMode {
@@ -117,7 +126,7 @@ impl RayMode {
                 colormap_alpha
             }
             Self::Image(Iso { color, .. }) => color == SurfaceColor::ColormapAlpha,
-            Self::Image(Translucent { .. }) | Self::Labels => false,
+            Self::Image(Translucent { .. }) | Self::Labels(_) => false,
         }
     }
 
@@ -152,7 +161,7 @@ impl RayMode {
             Self::Image(Minip { .. }) => "fs_minip",
             Self::Image(Average { .. }) => "fs_average",
             Self::Image(Iso { .. }) => "fs_iso",
-            Self::Labels => "fs_label_iso",
+            Self::Labels(_) => "fs_labels",
         };
         let depth = match depth_use {
             DepthUse::Reads => "_between",
@@ -192,7 +201,7 @@ const BOX_INDICES: &[u16] = &[
 // ── VolumeCore: shared GPU state for all volume visual types ────────────────
 
 /// What [`Volume`] and [`LabelVolume`] have in common, which is nearly all of it. They
-/// aren't one type since labels are stored in the atlas in another way.
+/// aren't one type since labels are stored in another way.
 ///
 /// TODO: real cross-visual sharing (4-up orthogonal slices +
 /// volume + cut planes against the same atlas) belongs at the
@@ -202,10 +211,13 @@ struct VolumeCore {
     style: Style,
     tiled: TiledState,
 
-    // @group(1): atlas + page_table + vt_uniforms + vol_uniforms.
+    // @group(1): atlas or pool of trees + page_table + vt_uniforms + vol_uniforms.
     // @group(2): colormap + colormap sampler. @group(0) is the camera bind
     // group set once per pass by the renderer.
+    vt_bind_group_layout: wgpu::BindGroupLayout,
     vt_bind_group: wgpu::BindGroup,
+    /// For atlases.
+    atlas_sampler: wgpu::Sampler,
     vt_uniform_buffer: wgpu::Buffer,
     vol_uniform_buffer: wgpu::Buffer,
 
@@ -233,20 +245,20 @@ struct VolumeCore {
 }
 
 impl VolumeCore {
-    fn new(renderer: &Renderer, lod_levels: Vec<LodLevelConfig>, atlas: AtlasOptions, mode: RayMode) -> Self {
+    fn new(renderer: &Renderer, name: &'static str, tiled: TiledState, mode: RayMode) -> Self {
         let device = renderer.device();
-        let is_labels = mode == RayMode::Labels;
-        // Grayscale with proportional alpha
-        let gray = (0..=255u8).flat_map(|v| [v, v, v, v]).collect();
-        let tiled = TiledState::new(device, lod_levels, atlas, is_labels, true, gray);
-        let filterable = tiled.vt.atlas_format != wgpu::TextureFormat::R32Float
-            || device.features().contains(wgpu::Features::FLOAT32_FILTERABLE);
+        let filterable = match &tiled.vt.storage {
+            Storage::Atlas(atlas) if atlas.format() == wgpu::TextureFormat::R32Float => {
+                device.features().contains(wgpu::Features::FLOAT32_FILTERABLE)
+            }
+            _ => true,
+        };
 
         let vt_uniform_buffer = uniform_buffer::<VTUniforms>(device, "Volume VT Uniform Buffer");
         let vol_uniform_buffer = uniform_buffer::<VolumeUniforms>(device, "Volume Vol Uniform Buffer");
 
         // ── Group 1: what all tiled visuals have, atlas_sampler (4) and vol_uniforms (7) ──
-        let mut layout_entries = TiledState::layout_entries(filterable);
+        let mut layout_entries = tiled.layout_entries(filterable);
         layout_entries.extend([
             wgpu::BindGroupLayoutEntry {
                 binding: 4,
@@ -266,7 +278,7 @@ impl VolumeCore {
                 count: None,
             },
         ]);
-        let vt_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let vt_bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Volume VT Bind Group Layout"),
             entries: &layout_entries,
         });
@@ -277,16 +289,9 @@ impl VolumeCore {
             min_filter: filter,
             ..Default::default()
         });
-        let mut entries = tiled.bind_group_entries(&vt_uniform_buffer);
-        entries.extend([
-            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&atlas_sampler) },
-            wgpu::BindGroupEntry { binding: 7, resource: vol_uniform_buffer.as_entire_binding() },
-        ]);
-        let vt_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Volume VT Bind Group"),
-            layout: &vt_bgl,
-            entries: &entries,
-        });
+        let vt_bind_group = Self::bind_group(
+            device, &vt_bind_group_layout, &tiled, &atlas_sampler, &vt_uniform_buffer, &vol_uniform_buffer,
+        );
 
         // ── Box geometry ────────────────────────────────────────────────────
         use wgpu::util::DeviceExt;
@@ -312,18 +317,25 @@ impl VolumeCore {
         });
 
         // ── Shader and layout; pipelines are built on first use ──────────────────────────────────────────
-        let shader_source = if tiled.vt.holds_colors() {
-            concat!(
+        let shader_source = match (mode, tiled.holds_colors()) {
+            (RayMode::Labels(_), _) => concat!(
                 include_str!("../shaders/vt_common.wgsl"),
+                include_str!("../shaders/label_tree.wgsl"),
+                include_str!("../shaders/volume_common.wgsl"),
+                include_str!("../shaders/label_volume.wgsl"),
+            ),
+            (_, true) => concat!(
+                include_str!("../shaders/vt_common.wgsl"),
+                include_str!("../shaders/volume_common.wgsl"),
                 include_str!("../shaders/volume_rgba.wgsl"),
                 include_str!("../shaders/volume_raymarch.wgsl"),
-            )
-        } else {
-            concat!(
+            ),
+            (_, false) => concat!(
                 include_str!("../shaders/vt_common.wgsl"),
+                include_str!("../shaders/volume_common.wgsl"),
                 include_str!("../shaders/volume_scalar.wgsl"),
                 include_str!("../shaders/volume_raymarch.wgsl"),
-            )
+            ),
         };
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Volume Ray March Shader"),
@@ -331,21 +343,23 @@ impl VolumeCore {
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Volume Pipeline Layout"),
-            bind_group_layouts: &[renderer.camera_bind_group_layout(), &vt_bgl, tiled.colormap.layout()],
+            bind_group_layouts: &[renderer.camera_bind_group_layout(), &vt_bind_group_layout, tiled.colormap.layout()],
             push_constant_ranges: &[],
         });
         let reading_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Depth Reading Volume Pipeline Layout"),
             bind_group_layouts: &[
-                renderer.camera_bind_group_layout(), &vt_bgl, tiled.colormap.layout(), &depth_range_layout(device),
+                renderer.camera_bind_group_layout(), &vt_bind_group_layout, tiled.colormap.layout(), &depth_range_layout(device),
             ],
             push_constant_ranges: &[],
         });
         Self {
-            base: Base::new(if is_labels { "LabelVolume" } else { "Volume" }),
+            base: Base::new(name),
             style: Style::default(),
             tiled,
+            vt_bind_group_layout,
             vt_bind_group,
+            atlas_sampler,
             vt_uniform_buffer,
             vol_uniform_buffer,
             vertex_buffer,
@@ -365,6 +379,26 @@ impl VolumeCore {
         }
     }
 
+    fn bind_group(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        tiled: &TiledState,
+        atlas_sampler: &wgpu::Sampler,
+        vt_uniforms: &wgpu::Buffer,
+        vol_uniforms: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        let mut entries = tiled.bind_group_entries(vt_uniforms);
+        entries.extend([
+            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(atlas_sampler) },
+            wgpu::BindGroupEntry { binding: 7, resource: vol_uniforms.as_entire_binding() },
+        ]);
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Volume VT Bind Group"),
+            layout,
+            entries: &entries,
+        })
+    }
+
     /// Choose the pipeline, and build it if it doesn't exist yet.
     fn ensure_pipeline(&mut self, device: &wgpu::Device) {
         let mut depth_stencil = depth_state(self.style.blend_mode);
@@ -374,7 +408,7 @@ impl VolumeCore {
         // hidden by all that's in it, and they hide nothing.
         depth_stencil.depth_write_enabled &= with_depth;
         let colormap_alpha = self.mode.colormap_alpha();
-        let see_through = self.style.opacity < 1.0 || self.tiled.vt.holds_colors() || colormap_alpha;
+        let see_through = self.style.opacity < 1.0 || self.tiled.holds_colors() || colormap_alpha;
         self.depth_use = self.mode.depth_use(self.style.blend_mode, see_through);
         let reads_depth = self.depth_use == DepthUse::Reads;
         let entry = self.mode.fragment_entry(with_depth, self.depth_use);
@@ -383,12 +417,28 @@ impl VolumeCore {
             return;
         }
         let entry = format!("{}{}", entry.0, entry.1);
-        let constants = [
-            ("LINEAR", self.tiled.interpolate as u32 as f64),
-            ("FILTERABLE", self.filterable as u32 as f64),
-            ("ATLAS_COUNT", self.tiled.vt.atlas_count as f64),
-            ("COLORMAP_ALPHA", colormap_alpha as u32 as f64),
-        ];
+        let constants = match &self.tiled.vt.storage {
+            Storage::Atlas(atlas) => vec![
+                ("LINEAR", self.tiled.interpolate as u32 as f64),
+                ("FILTERABLE", self.filterable as u32 as f64),
+                ("ATLAS_COUNT", atlas.count() as f64),
+                ("COLORMAP_ALPHA", colormap_alpha as u32 as f64),
+            ],
+            Storage::Trees(_) => {
+                let all = |is_fine: fn(u32, u32) -> bool| {
+                    self.tiled.vt.levels.iter().all(|level| {
+                        let (tile, volume) = (level.tile_size, level.volume_size);
+                        is_fine(tile.0, volume.0) && is_fine(tile.1, volume.1) && is_fine(tile.2, volume.2)
+                    }) as u32 as f64
+                };
+                vec![
+                    ("ONE_LEVEL", (self.tiled.vt.levels.len() == 1) as u32 as f64),
+                    ("POWERS", all(|tile, _| tile >= 16 && tile.is_power_of_two())),
+                    // Whether tiles are whole blocks of 4³, except where the volume ends.
+                    ("ALIGNED", all(|tile, volume| tile % 4 == 0 || tile >= volume)),
+                ]
+            }
+        };
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Volume Render Pipeline"),
             layout: Some(if reads_depth { &self.reading_pipeline_layout } else { &self.pipeline_layout }),
@@ -440,7 +490,13 @@ impl Visual for VolumeCore {
         self.mirrored = camera_info.view_proj.as_dmat4().determinant() > 0.0;
 
         self.tiled.frame_number += 1;
-        self.tiled.vt.prepare_volume(queue, self.tiled.frame_number, camera_info);
+        self.tiled.vt.prepare_volume(device, queue, self.tiled.frame_number, camera_info);
+        if self.tiled.needs_new_bind_group() {
+            self.vt_bind_group = Self::bind_group(
+                device, &self.vt_bind_group_layout, &self.tiled, &self.atlas_sampler,
+                &self.vt_uniform_buffer, &self.vol_uniform_buffer,
+            );
+        }
 
         let vt = &self.tiled.vt;
         let vol_aabb = vt.volume_aabb();
@@ -485,7 +541,8 @@ impl Visual for VolumeCore {
                     SurfaceColor::Colormap | SurfaceColor::ColormapAlpha => vol_uniforms.iso_colormap = 1,
                 }
             }
-            RayMode::Image(VolumeRendering::Minip { .. } | VolumeRendering::Average { .. }) | RayMode::Labels => {}
+            RayMode::Image(VolumeRendering::Minip { .. } | VolumeRendering::Average { .. }) => {}
+            RayMode::Labels(debug) => vol_uniforms.debug_mode = debug.map_or(0, |debug| debug as u32),
         }
 
         queue.write_buffer(&self.vt_uniform_buffer,  0, bytemuck::cast_slice(&[vt_uniforms]));
@@ -527,7 +584,10 @@ pub struct Volume {
 impl Volume {
     /// `lod_levels` go from high to low resolution.
     pub fn new(renderer: &Renderer, lod_levels: Vec<LodLevelConfig>, atlas: AtlasOptions) -> Self {
-        Self { core: VolumeCore::new(renderer, lod_levels, atlas, RayMode::Image(VolumeRendering::default())) }
+        // Grayscale with proportional alpha
+        let gray = (0..=255u8).flat_map(|v| [v, v, v, v]).collect();
+        let tiled = TiledState::for_images(renderer.device(), lod_levels, atlas, true, gray);
+        Self { core: VolumeCore::new(renderer, "Volume", tiled, RayMode::Image(VolumeRendering::default())) }
     }
 
     /// Tiles stay loaded. The settings of the rendering it had before are gone.
@@ -551,14 +611,16 @@ pub struct LabelVolume {
 }
 
 impl LabelVolume {
-    /// `lod_levels` go from high to low resolution.
-    pub fn new(renderer: &Renderer, lod_levels: Vec<LodLevelConfig>, atlas: AtlasOptions) -> Self {
-        Self { core: VolumeCore::new(renderer, lod_levels, atlas, RayMode::Labels) }
+    /// `lod_levels` go from high to low resolution. The tiles take up to `max_bytes` of GPU
+    /// memory, but only as much as they need. As they're compressed, that's often far less than
+    /// a byte per voxel.
+    pub fn new(renderer: &Renderer, lod_levels: Vec<LodLevelConfig>, max_bytes: u64) -> Self {
+        let tiled = TiledState::for_labels(renderer.device(), lod_levels, max_bytes, true);
+        Self { core: VolumeCore::new(renderer, "LabelVolume", tiled, RayMode::Labels(None)) }
     }
 
-    /// See [`Volume::set_relative_step_size`].
-    pub fn set_relative_step_size(&mut self, step: f32) {
-        self.core.relative_step_size = step;
+    pub fn set_debug(&mut self, debug: Option<LabelDebug>) {
+        self.core.mode = RayMode::Labels(debug);
     }
 }
 
@@ -572,7 +634,7 @@ mod tests {
     /// Safari 26 refuses a pipeline that sets an override its entry point doesn't use.
     #[test]
     fn every_entry_point_uses_every_override() {
-        let source: String = include_str!("../shaders/volume_raymarch.wgsl")
+        let source: String = concat!(include_str!("../shaders/volume_common.wgsl"), include_str!("../shaders/volume_raymarch.wgsl"))
             .lines()
             .map(|line| line.split("//").next().unwrap().to_owned() + "\n")
             .collect();

@@ -12,7 +12,8 @@
 //   1 — atlas[0..=3], page_table, vt_uniforms
 //   2 — colormap LUT (same as tile.wgsl)
 //
-// vt_common.wgsl, which is put before this file, declares all of them.
+// vt_common.wgsl, which is put before this file, declares all of them. slice_common.wgsl,
+// after that, has the vertex stage. Slices of labels have label_slice.wgsl instead of this.
 
 // Exact texel fetch: `texel` is an integer position in the atlas texture.
 fn load_atlas(atlas_id: u32, texel: vec3u) -> vec4f {
@@ -22,26 +23,6 @@ fn load_atlas(atlas_id: u32, texel: vec3u) -> vec4f {
         case 3u: { return textureLoad(atlas3, texel, 0); }
         default: { return textureLoad(atlas0, texel, 0); }
     }
-}
-
-// ── Vertex stage ─────────────────────────────────────────────────────────────
-
-struct VertexInput {
-    @location(0) position: vec3<f32>,
-    @location(1) texcoord: vec3<f32>,   // volume UV in [0,1]^3
-}
-
-struct VertexOutput {
-    @builtin(position) clip_position: vec4<f32>,
-    @location(0) vol_uv: vec3<f32>,
-}
-
-@vertex
-fn vs_main(input: VertexInput) -> VertexOutput {
-    var out: VertexOutput;
-    out.clip_position = camera.view_proj * vec4f(input.position, 1.0);
-    out.vol_uv = input.texcoord;
-    return out;
 }
 
 // ── Fragment stage ────────────────────────────────────────────────────────────
@@ -172,32 +153,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     let result  = sample_vvt(input.vol_uv);
-    let raw     = result.texel.r;
     let lod_idx = result.lod;   // -1 if nothing resident
 
-    // LabelHash: raw is an integer segmentation ID (exact in f16 up to 2048).
-    // ID 0 is transparent background (also covers the not-resident case, where
-    // raw == 0), so loading holes and background read through to layers below.
-    if vt.color_mode == 1u {
-        let id = u32(round(max(raw, 0.0)));
-        if id == 0u {
-            return vec4f(0.0, 0.0, 0.0, 0.0);
-        }
-        let coord = hash01(id, bitcast<u32>(vt.label_seed));
-        let lcolor = textureSampleLevel(colormap, colormap_sampler, vec2f(coord, 0.5), 0.0);
-        let a = vt.opacity;
-        return vec4f(encode_output(vec4f(lcolor.rgb * a, 1.0)).rgb, a);
-    }
-
-    // LabelTable: raw is an index into the colormap; alpha 0 is background.
-    if vt.color_mode == 2u {
-        if lod_idx < 0 { return vec4f(0.0); }
-        let lcolor = lookup_label(u32(round(max(raw, 0.0))));
-        let a = lcolor.a * vt.opacity;
-        return vec4f(encode_output(vec4f(lcolor.rgb * a, 1.0)).rgb, a);
-    }
-
-    // Labels are done; the other modes can blend neighboring voxels.
     var value = vec4f(0.0);
     if lod_idx >= 0 {
         value = decode(result.texel);

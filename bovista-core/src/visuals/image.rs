@@ -128,6 +128,7 @@ pub struct Image {
     vt_pipeline_layout: wgpu::PipelineLayout,
     surface_format: wgpu::TextureFormat,
     vt_pipelines: HashMap<BlendMode, wgpu::RenderPipeline>,
+    vt_bind_group_layout: wgpu::BindGroupLayout,
     vt_bind_group: wgpu::BindGroup,
     vt_uniform_buffer: wgpu::Buffer,
     vt_vertex_buffer: Option<wgpu::Buffer>,
@@ -138,43 +139,52 @@ pub struct Image {
 impl Image {
     /// `lod_levels` go from high to low resolution.
     pub fn new(renderer: &Renderer, lod_levels: Vec<LodLevelConfig>, atlas: AtlasOptions) -> Self {
-        Self::build(renderer, lod_levels, atlas, false)
+        let gray = (0..=255u8).flat_map(|v| [v, v, v, 255]).collect();
+        let tiled = TiledState::for_images(renderer.device(), lod_levels, atlas, false, gray);
+        let shader = concat!(
+            include_str!("../shaders/vt_common.wgsl"),
+            include_str!("../shaders/slice_common.wgsl"),
+            include_str!("../shaders/virtual_tile.wgsl"),
+        );
+        Self::build(renderer, "Image", tiled, shader)
     }
 
-    pub(crate) fn build(
-        renderer: &Renderer, lod_levels: Vec<LodLevelConfig>, atlas: AtlasOptions, is_labels: bool,
-    ) -> Self {
-        let device = renderer.device();
-        let depth = lod_levels.first().map_or(1, |level| level.volume_size.0);
-        let gray = (0..=255u8).flat_map(|v| [v, v, v, 255]).collect();
-        let tiled = TiledState::new(device, lod_levels, atlas, is_labels, false, gray);
+    /// A slice of labels instead.
+    pub(crate) fn of_labels(renderer: &Renderer, lod_levels: Vec<LodLevelConfig>, max_bytes: u64) -> Self {
+        let tiled = TiledState::for_labels(renderer.device(), lod_levels, max_bytes, false);
+        let shader = concat!(
+            include_str!("../shaders/vt_common.wgsl"),
+            include_str!("../shaders/slice_common.wgsl"),
+            include_str!("../shaders/label_tree.wgsl"),
+            include_str!("../shaders/label_slice.wgsl"),
+        );
+        Self::build(renderer, "Labels", tiled, shader)
+    }
 
-        let vt_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+    fn build(renderer: &Renderer, name: &'static str, tiled: TiledState, shader: &'static str) -> Self {
+        let device = renderer.device();
+        let depth = tiled.vt.levels[0].volume_size.0;
+
+        let vt_bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("VT Bind Group Layout"),
             // Read with textureLoad only, and R32Float isn't filterable.
-            entries: &TiledState::layout_entries(false),
+            entries: &tiled.layout_entries(false),
         });
         let vt_uniform_buffer = uniform_buffer::<VTUniforms>(device, "VT Uniform Buffer");
-        let vt_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("VT Bind Group"),
-            layout: &vt_bgl,
-            entries: &tiled.bind_group_entries(&vt_uniform_buffer),
-        });
+        let vt_bind_group = Self::bind_group(device, &vt_bind_group_layout, &tiled, &vt_uniform_buffer);
 
         let vt_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("VT Shader"),
-            source: wgpu::ShaderSource::Wgsl(
-                concat!(include_str!("../shaders/vt_common.wgsl"), include_str!("../shaders/virtual_tile.wgsl")).into(),
-            ),
+            source: wgpu::ShaderSource::Wgsl(shader.into()),
         });
         let vt_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("VT Pipeline Layout"),
-            bind_group_layouts: &[renderer.camera_bind_group_layout(), &vt_bgl, tiled.colormap.layout()],
+            bind_group_layouts: &[renderer.camera_bind_group_layout(), &vt_bind_group_layout, tiled.colormap.layout()],
             push_constant_ranges: &[],
         });
 
         Self {
-            base: Base::new(if is_labels { "Labels" } else { "Image" }),
+            base: Base::new(name),
             style: Style::default(),
             tiled,
             slice: Slice { plane: SlicePlane::xy(depth as f32 / 2.0), debug_mode: false },
@@ -182,12 +192,23 @@ impl Image {
             vt_pipeline_layout,
             surface_format: renderer.surface_format(),
             vt_pipelines: HashMap::new(),
+            vt_bind_group_layout,
             vt_bind_group,
             vt_uniform_buffer,
             vt_vertex_buffer: None,
             vt_index_buffer: None,
             vt_index_count: 0,
         }
+    }
+
+    fn bind_group(
+        device: &wgpu::Device, layout: &wgpu::BindGroupLayout, tiled: &TiledState, uniforms: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("VT Bind Group"),
+            layout,
+            entries: &tiled.bind_group_entries(uniforms),
+        })
     }
 
     /// Build the pipeline for the current blend mode if it doesn't exist yet.
@@ -235,7 +256,11 @@ impl Visual for Image {
 
         // The slice plane, tiles and culling are all in local space.
         let local_camera = camera_info.in_local_space(&self.style.transform);
-        self.tiled.vt.prepare(queue, &self.slice.plane, self.tiled.frame_number, &local_camera);
+        self.tiled.vt.prepare(device, queue, &self.slice.plane, self.tiled.frame_number, &local_camera);
+        if self.tiled.needs_new_bind_group() {
+            self.vt_bind_group =
+                Self::bind_group(device, &self.vt_bind_group_layout, &self.tiled, &self.vt_uniform_buffer);
+        }
 
         let vol_aabb = self.tiled.vt.volume_aabb();
         let uniforms =

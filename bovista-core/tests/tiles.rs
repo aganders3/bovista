@@ -3,50 +3,18 @@
 //! These need a GPU, though no window. They pass without testing anything if there's none,
 //! except in CI, which has a software one.
 
-use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, LazyLock, Mutex};
+mod common;
 
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
+
+use common::{canvas, pixels, pyramid, renderer};
 use bovista::visual::CameraInfo;
 use bovista::visuals::gpu_structs::{TileData, TileKey};
 use bovista::visuals::virtual_texture::{push_tile, wanted_sorted, PendingChunks, Wanted};
 use bovista::prelude::*;
 use bovista::{AtlasOptions, Camera, Image, LabelVolume, LodLevelConfig, ProjectionMode, Renderer, Scene, SurfaceColor, Volume, VolumeDebug, VolumeRendering};
 use glam::Vec3;
-
-const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-
-fn renderer() -> Option<Renderer> {
-    // One for all tests, which run in parallel: with one each, the Vulkan loader crashes
-    // now and then.
-    static INSTANCE: LazyLock<wgpu::Instance> = LazyLock::new(Default::default);
-    let adapter = match pollster::block_on(INSTANCE.request_adapter(&Default::default())) {
-        Ok(adapter) => adapter,
-        Err(error) if std::env::var_os("CI").is_some() => panic!("nothing was tested: {error}"),
-        Err(_) => return None,
-    };
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_features: adapter.features() & bovista::visuals::OPTIONAL_FEATURES,
-        ..Default::default()
-    }))
-    .unwrap();
-    Some(pollster::block_on(Renderer::new(device, queue, FORMAT)))
-}
-
-/// A cube of `size` voxels in LOD 0, and half of that in each level after it.
-fn pyramid(size: u32, levels: u32, tile: u32) -> Vec<LodLevelConfig> {
-    (0..levels)
-        .map(|level| {
-            let scale = 1u32 << level;
-            LodLevelConfig {
-                volume_size: (size / scale, size / scale, size / scale),
-                tile_size: (tile, tile, tile),
-                voxel_size: (scale as f32, scale as f32, scale as f32),
-                scale_factor: scale as f32,
-                translation: (0.0, 0.0, 0.0),
-            }
-        })
-        .collect()
-}
 
 /// All of the cube, on a canvas of `pixels` by `pixels`.
 fn view_of(size: u32, pixels: u32) -> CameraInfo {
@@ -255,16 +223,7 @@ fn pushed_tiles_are_not_wanted_any_more() {
 #[test]
 fn a_volume_draws_in_every_rendering() {
     let Some(r) = renderer() else { return };
-    let texture = r.device().create_texture(&wgpu::TextureDescriptor {
-        label: None,
-        size: wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-    });
+    let texture = canvas(&r, 64, 64);
     let (color, depth) = (texture.create_view(&Default::default()), r.create_depth_texture(64, 64));
     let volume = Arc::new(Mutex::new(Volume::new(&r, pyramid(64, 1, 16), AtlasOptions::new(64))));
     let mut scene = Scene::new();
@@ -301,32 +260,19 @@ fn a_volume_draws_in_every_rendering() {
 fn volumes_show_from_inside_too() {
     const PIXELS: u32 = 64;
     let Some(r) = renderer() else { return };
-    let texture = r.device().create_texture(&wgpu::TextureDescriptor {
-        label: None,
-        size: wgpu::Extent3d { width: PIXELS, height: PIXELS, depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
+    let texture = canvas(&r, PIXELS, PIXELS);
     let (color, depth) = (texture.create_view(&Default::default()), r.create_depth_texture(PIXELS, PIXELS));
 
     // Ones everywhere.
     let mut volume = Volume::new(&r, pyramid(64, 1, 16), AtlasOptions::new(64));
     volume.set_rendering(VolumeRendering::Mip { attenuation: 0.0, colormap_alpha: false });
-    let mut labels = LabelVolume::new(&r, pyramid(64, 1, 16), AtlasOptions::new(64));
-    let ones = [0x00, 0x3c].repeat(16 * 16 * 16);
-    for (pending, wanted, prepare) in [
-        (volume.pending_chunks(), volume.wanted_handle(), &mut volume as &mut dyn Visual),
-        (labels.pending_chunks(), labels.wanted_handle(), &mut labels),
-    ] {
-        prepare.prepare(r.device(), r.queue(), &view_of(64, 64));
-        let all = keys(&wanted);
+    let mut labels = LabelVolume::new(&r, pyramid(64, 1, 16), 1 << 20);
+    for (loader, visual) in [(volume.loader(), &mut volume as &mut dyn Visual), (labels.loader(), &mut labels)] {
+        visual.prepare(r.device(), r.queue(), &view_of(64, 64));
+        let all = loader.wanted();
         assert_eq!(all.len(), 64);
-        for key in all {
-            push_tile(&pending, &wanted, key, TileData { data: ones.clone(), ..tile(16) });
+        for (lod_level, t, z, y, x, _) in all {
+            loader.push_f32(TileKey { lod_level, t, z, y, x }, [16; 3], &[1.0; 16 * 16 * 16]).unwrap();
         }
     }
 
@@ -347,31 +293,8 @@ fn volumes_show_from_inside_too() {
                 scene.prepare(r.device(), r.queue(), &CameraInfo::new(&camera, PIXELS, PIXELS));
             }
             r.render(&scene, &color, &depth, wgpu::Color::TRANSPARENT);
-            let middle = pixel(&r, &texture, PIXELS / 2, PIXELS / 2);
+            let middle = pixels(&r, &texture)[(PIXELS * PIXELS / 2 + PIXELS / 2) as usize];
             assert_ne!(middle, [0; 4], "{name} from {distance} away, mirrored: {mirrored}");
         }
     }
-}
-
-fn pixel(r: &Renderer, texture: &wgpu::Texture, x: u32, y: u32) -> [u8; 4] {
-    let buffer = r.device().create_buffer(&wgpu::BufferDescriptor {
-        label: None,
-        size: 256,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = r.device().create_command_encoder(&Default::default());
-    encoder.copy_texture_to_buffer(
-        wgpu::TexelCopyTextureInfo { origin: wgpu::Origin3d { x, y, z: 0 }, ..texture.as_image_copy() },
-        wgpu::TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: None },
-        },
-        wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
-    );
-    r.queue().submit([encoder.finish()]);
-    buffer.slice(..).map_async(wgpu::MapMode::Read, |result| result.unwrap());
-    r.device().poll(wgpu::PollType::Wait).unwrap();
-    let bytes = buffer.slice(..).get_mapped_range();
-    bytes[..4].try_into().unwrap()
 }

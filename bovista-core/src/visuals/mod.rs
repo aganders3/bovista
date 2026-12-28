@@ -12,6 +12,7 @@ pub mod primitives;
 pub mod gpu_structs;
 mod tile_border;
 pub mod tiled;
+pub mod tree_pool;
 pub mod virtual_texture;
 pub mod volume;
 
@@ -21,7 +22,7 @@ pub const OPTIONAL_FEATURES: wgpu::Features = {
     let features =
         wgpu::Features::FLOAT32_FILTERABLE.union(wgpu::Features::TEXTURE_FORMAT_16BIT_NORM);
     if cfg!(target_vendor = "apple") {
-        // see `VirtualTextureData::atlas_usage`
+        // see `Atlas::usage`
         features.union(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
     } else {
         features
@@ -37,5 +38,5 @@ pub use points::Points;
 pub use tiled::{AtlasOptions, LabelColors, Tiled};
 pub use virtual_texture::LodLevelConfig;
 pub use volume::{
-    LabelVolume, SurfaceColor, Volume, VolumeDebug, VolumeRendering,
+    LabelDebug, LabelVolume, SurfaceColor, Volume, VolumeDebug, VolumeRendering,
 };

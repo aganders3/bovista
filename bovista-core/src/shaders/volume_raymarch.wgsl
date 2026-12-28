@@ -13,7 +13,8 @@
 // to three times as fast.
 //
 // Voxels hold a value or a color. What differs is in volume_scalar.wgsl and
-// volume_rgba.wgsl, one of which is put before this file, after vt_common.wgsl.
+// volume_rgba.wgsl, one of which is put before this file, after vt_common.wgsl and
+// volume_common.wgsl. Labels have label_volume.wgsl instead.
 //
 // Bind groups:
 //   0 — camera (view_proj matrix; shared with all other visuals)
@@ -32,48 +33,9 @@
 //                       bisection refinement against the smooth (trilinear)
 //                       field; gradient stencil sized to the resident LOD.
 
-struct VolumeUniforms {
-    vol_min: vec3<f32>,
-    /// Step size in LOD-0 voxels (1.0 = one LOD-0 voxel per step at fine regions).
-    /// At coarser LODs the advance scales up proportionally, so a value of 1 always samples
-    /// once per equivalent voxel regardless of which LOD is resident at a given position.
-    relative_step_size: f32,
-    vol_max: vec3<f32>,
-    /// Global extinction coefficient (opacity per world-space unit).
-    /// Adjust together with colormap alpha to control volume density.
-    density_scale: f32,
-    camera_pos: vec3<f32>,
-    /// Stop accumulating once alpha exceeds this (front-to-back early exit).
-    /// 0.95 is a good default; lower saves steps in dense regions, higher is more accurate.
-    early_exit_alpha: f32,
-    /// Full-volume voxel dimensions at LOD 0 (x, y, z).
-    lod0_dims: vec3<u32>,
-    /// 0=normal DVR, 1=LOD tint + tile wireframe, 2=atlas direct,
-    /// 3=step heatmap. Only honoured by fs_translucent_debug.
-    debug_mode: u32,
-    /// Isosurface threshold in contrast-normalised raw units (0..1). fs_iso.
-    iso_threshold: f32,
-    /// Attenuated-MIP falloff per accumulated normalised density. fs_attenuated_mip.
-    attenuation: f32,
-    /// Per-visual opacity multiplier in [0, 1], applied to the final output.
-    opacity: f32,
-    /// 1 = orthographic: rays run along view_dir instead of from camera_pos.
-    orthographic: u32,
-    /// View direction (unit length). Like vol_min/vol_max and camera_pos, in
-    /// the volume's local space, where all of the ray marching happens.
-    view_dir: vec3<f32>,
-    /// fs_iso: 0 = iso_color, 1 = colormap at the surface's value.
-    iso_colormap: u32,
-    /// Local → world transform.
-    model: mat4x4<f32>,
-    /// Opaque.
-    iso_color: vec4<f32>,
-}
-
 // ── Group 1: volume state; the rest is in vt_common.wgsl ─────────────────────
 
 @group(1) @binding(4) var atlas_sampler: sampler;
-@group(1) @binding(7) var<uniform> vol: VolumeUniforms;
 
 // Known when a pipeline is made, so that shaders don't have what they don't need.
 // Whether to blend neighboring voxels,
@@ -101,26 +63,6 @@ fn load_atlas(atlas_id: u32, texel: vec3u) -> Voxel {
 // Either can also be a single texel for the whole canvas.
 @group(3) @binding(0) var depth_from: texture_2d<f32>;
 @group(3) @binding(1) var depth_to: texture_2d<f32>;
-
-// ── Vertex stage ──────────────────────────────────────────────────────────────
-
-struct VertexInput {
-    @location(0) position: vec3<f32>,
-}
-
-struct VertexOutput {
-    @builtin(position) clip_position: vec4<f32>,
-    @location(0) local_pos: vec3<f32>,
-}
-
-@vertex
-fn vs_main(in: VertexInput) -> VertexOutput {
-    var out: VertexOutput;
-    let local = vol.vol_min + in.position * (vol.vol_max - vol.vol_min);
-    out.clip_position = camera.view_proj * (vol.model * vec4f(local, 1.0));
-    out.local_pos = local;
-    return out;
-}
 
 // ── Page-table sampling (see also virtual_tile.wgsl) ─────────────────────
 
@@ -266,77 +208,11 @@ fn sample_at(vol_uv: vec3f, linear: bool) -> Sample {
     return Sample(sample_atlas(tile.atlas_id, position, last, linear), tile.lod);
 }
 
-// ── Shared ray-setup helpers ──────────────────────────────────────────────────
-//
-// Always return after `discard`, which only drops the result: without that, the code goes
-// on. For a ray that misses the volume, distances can be anything, so a loop over them may
-// take so long that the GPU gets reset.
-
-struct RaySetup {
-    /// Where the ray enters the volume.
-    t_enter: f32,
-    /// First sample: half a step in, so that samples of an axis-aligned ray
-    /// fall in the middle of each voxel, where rounding can't skip one.
-    t_start: f32,
-    t_exit: f32,
-    ray_origin: vec3f,
-    ray_dir: vec3f,
-    vol_extent: vec3f,
-    step_size: f32,
-    hit: bool,
-}
-
 fn setup_ray(exit_pos: vec3f) -> RaySetup {
-    var s: RaySetup;
     // Never so. Safari 26 refuses pipelines that set an override their entry point
     // doesn't use, and all of them come through here.
-    if ATLAS_COUNT == 0u && LINEAR && FILTERABLE && COLORMAP_ALPHA { return s; }
-    if vol.orthographic != 0u {
-        // Parallel rays: start far enough back to be outside the box.
-        s.ray_dir    = vol.view_dir;
-        s.ray_origin = exit_pos - vol.view_dir * 2.0 * length(vol.vol_max - vol.vol_min);
-    } else {
-        s.ray_origin = vol.camera_pos;
-        s.ray_dir    = normalize(exit_pos - vol.camera_pos);
-    }
-
-    // Shader compilers may assume there are no infinities or NaNs, so keep
-    // axis-aligned rays from dividing by zero: a garbage t_exit never ends.
-    let inv_dir = 1.0 / select(s.ray_dir, vec3f(1e-9), abs(s.ray_dir) < vec3f(1e-9));
-    let t_min_v = (vol.vol_min - s.ray_origin) * inv_dir;
-    let t_max_v = (vol.vol_max - s.ray_origin) * inv_dir;
-    let t1 = min(t_min_v, t_max_v);
-    let t2 = max(t_min_v, t_max_v);
-    var t_enter = max(max(t1.x, t1.y), t1.z);
-    var t_exit  = min(min(t2.x, t2.y), t2.z);
-
-    // Clip planes cut the ray shorter. They're in volume UV.
-    let origin_uv = (s.ray_origin - vol.vol_min) / (vol.vol_max - vol.vol_min);
-    let dir_uv = s.ray_dir / (vol.vol_max - vol.vol_min);
-    for (var i = 0u; i < vt.clip_count; i++) {
-        let plane = vt.clip_planes[i];
-        let distance = dot(plane.xyz, origin_uv) + plane.w;
-        let speed = dot(plane.xyz, dir_uv);
-        if abs(speed) < 1e-6 {
-            if distance < 0.0 { return s; }
-        } else if speed > 0.0 {
-            t_enter = max(t_enter, -distance / speed);
-        } else {
-            t_exit = min(t_exit, -distance / speed);
-        }
-    }
-
-    s.hit = t_exit > max(t_enter, 0.0);
-    s.t_enter = max(t_enter, 0.0);
-    s.t_exit  = t_exit;
-    s.vol_extent = vol.vol_max - vol.vol_min;
-
-    let voxel_world = s.vol_extent / vec3f(vol.lod0_dims);
-    // At least a few float increments, so that t advances however far away
-    // the camera is.
-    s.step_size = max(vol.relative_step_size / length(s.ray_dir / voxel_world), t_exit * 5e-7);
-    s.t_start = s.t_enter + 0.5 * min(s.step_size, s.t_exit - s.t_enter);
-    return s;
+    if ATLAS_COUNT == 0u && LINEAR && FILTERABLE && COLORMAP_ALPHA { return RaySetup(); }
+    return setup_box_ray(exit_pos);
 }
 
 // ── Drawing between two depths ───────────────────────────────────────────────
@@ -501,20 +377,7 @@ fn sample_colormap(adjusted: f32) -> vec4f {
 //
 // Modes that show one place along the ray (all but translucent and average) also have
 // an entry point that gives its depth, fs_..._depth. That's for blend modes that use
-// depth. For the others, keeping track of it would only cost time.
-
-struct WithDepth {
-    @location(0) color: vec4f,
-    @builtin(frag_depth) depth: f32,
-}
-
-// The place that a ray shows, in local space. Set by the functions of these modes.
-var<private> shown: vec3f;
-
-fn with_depth(color: vec4f) -> WithDepth {
-    let clip = camera.view_proj * (vol.model * vec4f(shown, 1.0));
-    return WithDepth(color, clamp(clip.z / clip.w, 0.0, 1.0));
-}
+// depth. For the others, keeping track of it would only cost time. See with_depth.
 
 // Which of four samples has this value.
 fn index_of(v: Four, wanted: f32) -> i32 {
@@ -889,39 +752,24 @@ fn average(s: RaySetup, weight: f32) -> vec4f {
     return encode_output(projected_color(sum / f32(n)) * vol.opacity) * weight;
 }
 
-// ── Modes: isosurface, and that of labels ────────────────────────────────────
+// ── Mode: isosurface ─────────────────────────────────────────────────────────
 // Coarse Nearest ray-march to the first sample in the surface, then a short
 // bisection to refine where in the last step it lies, then estimate
 // the normal via a 3³ Sobel-Feldman kernel.
-//
-// Of values, the surface is where they reach a threshold. Of labels, it's that of "any
-// nonzero label": its normal comes from the *binary foreground mask*, since IDs have no
-// meaningful gradient, and they're never blended. `labels` is always a constant.
 
-// Whether a raw value is part of a segment: any nonzero label, or with a label
-// table, any label whose color isn't fully transparent.
-fn is_label(raw: f32) -> bool {
-    if vt.color_mode == 2u { return lookup_label(u32(round(max(raw, 0.0)))).a > 0.0; }
-    return raw >= 0.5;
-}
-
-fn is_inside(voxel: Voxel, labels: bool) -> bool {
-    if labels { return is_label(value(voxel)); }
+fn is_inside(voxel: Voxel) -> bool {
     return contrast_normalise(value(voxel)) >= vol.iso_threshold;
 }
 
 /// Whether no sample of a run can be in the surface.
-fn is_outside(run: Run, labels: bool) -> bool {
-    if labels { return run.range.x == run.range.y && !is_label(run.range.x); }
+fn is_outside(run: Run) -> bool {
     return highest_normalised(run) < vol.iso_threshold;
 }
 
-/// What the surface is a level of: the normalised value, or 1 in labels and 0 outside. It's
-/// 0 too where nothing is resident.
-fn sample_field(vol_uv: vec3f, labels: bool) -> f32 {
-    let found = sample_at(vol_uv, LINEAR && !labels);
+/// What the surface is a level of: the normalised value, or 0 where nothing is resident.
+fn sample_field(vol_uv: vec3f) -> f32 {
+    let found = sample_at(vol_uv, LINEAR);
     if found.lod < 0 { return 0.0; }
-    if labels { return select(0.0, 1.0, is_label(value(found.voxel))); }
     return contrast_normalise(value(found.voxel));
 }
 
@@ -940,14 +788,14 @@ fn lod_voxel_size_uv(lod_i: i32) -> vec3f {
 /// than a 6-tap central-difference stencil — at the cost of ~4× page-table
 /// walks per hit pixel, but still ~3× cheaper than the previous manual-
 /// trilinear approach. Ported from napari's `calculateGradient` GLSL.
-fn sobel_gradient(loc: vec3f, step: vec3f, labels: bool) -> vec3f {
+fn sobel_gradient(loc: vec3f, step: vec3f) -> vec3f {
     var G = vec3f(0.0);
     for (var i = -1; i <= 1; i++) {
         for (var j = -1; j <= 1; j++) {
             for (var k = -1; k <= 1; k++) {
                 if (i == 0 && j == 0 && k == 0) { continue; }
                 let sample_loc = loc + vec3f(f32(i), f32(j), f32(k)) * step;
-                let val = sample_field(sample_loc, labels);
+                let val = sample_field(sample_loc);
                 let on_axis_x = f32(j == 0 && k == 0);
                 let face_x    = f32(j == 0 || k == 0);
                 let wx = f32(-i) * (1.0 + face_x + 2.0 * on_axis_x);
@@ -966,26 +814,16 @@ fn sobel_gradient(loc: vec3f, step: vec3f, labels: bool) -> vec3f {
 
 @fragment
 fn fs_iso(in: VertexOutput) -> @location(0) vec4<f32> {
-    return iso(in, false);
+    return iso(in);
 }
 
 @fragment
 fn fs_iso_depth(in: VertexOutput) -> WithDepth {
-    return with_depth(iso(in, false));
+    return with_depth(iso(in));
 }
 
-@fragment
-fn fs_label_iso(in: VertexOutput) -> @location(0) vec4<f32> {
-    return iso(in, true);
-}
-
-@fragment
-fn fs_label_iso_depth(in: VertexOutput) -> WithDepth {
-    return with_depth(iso(in, true));
-}
-
-fn iso(in: VertexOutput, labels: bool) -> vec4f {
-    let linear = LINEAR && !labels;
+fn iso(in: VertexOutput) -> vec4f {
+    let linear = LINEAR;
     let s = setup_ray(in.local_pos);
     if !s.hit { discard; return vec4f(0.0); }
 
@@ -999,19 +837,19 @@ fn iso(in: VertexOutput, labels: bool) -> vec4f {
     while t < s.t_exit && hit_t < 0.0 {
         let run = start_run(s, t, linear);
         t += run.advance * f32(run.count);
-        if run.resident && !is_outside(run, labels) {
+        if run.resident && !is_outside(run) {
             // Sample that's in the surface.
             var hit = run.count;
             var i = 0;
             for (; i + 3 < run.count && hit == run.count; i += 4) {
                 let v = sample_four(run, i, linear);
-                if is_inside(v.d, labels) { hit = i + 3; }
-                if is_inside(v.c, labels) { hit = i + 2; }
-                if is_inside(v.b, labels) { hit = i + 1; }
-                if is_inside(v.a, labels) { hit = i; }
+                if is_inside(v.d) { hit = i + 3; }
+                if is_inside(v.c) { hit = i + 2; }
+                if is_inside(v.b) { hit = i + 1; }
+                if is_inside(v.a) { hit = i; }
             }
             for (; i < run.count && hit == run.count; i++) {
-                if is_inside(sample_run(run, i, linear), labels) { hit = i; }
+                if is_inside(sample_run(run, i, linear)) { hit = i; }
             }
             if hit < run.count {
                 hit_t = run.t + run.advance * f32(hit);
@@ -1029,14 +867,14 @@ fn iso(in: VertexOutput, labels: bool) -> vec4f {
     // invisible and we avoid 8 page-table walks per probe. 3 halvings = 1/8
     // of the coarse step, which at step_size = 1 LOD-0 voxel is well below
     // the visible pixel.
-    let level = select(vol.iso_threshold, 0.5, labels);
+    let level = vol.iso_threshold;
     var lo = t_prev;
     var hi = hit_t;
     for (var i = 0; i < 3; i++) {
         let mid = 0.5 * (lo + hi);
         let p   = s.ray_origin + s.ray_dir * mid;
         let uv  = clamp((p - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
-        if sample_field(uv, labels) >= level { hi = mid; } else { lo = mid; }
+        if sample_field(uv) >= level { hi = mid; } else { lo = mid; }
     }
     let surface_t  = hi;
     let surface_p  = s.ray_origin + s.ray_dir * surface_t;
@@ -1054,7 +892,7 @@ fn iso(in: VertexOutput, labels: bool) -> vec4f {
     let surface_center = sample_at(surface_uv, linear);
     let lod_i = max(surface_center.lod, 0);
     let voxel = lod_voxel_size_uv(lod_i);
-    let grad = sobel_gradient(surface_uv, voxel, labels);
+    let grad = sobel_gradient(surface_uv, voxel);
     let glen = length(grad);
     let normal = select(vec3f(0.0, 0.0, 1.0), grad / glen, glen > 1e-6);
 
@@ -1065,21 +903,7 @@ fn iso(in: VertexOutput, labels: bool) -> vec4f {
     let refl  = reflect(-light, normal);
     let spec  = pow(max(dot(refl, view), 0.0), 32.0);
 
-    var base: vec4f;
-    var ambient = 0.2;
-    var specular = 0.3;
-    if labels {
-        // By ID: its table entry, or a hash into the palette.
-        let id = u32(round(max(value(surface_center.voxel), 0.0)));
-        base = lookup_label(id);
-        if vt.color_mode != 2u { base = sample_colormap(hash01(id, bitcast<u32>(vt.label_seed))); }
-        base.a = 1.0;
-        ambient = 0.3;
-        // No highlights on table colors: they'd wash out a color key.
-        specular = select(0.2, 0.0, vt.color_mode == 2u);
-    } else {
-        base = surface_color(surface_voxel(surface_center.voxel, surface_uv, voxel));
-    }
-    let color = (ambient + 0.7 * ndotl) * base.rgb + specular * spec * base.a;
+    let base = surface_color(surface_voxel(surface_center.voxel, surface_uv, voxel));
+    let color = (0.2 + 0.7 * ndotl) * base.rgb + 0.3 * spec * base.a;
     return encode_output(vec4f(color, base.a) * vol.opacity);
 }
