@@ -295,6 +295,12 @@ class PageSession:
         self.canvas.pinch((message['x'], message['y']), (message['dx'], message['dy']), scale)
 
 
+class _SecondCanvas(BovistaCanvas):
+    """Shows what napari's window does, which has the tools."""
+
+    has_tools = False
+
+
 class Session(PageSession):
     """Connects a viewer to the page that controls it.
 
@@ -312,7 +318,7 @@ class Session(PageSession):
             _bind_shortcuts()
         self._keys = KeymapHandler()
         shape = tuple(viewer.canvas.size) if self._has_window else (size['height'], size['width'])
-        self._make_canvas(BovistaCanvas, self._keys, shape, self._pixel_ratio(), render)
+        self._make_canvas(_SecondCanvas if self._has_window else BovistaCanvas, self._keys, shape, self._pixel_ratio(), render)
         if self._has_window:
             viewer.canvas.events.size.connect(self._on_window_resize)
         else:

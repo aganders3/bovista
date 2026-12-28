@@ -1,7 +1,8 @@
 """Drawing tools of labels layers.
 
 Their mouse handling is part of napari's vispy overlays, but only needs the
-models. It's borrowed from there, without the visuals.
+models. It's borrowed from there, without the visuals. The layer calls it whichever
+canvas the mouse is in, so only one canvas has it, see ``BovistaCanvas.has_tools``.
 """
 
 from __future__ import annotations
@@ -56,7 +57,7 @@ class _BrushStrokeTool(VispyLabelsBrushStrokeOverlay):
 class LabelsPolygonOverlay(SceneOverlay):
     def __init__(self, *args: Any) -> None:
         super().__init__(*args)
-        self._tool = _PolygonTool(self.layer, self.overlay)
+        self._tool = _PolygonTool(self.layer, self.overlay) if self.canvas.has_tools else None
 
     def is_shown(self) -> bool:
         return super().is_shown() and self.layer._slice_input.ndisplay == 2 and len(self.overlay.points) > 0
@@ -83,14 +84,15 @@ class LabelsPolygonOverlay(SceneOverlay):
         return visuals
 
     def close(self) -> None:
-        self._tool.close()
+        if self._tool is not None:
+            self._tool.close()
         super().close()
 
 
 class LabelsBrushStrokeOverlay(SceneOverlay):
     def __init__(self, *args: Any) -> None:
         super().__init__(*args)
-        self._tool = _BrushStrokeTool(self.layer, self.overlay)
+        self._tool = _BrushStrokeTool(self.layer, self.overlay) if self.canvas.has_tools else None
 
     def is_shown(self) -> bool:
         return super().is_shown() and self.overlay.active
@@ -100,5 +102,6 @@ class LabelsBrushStrokeOverlay(SceneOverlay):
         return self.segments(gpu, 'circle', *circle(center[::-1], self.overlay.radius), 'red', 1)
 
     def close(self) -> None:
-        self._tool.close()
+        if self._tool is not None:
+            self._tool.close()
         super().close()

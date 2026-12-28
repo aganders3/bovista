@@ -80,6 +80,54 @@ def test_share_in_the_network(server, qtbot, tmp_path):
     assert server.share('network') == server.shared_url  # again
 
 
+def test_only_the_page_in_control_stays_connected(server, qtbot):
+    """Others can't take over later, neither those that were replaced nor those that never were in control."""
+    import asyncio
+
+    from tornado.httpclient import HTTPRequest
+    from tornado.websocket import websocket_connect
+
+    hello = {'type': 'hello', 'width': 300, 'height': 200, 'ratio': 1}
+
+    def wait_for(coroutine):
+        future = asyncio.run_coroutine_threadsafe(coroutine, server._loop)
+        qtbot.waitUntil(future.done)
+        return future.result()
+
+    async def connect(url):
+        address = url.replace('http', 'ws', 1).replace('/?', '/socket?')
+        return await websocket_connect(HTTPRequest(address, validate_cert=False))
+
+    async def rest(page):
+        """What the page gets until it's disconnected."""
+        messages = []
+        while (message := await page.read_message()) is not None:
+            messages.append(message)
+        return messages
+
+    async def say_hello(page):
+        await page.write_message(json.dumps(hello))
+
+    def take_over(page):
+        before = server._socket
+        wait_for(say_hello(page))
+        qtbot.waitUntil(lambda: server._socket is not before)
+        return server._socket
+
+    server.share('network')
+    first, idle = wait_for(connect(server.shared_url)), wait_for(connect(server.shared_url))
+    replaced = take_over(first)
+    in_control = take_over(wait_for(connect(server.url)))
+    assert json.loads(wait_for(rest(first))[-1]) == {'type': 'replaced'}
+    server._on_message(replaced, hello)  # was on its way
+    assert server._socket is in_control
+
+    server.stop_sharing()
+    assert wait_for(rest(idle)) == []
+    assert server._socket is in_control
+    assert server.session is not None
+
+
 FAKE = """#!{python}
 import json, os, sys, time
 if sys.argv[1] == 'status':

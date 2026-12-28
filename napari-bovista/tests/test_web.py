@@ -624,7 +624,7 @@ def test_only_what_changed_is_sent(show, qtbot):
 def test_opening_keeps_the_angles(server):
     server.viewer.dims.ndisplay = 3
     server.viewer.camera.angles = (10, 20, 30)
-    server._on_message(SimpleNamespace(is_view=False), {'type': 'hello', **SIZE})
+    server._on_message(SimpleNamespace(is_view=False, is_over=False), {'type': 'hello', **SIZE})
     assert server.viewer.camera.angles == (10, 20, 30)
 
 
@@ -779,7 +779,7 @@ def test_script_from_the_page(qtbot, server, website):
         return sent[-1]
 
     try:
-        other._on_message(SimpleNamespace(is_view=False), {'type': 'hello', **SIZE})
+        other._on_message(SimpleNamespace(is_view=False, is_over=False), {'type': 'hello', **SIZE})
         assert 'division by zero' in run('bad.py')['message']
         assert 'web page' in run('page.html')['message']
         assert '404' in run('missing.py')['message']
@@ -788,7 +788,7 @@ def test_script_from_the_page(qtbot, server, website):
         assert run('good.py') == {'type': 'reload'}
         assert other.viewer.title == 'new'
         assert other.console._shell.user_ns['viewer'] is other.viewer
-        other._on_message(SimpleNamespace(is_view=False), {'type': 'hello', **SIZE})  # the page is back
+        other._on_message(SimpleNamespace(is_view=False, is_over=False), {'type': 'hello', **SIZE})  # the page is back
         assert other.session.viewer is other.viewer
     finally:
         other.close()
@@ -812,7 +812,7 @@ def test_script_from_github(monkeypatch, tmp_path):
 
 
 def test_console_only_if_asked_for(qtbot, server):
-    server._on_message(SimpleNamespace(is_view=False), {'type': 'hello', **SIZE})
+    server._on_message(SimpleNamespace(is_view=False, is_over=False), {'type': 'hello', **SIZE})
     sent = []
     server._send = lambda socket, message: sent.append(message)
     server._on_message(server._socket, {'type': 'console_run', 'code': 'viewer.layers.clear()'})

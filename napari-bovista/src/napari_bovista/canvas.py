@@ -68,6 +68,8 @@ class BovistaCanvas:
     """Whether napari loads what this one shows, and plays as fast as it draws."""
     has_pointer = True
     """Whether what follows the mouse is drawn: the brush, and the box to zoom to."""
+    has_tools = True
+    """Whether this one runs the tools that layers share, which only one canvas of a viewer may do."""
 
     def __init__(
         self,
