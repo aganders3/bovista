@@ -1,0 +1,181 @@
+"""Whether what Python passes on gets to the screen, and mistakes are errors.
+
+How it's drawn is tested in Rust, in bovista-core/tests, and through napari-bovista.
+"""
+
+import bovista as bv
+import numpy as np
+import pytest
+from conftest import SIZE, fill, make_levels
+
+CENTER = SIZE // 2, SIZE // 2
+WHITE = [255, 255, 255, 255]
+
+
+def color_at(viewer, place=CENTER):
+    return viewer.render_to_array()[place].tolist()
+
+
+@pytest.mark.parametrize('cls', [bv.Image, bv.Volume])
+def test_images_and_volumes(viewer, cls):
+    visual = cls(viewer, make_levels(), max_tiles=50)
+    viewer.add(visual)
+    fill(viewer, visual, 255)
+    picture = viewer.render_to_array()
+    assert picture.shape == (SIZE, SIZE, 4)
+    assert picture.dtype == np.uint8
+    assert picture[CENTER].tolist() == WHITE
+    assert picture[2, 2, :3].tolist() == [0, 0, 0]
+    loaded, visible = visual.get_stats()
+    assert loaded >= visible > 0
+
+    red = np.zeros((256, 4), np.uint8)
+    red[:, [0, 3]] = 255
+    visual.set_colormap(red)
+    assert color_at(viewer) == [255, 0, 0, 255]
+    visual.set_colormap(None)
+    assert color_at(viewer) == WHITE
+    visual.set_opacity(0)
+    assert color_at(viewer)[:3] == [0, 0, 0]
+
+
+@pytest.mark.parametrize('cls', [bv.Labels, bv.LabelVolume])
+def test_labels(viewer, cls):
+    visual = cls(viewer, make_levels(), max_tiles=50)
+    viewer.add(visual)
+    visual.set_label_table(bytes([0, 0, 0, 0, 0, 255, 0, 255]))
+    fill(viewer, visual, 1)
+    red, green, blue, _ = color_at(viewer)
+    assert green > 100
+    assert red == blue == 0
+
+
+@pytest.mark.parametrize(('atlas_format', 'push', 'dtype', 'value', 'shape'), [
+    ('r8unorm', 'set_chunk_data_u8', np.uint8, 255, (16, 16, 16)),
+    ('r16float', 'set_chunk_data_u16', np.uint16, 65535, (16, 16, 16)),
+    ('r16unorm', 'set_chunk_data_u16', np.uint16, 65535, (16, 16, 16)),
+    ('r32float', 'set_chunk_data_f32', np.float32, 1, (16, 16, 16)),
+    ('rgba8unorm', 'set_chunk_data_rgba8', np.uint8, 255, (16, 16, 16, 4)),
+    ('rgba16float', 'set_chunk_data_rgba_f32', np.float32, 1, (16, 16, 16, 3)),
+])
+def test_every_kind_of_data(viewer, atlas_format, push, dtype, value, shape):
+    image = bv.Image(viewer, make_levels(), max_tiles=50, atlas_format=atlas_format)
+    viewer.add(image)
+    image.set_contrast(0, 1 if atlas_format in ('r16float', 'r32float') or 'rgba' in atlas_format else value)
+    fill(viewer, image, value, push, dtype, shape)
+    assert color_at(viewer) == WHITE
+
+
+def test_arrays_can_have_any_layout(viewer):
+    image = bv.Image(viewer, make_levels()[:1], max_tiles=50)
+    viewer.add(image)
+    data = np.zeros((16, 16, 16), np.uint8, order='F')
+    data[..., 8:] = 255  # the right half of each tile
+    viewer.prepare()
+    for *key, _ in image.wanted_keys():
+        image.set_chunk_data_u8(*key, data)
+    assert color_at(viewer, (32, 32 + 12)) == WHITE
+    assert color_at(viewer, (32, 32 + 4))[:3] == [0, 0, 0]
+
+
+RED = np.array([[1, 0, 0, 1]], np.float32)
+
+
+def markers(viewer):
+    visual = bv.Markers(viewer)
+    visual.set_data(np.full((1, 3), 16, 'f4'), np.full(1, 20, 'f4'), RED, RED, np.zeros(1, 'f4'), np.zeros(1, 'u4'))
+    return visual
+
+
+def segments(viewer):
+    visual = bv.Segments(viewer)
+    visual.set_data(np.array([[0, 16, 16]], 'f4'), np.array([[32, 16, 16]], 'f4'), RED, RED)
+    visual.set_width(6)
+    return visual
+
+
+def mesh(viewer):
+    visual = bv.Mesh(viewer)
+    corners = np.array([[0, 0, 16], [32, 0, 16], [16, 32, 16]], 'f4')
+    visual.set_data(corners, np.array([[0, 1, 2]], 'u4'), RED.repeat(3, 0))
+    return visual
+
+
+def sprites(viewer):
+    visual = bv.Sprites(viewer)
+    visual.set_texture(np.full((2, 2, 4), 255, np.uint8))
+    visual.set_data(np.full((1, 3), 16, 'f4'), np.array([[-8, -8, 16, 16]], 'f4'), np.array([[0, 0, 1, 1]], 'f4'), RED,
+                    np.zeros(1, 'f4'))
+    return visual
+
+
+@pytest.mark.parametrize('make', [markers, segments, mesh, sprites])
+def test_geometry(viewer, make):
+    visual = make(viewer)
+    viewer.add(visual)
+    assert color_at(viewer) == [255, 0, 0, 255]
+    assert color_at(viewer, (2, 2))[:3] == [0, 0, 0]
+    visual.set_transform(np.array([[1, 0, 0, 100], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]], 'f4'))  # out of view
+    assert color_at(viewer)[:3] == [0, 0, 0]
+
+
+def test_viewports_and_clearing(viewer):
+    viewer.add(markers(viewer), viewport=(32, 0, 32, 32))  # top right
+    assert color_at(viewer, (16, 48)) == [255, 0, 0, 255]
+    assert color_at(viewer)[:3] == [0, 0, 0]
+    assert viewer.visual_count() == 1
+    viewer.clear_visuals()
+    assert viewer.visual_count() == 0
+    assert color_at(viewer, (16, 48))[:3] == [0, 0, 0]
+
+
+@pytest.mark.parametrize('size', [(0, 0), (0, 5), (5, 0)])
+def test_empty_windows_do_no_harm(viewer, size):
+    viewer.add(markers(viewer))
+    viewer.resize(*size)
+    viewer.render_to_array()
+    viewer.resize(32, 48)
+    assert viewer.render_to_array().shape == (48, 32, 4)
+
+
+def level(volume=(32, 32, 32), chunk=(16, 16, 16)):
+    return bv.LevelMetadata(volume, chunk, (1, 1, 1), 1)
+
+
+@pytest.mark.parametrize('cls', [bv.Image, bv.Labels, bv.Volume, bv.LabelVolume])
+@pytest.mark.parametrize('options', [
+    {'levels': []},
+    {'levels': [level(volume=(0, 32, 32))]},
+    {'levels': [level(chunk=(16, 0, 16))]},
+    {'levels': [level(chunk=(100_000, 16, 16))]},
+    {'max_tiles': 0},
+    {'atlas_format': 'r64float'},
+])
+def test_unusable_volumes_are_refused(viewer, cls, options):
+    with pytest.raises(ValueError):
+        cls(viewer, **{'levels': make_levels(), 'max_tiles': 10} | options)
+
+
+def test_mistakes_are_errors(viewer):
+    image = bv.Image(viewer, make_levels(), 10)
+    with pytest.raises(ValueError):
+        image.set_colormap(np.zeros((255, 4), np.uint8))
+    with pytest.raises(ValueError):
+        image.set_transform(np.eye(3, dtype='f4'))
+    with pytest.raises(TypeError):
+        image.set_chunk_data_u8(0, 0, 0, 0, 0, np.zeros((16, 16, 16), 'f8'))
+    with pytest.raises(TypeError):
+        viewer.add('something else')
+    with pytest.raises(ValueError):
+        viewer.set_camera((0, 0, 5), (0, 0, 0), (0, 1, 0), 1, 10)  # neither ortho_height nor fov_y
+    with pytest.raises(ValueError):
+        bv.Markers(viewer).set_data(np.zeros((1, 3), 'f4'), np.zeros(2, 'f4'), RED, RED, np.zeros(1, 'f4'), np.zeros(1, 'u4'))
+    with pytest.raises(ValueError):
+        bv.Custom.new(viewer, 'not a shader', b'', bv.VertexBufferLayout(12, [(0, 'Float32x3', 0)]), 'triangle_list')
+
+
+def test_a_viewer_has_to_be_initialized():
+    viewer = bv.Viewer(8, 8)
+    for draw in (viewer.prepare, viewer.render_frame, viewer.render_to_array):
+        with pytest.raises(RuntimeError, match='not initialized'):
+            draw()

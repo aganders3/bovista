@@ -535,8 +535,8 @@ macro_rules! styled_methods {
 
 /// For those that load tiles, with the class to make them.
 macro_rules! tiled_visual {
-    ($(#[$doc:meta])* $class:ident, $js_name:literal, $rust:ty) => {
-        $(#[$doc])*
+    ($doc:literal, $class:ident, $js_name:literal, $rust:ty) => {
+        #[doc = $doc]
         #[wasm_bindgen(js_name = $js_name)]
         pub struct $class {
             visual: Shared<$rust>,
@@ -801,8 +801,8 @@ macro_rules! label_methods {
 
 /// For points, lines and triangles that aren't on a grid, with the class to make them.
 macro_rules! geometry_visual {
-    ($(#[$doc:meta])* $class:ident, $js_name:literal, $rust:ty) => {
-        $(#[$doc])*
+    ($doc:literal, $class:ident, $js_name:literal, $rust:ty) => {
+        #[doc = $doc]
         #[wasm_bindgen(js_name = $js_name)]
         pub struct $class {
             visual: Shared<$rust>,
@@ -830,20 +830,19 @@ macro_rules! geometry_visual {
 // ── Slices and volumes ───────────────────────────────────────────────────────
 
 tiled_visual!(
-    /// A slice of a volume.
+    " A slice of a volume.",
     JsImage, "Image", Image
 );
 tiled_visual!(
-    /// A slice of a segmentation: voxels are integer IDs, each with a color of its own, and 0
-    /// is transparent.
+    " A slice of a segmentation: voxels are integer IDs, each with a color of its own, and 0\n is transparent.",
     JsLabels, "Labels", Labels
 );
 tiled_visual!(
-    /// Ray marching through a volume.
+    " Ray marching through a volume.",
     JsVolume, "Volume", Volume
 );
 tiled_visual!(
-    /// The surface of a 3D segmentation, with a color for each label.
+    " The surface of a 3D segmentation, with a color for each label.",
     JsLabelVolume, "LabelVolume", LabelVolume
 );
 slice_methods!(JsImage, JsLabels);
@@ -1073,8 +1072,7 @@ visual_methods!(JsPoints, JsLines);
 // ── Geometry ─────────────────────────────────────────────────────────────────
 
 geometry_visual!(
-    /// Symbols at 3D positions, always facing the camera. Colors are RGBA in 0-1
-    /// with straight alpha, in display (sRGB) values. All arrays are flat.
+    " Symbols at 3D positions, always facing the camera. Colors are RGBA in 0-1\n with straight alpha, in display (sRGB) values. All arrays are flat.",
     JsMarkers, "Markers", Markers
 );
 
@@ -1121,7 +1119,7 @@ impl JsMarkers {
 }
 
 geometry_visual!(
-    /// Line segments with a width in pixels and round caps.
+    " Line segments with a width in pixels and round caps.",
     JsSegments, "Segments", Segments
 );
 
@@ -1149,7 +1147,7 @@ impl JsSegments {
 }
 
 geometry_visual!(
-    /// A triangle mesh, seen from both sides.
+    " A triangle mesh, seen from both sides.",
     JsMesh, "Mesh", Mesh
 );
 
@@ -1187,7 +1185,7 @@ impl JsMesh {
 }
 
 geometry_visual!(
-    /// Pieces of a texture that keep their size on screen, like labels.
+    " Pieces of a texture that keep their size on screen, like labels.",
     JsSprites, "Sprites", Sprites
 );
 

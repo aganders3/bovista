@@ -56,7 +56,10 @@ jobs:
           uv pip install .
           uv pip install --find-links dist 'napari-bovista[web,testing]'
       - name: Test
-        run: uv run --no-project pytest napari-bovista/tests
+        # bovista's also compare its API with the JavaScript one, whose types are in the wheel of napari-bovista
+        run: |
+          uv run --no-project pytest bovista-py/tests
+          uv run --no-project pytest napari-bovista/tests
 
   crate-npm:
     name: crate and npm package
@@ -84,6 +87,8 @@ jobs:
       - name: Pack the npm package
         working-directory: bovista-wasm
         run: npm run build && npm pack
+      - name: Test it in Chrome
+        run: node bovista-wasm/tests/run.mjs --software
       - uses: actions/upload-artifact@v7
         with:
           name: npm-bovista

@@ -34,17 +34,20 @@ viewer.set_camera_clip_planes(near, far)
 viewer.set_camera_projection_mode(bv.ProjectionMode.Perspective)
 viewer.set_camera_projection_mode(bv.ProjectionMode.Orthographic)
 viewer.set_camera_ortho_height(height)
-viewer.get_camera_ortho_height() -> float
-viewer.get_camera_distance() -> float
-viewer.get_camera_projection_mode() -> bv.ProjectionMode
+height = viewer.get_camera_ortho_height()
+distance = viewer.get_camera_distance()     # to the target
+mode = viewer.get_camera_projection_mode()
 
 # face a slice plane head-on, from this far along its normal
 viewer.align_camera_to_slice(cx, cy, cz, nx, ny, nz, distance)
 
 # or everything at once, for applications with their own camera model
-viewer.set_camera(position, target, up, near, far, ortho_height=h)  # or fov_y=degrees
-viewer.set_camera(..., mirrored=True)       # flip horizontally (left-handed axes)
-viewer.set_camera(..., aspect_ratio=w / h)  # of the viewports, if visuals are added in those
+viewer.set_camera(
+    position, target, up, near, far,
+    ortho_height=height,   # or fov_y=degrees
+    mirrored=False,        # True flips horizontally (left-handed axes)
+    aspect_ratio=w / h,    # optional: that of the viewports, if visuals are added in those
+)
 ```
 
 A new camera is at `(0, 0, 5)` and looks at the origin, with +Y up. It has a field of view of 45°, an ortho height of 2, and clip planes at 0.1 and 100. **What's beyond the far one isn't drawn**, so set them to suit your data. For something `extent` large, the examples use:
@@ -62,7 +65,7 @@ Scene management:
 viewer.add(visual)                # add any visual
 viewer.add(visual, viewport=(x, y, w, h))  # draw it in part of the canvas, in pixels from the top left
 viewer.clear_visuals()            # remove all
-viewer.visual_count() -> int
+count = viewer.visual_count()
 ```
 
 Render loop (embedded mode):
@@ -71,7 +74,11 @@ Render loop (embedded mode):
 viewer.render_frame()   # render one frame to the attached window surface
 viewer.resize(w, h)     # call when the window is resized
 viewer.set_background_color(r, g, b)
+```
 
+Offscreen:
+
+```python
 rgba = viewer.render_to_array()  # draw offscreen -> numpy (height, width, 4) uint8
 viewer.prepare()                 # update wanted_keys() without drawing
 ```
@@ -162,7 +169,7 @@ A slice of a label image. It's an `Image` in every other way, but each ID has it
 labels = bv.Labels(viewer, levels, max_tiles=500)
 labels.set_chunk_data_u16(lod, t, z, y, x, array)  # or set_chunk_data_u8; the IDs themselves
 labels.set_label_seed(0.5)                         # shuffle the colors
-labels.set_label_table(rgba_bytes)                 # or choose them: 4 bytes per ID, from 0; alpha 0 hides one
+labels.set_label_table(rgba_bytes)                 # or choose them: `bytes`, 4 per ID, from 0; alpha 0 hides one
 ```
 
 IDs are exact up to 2048 in the default atlas format. For higher ones, use `atlas_format="r32float"`, which is exact up to 16,777,216. It takes `set_chunk_data_u16`, or `set_chunk_data_f32` for IDs that don't fit in that. Label visuals make `r16float` of `r8unorm`, and `r32float` of `r16unorm`.
@@ -180,7 +187,7 @@ volume.set_lod_bias(bias)
 viewer.add(volume)
 ```
 
-What it looks like is one of these, each with only the settings it uses:
+What it looks like is a `bv.VolumeRendering`. That's one of these, each with only the settings it uses:
 
 | Rendering | What it shows | Settings (all optional) |
 |-----------|---------------|-------------------------|
@@ -200,7 +207,7 @@ Tiles stay loaded when it changes. A rendering is set as a whole: to change one 
 
 `density_scale` is the opacity per world unit, so what suits depends on the size of voxels. The examples use `0.5 / voxel_size`.
 
-Projections are opaque, unless `colormap_alpha` makes the colormap's alpha count. A MIP is then drawn around what's inside the volume.
+Projections are opaque, unless `colormap_alpha` makes the colormap's alpha count. A MIP is then drawn around what's inside the volume. Rays that find nothing above the lower contrast limit (`Mip`), or nothing below the upper one (`Minip`), show what's behind the volume.
 
 A solid color is taken like those of a colormap: as linear light, unless `set_display_colors` is on.
 
