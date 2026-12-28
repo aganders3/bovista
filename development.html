@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-96f22149.js";
+            window.path_to_searchindex_js = "searchindex-4d4f41fe.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -202,7 +202,7 @@
 <ul>
 <li><a href="https://rustup.rs">Rust</a>, stable</li>
 <li><a href="https://docs.astral.sh/uv/">uv</a>, for Python</li>
-<li><code>wasm-bindgen</code>, for browsers, in the version that’s in <code>Cargo.lock</code>: <code>cargo install wasm-bindgen-cli --version &lt;version&gt;</code></li>
+<li><code>wasm-bindgen</code>, for browsers, in the version that’s in <code>Cargo.lock</code>. <code>build_wasm.sh</code> installs it in <code>target/tools</code> if you don’t have it</li>
 <li><a href="https://nodejs.org">Node</a> 20.19+ or 22.12+, for napari’s page and the npm package</li>
 </ul>
 <h2 id="build-and-test"><a class="header" href="#build-and-test">Build and test</a></h2>
@@ -212,7 +212,7 @@ uv sync                                           # the Python package, and what
 uv run python examples/slice_renderer/python/remote_ome_zarr.py
 
 ./build_wasm.sh                                   # for the browser examples, in examples/pkg/
-python -m http.server 8000 --directory examples   # then open http://localhost:8000/slice_renderer/web/
+python -m http.server 8000 --directory examples   # then open http://localhost:8000
 </code></pre>
 <p><code>uv sync</code> builds the extension again when Rust code or shaders have changed. To put it in another environment, activate that and run <code>maturin develop --release</code> in the root.</p>
 <h3 id="napari-bovista"><a class="header" href="#napari-bovista">napari-bovista</a></h3>

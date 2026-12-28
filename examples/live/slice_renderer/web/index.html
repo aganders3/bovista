@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bovista OME-Zarr Viewer - Remote Multi-Resolution</title>
+    <link rel="stylesheet" href="../../common/web/style.css">
+</head>
+<body>
+    <div id="app-container">
+        <!-- Header with main controls -->
+        <div id="header">
+            <h1>🔬 Bovista OME-Zarr Viewer</h1>
+
+            <div class="divider"></div>
+
+            <div class="header-section">
+                <label>Dataset:</label>
+                <select id="dataset-select">
+                    <option value="">Select dataset...</option>
+                </select>
+                <button id="load-btn" disabled>Load</button>
+            </div>
+
+            <div class="divider"></div>
+
+            <div class="header-section">
+                <label>LOD Bias:</label>
+                <input type="range" id="lod-bias" min="-20" max="20" step="1" value="0"
+                       style="width: 100px;" data-needs-dataset disabled>
+                <span id="lod-bias-value" class="value-display">0.0</span>
+            </div>
+
+            <div class="header-section">
+                <label>VRAM Budget:</label>
+                <select id="vram-budget">
+                    <option value="1">1 GB</option>
+                    <option value="2" selected>2 GB</option>
+                    <option value="4">4 GB</option>
+                    <option value="8">8 GB</option>
+                    <option value="16">16 GB</option>
+                </select>
+                <span style="font-size:11px;color:#8b949e;">→</span>
+                <span id="max-chunks-display" class="value-display">—</span>
+                <span style="font-size:11px;color:#8b949e;">tiles/ch</span>
+            </div>
+
+            <div class="header-section">
+                <button id="projection-toggle" data-needs-dataset disabled>Switch to orthographic</button>
+            </div>
+        </div>
+
+        <!-- Canvas -->
+        <div id="canvas-container">
+            <canvas id="canvas"></canvas>
+
+            <!-- Contrast Controls -->
+            <div id="controls">
+                <select id="contrast-channel" title="Whose contrast to change" hidden></select>
+
+                <div class="control-group">
+                    <label>
+                        Contrast Min
+                        <span class="value-display" id="contrast-min-value">0.0000</span>
+                    </label>
+                    <input type="range" id="contrast-min" min="0" max="1000" value="0" data-needs-dataset disabled>
+                </div>
+
+                <div class="control-group">
+                    <label>
+                        Contrast Max
+                        <span class="value-display" id="contrast-max-value">1.0000</span>
+                    </label>
+                    <input type="range" id="contrast-max" min="0" max="1000" value="1000" data-needs-dataset disabled>
+                </div>
+
+                <div class="control-group" style="display:flex;align-items:center;gap:6px;">
+                    <label style="flex:0 0 auto;margin:0;">Ceiling:</label>
+                    <input type="number" id="contrast-ceiling" min="0.001" max="1" step="0.0001"
+                           value="1.0000" style="width:68px;font-size:11px;" data-needs-dataset disabled>
+                    <button id="auto-contrast-btn" style="font-size:11px;padding:2px 6px;" data-needs-dataset disabled>Auto</button>
+                </div>
+
+                <div class="control-group">
+                    <label>
+                        <input type="checkbox" id="debug-mode" data-needs-dataset disabled>
+                        Debug Visualization
+                    </label>
+                </div>
+            </div>
+
+            <!-- Statistics -->
+            <div id="stats">
+                <h3>Statistics</h3>
+                <div class="stat-row">
+                    <span class="stat-label">Loaded chunks:</span>
+                    <span class="stat-value" id="loaded-chunks">0</span>
+                </div>
+                <div class="stat-row">
+                    <span class="stat-label">Visible chunks:</span>
+                    <span class="stat-value" id="visible-chunks">0</span>
+                </div>
+                <div class="stat-row">
+                    <span class="stat-label">Pending loads:</span>
+                    <span class="stat-value" id="pending-loads">0</span>
+                </div>
+                <div class="stat-row">
+                    <span class="stat-label">Slice offset:</span>
+                    <span class="stat-value" id="slice-offset">0.0</span>
+                </div>
+            </div>
+
+            <!-- Status -->
+            <div id="status">
+                <span id="status-text" class="status-loading">Initializing WebGPU...</span>
+            </div>
+
+            <!-- Help -->
+            <div id="help">
+                <h4>Controls</h4>
+                <p><kbd>Left Click + Drag</kbd> Orbit camera, or pan if orthographic</p>
+                <p><kbd>Right Click + Drag ↔</kbd> Move slice offset</p>
+                <p><kbd>Right Click + Drag ↕</kbd> Rotate slice (Y axis)</p>
+                <p><kbd>Shift + Right Drag ↕</kbd> Rotate slice (X axis)</p>
+                <p><kbd>Middle Click + Drag ↔</kbd> Shift contrast window</p>
+                <p><kbd>Middle Click + Drag ↕</kbd> Widen/narrow contrast window</p>
+                <p><kbd>Scroll</kbd> Zoom camera</p>
+                <p><kbd>D</kbd> Toggle debug mode</p>
+            </div>
+        </div>
+    </div>
+
+    <script type="module" src="main.js"></script>
+</body>
+</html>
