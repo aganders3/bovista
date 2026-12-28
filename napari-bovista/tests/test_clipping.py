@@ -7,8 +7,8 @@ PLANES = [{'position': (0, 0, 5), 'normal': (0, 0, 1)}, {'position': (0, 3, 0), 
 
 
 @pytest.fixture
-def viewer(make_viewer):
-    return make_viewer(ndisplay=3)
+def viewer(viewer_3d):
+    return viewer_3d
 
 
 def assert_clipped(viewer, layer, margin=0.2):

@@ -221,6 +221,8 @@ class BovistaCanvas:
 
     def delete(self) -> None:
         self._disconnect()
+        # Python may take a while to find that the rest of this is garbage
+        self._native.release_gpu()
         self._native.deleteLater()
 
     # -- drawing ------------------------------------------------------------------
@@ -445,8 +447,7 @@ class BovistaCanvas:
         if viewbox is None:
             event.handled = True
             return
-        self.camera.viewbox_origin = np.array(viewbox.origin)
-        self.camera.viewbox_size = np.maximum(viewbox.size, 1)
+        self.camera.set_viewbox(viewbox)
 
         camera = viewer.scene.camera
         displayed = list(viewer.dims.displayed)
@@ -469,6 +470,13 @@ class BovistaCanvas:
         # napari's bindings come first; the camera only gets what they leave
         if not event.handled and self.camera.handle_mouse(event):
             event.handled = True
+
+    def pinch(self, pos: Any, delta: Any, scale: float) -> None:
+        """Move and zoom the camera with two fingers."""
+        viewbox = self._viewbox_at(pos)
+        if viewbox is not None:
+            self.camera.set_viewbox(viewbox)
+            self.camera.pinch(pos, delta, scale)
 
     def _on_mouse_double_click(self, event: MouseEvent) -> None:
         self._process_mouse_event(mouse_double_click_callbacks, event)

@@ -1,6 +1,6 @@
 //! Virtual-texture rendering data: atlas, page table, LOD selection, tile streaming.
 
-use crate::visuals::gpu_structs::{TileData, TileKey, VTLodInfo, AABB, VT_MAX_LODS};
+use crate::visuals::gpu_structs::{TileData, TileKey, VTLodInfo, AABB, VTUniforms, VT_MAX_LODS};
 use crate::visuals::image::SlicePlane;
 use crate::visuals::atlas::AtlasAllocator;
 use crate::visuals::page_table::PageTable;
@@ -185,7 +185,6 @@ pub struct VirtualTextureData {
     pub atlas_format: wgpu::TextureFormat,
     pub atlas_cols: u32,
     pub atlas_rows: u32,
-    pub atlas_layers: u32,
     /// Total slot count across every real atlas. With a 4096-slot per-atlas
     /// cap on the L40 and atlas_count=4, this can reach 16384. Used to bound
     /// `publish_wanted` so we never publish more keys than the atlases can
@@ -442,7 +441,6 @@ impl VirtualTextureData {
             atlas_format,
             atlas_cols: cols,
             atlas_rows: rows,
-            atlas_layers: layers,
             atlas_capacity,
             page_table,
             apron,
@@ -491,6 +489,33 @@ impl VirtualTextureData {
 
     /// How many voxels of the next tiles each slot holds, per axis.
     pub fn apron(&self) -> u32 { self.apron }
+
+    /// The box that the volume fills, in its local space.
+    pub fn volume_aabb(&self) -> AABB {
+        let LodLevelConfig { translation, volume_size, voxel_size, .. } = &self.levels[0];
+        let min = glam::Vec3::new(translation.2, translation.1, translation.0);
+        let size = glam::Vec3::new(
+            volume_size.2 as f32 * voxel_size.2,
+            volume_size.1 as f32 * voxel_size.1,
+            volume_size.0 as f32 * voxel_size.0,
+        );
+        AABB::new(min, min + size)
+    }
+
+    /// The uniforms that say where to find voxels. How to show them is up to the visual.
+    pub fn uniforms(&self) -> VTUniforms {
+        VTUniforms {
+            atlas_cols: self.atlas_cols,
+            atlas_rows: self.atlas_rows,
+            lod_count: self.levels.len().min(VT_MAX_LODS) as u32,
+            page_table_width: self.page_table.width,
+            target_lod: self.cached_ideal_lod as u32,
+            desired_t: self.desired_t(),
+            apron: self.apron,
+            lods: self.lod_infos(),
+            ..VTUniforms::default()
+        }
+    }
 
     /// (resident, visible) — how many of the visible spatial tiles at
     /// `desired_t` are actually in the atlas right now. Useful for
@@ -679,7 +704,6 @@ impl VirtualTextureData {
         if !self.is_well_formed(data) {
             return 0;
         }
-        let bpv = data.bytes_per_voxel();
         let mut writes = 0;
         for (dz, dy, dx) in NEIGHBORS {
             let (Some(z), Some(y), Some(x)) =
@@ -703,21 +727,7 @@ impl VirtualTextureData {
             origin.z += dz * self.tile_size.0;
             origin.y += dy * self.tile_size.1;
             origin.x += dx * self.tile_size.2;
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &self.atlas_textures[atlas_id as usize],
-                    mip_level: 0,
-                    origin,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &bytes,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(shape.2 * bpv),
-                    rows_per_image: Some(shape.1),
-                },
-                wgpu::Extent3d { width: shape.2, height: shape.1, depth_or_array_layers: shape.0 },
-            );
+            self.write_block(queue, atlas_id, origin, &bytes, shape);
             writes += 1;
             if self.last_written_slot.get(&before.spatial()) == Some(&(atlas_id, slot)) {
                 self.write_page_table_entry(queue, before);
@@ -758,11 +768,32 @@ impl VirtualTextureData {
             && data.z_shape <= tile_d
     }
 
+    /// Copy voxels in the atlas's format, shaped (z, y, x), to an atlas.
+    fn write_block(
+        &self, queue: &Queue, atlas_id: u32, origin: wgpu::Origin3d, bytes: &[u8], shape: (u32, u32, u32),
+    ) {
+        let (depth, height, width) = shape;
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.atlas_textures[atlas_id as usize],
+                mip_level: 0,
+                origin,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: self.atlas_format.block_copy_size(None).map(|voxel| width * voxel),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d { width, height, depth_or_array_layers: depth },
+        );
+    }
+
     fn write_tile_to_atlas(&mut self, queue: &Queue, key: TileKey, data: &TileData) {
         let Some(&(atlas_id, slot)) = self.slot_map.get(&key) else { return };
         let (tile_d, tile_h, tile_w) = self.tile_size;
         let origin = self.slot_origin(slot);
-        let atlas_texture = &self.atlas_textures[atlas_id as usize];
         let bpv = data.bytes_per_voxel() as usize;
 
         // Defensive: reject a tile we can't safely upload, rather than panic.
@@ -797,21 +828,7 @@ impl VirtualTextureData {
             if let Some(info) = self.tile_info.get_mut(&key) {
                 info.range = value_range(&bytes, data.format);
             }
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &self.atlas_textures[atlas_id as usize],
-                    mip_level: 0,
-                    origin,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &bytes,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some((tile_w + 1) * bpv as u32),
-                    rows_per_image: Some(tile_h + 1),
-                },
-                wgpu::Extent3d { width: tile_w + 1, height: tile_h + 1, depth_or_array_layers: tile_d + 1 },
-            );
+            self.write_block(queue, atlas_id, origin, &bytes, (tile_d + 1, tile_h + 1, tile_w + 1));
             return;
         }
 
@@ -823,25 +840,7 @@ impl VirtualTextureData {
         let is_full =
             data.x_shape == tile_w && data.y_shape == tile_h && data.z_shape == tile_d;
         if is_full {
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: atlas_texture,
-                    mip_level: 0,
-                    origin,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &data.data,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(data.x_shape * bpv as u32),
-                    rows_per_image: Some(data.y_shape),
-                },
-                wgpu::Extent3d {
-                    width: data.x_shape,
-                    height: data.y_shape,
-                    depth_or_array_layers: data.z_shape,
-                },
-            );
+            self.write_block(queue, atlas_id, origin, &data.data, (data.z_shape, data.y_shape, data.x_shape));
         } else {
             let stride_row_dst = tile_w as usize * bpv;
             let stride_slice_dst = stride_row_dst * tile_h as usize;
@@ -856,25 +855,7 @@ impl VirtualTextureData {
                         .copy_from_slice(&data.data[src..src + stride_row_src]);
                 }
             }
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: atlas_texture,
-                    mip_level: 0,
-                    origin,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &padded,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(tile_w * bpv as u32),
-                    rows_per_image: Some(tile_h),
-                },
-                wgpu::Extent3d {
-                    width: tile_w,
-                    height: tile_h,
-                    depth_or_array_layers: tile_d,
-                },
-            );
+            self.write_block(queue, atlas_id, origin, &padded, self.tile_size);
         }
     }
 

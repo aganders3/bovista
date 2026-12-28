@@ -2,43 +2,20 @@ import gc
 import weakref
 
 import numpy as np
-from conftest import assert_draws, canvas_of, image_colors, shoot
+from conftest import (
+    assert_draws,
+    canvas_of,
+    drag,
+    image_colors,
+    send_mouse,
+    shoot,
+    wheel,
+)
 from napari.utils.notifications import notification_manager
-from qtpy.QtCore import QEvent, QPoint, QPointF, Qt
-from qtpy.QtGui import QMouseEvent, QWheelEvent
-from qtpy.QtWidgets import QApplication
+from qtpy.QtCore import QEvent, Qt
 
 import napari_bovista
 import napari_bovista.layers
-
-LEFT, NONE = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
-
-
-def send_mouse(viewer, kind, x, y, button=NONE, buttons=NONE):
-    widget = canvas_of(viewer).native
-    widget._translator._last_move_time = 0  # moves are throttled
-    pos = QPointF(x, y)
-    QApplication.sendEvent(
-        widget, QMouseEvent(kind, pos, pos, button, buttons, Qt.KeyboardModifier.NoModifier)
-    )
-
-
-def drag(viewer, *points):
-    send_mouse(viewer, QEvent.Type.MouseButtonPress, *points[0], LEFT, LEFT)
-    for point in points[1:]:
-        send_mouse(viewer, QEvent.Type.MouseMove, *point, NONE, LEFT)
-    send_mouse(viewer, QEvent.Type.MouseButtonRelease, *points[-1], LEFT)
-
-
-def wheel(viewer, x, y, notches):
-    pos = QPointF(x, y)
-    QApplication.sendEvent(
-        canvas_of(viewer).native,
-        QWheelEvent(
-            pos, pos, QPoint(), QPoint(0, 120 * notches), NONE,
-            Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False,
-        ),
-    )
 
 
 def test_uses_bovista(viewer):

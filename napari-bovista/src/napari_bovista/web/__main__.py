@@ -48,6 +48,9 @@ def main() -> None:
     app = QApplication.instance() or QApplication([])
     viewer = ViewerModel()
     if args.files:
+        from napari.plugins import _initialize_plugins
+
+        _initialize_plugins()  # they read the files
         viewer.open(args.files)
     else:
         add_sample(viewer)

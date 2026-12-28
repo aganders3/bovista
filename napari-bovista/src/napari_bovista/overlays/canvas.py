@@ -13,10 +13,16 @@ from napari.utils._units import compute_nice_ticks
 from napari.utils.color import _readable_color
 from napari.utils.colormaps.colormap_utils import _representative_color
 from qtpy.QtCore import QPointF, QRectF, Qt
-from qtpy.QtGui import QFontMetricsF, QImage, QPen, QPolygonF
+from qtpy.QtGui import QImage, QPen, QPolygonF
 
 from napari_bovista.camera import camera_frame_xyz
-from napari_bovista.overlays.base import CanvasOverlay, FreeCanvasOverlay, circle, qcolor
+from napari_bovista.layers.image import colormap_table
+from napari_bovista.overlays.base import (
+    CanvasOverlay,
+    FreeCanvasOverlay,
+    circle,
+    qcolor,
+)
 from napari_bovista.text import draw_text, text_size
 
 
@@ -141,8 +147,7 @@ class ColorBarOverlay(CanvasOverlay):
         (low, high), colormap, gamma = self._source()
         w, h = self.overlay.size
         top = self._line_height / 2  # half of the highest label
-        colors = np.asarray(colormap.map(np.linspace(1, 0, 256) ** gamma))
-        pixels = np.ascontiguousarray(np.round(colors * 255).clip(0, 255).astype(np.uint8).reshape(256, 1, 4))
+        pixels = np.ascontiguousarray(colormap_table(colormap, gamma)[::-1])
         image = QImage(pixels.data, 1, 256, 4, QImage.Format.Format_RGBA8888)
         box = QRectF(0, top, w, h)
         painter.drawImage(box, image)

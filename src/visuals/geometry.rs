@@ -445,6 +445,16 @@ impl GeometryCore {
         render_pass.set_bind_group(1, bind_group, &[]);
         true
     }
+
+    /// Draw a rectangle for each instance.
+    fn draw_instances(&self, render_pass: &mut RenderPass, instances: &UploadBuffer) {
+        if let Some(buffer) = instances.buffer.as_ref().filter(|_| instances.count > 0) {
+            if self.bind(render_pass) {
+                render_pass.set_vertex_buffer(0, buffer.slice(..));
+                render_pass.draw(0..6, 0..instances.count);
+            }
+        }
+    }
 }
 
 /// Implements [`Visual`] for a struct with a `core: GeometryCore`.
@@ -570,12 +580,7 @@ impl Markers {
 
 impl_geometry_visual!(Markers, "Markers", buffers: [markers],
     fn draw(&self, render_pass: &mut RenderPass) {
-        if let Some(buffer) = self.markers.buffer.as_ref().filter(|_| self.markers.count > 0) {
-            if self.core.bind(render_pass) {
-                render_pass.set_vertex_buffer(0, buffer.slice(..));
-                render_pass.draw(0..6, 0..self.markers.count);
-            }
-        }
+        self.core.draw_instances(render_pass, &self.markers);
     }
 );
 
@@ -624,12 +629,7 @@ impl Segments {
 
 impl_geometry_visual!(Segments, "Segments", buffers: [segments],
     fn draw(&self, render_pass: &mut RenderPass) {
-        if let Some(buffer) = self.segments.buffer.as_ref().filter(|_| self.segments.count > 0) {
-            if self.core.bind(render_pass) {
-                render_pass.set_vertex_buffer(0, buffer.slice(..));
-                render_pass.draw(0..6, 0..self.segments.count);
-            }
-        }
+        self.core.draw_instances(render_pass, &self.segments);
     }
 );
 
@@ -751,12 +751,7 @@ impl Sprites {
 
 impl_geometry_visual!(Sprites, "Sprites", buffers: [sprites],
     fn draw(&self, render_pass: &mut RenderPass) {
-        if let Some(buffer) = self.sprites.buffer.as_ref().filter(|_| self.sprites.count > 0) {
-            if self.core.bind(render_pass) {
-                render_pass.set_vertex_buffer(0, buffer.slice(..));
-                render_pass.draw(0..6, 0..self.sprites.count);
-            }
-        }
+        self.core.draw_instances(render_pass, &self.sprites);
     }
 );
 

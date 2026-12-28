@@ -1,12 +1,18 @@
 import dask.array as da
 import numpy as np
 import pytest
-from conftest import canvas_of, data_under_pixels, image_colors, shoot, wait_until_loaded
+from conftest import (
+    canvas_of,
+    data_under_pixels,
+    image_colors,
+    shoot,
+    wait_until_loaded,
+)
 
 
 @pytest.fixture
-def viewer(make_viewer):
-    return make_viewer(ndisplay=3)
+def viewer(viewer_3d):
+    return viewer_3d
 
 
 # Volumes are smooth by default; most tests here compare them voxel by voxel.

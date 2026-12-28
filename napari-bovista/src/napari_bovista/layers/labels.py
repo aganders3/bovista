@@ -13,6 +13,7 @@ import numpy as np
 from napari.utils.colormaps.colormap import CyclicLabelColormap
 
 from napari_bovista.chunks import SliceSource
+from napari_bovista.layers.image import to_uint8
 from napari_bovista.layers.scalar_field import BovistaScalarFieldLayer
 
 
@@ -54,7 +55,7 @@ class BovistaLabelsLayer(BovistaScalarFieldLayer):
         if self._visual_class() == 'Labels':
             visual.set_slice_z(0.0)
         table = label_color_table(self.layer.colormap, np.dtype(self.layer.dtype))
-        visual.set_label_table(np.round(table * 255).clip(0, 255).astype(np.uint8).tobytes())
+        visual.set_label_table(to_uint8(table).tobytes())
 
 
 def label_color_table(colormap: Any, dtype: np.dtype) -> np.ndarray:

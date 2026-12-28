@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import logging
+import secrets
 import threading
+import urllib.parse
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -24,11 +27,33 @@ STATIC = Path(__file__).parent / 'static'
 logger = logging.getLogger(__name__)
 
 
+def _is_allowed(handler: tornado.web.RequestHandler, server: WebServer) -> bool:
+    """Whether the request has the token, in the address or as the cookie it was swapped for."""
+    given = handler.get_query_argument('token', None) or handler.get_cookie(server._cookie) or ''
+    return hmac.compare_digest(given.encode(), server.token.encode())
+
+
+class _Private(tornado.web.RequestHandler):
+    """Only answers with the token."""
+
+    def initialize(self, server: WebServer) -> None:
+        self._server = server
+
+    def prepare(self) -> None:
+        if not _is_allowed(self, self._server):
+            raise tornado.web.HTTPError(403)
+
+
 class _Socket(tornado.websocket.WebSocketHandler):
     """Lives in the server's thread. Tornado only accepts pages from this server."""
 
     def initialize(self, server: WebServer) -> None:
         self._server = server
+
+    async def get(self, *args: Any, **kwargs: Any) -> None:
+        if not _is_allowed(self, self._server):
+            raise tornado.web.HTTPError(403)
+        await super().get(*args, **kwargs)
 
     def open(self) -> None:
         self.set_nodelay(True)
@@ -40,11 +65,8 @@ class _Socket(tornado.websocket.WebSocketHandler):
         self._server._received.emit(self, {'type': 'closed'})
 
 
-class _Settings(tornado.web.RequestHandler):
+class _Settings(_Private):
     """What the page needs to know before it connects."""
-
-    def initialize(self, server: WebServer) -> None:
-        self._server = server
 
     def get(self) -> None:
         self.set_header('Cache-Control', 'no-store')
@@ -52,6 +74,18 @@ class _Settings(tornado.web.RequestHandler):
 
 
 class _Files(tornado.web.StaticFileHandler):
+    """The page itself, which has nothing private."""
+
+    def initialize(self, server: WebServer, **kwargs: Any) -> None:
+        self._server = server
+        super().initialize(**kwargs)
+
+    def prepare(self) -> None:
+        if self.get_query_argument('token', None) and _is_allowed(self, self._server):
+            # keeps it out of the address bar and history
+            self.set_cookie(self._server._cookie, self._server.token, httponly=True, samesite='Strict')
+            self.redirect('./')
+
     def set_extra_headers(self, path: str) -> None:
         self.set_header('Cache-Control', 'no-cache')
 
@@ -66,11 +100,14 @@ class WebServer(QtCore.QObject):
     _received = QtCore.Signal(object, object)
 
     def __init__(
-        self, viewer: ViewerModel, port: int = 8765, address: str = '127.0.0.1', render: str = 'browser'
+        self, viewer: ViewerModel, port: int = 8765, address: str = '127.0.0.1', render: str = 'browser',
+        token: str | None = None,
     ) -> None:
         super().__init__()
         if render not in {'browser', 'server'}:
             raise ValueError(f"render must be 'browser' or 'server', not {render!r}")
+        if not (STATIC / 'index.html').exists():
+            raise FileNotFoundError("The page isn't built. In napari-bovista/web-ui, run: npm ci && npm run build")
         if render == 'server':
             import napari_bovista.web.video  # noqa: F401 - fail now if PyAV isn't installed
         elif not (STATIC / 'pkg' / 'bovista.js').exists():
@@ -79,6 +116,7 @@ class WebServer(QtCore.QObject):
             )
         self.viewer = viewer
         self.render = render
+        self.token = token or secrets.token_urlsafe(18)
         self.session: Session | None = None
         self._socket: _Socket | None = None
         self._was_shown = False
@@ -95,6 +133,8 @@ class WebServer(QtCore.QObject):
             raise self._error
 
     def close(self) -> None:
+        if not self._thread.is_alive():
+            return
         self._end_session()
         self._loop.call_soon_threadsafe(self._stop.set)
         self._thread.join(5)
@@ -107,14 +147,15 @@ class WebServer(QtCore.QObject):
                 [
                     ('/socket', _Socket, {'server': self}),
                     ('/settings.json', _Settings, {'server': self}),
-                    ('/(.*)', _Files, {'path': str(STATIC), 'default_filename': 'index.html'}),
+                    ('/(.*)', _Files, {'server': self, 'path': str(STATIC), 'default_filename': 'index.html'}),
                 ],
                 websocket_max_message_size=2**24,  # of what the page sends
             )
             server = tornado.httpserver.HTTPServer(app)
             server.listen(port, address)
             actual = next(iter(server._sockets.values())).getsockname()[1]
-            self.url = f'http://{address}:{actual}/'
+            self._cookie = f'napari-bovista-{actual}'  # cookies are shared between ports
+            self.url = f'http://{address}:{actual}/?token={urllib.parse.quote(self.token)}'
             started.set()
             await self._stop.wait()
             server.stop()
@@ -148,7 +189,8 @@ class WebServer(QtCore.QObject):
             self.session = Session(self.viewer, lambda m: self._send(socket, m), message, self.render)
             if not self._was_shown:
                 self._was_shown = True
-                self.viewer.reset_view()  # the canvas has its real size now
+                # the canvas has its real size now, but the angles may have been chosen
+                self.viewer.reset_view(reset_camera_angle=False)
         elif socket is not self._socket:
             return
         elif message['type'] == 'closed':
@@ -156,8 +198,9 @@ class WebServer(QtCore.QObject):
         else:
             try:
                 self.session.receive(message)
-            except Exception:
-                logger.exception('Could not handle %s', message)
+            except Exception as e:
+                logger.exception('Could not handle %s', json.dumps(message))
+                self._send(socket, {'type': 'notice', 'severity': 'error', 'message': str(e) or type(e).__name__})
 
     def _end_session(self) -> None:
         if self.session is not None:
@@ -166,13 +209,17 @@ class WebServer(QtCore.QObject):
 
 
 def serve(
-    viewer: ViewerModel, port: int = 8765, address: str = '127.0.0.1', render: str = 'browser'
+    viewer: ViewerModel, port: int = 8765, address: str = '127.0.0.1', render: str = 'browser',
+    token: str | None = None,
 ) -> WebServer:
     """Show ``viewer`` at the returned server's ``url``, until its ``close()``.
 
-    ``viewer`` is a ``ViewerModel``, without a window. Port 0 picks a free one. Anyone
-    who can reach ``address`` can see and change the viewer. ``render`` is what draws
-    the frames: the page ('browser', which gets the data that's in view), or this
-    process ('server', which sends video).
+    ``viewer`` is a ``ViewerModel``, without a window. Port 0 picks a free one.
+    ``render`` is what draws the frames: the page ('browser', which gets the data that's
+    in view), or this process ('server', which sends video).
+
+    Whoever has the ``url`` can see and change the viewer. So it
+    has a ``token``, a random one by default, and nobody can connect without that. It
+    isn't encrypted: to use another computer, prefer an SSH tunnel to opening ``address``.
     """
-    return WebServer(viewer, port, address, render)
+    return WebServer(viewer, port, address, render, token)

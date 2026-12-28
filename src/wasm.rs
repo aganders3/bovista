@@ -95,7 +95,7 @@ use crate::{
     AverageVolume, DirectVolume, IsosurfaceVolume, LabelVolume, MinipVolume, MipVolume,
     visuals::virtual_texture::{LodLevelConfig, PendingChunks},
     visuals::geometry::{Marker, MeshVertex, Segment, Sprite, Symbol},
-    visuals::gpu_structs::{TileKey, MAX_CLIP_PLANES},
+    visuals::gpu_structs::TileKey,
     visuals::points::PointVertex,
     visuals::lines::LineVertex,
 };
@@ -139,11 +139,7 @@ fn rows<'a, const N: usize, T>(name: &str, flat: &'a [T]) -> Result<&'a [[T; N]]
 }
 
 fn check_length(name: &str, length: usize, expected: usize) -> Result<(), JsValue> {
-    if length == expected {
-        Ok(())
-    } else {
-        Err(js_error(format!("{name} has {length} rows, expected {expected}")))
-    }
+    bindings_common::check_length(name, length, expected).map_err(js_error)
 }
 
 /// `N` values, as in a vector or a color.
@@ -163,12 +159,7 @@ fn clip_planes(flat: &[f32]) -> Result<crate::ClipPlanes, JsValue> {
         .iter()
         .map(|&[x, y, z, nx, ny, nz]| [[x, y, z], [nx, ny, nz]])
         .collect();
-    if planes.len() > MAX_CLIP_PLANES {
-        return Err(js_error(format!(
-            "at most {MAX_CLIP_PLANES} clip planes are supported, got {}", planes.len()
-        )));
-    }
-    Ok(crate::ClipPlanes::new(&planes))
+    bindings_common::clip_planes(&planes).map_err(js_error)
 }
 
 /// Draw `visual` in the whole canvas, or in the part of it given by
@@ -360,26 +351,10 @@ impl JsViewer {
     ) -> Result<(), JsValue> {
         let (position, target, up) =
             (fixed::<3>("position", position)?, fixed::<3>("target", target)?, fixed::<3>("up", up)?);
-        match (ortho_height, fov_y) {
-            (Some(height), None) => {
-                self.camera.projection_mode = crate::ProjectionMode::Orthographic;
-                self.camera.ortho_height = height;
-            }
-            (None, Some(degrees)) => {
-                self.camera.projection_mode = crate::ProjectionMode::Perspective;
-                self.camera.fov_y = degrees.to_radians();
-            }
-            _ => return Err(js_error("Pass exactly one of ortho_height and fov_y")),
-        }
-        self.camera.position = position.into();
-        self.camera.target = target.into();
-        self.camera.up = up.into();
-        self.camera.near = near;
-        self.camera.far = far;
-        self.camera.mirrored = mirrored;
-        self.camera.aspect_ratio =
-            aspect_ratio.unwrap_or(self.config.width as f32 / self.config.height as f32);
-        Ok(())
+        let aspect_ratio = aspect_ratio.unwrap_or(self.config.width as f32 / self.config.height as f32);
+        self.camera
+            .set_view(position, target, up, near, far, ortho_height, fov_y, mirrored, aspect_ratio)
+            .map_err(js_error)
     }
 
     /// Get renderer for creating visuals

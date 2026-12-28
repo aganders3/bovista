@@ -6,6 +6,8 @@ from typing import Any
 
 import numpy as np
 
+SEE_THROUGH_SUFFIX = ' (see-through)'
+
 
 def see_through(colormap: Any) -> Any:
     """Make a colormap whose brightness says how opaque it is.
@@ -31,4 +33,4 @@ def see_through(colormap: Any) -> Any:
             hue = colors[lit, channel] / brightness[lit]
             colors[:, channel] = np.interp(levels, levels[lit], hue)
     colors[:, 3] *= brightness
-    return Colormap(colors, name=f'{original.name} (see-through)', controls=levels)
+    return Colormap(colors, name=original.name.removesuffix(SEE_THROUGH_SUFFIX) + SEE_THROUGH_SUFFIX, controls=levels)

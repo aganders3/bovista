@@ -1,8 +1,16 @@
 import numpy as np
 import pytest
-from conftest import canvas_of, data_under_pixels, expected_2d, image_colors, shoot
+from conftest import (
+    canvas_of,
+    data_under_pixels,
+    drag,
+    expected_2d,
+    image_colors,
+    send_mouse,
+    shoot,
+    wheel,
+)
 from qtpy.QtCore import QEvent
-from test_canvas import drag, send_mouse, wheel
 
 COLORS = ('red', 'green', 'blue', 'yellow', 'magenta')
 

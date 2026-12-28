@@ -26,11 +26,12 @@ later versions.
 
 ## In a web page
 
-An experiment: napari runs in Python, without a window, and bovista draws its
-canvas in a browser with WebGPU.
+An experiment: napari runs in Python, without a window. A browser shows its controls, and
+bovista draws the canvas there with WebGPU.
 
 ```sh
 ./build_wasm.sh napari-bovista/src/napari_bovista/web/static/pkg   # from the repository root
+(cd napari-bovista/web-ui && npm ci && npm run build)              # needs Node 20.19+ or 22.12+
 pip install -e "napari-bovista[web]"
 python -m napari_bovista.web [files...]
 ```
@@ -45,30 +46,46 @@ viewer = ViewerModel()
 server = serve(viewer)  # open server.url
 ```
 
+Node and Rust are only for building. `uv build --wheel napari-bovista` after the two build
+steps makes a wheel with the page in it, to install elsewhere.
+
 The layer and overlay adapters are the same as in a window. In place of bovista's
 Python objects they get stand-ins (`web/remote.py`), which send what's called on
 them to the page once per frame. The page sends back mouse and key events, and
 the chunks it's missing. So a chunk crosses the network once, and turning the
 view only sends a new camera.
 
-It has layers, their modes, visibility and opacity, sliders and shortcuts, but none of
-napari's other controls. It serves one page at a time, only to this computer
-unless told otherwise; there is no password. Each camera move makes a trip to
-Python and back, which would be felt over a slow connection. Qt is still needed,
-to draw text and handle events.
+The page has the layer list, every layer type's tools and settings, sliders with playback,
+grid mode, overlays and napari's shortcuts. On a phone the settings go below the picture, and
+the button at the top left hides them. Opening and saving files, processing layers and
+anything from plugins is left to Python. Browsers keep a few shortcuts, such as Cmd+T, for
+themselves.
+
+Whoever can use the page can see and change your data. So its address has a random token
+(like Jupyter's), and nothing works without it. The server only listens to this computer
+unless told otherwise, and shows one page at a time. It doesn't encrypt anything: from
+another computer, use an SSH tunnel.
+
+Each camera move makes a trip to Python and back, which would be felt over a slow
+connection. Qt is still needed, to draw text and handle events.
+
+The page is in `web-ui/`: React, Tailwind and Radix, with components in the style of
+shadcn/ui. It knows little about napari. `web/controls.py` describes a layer's settings as
+plain data, which the page draws, so a new setting only has to be added there. The buttons
+run the methods of `web/commands.py`.
 
 ### With frames drawn by the server
 
 If the data is on a computer with a GPU, such as a cluster node, bovista can draw there
 and send the page video. The browser then needs WebCodecs instead of WebGPU, and
-`build_wasm.sh` isn't needed:
+`build_wasm.sh` isn't needed (the page itself is):
 
 ```sh
 python -m napari_bovista.web --render server --no-browser [files...]     # there
 ssh -N -L 8765:localhost:8765 -J <login node> <compute node>             # here
 ```
 
-and open <http://localhost:8765>. Browsers only decode video on pages from `localhost`
+and open the address it printed, with `localhost`. Browsers only decode video on pages from `localhost`
 or `https`, so use the tunnel rather than the node's address.
 
 | | `--render browser` (default) | `--render server` |

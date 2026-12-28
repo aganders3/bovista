@@ -4,7 +4,7 @@ const _SHADER_HASH: &str = env!("SHADER_HASH");
 use crate::visual::{BlendMode, ColorMode, Transform, Visual};
 use crate::visuals::virtual_texture::{LodLevelConfig, PendingChunks, VirtualTextureData};
 use crate::visuals::colormap::ColormapLut;
-use crate::visuals::gpu_structs::{blend_state, depth_state, ClipPlanes, TileVertex, VTUniforms, VT_MAX_LODS};
+use crate::visuals::gpu_structs::{blend_state, depth_state, ClipPlanes, TileVertex, VTUniforms};
 use std::collections::HashMap;
 use wgpu::RenderPass;
 
@@ -242,7 +242,7 @@ impl Image {
         let vt_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("VT Shader"),
             source: wgpu::ShaderSource::Wgsl(
-                include_str!("../shaders/virtual_tile.wgsl").into(),
+                concat!(include_str!("../shaders/vt_common.wgsl"), include_str!("../shaders/virtual_tile.wgsl")).into(),
             ),
         });
 
@@ -503,44 +503,19 @@ impl Visual for Image {
         let local_camera = camera_info.in_local_space(&self.transform);
         self.vt.prepare(queue, &self.slice_plane, self.frame_number, &local_camera);
 
-        let lod0 = &self.vt.levels[0];
-        let vol_min = glam::Vec3::new(
-            lod0.translation.2,
-            lod0.translation.1,
-            lod0.translation.0,
-        );
-        let vol_max = vol_min + glam::Vec3::new(
-            lod0.volume_size.2 as f32 * lod0.voxel_size.2,
-            lod0.volume_size.1 as f32 * lod0.voxel_size.1,
-            lod0.volume_size.0 as f32 * lod0.voxel_size.0,
-        );
-        let vol_aabb = crate::visuals::gpu_structs::AABB::new(vol_min, vol_max);
-
-        // Update VT uniform buffer.
-        let vt = &self.vt;
+        let vol_aabb = self.vt.volume_aabb();
         let uniforms = VTUniforms {
-            atlas_cols: vt.atlas_cols,
-            atlas_rows: vt.atlas_rows,
-            atlas_tile_pitch_x: 1.0 / vt.atlas_cols as f32,
-            atlas_tile_pitch_y: 1.0 / vt.atlas_rows as f32,
-            atlas_tile_pitch_z: 1.0 / vt.atlas_layers as f32,
-            lod_count: vt.levels.len().min(VT_MAX_LODS) as u32,
-            contrast_min: self.contrast_limits.0 / vt.value_scale(),
-            contrast_max: self.contrast_limits.1 / vt.value_scale(),
+            contrast_min: self.contrast_limits.0 / self.vt.value_scale(),
+            contrast_max: self.contrast_limits.1 / self.vt.value_scale(),
             debug_mode: self.debug_mode as u32,
-            page_table_width: vt.page_table.width,
-            target_lod: vt.cached_ideal_lod as u32,
-            desired_t: vt.desired_t(),
             opacity: self.opacity,
             color_mode: self.color_mode.as_u32(),
             label_seed: self.label_seed,
             display_colors: self.display_colors as u32,
             interpolate: self.interpolate as u32,
             clip_count: self.clip_planes.len() as u32,
-            apron: 0,
-            _pad: 0,
-            lods: vt.lod_infos(),
             clip_planes: self.clip_planes.in_volume_uv(&vol_aabb),
+            ..self.vt.uniforms()
         };
         queue.write_buffer(&self.vt_uniform_buffer, 0, bytemuck::cast_slice(&[uniforms]));
 

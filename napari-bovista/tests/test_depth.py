@@ -12,8 +12,8 @@ FRONT, BEHIND = 38, 2  # of the block, as seen in these tests
 
 
 @pytest.fixture
-def viewer(make_viewer):
-    return make_viewer(ndisplay=3)
+def viewer(viewer_3d):
+    return viewer_3d
 
 
 def add_block(viewer, rendering, blending):

@@ -398,7 +398,7 @@ impl ClipPlanes {
 }
 
 /// Uniform block for the VT pipeline.
-/// Layout must match `VTUniforms` in `virtual_tile.wgsl`.
+/// Layout must match `VTUniforms` in `vt_common.wgsl`.
 ///
 /// Slot linearisation (cols-major, then rows, then layers):
 ///   col   = slot % atlas_cols
@@ -409,10 +409,6 @@ impl ClipPlanes {
 pub struct VTUniforms {
     pub atlas_cols: u32,
     pub atlas_rows: u32,
-    /// UV advance per tile: 1/atlas_cols, 1/atlas_rows, 1/atlas_layers.
-    pub atlas_tile_pitch_x: f32,
-    pub atlas_tile_pitch_y: f32,
-    pub atlas_tile_pitch_z: f32,
     pub lod_count: u32,
     pub contrast_min: f32,
     pub contrast_max: f32,
@@ -449,7 +445,6 @@ pub struct VTUniforms {
     pub clip_count: u32,
     /// Voxels of the next tiles that each atlas slot holds after its own, per axis.
     pub apron: u32,
-    pub _pad: u32,
     pub lods: [VTLodInfo; VT_MAX_LODS],
     /// Clip planes in volume UV; see [`ClipPlanes::in_volume_uv`].
     pub clip_planes: [[f32; 4]; MAX_CLIP_PLANES],
@@ -460,9 +455,6 @@ impl Default for VTUniforms {
         Self {
             atlas_cols: 1,
             atlas_rows: 1,
-            atlas_tile_pitch_x: 1.0,
-            atlas_tile_pitch_y: 1.0,
-            atlas_tile_pitch_z: 1.0,
             lod_count: 1,
             contrast_min: 0.0,
             contrast_max: 1.0,
@@ -477,7 +469,6 @@ impl Default for VTUniforms {
             interpolate: 0,
             clip_count: 0,
             apron: 0,
-            _pad: 0,
             lods: [VTLodInfo::default(); VT_MAX_LODS],
             clip_planes: [[0.0; 4]; MAX_CLIP_PLANES],
         }

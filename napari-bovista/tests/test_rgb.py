@@ -102,11 +102,6 @@ def test_flat_and_plane_in_3d(viewer):
 MODES = ('mip', 'minip', 'average', 'attenuated_mip', 'translucent', 'iso')
 
 
-@pytest.fixture
-def viewer_3d(make_viewer):
-    return make_viewer(ndisplay=3)
-
-
 def look(viewer):
     viewer.scene.camera.angles = (10, 25, 15)
     viewer.scene.camera.zoom = 3

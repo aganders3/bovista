@@ -8,6 +8,9 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 import numpy as np
 import pytest
+from qtpy.QtCore import QEvent, QPoint, QPointF, Qt
+from qtpy.QtGui import QMouseEvent, QWheelEvent
+from qtpy.QtWidgets import QApplication
 
 import napari_bovista
 
@@ -31,6 +34,11 @@ def make_viewer(make_napari_viewer):
 @pytest.fixture
 def viewer(make_viewer):
     return make_viewer()
+
+
+@pytest.fixture
+def viewer_3d(make_viewer):
+    return make_viewer(ndisplay=3)
 
 
 def canvas_of(viewer):
@@ -108,3 +116,40 @@ def wait_until_loaded(qtbot, viewer):
         assert not any(a._loading or a._visual.wanted_keys() or a._visual.pending_count() for a in adapters)
 
     qtbot.waitUntil(loaded, timeout=10000)
+
+
+def set_frame(viewer):
+    """5 pixels per unit, from world (0, 0) to (40, 60)."""
+    viewer.scene.camera.center = (0, 20, 30)
+    viewer.scene.camera.zoom = 5
+
+
+# -- mouse ---------------------------------------------------------------------
+LEFT, NONE = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
+
+
+def send_mouse(viewer, kind, x, y, button=NONE, buttons=NONE):
+    widget = canvas_of(viewer).native
+    widget._translator._last_move_time = 0  # moves are throttled
+    pos = QPointF(x, y)
+    QApplication.sendEvent(
+        widget, QMouseEvent(kind, pos, pos, button, buttons, Qt.KeyboardModifier.NoModifier)
+    )
+
+
+def drag(viewer, *points):
+    send_mouse(viewer, QEvent.Type.MouseButtonPress, *points[0], LEFT, LEFT)
+    for point in points[1:]:
+        send_mouse(viewer, QEvent.Type.MouseMove, *point, NONE, LEFT)
+    send_mouse(viewer, QEvent.Type.MouseButtonRelease, *points[-1], LEFT)
+
+
+def wheel(viewer, x, y, notches):
+    pos = QPointF(x, y)
+    QApplication.sendEvent(
+        canvas_of(viewer).native,
+        QWheelEvent(
+            pos, pos, QPoint(), QPoint(0, 120 * notches), NONE,
+            Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False,
+        ),
+    )

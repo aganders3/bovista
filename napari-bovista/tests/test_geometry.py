@@ -3,7 +3,7 @@
 import napari
 import numpy as np
 import pytest
-from conftest import canvas_of, shoot
+from conftest import canvas_of, set_frame, shoot
 
 SQUARE = np.array([[10, 10], [10, 50], [30, 50], [30, 10]], float)
 
@@ -15,12 +15,6 @@ def viewer(make_viewer):
     viewer.add_image(np.zeros((40, 60)), name='frame', visible=False)
     set_frame(viewer)
     return viewer
-
-
-def set_frame(viewer):
-    """5 pixels per unit, from world (0, 0) to (40, 60)."""
-    viewer.scene.camera.center = (0, 20, 30)
-    viewer.scene.camera.zoom = 5
 
 
 def pixel(viewer, y, x):

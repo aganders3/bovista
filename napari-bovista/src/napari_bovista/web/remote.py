@@ -6,6 +6,7 @@ frame and sent in one message, except those that wouldn't change anything.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import itertools
 import json
@@ -87,6 +88,8 @@ class RemoteVisual:
     def __getattr__(self, name: str) -> Any:
         if not name.startswith('set_'):
             raise AttributeError(name)
+        if name.startswith('set_chunk_data_'):
+            return functools.partial(self._supply, name)
 
         def setter(*args: Any) -> None:
             args = [_plain(a) for a in args]
@@ -104,18 +107,6 @@ class RemoteVisual:
         self.__getattr__('set_clip_planes')(np.asarray(planes, np.float32).ravel())
 
     # -- chunks ------------------------------------------------------------------
-    def set_chunk_data_f32(self, *args: Any) -> None:
-        self._supply('set_chunk_data_f32', *args)
-
-    def set_chunk_data_u16(self, *args: Any) -> None:
-        self._supply('set_chunk_data_u16', *args)
-
-    def set_chunk_data_rgba8(self, *args: Any) -> None:
-        self._supply('set_chunk_data_rgba8', *args)
-
-    def set_chunk_data_rgba_f32(self, *args: Any) -> None:
-        self._supply('set_chunk_data_rgba_f32', *args)
-
     def _supply(self, method: str, *args: Any) -> None:
         with self._lock:
             self._supplied.add(args[:5])
