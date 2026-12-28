@@ -109,7 +109,8 @@ it's missing for the current view, and the layer's adapter supplies them:
 - **Multiscale layers**: chunks are read one at a time through napari's own
   slicing code, in worker threads. Each part of the view gets the level it
   needs, in 2D and 3D, with coarser data showing until finer data arrives.
-  Recently viewed slices stay on the GPU.
+  Recently viewed slices stay on the GPU. If what's stored are larger pieces than
+  bovista's chunks, each is read once for all the chunks in it.
 
 | Module | |
 | --- | --- |

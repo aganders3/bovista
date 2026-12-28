@@ -34,5 +34,5 @@ pub use lines::Lines;
 pub use points::Points;
 pub use virtual_texture::LodLevelConfig;
 pub use volume::{
-    AverageVolume, DirectVolume, IsosurfaceVolume, LabelVolume, MinipVolume, MipVolume,
+    AverageVolume, DirectVolume, IsosurfaceVolume, LabelVolume, MinipVolume, MipVolume, Volume,
 };

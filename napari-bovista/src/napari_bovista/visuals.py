@@ -20,8 +20,11 @@ def new_visual(gpu: Any, class_name: str, *args: Any, **kwargs: Any) -> Any:
 
 def voxel_bytes(gpu: Any, class_name: str, atlas_format: str) -> int:
     """GPU memory that a visual takes per voxel."""
-    if atlas_format == 'r16unorm' and (hasattr(gpu, 'new_visual') or class_name.startswith('Label')):
+    is_labels = class_name.startswith('Label')
+    if atlas_format == 'r16unorm' and (hasattr(gpu, 'new_visual') or is_labels):
         return 4  # not in browsers, nor for labels: bovista uses r32float
+    if atlas_format == 'r8unorm':
+        return 2 if is_labels else 1  # bovista uses r16float for labels
     return {'r32float': 4, 'rgba8unorm': 4, 'rgba16float': 8}.get(atlas_format, 2)
 
 

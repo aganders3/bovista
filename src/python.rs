@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use crate::{
     bindings_common::{self, VisualRef},
     BlendMode, Camera, Custom, Image, Labels, Lines, Markers, Mesh, Points, Segments, Sprites, Renderer, Scene, SlicePlane,
-    AverageVolume, DirectVolume, IsosurfaceVolume, LabelVolume, MinipVolume, MipVolume,
+    AverageVolume, DirectVolume, IsosurfaceVolume, LabelVolume, MinipVolume, MipVolume, Volume,
     VertexBufferLayout, Visual,
 };
 use bovista_codegen::{camera_methods, visual_methods};
@@ -395,7 +395,7 @@ impl PyViewer {
         }
         let inner: Option<VisualRef> = inner_of!(
             PyPoints, PyLines, PyImage, PyLabels, PyDirectVolume, PyMipVolume, PyMinipVolume,
-            PyAverageVolume, PyIsosurfaceVolume, PyLabelVolume, PyMarkers, PySegments, PyMesh,
+            PyAverageVolume, PyIsosurfaceVolume, PyVolume, PyLabelVolume, PyMarkers, PySegments, PyMesh,
             PySprites, PyCustom,
         );
         let inner = inner.ok_or_else(|| pyo3::exceptions::PyTypeError::new_err(
@@ -963,12 +963,14 @@ macro_rules! py_vt_visual {
         #[visual_methods($rust_ty)]
         #[pymethods]
         impl $wrapper {
-            /// `atlas_format` is "r16float" (default), "r32float" or "r16unorm" for
-            /// values, "rgba8unorm" or "rgba16float" for colors.
+            /// `atlas_format` is "r16float" (default), "r32float", "r16unorm" or "r8unorm"
+            /// for values, "rgba8unorm" or "rgba16float" for colors.
             /// r32float holds uint16 and float32 data exactly at twice the
             /// memory. r16unorm holds uint16 data exactly at no extra memory;
             /// where the device or visual doesn't support it, it means r32float.
             /// Both take tiles through `set_chunk_data_f32` and `set_chunk_data_u16`.
+            /// r8unorm holds uint8 data exactly at half the memory, and takes it through
+            /// `set_chunk_data_u8` too; for labels, it means r16float.
             /// rgba8unorm takes them through `set_chunk_data_rgba8`, and rgba16float
             /// through `set_chunk_data_rgba_f32`. Contrast limits and the colormap then
             /// apply to each channel. Labels can't be colors.
@@ -1174,16 +1176,18 @@ macro_rules! py_vt_visual {
                 lod_level: usize, t: u32, z: u32, y: u32, x: u32,
                 data: PyReadonlyArray3<u8>,
             ) -> PyResult<()> {
-                if self.atlas_format != wgpu::TextureFormat::R16Float {
-                    return Err(pyo3::exceptions::PyValueError::new_err(
-                        "only r16float atlases take uint8 tiles; use set_chunk_data_f32",
-                    ));
-                }
                 let a = data.as_array();
-                let tile = $pack8(
-                    a.iter().copied(),
-                    a.shape()[0] as u32, a.shape()[1] as u32, a.shape()[2] as u32,
-                );
+                let (dz, dy, dx) = (a.shape()[0] as u32, a.shape()[1] as u32, a.shape()[2] as u32);
+                let tile = match self.atlas_format {
+                    wgpu::TextureFormat::R16Float => $pack8(a.iter().copied(), dz, dy, dx),
+                    wgpu::TextureFormat::R8Unorm => {
+                        let bytes = data.as_slice().map_or_else(|_| a.iter().copied().collect(), <[u8]>::to_vec);
+                        bindings_common::pack_exact_u8_tile(bytes, dz, dy, dx)
+                    }
+                    _ => return Err(pyo3::exceptions::PyValueError::new_err(
+                        "only r16float and r8unorm atlases take uint8 tiles; use set_chunk_data_f32",
+                    )),
+                };
                 self.pending_chunks.lock().unwrap()
                     .insert(crate::visuals::gpu_structs::TileKey { lod_level, t, z, y, x }, tile);
                 Ok(())
@@ -1345,6 +1349,31 @@ py_vt_visual!(PyIsosurfaceVolume, "IsosurfaceVolume", IsosurfaceVolume, extra: {
     /// Isosurface threshold in contrast-normalised raw units (0..1).
     fn set_iso_threshold(&self, threshold: f32) -> PyResult<()> {}
     /// Color the surface by its value through the colormap (default: white).
+    fn set_use_colormap(&self, enabled: bool) -> PyResult<()> {}
+});
+
+// Volume: any of the above, switching between them without loading tiles again.
+py_vt_visual!(PyVolume, "Volume", Volume, extra: {
+    /// "translucent", "mip" (default), "minip", "average" or "iso", like the classes for
+    /// each. Tiles stay loaded. The settings below only matter to one rendering.
+    fn set_rendering(&self, name: &str) -> PyResult<()> {
+        bindings_common::with_visual_mut::<Volume, _, _>(&self.inner, |v| v.set_rendering(name))
+            .map_err(pyo3::exceptions::PyTypeError::new_err)?
+            .map_err(pyo3::exceptions::PyValueError::new_err)
+    }
+    /// Whether the colormap's alpha counts; if not, the volume is opaque (the default).
+    fn set_colormap_alpha(&self, enabled: bool) -> PyResult<()> {}
+    /// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
+    fn set_relative_step_size(&self, step: f32) -> PyResult<()> {}
+    /// translucent: per-step extinction multiplier.
+    fn set_density_scale(&self, scale: f32) -> PyResult<()> {}
+    /// translucent: opacity at which rays stop.
+    fn set_early_exit_alpha(&self, alpha: f32) -> PyResult<()> {}
+    /// mip: falloff per accumulated normalised density.
+    fn set_attenuation(&self, attenuation: f32) -> PyResult<()> {}
+    /// iso: threshold in contrast-normalised raw units (0..1).
+    fn set_iso_threshold(&self, threshold: f32) -> PyResult<()> {}
+    /// iso: color the surface by its value through the colormap (default: white).
     fn set_use_colormap(&self, enabled: bool) -> PyResult<()> {}
 });
 
@@ -1717,6 +1746,7 @@ fn bovista(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyLabels>()?;
     m.add_class::<PyDirectVolume>()?;
     m.add_class::<PyMipVolume>()?;
+    m.add_class::<PyVolume>()?;
     m.add_class::<PyMinipVolume>()?;
     m.add_class::<PyAverageVolume>()?;
     m.add_class::<PyIsosurfaceVolume>()?;

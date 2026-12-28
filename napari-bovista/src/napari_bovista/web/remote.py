@@ -167,7 +167,7 @@ class RemoteViewer:
             ],
             int(max_tiles), 1, atlas_format,
         ])
-        voxel_bytes = {'r16unorm': 2, 'rgba16float': 16}.get(atlas_format, 4)  # as they're sent
+        voxel_bytes = {'r8unorm': 1, 'r16unorm': 2, 'rgba16float': 16}.get(atlas_format, 4)  # as they're sent
         visual = RemoteVisual(self, visual_id, voxel_bytes * int(np.prod(levels[0].chunk_size)))
         self._streaming[visual_id] = weakref.ref(visual)
         return visual

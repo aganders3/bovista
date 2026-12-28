@@ -142,7 +142,7 @@ impl Image {
     }
 
     /// Like [`Image::new`], choosing the atlas voxel format: `R16Float`,
-    /// `R32Float` or `R16Unorm`. The latter holds u16 data, and contrast limits are
+    /// `R32Float`, `R16Unorm` or `R8Unorm`. The last two hold u16 and u8 data, and contrast limits are
     /// in its units; devices without it get `R32Float`. `Rgba8Unorm` and `Rgba16Float`
     /// hold colors: see [`ColorMode::Rgba`]. Tiles pushed later must have
     /// the format that [`Image::atlas_format`] returns.

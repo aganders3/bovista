@@ -83,7 +83,7 @@ pub fn pack_u8_label_tile(
 }
 
 /// Pack a float tile without any normalization, in the atlas's own format
-/// (`R32Float`; `R16Float` or `R16Unorm` with rounding). Contrast limits and label IDs are
+/// (`R32Float`; `R16Float`, `R16Unorm` or `R8Unorm` with rounding). Contrast limits and label IDs are
 /// then in the data's own units.
 pub fn pack_f32_tile(
     data: &[f32],
@@ -97,6 +97,7 @@ pub fn pack_f32_tile(
         wgpu::TextureFormat::R16Unorm => {
             data.iter().flat_map(|&v| (v.round() as u16).to_le_bytes()).collect()
         }
+        wgpu::TextureFormat::R8Unorm => data.iter().map(|&v| v.round() as u8).collect(),
         _ => data.iter().flat_map(|&v| half::f16::from_f32(v).to_le_bytes()).collect(),
     };
     TileData { data: bytes, z_shape, y_shape, x_shape, format }
@@ -111,14 +112,16 @@ pub fn pack_exact_u16_tile(
     x_shape: u32,
     format: wgpu::TextureFormat,
 ) -> TileData {
-    let bytes = match format {
-        wgpu::TextureFormat::R16Unorm => bytemuck::cast_slice(data).to_vec(),
-        _ => {
-            let floats: Vec<f32> = data.iter().map(|&v| v as f32).collect();
-            bytemuck::cast_slice(&floats).to_vec()
-        }
-    };
-    TileData { data: bytes, z_shape, y_shape, x_shape, format }
+    if format != wgpu::TextureFormat::R16Unorm {
+        let floats: Vec<f32> = data.iter().map(|&v| v as f32).collect();
+        return pack_f32_tile(&floats, z_shape, y_shape, x_shape, format);
+    }
+    TileData { data: bytemuck::cast_slice(data).to_vec(), z_shape, y_shape, x_shape, format }
+}
+
+/// A uint8 tile without any normalization, for an `R8Unorm` atlas. See [`pack_f32_tile`].
+pub fn pack_exact_u8_tile(data: Vec<u8>, z_shape: u32, y_shape: u32, x_shape: u32) -> TileData {
+    TileData { data, z_shape, y_shape, x_shape, format: wgpu::TextureFormat::R8Unorm }
 }
 
 /// The atlas format with this name in the bindings.
@@ -126,11 +129,12 @@ pub fn atlas_format(name: &str) -> Result<wgpu::TextureFormat, String> {
     match name {
         "r16float" => Ok(wgpu::TextureFormat::R16Float),
         "r32float" => Ok(wgpu::TextureFormat::R32Float),
+        "r8unorm" => Ok(wgpu::TextureFormat::R8Unorm),
         "r16unorm" => Ok(wgpu::TextureFormat::R16Unorm),
         "rgba8unorm" => Ok(wgpu::TextureFormat::Rgba8Unorm),
         "rgba16float" => Ok(wgpu::TextureFormat::Rgba16Float),
         other => Err(format!(
-            "atlas_format must be 'r16float', 'r32float', 'r16unorm', 'rgba8unorm' or 'rgba16float', not '{other}'"
+            "atlas_format must be 'r16float', 'r32float', 'r16unorm', 'r8unorm', 'rgba8unorm' or 'rgba16float', not '{other}'"
         )),
     }
 }
