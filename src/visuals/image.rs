@@ -1,6 +1,3 @@
-// Force recompilation when any shader file changes.
-const _SHADER_HASH: &str = env!("SHADER_HASH");
-
 use crate::visual::{BlendMode, ColorMode, Transform, Visual};
 use crate::visuals::virtual_texture::{LodLevelConfig, PendingChunks, VirtualTextureData};
 use crate::visuals::colormap::ColormapLut;
@@ -75,14 +72,6 @@ impl Default for SlicePlane {
     }
 }
 
-/// Standard slice orientations
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SliceOrientation {
-    XY,
-    XZ,
-    YZ,
-}
-
 /// Visual for rendering volume slices via the virtual-texture pipeline.
 pub struct Image {
     vt: VirtualTextureData,
@@ -128,7 +117,6 @@ impl Image {
     /// * `atlas_count` - Number of physical atlas textures (1..=MAX_ATLAS_COUNT)
     pub fn new(
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
         surface_format: wgpu::TextureFormat,
         camera_bind_group_layout: &wgpu::BindGroupLayout,
         lod_levels: Vec<LodLevelConfig>,
@@ -136,7 +124,7 @@ impl Image {
         atlas_count: usize,
     ) -> Self {
         Self::with_format(
-            device, queue, surface_format, camera_bind_group_layout, lod_levels,
+            device, surface_format, camera_bind_group_layout, lod_levels,
             max_tiles, atlas_count, wgpu::TextureFormat::R16Float,
         )
     }
@@ -149,7 +137,6 @@ impl Image {
     #[allow(clippy::too_many_arguments)]
     pub fn with_format(
         device: &wgpu::Device,
-        _queue: &wgpu::Queue,
         surface_format: wgpu::TextureFormat,
         camera_bind_group_layout: &wgpu::BindGroupLayout,
         lod_levels: Vec<LodLevelConfig>,
@@ -328,19 +315,6 @@ impl Image {
         self.vt_pipelines.insert(self.blend_mode, pipeline);
     }
 
-    /// Convenience alias kept for compatibility with existing bindings.
-    pub fn from_virtual_tiled(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        surface_format: wgpu::TextureFormat,
-        camera_bind_group_layout: &wgpu::BindGroupLayout,
-        lod_levels: Vec<LodLevelConfig>,
-        max_tiles: usize,
-        atlas_count: usize,
-    ) -> Self {
-        Self::new(device, queue, surface_format, camera_bind_group_layout, lod_levels, max_tiles, atlas_count)
-    }
-
     /// Set the slice plane to a specific Z coordinate (XY plane)
     pub fn set_slice_z(&mut self, z: f32) {
         self.slice_plane = SlicePlane::xy(z);
@@ -359,15 +333,6 @@ impl Image {
     /// Set an arbitrary slice plane
     pub fn set_slice_plane(&mut self, plane: SlicePlane) {
         self.slice_plane = plane;
-    }
-
-    /// Set the slice orientation (convenience method)
-    pub fn set_slice_orientation(&mut self, orientation: SliceOrientation, value: f32) {
-        self.slice_plane = match orientation {
-            SliceOrientation::XY => SlicePlane::xy(value),
-            SliceOrientation::XZ => SlicePlane::xz(value),
-            SliceOrientation::YZ => SlicePlane::yz(value),
-        };
     }
 
     /// Get the current slice plane
@@ -460,8 +425,8 @@ impl Image {
     }
 
     /// Get the pending chunks queue so callers can push tile data from other threads.
-    pub fn pending_chunks(&self) -> Option<PendingChunks> {
-        Some(self.vt.pending_chunks.clone())
+    pub fn pending_chunks(&self) -> PendingChunks {
+        self.vt.pending_chunks.clone()
     }
 
     /// Shared handle to the "tiles bovista wants" map. Loaders read
@@ -476,7 +441,7 @@ impl Image {
     }
 
     /// Request that the image display timepoint `t`. Identical semantics
-    /// to `VolumeVisual::set_desired_timepoint` — page table flips once
+    /// to `Volume::set_desired_timepoint` — page table flips once
     /// the visible tiles for `t` have arrived.
     pub fn set_desired_timepoint(&mut self, t: u32) {
         self.vt.set_desired_timepoint(t);
@@ -520,13 +485,8 @@ impl Visual for Image {
         queue.write_buffer(&self.vt_uniform_buffer, 0, bytemuck::cast_slice(&[uniforms]));
 
         // Rebuild slice-plane intersection geometry for the full volume.
-        let tile_plane = crate::visuals::gpu_structs::SlicePlane {
-            position: self.slice_plane.position,
-            normal: self.slice_plane.normal,
-        };
-
         if let Some((mut vertices, indices)) =
-            crate::visuals::gpu_structs::compute_plane_aabb_intersection(&tile_plane, &vol_aabb)
+            crate::visuals::gpu_structs::compute_plane_aabb_intersection(&self.slice_plane, &vol_aabb)
         {
             use wgpu::util::DeviceExt;
             for v in &mut vertices {

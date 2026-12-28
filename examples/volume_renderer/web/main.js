@@ -75,7 +75,6 @@ let numChannels = 1;
 let lodLevels = [];
 let volumeCenter = [0, 0, 0];
 let volumeScale = 1.0;
-let animationFrameId = null;
 
 // Per-channel base colors for multi-channel additive display.
 const CHANNEL_COLORS = [
@@ -706,7 +705,7 @@ function renderLoop() {
             return;
         }
     }
-    animationFrameId = requestAnimationFrame(renderLoop);
+    requestAnimationFrame(renderLoop);
 }
 
 // Initialization
@@ -716,16 +715,6 @@ async function init() {
 
     try {
         if (!navigator.gpu) throw new Error('WebGPU not supported in this browser');
-
-        setStatus('Requesting WebGPU adapter...');
-        const adapter = await navigator.gpu.requestAdapter();
-        if (!adapter) throw new Error('Failed to get WebGPU adapter');
-
-        const device = await adapter.requestDevice();
-        const context = canvas.getContext('webgpu');
-        const format = navigator.gpu.getPreferredCanvasFormat();
-
-        context.configure({ device, format, alphaMode: 'opaque' });
 
         setStatus('Loading WASM module...');
         wasmModule = await import('../../pkg/bovista.js');

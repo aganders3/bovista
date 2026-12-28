@@ -28,7 +28,6 @@ export default defineConfig({
     proxy: {
       '/socket': { target: napari, ws: true, changeOrigin: true, rewriteWsOrigin: true },
       '/settings.json': napari,
-      '/upload': napari,
       '/pkg': napari,
     },
   },

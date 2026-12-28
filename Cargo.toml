@@ -13,29 +13,20 @@ bovista-codegen = { path = "bovista-codegen" }
 wgpu = "26"
 bytemuck = { version = "1.14", features = ["derive"] }
 glam = "0.29"
-winit = "0.30"
 pollster = "0.3"
 raw-window-handle = "0.6"
 pyo3 = { version = "0.22", features = ["extension-module", "abi3-py311"], optional = true }
 numpy = { version = "0.22", optional = true }
 
-# Async runtime and futures
-futures = "0.3"
-
-# LRU cache for chunks
-lru = "0.12"
 half = "2"
 log = "0.4"
 # std::time::Instant panics on wasm32; web-time is a drop-in that delegates
 # to performance.now() in the browser and to std on native.
 web-time = "1"
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-env_logger = "0.11"
-tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
-
 [dev-dependencies]
-png = "0.17"
+env_logger = "0.11"
+winit = "0.30"
 # OME-Zarr loading for the remote_volume_renderer example. zarrs default features cover
 # filesystem + common codecs (blosc, gzip, zstd, sharding, crc32c); zarrs_http
 # adds a synchronous HTTP store so we can stream remote datasets directly.
@@ -57,12 +48,9 @@ rayon = "1"
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 console_error_panic_hook = "0.1"
 console_log = "1.0"
-log = "0.4"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
-gloo-timers = { version = "0.3", features = ["futures"] }
-tokio = { version = "1", features = ["sync"] }
 web-sys = { version = "0.3", features = [
     "Document",
     "Window",

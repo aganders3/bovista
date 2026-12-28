@@ -40,7 +40,6 @@ impl Labels {
     /// uniformly. Presets `LabelHash` color mode and a categorical palette.
     pub fn new(
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
         surface_format: wgpu::TextureFormat,
         camera_bind_group_layout: &wgpu::BindGroupLayout,
         lod_levels: Vec<LodLevelConfig>,
@@ -48,7 +47,7 @@ impl Labels {
         atlas_count: usize,
     ) -> Self {
         Self::with_format(
-            device, queue, surface_format, camera_bind_group_layout, lod_levels,
+            device, surface_format, camera_bind_group_layout, lod_levels,
             max_tiles, atlas_count, wgpu::TextureFormat::R16Float,
         )
     }
@@ -58,7 +57,6 @@ impl Labels {
     #[allow(clippy::too_many_arguments)]
     pub fn with_format(
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
         surface_format: wgpu::TextureFormat,
         camera_bind_group_layout: &wgpu::BindGroupLayout,
         lod_levels: Vec<LodLevelConfig>,
@@ -69,7 +67,6 @@ impl Labels {
         let atlas_format = label_format(atlas_format);
         let mut inner = Image::with_format(
             device,
-            queue,
             surface_format,
             camera_bind_group_layout,
             lod_levels,

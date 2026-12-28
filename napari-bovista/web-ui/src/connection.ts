@@ -5,10 +5,6 @@ import { decode } from './render/messages.js';
 import { startRenderer, type Renderer } from './render';
 import { getStore, setStore, type ConsoleCell, type ConsoleOutput, type ConsoleState, type Render } from './store';
 
-declare global {
-  interface Window { framesDrawn?: number }
-}
-
 let socket: WebSocket | undefined;
 let renderer: Renderer | undefined;
 
@@ -72,7 +68,6 @@ function onFrame(buffer: ArrayBuffer) {
     send({ type: 'drawn', ...answer });
     counted.frames += 1;
     counted.bytes += buffer.byteLength;
-    window.framesDrawn = (window.framesDrawn ?? 0) + 1;
   });
 }
 

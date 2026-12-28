@@ -268,66 +268,18 @@ impl ColorMode {
     }
 }
 
-/// Base trait for all visual objects that can be rendered in a scene
+/// `Send` and `Sync`, except on WASM, where wgpu's types aren't.
 #[cfg(not(target_arch = "wasm32"))]
-pub trait Visual: Send + Sync + Any {
-    /// Prepare the visual for rendering (called once per frame before render)
-    /// This is where uniform buffers should be updated, etc.
-    /// Camera info is provided for visuals that need LOD selection or culling
-    fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, camera_info: &CameraInfo);
-
-    /// Called when the scene no longer prepares the visual, as it was hidden or removed.
-    /// Visuals that load data should stop asking for it. `prepare` starts that again.
-    fn stop_loading(&mut self) {}
-
-    /// Render the visual to the given render pass
-    /// Note: This method cannot take 'self by reference with a lifetime
-    /// because it needs to work with Mutex guards in the scene graph
-    fn render(&self, render_pass: &mut RenderPass);
-
-    /// Update the visual's transform matrix
-    fn set_transform(&mut self, transform: Transform);
-
-    /// Get the current transform
-    fn transform(&self) -> &Transform;
-
-    /// Check if the visual is visible
-    fn is_visible(&self) -> bool;
-
-    /// Set visibility
-    fn set_visible(&mut self, visible: bool);
-
-    /// Get a human-readable name for this visual (for debugging)
-    fn name(&self) -> &str {
-        "Unnamed Visual"
-    }
-
-    /// Set the blend mode for this visual. Default: no-op (Normal only).
-    fn set_blend_mode(&mut self, _mode: BlendMode) {}
-
-    /// Current blend mode. Default: `Normal`.
-    fn blend_mode(&self) -> BlendMode {
-        BlendMode::Normal
-    }
-
-    /// What the visual, as last prepared, does with depth.
-    fn depth_use(&self) -> DepthUse {
-        DepthUse::of(self.blend_mode())
-    }
-
-    /// Set the per-visual opacity multiplier in `[0, 1]`. Default: no-op.
-    fn set_opacity(&mut self, _opacity: f32) {}
-
-    /// Current opacity. Default: `1.0`.
-    fn opacity(&self) -> f32 {
-        1.0
-    }
-}
-
-/// Base trait for all visual objects that can be rendered in a scene (WASM version)
-/// On WASM, wgpu types don't implement Send/Sync, so we can't require them
+pub trait MaybeSendSync: Send + Sync {}
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: Send + Sync> MaybeSendSync for T {}
 #[cfg(target_arch = "wasm32")]
-pub trait Visual: Any {
+pub trait MaybeSendSync {}
+#[cfg(target_arch = "wasm32")]
+impl<T> MaybeSendSync for T {}
+
+/// Base trait for all visual objects that can be rendered in a scene
+pub trait Visual: MaybeSendSync + Any {
     /// Prepare the visual for rendering (called once per frame before render)
     /// This is where uniform buffers should be updated, etc.
     /// Camera info is provided for visuals that need LOD selection or culling

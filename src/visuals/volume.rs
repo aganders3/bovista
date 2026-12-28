@@ -1,6 +1,3 @@
-// Force recompilation when any shader file changes.
-const _SHADER_HASH: &str = env!("SHADER_HASH");
-
 use crate::visual::{BlendMode, ColorMode, DepthUse, Transform, Visual};
 use crate::visuals::colormap::ColormapLut;
 use crate::visuals::virtual_texture::{LodLevelConfig, PendingChunks, VirtualTextureData};
@@ -663,8 +660,8 @@ impl VolumeCore {
     pub fn get_stats(&self) -> (usize, usize) {
         (self.vt.slot_map.len(), self.vt.visible_tile_keys.len())
     }
-    pub fn pending_chunks(&self) -> Option<PendingChunks> {
-        Some(self.vt.pending_chunks.clone())
+    pub fn pending_chunks(&self) -> PendingChunks {
+        self.vt.pending_chunks.clone()
     }
     pub fn wanted_handle(&self) -> crate::visuals::virtual_texture::Wanted {
         self.vt.wanted.clone()
@@ -672,7 +669,6 @@ impl VolumeCore {
     pub fn stats(&self) -> crate::visuals::virtual_texture::PrepareStats {
         self.vt.stats.clone()
     }
-    pub fn clear_atlas(&mut self, queue: &wgpu::Queue) { self.vt.clear_atlas(queue); }
     pub fn set_desired_timepoint(&mut self, t: u32) { self.vt.set_desired_timepoint(t); }
     pub fn set_prefetch(&mut self, lookahead: u32, t_count: u32) {
         self.vt.set_prefetch(lookahead, t_count);
@@ -730,10 +726,9 @@ macro_rules! impl_common_volume_methods {
             pub fn atlas_format(&self) -> wgpu::TextureFormat { self.core.atlas_format() }
             pub fn set_lod_bias(&mut self, bias: f32) { self.core.set_lod_bias(bias); }
             pub fn get_stats(&self) -> (usize, usize) { self.core.get_stats() }
-            pub fn pending_chunks(&self) -> Option<PendingChunks> { self.core.pending_chunks() }
+            pub fn pending_chunks(&self) -> PendingChunks { self.core.pending_chunks() }
             pub fn wanted_handle(&self) -> crate::visuals::virtual_texture::Wanted { self.core.wanted_handle() }
             pub fn stats(&self) -> crate::visuals::virtual_texture::PrepareStats { self.core.stats() }
-            pub fn clear_atlas(&mut self, queue: &wgpu::Queue) { self.core.clear_atlas(queue); }
             pub fn set_desired_timepoint(&mut self, t: u32) { self.core.set_desired_timepoint(t); }
             pub fn set_prefetch(&mut self, lookahead: u32, t_count: u32) { self.core.set_prefetch(lookahead, t_count); }
             pub fn desired_t(&self) -> u32 { self.core.desired_t() }
@@ -751,7 +746,6 @@ macro_rules! volume_constructors {
         impl $ty {
             pub fn new(
                 device: &wgpu::Device,
-                queue: &wgpu::Queue,
                 surface_format: wgpu::TextureFormat,
                 camera_bind_group_layout: &wgpu::BindGroupLayout,
                 lod_levels: Vec<LodLevelConfig>,
@@ -759,7 +753,7 @@ macro_rules! volume_constructors {
                 atlas_count: usize,
             ) -> Self {
                 Self::with_format(
-                    device, queue, surface_format, camera_bind_group_layout, lod_levels,
+                    device, surface_format, camera_bind_group_layout, lod_levels,
                     max_tiles, atlas_count, wgpu::TextureFormat::R16Float,
                 )
             }
@@ -768,7 +762,6 @@ macro_rules! volume_constructors {
             #[allow(clippy::too_many_arguments)]
             pub fn with_format(
                 device: &wgpu::Device,
-                _queue: &wgpu::Queue,
                 surface_format: wgpu::TextureFormat,
                 camera_bind_group_layout: &wgpu::BindGroupLayout,
                 lod_levels: Vec<LodLevelConfig>,
