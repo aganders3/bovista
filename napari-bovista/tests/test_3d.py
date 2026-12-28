@@ -41,7 +41,8 @@ def assert_shows_projection(viewer, layer, projection, tolerance=2.0):
 def test_mip(viewer, volume, dtype):
     layer = viewer.add_image((volume**8 * 200).astype(dtype), **NEAREST)
     assert_shows_projection(viewer, layer, layer.data.max(axis=0))
-    layer.contrast_limits = (50, 150)
+    # not a value of the data: whether that shows depends on how the GPU rounds
+    layer.contrast_limits = (50.5, 150)
     assert_shows_projection(viewer, layer, layer.data.max(axis=0))
     layer.colormap = 'viridis'
     assert_shows_projection(viewer, layer, layer.data.max(axis=0), tolerance=4)
