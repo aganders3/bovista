@@ -14,7 +14,7 @@ Bovista draws large 3D images: slices, volumes, segmentations, and points, lines
 
 The rendering engine is written once, in Rust, and runs anywhere: in native apps, in Python, and in browsers. There's no separate port to keep up to date.
 
-![napari in a browser, showing a volume, labels and points in 3D](./images/napari-web.jpg)
+![napari in a browser, with segmented nuclei in 3D](./images/napari-web.jpg)
 
 | Package | From | What it is |
 |---------|------|------------|

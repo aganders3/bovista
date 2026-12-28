@@ -1,12 +1,28 @@
-# Bovista
+<h1 align="center">Bovista</h1>
 
-Bovista draws large 3D images: slices, volumes, segmentations, and points, lines and meshes with them. Data loads in tiles, at the resolution that's needed, so it can be much larger than the GPU's memory.
+<p align="center">
+  <b>Slices, volumes, segmentations and annotations of large 3D images, in browsers, Python and Rust.</b>
+</p>
+
+<p align="center">
+  <a href="https://aganders3.github.io/bovista/">Guide</a> ·
+  <a href="https://aganders3.github.io/bovista/examples/live/">Live examples</a> ·
+  <a href="https://aganders3.github.io/bovista/api/bovista/">Rust API</a> ·
+  <a href="napari-bovista/">napari in a browser</a>
+</p>
+
+![The skull of a Pawpawsaurus, from a CT scan, drawn as an isosurface](screenshots/hero.jpg)
+
+Data loads in tiles, at the resolution that's needed, so it can be much larger than the GPU's memory.
 
 The idea is simple: **write the core visualization once in Rust, run it anywhere.** The same engine is a native library, a Python extension, and WebAssembly for browsers. It's built on [wgpu](https://wgpu.rs), which draws with Vulkan, Metal or DirectX 12 on the desktop, and WebGPU in the browser.
 
-![napari in a browser, showing a volume, labels and points in 3D](docs/guide/src/images/napari-web.jpg)
-
-**[Guide](https://aganders3.github.io/bovista/)** · **[Live examples](https://aganders3.github.io/bovista/examples/live/)** · **[Rust API](https://aganders3.github.io/bovista/api/bovista/)**
+| | |
+| :---: | :---: |
+| ![napari in a browser, with segmented nuclei in 3D](docs/guide/src/images/napari-web.jpg) | ![A volume in a web page](screenshots/web-volume.jpg) |
+| [napari in a browser](napari-bovista/) | [Volumes, in a web app](examples/volume_renderer/web/) |
+| ![A slice through a beechnut in a web page](screenshots/web-slice.jpg) | ![A volume in a Qt window](screenshots/pyqt-volume.jpg) |
+| [Slices at any angle, in a web app](examples/slice_renderer/web/) | [Volumes, in a Python app with Qt](examples/volume_renderer/python/) |
 
 ## Packages
 
@@ -28,10 +44,18 @@ None of these are published yet: the first alpha is on its way. Until then, [bui
 - **Several resolutions at once**, from data with a multiscale pyramid: each part of the view gets the level it needs
 - **Data from anywhere**: a visual says which tiles it wants, and your app loads them. The examples stream OME-Zarr over HTTP
 
-| Native (PyQt6) | Browser (WebAssembly) |
-| :---: | :---: |
-| ![PyQt6 volume renderer](screenshots/pyqt-volume.png) | ![Web volume renderer](screenshots/web-volume.png) |
-| [`examples/volume_renderer/python/`](examples/volume_renderer/python/) | [`examples/volume_renderer/web/`](examples/volume_renderer/web/) |
+## Try the examples
+
+With [Rust](https://rustup.rs) and [uv](https://docs.astral.sh/uv/):
+
+```bash
+uv sync                                         # builds bovista for Python
+uv run python examples/volume_renderer/python/volume_ome_zarr.py
+
+cargo run --release --example volume_renderer   # the same, in Rust
+```
+
+They stream public datasets, such as the fossil and the beechnut above, which are from the [Open SciVis Datasets](https://github.com/InsightSoftwareConsortium/OMEZarrOpenSciVisDatasets). [`examples/`](examples/) has the others, and how to run them in a browser. [Development](https://aganders3.github.io/bovista/development.html) in the guide has the layout of the repository, and how to build and test everything.
 
 ## A note on project goals, and AI usage
 
@@ -51,19 +75,6 @@ I don't know where this project goes. I don't consider it production-ready, and 
 will be. The _ideas_ here, however, are very exciting to me: flexible deployment of a wgpu-based
 library, using "virtual textures" (particularly for mixed-LOD volume rendering), and a fully
 decoupled loading scheme have all been kicking around in my head for a long time.
-
-## Try the examples
-
-With [Rust](https://rustup.rs) and [uv](https://docs.astral.sh/uv/):
-
-```bash
-uv sync                                         # builds bovista for Python
-uv run python examples/volume_renderer/python/volume_ome_zarr.py
-
-cargo run --release --example volume_renderer   # the same, in Rust
-```
-
-They stream public datasets. [`examples/`](examples/) has the others, and how to run them in a browser. [Development](https://aganders3.github.io/bovista/development.html) in the guide has the layout of the repository, and how to build and test everything.
 
 ## Related work
 

@@ -30,8 +30,8 @@ These need macOS or Windows, as bovista [can't draw in Python windows on Linux y
 ```bash
 ./build_wasm.sh                                            # compile to WASM → examples/pkg/
 python -m http.server 8000 --directory examples
-# open http://localhost:8000/slice_renderer/
-# open http://localhost:8000/volume_renderer/
+# open http://localhost:8000/slice_renderer/web/
+# open http://localhost:8000/volume_renderer/web/
 ```
 
 ## Running the native (Rust) examples

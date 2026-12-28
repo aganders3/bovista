@@ -33,7 +33,7 @@ uv sync                                           # the Python package, and what
 uv run python examples/slice_renderer/python/remote_ome_zarr.py
 
 ./build_wasm.sh                                   # for the browser examples, in examples/pkg/
-python -m http.server 8000 --directory examples   # then open http://localhost:8000/slice_renderer/
+python -m http.server 8000 --directory examples   # then open http://localhost:8000/slice_renderer/web/
 ```
 
 `uv sync` builds the extension again when Rust code or shaders have changed. To put it in another environment, activate that and run `maturin develop --release` in the root.
