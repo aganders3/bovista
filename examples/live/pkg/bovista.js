@@ -2372,14 +2372,8 @@ function __wbg_get_imports() {
         __wbg_setPipeline_092493bfd77760ee: function(arg0, arg1) {
             arg0.setPipeline(arg1);
         },
-        __wbg_setScissorRect_ab5c9964f1440456: function(arg0, arg1, arg2, arg3, arg4) {
-            arg0.setScissorRect(arg1 >>> 0, arg2 >>> 0, arg3 >>> 0, arg4 >>> 0);
-        },
         __wbg_setVertexBuffer_1ed692dc2726f6c3: function(arg0, arg1, arg2, arg3, arg4) {
             arg0.setVertexBuffer(arg1 >>> 0, arg2, arg3, arg4);
-        },
-        __wbg_setViewport_de0ebf5f8450da7e: function(arg0, arg1, arg2, arg3, arg4, arg5, arg6) {
-            arg0.setViewport(arg1, arg2, arg3, arg4, arg5, arg6);
         },
         __wbg_set_37221b90dcdc9a98: function(arg0, arg1, arg2) {
             arg0.set(arg1, arg2 >>> 0);
