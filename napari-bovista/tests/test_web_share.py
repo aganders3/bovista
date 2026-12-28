@@ -1,0 +1,180 @@
+"""Opening the web page on other computers."""
+
+from __future__ import annotations
+
+import json
+import os
+import ssl
+import sys
+
+import numpy as np
+import pytest
+from napari.components import ViewerModel
+
+from napari_bovista.web import share
+
+
+@pytest.fixture
+def server(qtbot, monkeypatch, tmp_path):
+    from napari_bovista.web import server as module
+
+    (tmp_path / 'pkg').mkdir()
+    (tmp_path / 'pkg' / 'bovista.js').touch()
+    (tmp_path / 'index.html').write_text('the page')
+    monkeypatch.setattr(module, 'STATIC', tmp_path)
+    monkeypatch.setattr(share, 'network_address', lambda: '127.0.0.1')
+    certificate_for = share.certificate_for
+    monkeypatch.setattr(share, 'certificate_for', lambda address: certificate_for(address, tmp_path / 'certificates'))
+    viewer = ViewerModel()
+    viewer.add_image(np.zeros((20, 30)))
+    server = module.serve(viewer, port=0)
+    yield server
+    server.close()
+
+
+def test_certificate_is_kept(tmp_path):
+    share.certificate_for('192.168.1.2', tmp_path)
+    (path,) = tmp_path.iterdir()
+    if sys.platform != 'win32':
+        assert path.stat().st_mode & 0o777 == 0o600
+    first = path.read_bytes()
+    share.certificate_for('192.168.1.2', tmp_path)
+    assert path.read_bytes() == first
+    path.write_text('broken')
+    share.certificate_for('192.168.1.2', tmp_path)
+    assert path.read_bytes().startswith(b'-----BEGIN')
+
+
+def test_share_in_the_network(server, qtbot, tmp_path):
+    import asyncio
+
+    from tornado.httpclient import HTTPRequest
+    from tornado.websocket import websocket_connect
+
+    url = server.share('network')
+    assert url.startswith('https://127.0.0.1:')
+    assert server.token in url
+    trusted = ssl.create_default_context(cafile=str(tmp_path / 'certificates' / '127.0.0.1.pem'))
+
+    async def connect(token):
+        address = url.replace('https', 'wss').split('?')[0] + f'socket?token={token}'
+        return await websocket_connect(HTTPRequest(address, ssl_options=trusted))
+
+    def run(coroutine):
+        return asyncio.run_coroutine_threadsafe(coroutine, server._loop)
+
+    with pytest.raises(Exception, match='403'):
+        run(connect('wrong')).result(5)
+    page = run(connect(server.token)).result(5)
+
+    async def hello():
+        await page.write_message(json.dumps({'type': 'hello', 'width': 300, 'height': 200, 'ratio': 1}))
+
+    run(hello()).result(5)
+    qtbot.waitUntil(lambda: server.session is not None)
+    server.stop_sharing()
+    qtbot.waitUntil(lambda: server.session is None)  # that page is gone
+    assert server.shared_url is None
+    with pytest.raises(OSError):
+        run(connect(server.token)).result(5)
+    assert server.share('network') == server.shared_url  # again
+
+
+FAKE = """#!{python}
+import json, os, sys, time
+if sys.argv[1] == 'status':
+    print(json.dumps({status}))
+else:
+    if os.fork():  # as on a Mac, where a script starts the real one
+        os.wait()
+    print({says!r}, os.getpid(), flush=True)
+    time.sleep(60 if {stays} else 0)
+"""
+STATUS = {'BackendState': 'Running', 'CertDomains': ['me.tail.ts.net'], 'Self': {'DNSName': 'me.tail.ts.net.'}}
+
+
+@pytest.fixture
+def tailscale(monkeypatch, tmp_path):
+    if sys.platform == 'win32':
+        pytest.skip('needs a script that can be run')
+
+    def make(status=STATUS, says='Available within your tailnet:', stays=True):
+        path = tmp_path / 'tailscale'
+        path.write_text(FAKE.format(python=sys.executable, status=status, says=says, stays=stays))
+        os.chmod(path, 0o755)
+        monkeypatch.setattr(share, 'tailscale_command', lambda: str(path))
+
+    return make
+
+
+def is_group_alive(pid):
+    try:
+        os.killpg(pid, 0)
+    except (ProcessLookupError, PermissionError):  # the latter for zombies on a Mac
+        return False
+    return True
+
+
+def test_share_with_tailscale(server, tailscale, qtbot):
+    tailscale()
+    assert server.share('tailscale') == f'https://me.tail.ts.net:{server.port}/?token={server.token}'
+    process = server._tailscale._process
+    assert process.args[1:] == ['serve', f'--https={server.port}', f'http://127.0.0.1:{server.port}']
+    server.stop_sharing()
+    assert process.poll() is not None
+    qtbot.waitUntil(lambda: not is_group_alive(process.pid))
+
+
+@pytest.mark.parametrize(('options', 'message'), [
+    ({'status': STATUS | {'BackendState': 'Stopped'}}, "isn't connected"),
+    ({'status': STATUS | {'CertDomains': None}}, 'no HTTPS certificates'),
+    ({'says': 'port in use', 'stays': False}, 'port in use'),
+])
+def test_tailscale_says_why_not(server, tailscale, options, message):
+    tailscale(**options)
+    with pytest.raises(RuntimeError, match=message):
+        server.share('tailscale')
+    assert server.shared is None
+
+
+def test_tunnel_command(monkeypatch):
+    for name in ('SSH_CONNECTION', *share._LOGIN_NODES, *share._LOGIN_NODES.values()):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(share.getpass, 'getuser', lambda: 'me')
+    monkeypatch.setattr(share.socket, 'gethostname', lambda: 'node7')
+    assert share.tunnel_command(8765) is None
+    monkeypatch.setenv('SSH_CONNECTION', 'something')
+    assert share.tunnel_command(8765) == 'ssh -N -L 8765:localhost:8765 me@node7'
+    monkeypatch.setenv('SLURM_JOB_ID', '1')
+    assert share.tunnel_command(8765) == 'ssh -N -L 8765:localhost:8765 -J <login node> me@node7'
+    monkeypatch.setenv('SLURM_SUBMIT_HOST', 'login1')
+    assert share.tunnel_command(8765) == 'ssh -N -L 8765:localhost:8765 -J me@login1 me@node7'
+
+
+def test_panel_shares(make_viewer, monkeypatch, tmp_path, server):
+    from qtpy.QtWidgets import QApplication
+
+    from napari_bovista.web import panel
+
+    monkeypatch.setattr(panel.webbrowser, 'open', lambda url: None)
+    browser_panel = panel.BrowserPanel(make_viewer())
+    box = browser_panel._share_box
+    assert not box.isEnabled()
+    browser_panel._open()
+    assert box.currentData() is None
+    box.setCurrentIndex(box.findData('network'))
+    browser_panel._share()
+    browser_panel._copy()
+    assert QApplication.clipboard().text() == browser_panel._server.shared_url
+    assert box.currentData() == 'network'
+    monkeypatch.setattr(browser_panel._server, 'share', lambda way: 1 / 0)
+    box.addItem('fails', 'fails')
+    box.setCurrentIndex(box.findData('fails'))
+    with pytest.raises(ZeroDivisionError):
+        browser_panel._share()
+    assert box.currentData() == 'network'
+    box.setCurrentIndex(0)
+    browser_panel._share()
+    browser_panel._copy()
+    assert QApplication.clipboard().text() == browser_panel._server.url
+    browser_panel._stop()

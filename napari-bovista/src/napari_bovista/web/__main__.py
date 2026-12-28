@@ -38,6 +38,10 @@ def main() -> None:
         '--console', action='store_true',
         help='have a Python console in the page, and a box to run a script from a URL. Whoever has its address can then run anything on this computer',
     )
+    parser.add_argument(
+        '--share', choices=['network', 'tailscale'],
+        help='also let other computers open the page: those in the local network, or in your tailnet. Whoever has the link controls the viewer',
+    )
     parser.add_argument('--no-browser', action='store_true', help="don't open the page")
     args = parser.parse_args()
     is_script = any(file.endswith('.py') for file in args.files)
@@ -52,6 +56,7 @@ def main() -> None:
 
     from napari_bovista.web import serve
     from napari_bovista.web.script import run_script
+    from napari_bovista.web.share import tunnel_command
 
     app = QApplication.instance() or QApplication([])
     viewer = run_script(args.files[0]) if is_script else ViewerModel()
@@ -66,6 +71,18 @@ def main() -> None:
         add_sample(viewer)
     server = serve(viewer, port=args.port, render=args.render, console=args.console)
     print(f'napari is at {server.url} (Ctrl+C to stop)', flush=True)
+    if args.share:
+        try:
+            url = server.share(args.share)
+        except Exception as e:  # noqa: BLE001 - the page works here
+            print(f"Couldn't share it: {e}", flush=True)
+        else:
+            who = 'run anything on this computer' if args.console else 'see and change the viewer'
+            print(f'Others can open {url}\nWhoever has that link can {who}.', flush=True)
+            if args.share == 'network':
+                print('Browsers warn about its certificate the first time.', flush=True)
+    if command := tunnel_command(server.port):
+        print(f'From your own computer, run this:\n    {command}\nand open {server.url}', flush=True)
     if not args.no_browser:
         webbrowser.open(server.url)
 

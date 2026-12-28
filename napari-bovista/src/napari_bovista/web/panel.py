@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from qtpy import QtWidgets
 
+from napari_bovista.web import share
 from napari_bovista.web.server import WebServer, serve
 
 if TYPE_CHECKING:
@@ -31,6 +32,13 @@ class BrowserPanel(QtWidgets.QWidget):
 
         self._open_button = QtWidgets.QPushButton('Open in browser')
         self._open_button.clicked.connect(self._open)
+        self._share_box = QtWidgets.QComboBox()
+        self._share_box.addItem('This computer only', None)
+        self._share_box.addItem('Local network', 'network')
+        if share.tailscale_command() is not None:
+            self._share_box.addItem('Tailscale', 'tailscale')
+        self._share_box.setToolTip('Who can open the link')
+        self._share_box.activated.connect(self._share)
         self._copy_button = QtWidgets.QPushButton('Copy link')
         self._copy_button.setToolTip('Whoever has the link can see and change this viewer')
         self._copy_button.clicked.connect(self._copy)
@@ -44,6 +52,7 @@ class BrowserPanel(QtWidgets.QWidget):
         buttons.addWidget(self._stop_button)
         layout = QtWidgets.QVBoxLayout(self)
         layout.addWidget(self._open_button)
+        layout.addWidget(self._share_box)
         layout.addLayout(buttons)
         layout.addWidget(self._status)
         layout.addStretch()
@@ -55,13 +64,20 @@ class BrowserPanel(QtWidgets.QWidget):
 
     def _show_state(self) -> None:
         is_running = self._server is not None
+        shared = self._server.shared if is_running else None
+        self._share_box.setEnabled(is_running)
+        self._share_box.setCurrentIndex(self._share_box.findData(shared))
         self._copy_button.setEnabled(is_running)
         self._stop_button.setEnabled(is_running)
-        self._status.setText(
-            'Running, for browsers on this computer, one page at a time. It goes on if you close this panel.'
-            if is_running
-            else 'Shows this viewer in a web page. The window keeps working.'
-        )
+        if not is_running:
+            status = 'Shows this viewer in a web page. The window keeps working.'
+        elif shared is None:
+            status = 'Running, for one page at a time. It goes on if you close this panel.'
+        else:
+            status = 'Whoever has the link controls this viewer. One page at a time: a new one takes over.'
+            if shared == 'network':
+                status += ' Browsers warn about its certificate the first time.'
+        self._status.setText(status)
 
     def _open(self) -> None:
         if self._server is None:
@@ -71,8 +87,18 @@ class BrowserPanel(QtWidgets.QWidget):
             self._show_state()
         webbrowser.open(self._server.url)
 
+    def _share(self) -> None:
+        way = self._share_box.currentData()
+        try:
+            if way is None:
+                self._server.stop_sharing()
+            elif way != self._server.shared:
+                self._server.share(way)
+        finally:  # napari shows what went wrong
+            self._show_state()
+
     def _copy(self) -> None:
-        QtWidgets.QApplication.clipboard().setText(self._server.url)
+        QtWidgets.QApplication.clipboard().setText(self._server.shared_url or self._server.url)
 
     def _stop(self) -> None:
         _stop(id(self._viewer))
