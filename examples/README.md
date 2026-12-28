@@ -23,7 +23,7 @@ uv run python examples/volume_renderer/python/volume_ome_zarr.py
 uv run python examples/labels_viewer/python/labels_demo.py          # or labels_volume_demo.py
 ```
 
-These need macOS or Windows, as bovista can't draw in Python windows on Linux yet.
+These need macOS or Windows, as bovista [can't draw in Python windows on Linux yet](https://github.com/aganders3/bovista/issues/53).
 
 ## Running the Web examples
 

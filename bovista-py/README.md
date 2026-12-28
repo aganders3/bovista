@@ -7,7 +7,8 @@ resolution that's needed, so it can be much larger than the GPU's memory.
 pip install bovista
 ```
 
-It draws in a window of your toolkit, such as Qt (on macOS and Windows so far), or offscreen to a
+It draws in a window of your toolkit, such as Qt, on macOS and Windows so far
+([Linux is planned](https://github.com/aganders3/bovista/issues/53)). Or it draws offscreen, to a
 NumPy array:
 
 ```python

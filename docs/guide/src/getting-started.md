@@ -38,7 +38,7 @@ viewer.add(bv.Points.from_numpy(viewer, positions, colors))
 image = viewer.render_to_array()  # (300, 400, 4), uint8
 ```
 
-To draw in a window, on macOS and Windows so far, use its handle: see the [Python API](./12-python.md) and the [examples](./examples.md).
+To draw in a window, on macOS and Windows so far ([Linux is planned](https://github.com/aganders3/bovista/issues/53)), use its handle: see the [Python API](./12-python.md) and the [examples](./examples.md).
 
 ## JavaScript
 

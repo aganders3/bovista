@@ -18,7 +18,7 @@ viewer = bv.Viewer(width=800, height=600)
 
 Initialization:
 
-- `viewer.initialize_with_window(handle, width, height)` — attach to a native window handle (NSView or HWND) for embedding in Qt or another toolkit, then drive rendering yourself via `render_frame()` (see the render loop below). The host toolkit owns the window and event loop. This doesn't work on Linux yet: draw offscreen there.
+- `viewer.initialize_with_window(handle, width, height)` — attach to a native window handle (NSView or HWND) for embedding in Qt or another toolkit, then drive rendering yourself via `render_frame()` (see the render loop below). The host toolkit owns the window and event loop. This [doesn't work on Linux yet](https://github.com/aganders3/bovista/issues/53): draw offscreen there.
 - `viewer.initialize_offscreen(width, height)` — no window; draw with `render_to_array()`.
 
 Camera:
