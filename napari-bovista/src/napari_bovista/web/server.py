@@ -37,11 +37,17 @@ _PING_SECONDS = 20
 logger = logging.getLogger(__name__)
 
 
+def _links(origin: str, tokens: tuple[str, str]) -> tuple[str, str]:
+    """To control the viewer, and to only look."""
+    token, view_token = map(urllib.parse.quote, tokens)
+    return f'{origin}/?token={token}', f'{origin}/view/?token={view_token}'
+
+
 class _Access:
     """What the handlers have in common.
 
     Those that control the viewer are at the top, and those that only look below ``view/``. Each has a
-    token of its own, which doesn't work for the other.
+    token of its own, which doesn't work for the other. So do links that are shared.
     """
 
     request: Any
@@ -49,13 +55,15 @@ class _Access:
     def _set_up(self, server: WebServer, is_view: bool) -> None:
         self._server = server
         self.is_view = is_view
-        self._token = server.view_token if is_view else server.token
         self._cookie = server._cookie + ('-view' if is_view else '')
 
     def _is_allowed(self) -> bool:
-        """Whether the request has the token, in the address or as the cookie it was swapped for."""
+        """Whether the request has a token, in the address or as the cookie it was swapped for."""
         given = self.get_query_argument('token', None) or self.get_cookie(self._cookie) or ''
-        return hmac.compare_digest(given.encode(), self._token.encode())
+        links = [self._server._own_tokens]
+        if (shared := self._server._shared_tokens) is not None:
+            links.append(shared)
+        return any(hmac.compare_digest(given.encode(), tokens[self.is_view].encode()) for tokens in links)
 
 
 def _why_not(render: str) -> Exception | None:
@@ -144,10 +152,10 @@ class _Files(_Access, tornado.web.StaticFileHandler):
         super().initialize(**kwargs)
 
     def prepare(self) -> None:
-        if self.get_query_argument('token', None) and self._is_allowed():
+        if (token := self.get_query_argument('token', None)) and self._is_allowed():
             # keeps it out of the address bar and history
             path = '/view/' if self.is_view else '/'
-            self.set_cookie(self._cookie, self._token, path=path, httponly=True, samesite='Strict')
+            self.set_cookie(self._cookie, token, path=path, httponly=True, samesite='Strict')
             self.redirect('./')
 
     def set_extra_headers(self, path: str) -> None:
@@ -185,6 +193,9 @@ class WebServer(QtCore.QObject):
         self.view_renders = self.renders if render == 'browser' else ['server']
         self.token = token or secrets.token_urlsafe(18)
         self.view_token = secrets.token_urlsafe(18)
+        # Each for control, then for only looking
+        self._own_tokens = self.token, self.view_token
+        self._shared_tokens: tuple[str, str] | None = None
         self.session: Session | None = None
         self._socket: _Socket | None = None
         self._open_sockets: set[_Socket] = set()  # all that are open, for the server's thread
@@ -231,7 +242,8 @@ class WebServer(QtCore.QObject):
 
         ``way`` is 'network', for the local one, with a certificate that browsers warn about the
         first time, or 'tailscale', for your tailnet. Whoever has the link controls the viewer. The one for those
-        who may only look is the ``shared_view_url``.
+        who may only look is the ``shared_view_url``. Both are new each time, and work until
+        :meth:`stop_sharing`.
         """
         if way not in share.WAYS:
             raise ValueError(f"way must be 'network' or 'tailscale', not {way!r}")
@@ -244,8 +256,9 @@ class WebServer(QtCore.QObject):
             certificate = share.certificate_for(address)
             port = asyncio.run_coroutine_threadsafe(self._listen(address, certificate), self._loop).result(10)
             origin = f'https://{address}:{port}'
-        self.shared, self.shared_url = way, f'{origin}/{self._query}'
-        self.shared_view_url = f'{origin}/{self._view_query}'
+        self._shared_tokens = secrets.token_urlsafe(18), secrets.token_urlsafe(18)
+        self.shared = way
+        self.shared_url, self.shared_view_url = _links(origin, self._shared_tokens)
         return self.shared_url
 
     async def _listen(self, address: str, certificate: ssl.SSLContext) -> int:
@@ -258,8 +271,12 @@ class WebServer(QtCore.QObject):
         return next(iter(server._sockets.values())).getsockname()[1]
 
     def stop_sharing(self) -> None:
-        """Only this computer can open the page again. Pages that are open elsewhere stop."""
+        """Only this computer can open the page again. Pages that are open elsewhere stop.
+
+        The links that were shared don't work again, also if it's shared again.
+        """
         was_shared = self.shared is not None
+        self._shared_tokens = None
         if was_shared:
             self._disconnect_shared()
         if self._tailscale is not None:
@@ -317,11 +334,8 @@ class WebServer(QtCore.QObject):
             server.listen(port, address)
             actual = self.port = next(iter(server._sockets.values())).getsockname()[1]
             self._cookie = f'napari-bovista-{actual}'  # cookies are shared between ports
-            self._query = f'?token={urllib.parse.quote(self.token)}'
-            self._view_query = f'view/?token={self.view_token}'
             host = 'localhost' if address in ('', '0.0.0.0') else address  # those are all addresses
-            self.url = f'http://{host}:{actual}/{self._query}'
-            self.view_url = f'http://{host}:{actual}/{self._view_query}'
+            self.url, self.view_url = _links(f'http://{host}:{actual}', self._own_tokens)
             started.set()
             await self._stop.wait()
             server.stop()

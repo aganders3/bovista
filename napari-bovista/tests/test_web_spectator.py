@@ -348,7 +348,7 @@ def test_only_so_many(server, qtbot, monkeypatch):
 
 def test_stops_with_sharing(server, qtbot):
     server.share('network')
-    assert server.shared_view_url.endswith(f'/view/?token={server.view_token}')
+    assert '/view/?token=' in server.shared_view_url
     connect(server, server.view_url, qtbot, 1)
     (here,) = server.spectators
     connect(server, server.shared_view_url, qtbot, 2)

@@ -113,6 +113,7 @@ won't do. There are three ways. The first two are in the panel of napari's windo
 
 Sharing is handing over the controls: whoever has the link can change the viewer, or run
 anything on this computer if there's a console. A new page takes over from the last.
+The links are new each time, and stop working when you stop sharing.
 
 ### For others to only watch
 
