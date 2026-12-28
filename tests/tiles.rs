@@ -61,7 +61,7 @@ fn view_of(size: u32, pixels: u32) -> CameraInfo {
 
 fn image(r: &Renderer, levels: Vec<LodLevelConfig>, tiles: usize, z: f32) -> Image {
     let mut image =
-        Image::new(r.device(), r.queue(), FORMAT, r.camera_bind_group_layout(), levels, tiles, 1);
+        Image::new(r.device(), FORMAT, r.camera_bind_group_layout(), levels, tiles, 1);
     image.set_slice_z(z);
     image
 }
@@ -84,7 +84,7 @@ fn keys(wanted: &Wanted) -> Vec<TileKey> {
 }
 
 fn handles(image: &Image) -> (PendingChunks, Wanted) {
-    (image.pending_chunks().unwrap(), image.wanted_handle())
+    (image.pending_chunks(), image.wanted_handle())
 }
 
 #[test]
@@ -94,7 +94,7 @@ fn volumes_are_as_fine_as_the_screen() {
         // that many voxels of LOD 0 per pixel is one of this level
         let camera = view_of(512, 512 >> lod);
         let mut volume = Volume::new(
-            r.device(), r.queue(), FORMAT, r.camera_bind_group_layout(), pyramid(512, 5, 16), 40_000, 1,
+            r.device(), FORMAT, r.camera_bind_group_layout(), pyramid(512, 5, 16), 40_000, 1,
         );
         volume.prepare(r.device(), r.queue(), &camera);
         let mut levels: BTreeMap<usize, usize> = BTreeMap::new();
@@ -269,7 +269,7 @@ fn a_volume_draws_in_every_rendering() {
     });
     let (color, depth) = (texture.create_view(&Default::default()), r.create_depth_texture(64, 64));
     let volume = Arc::new(Mutex::new(Volume::new(
-        r.device(), r.queue(), FORMAT, r.camera_bind_group_layout(), pyramid(64, 1, 16), 64, 1,
+        r.device(), FORMAT, r.camera_bind_group_layout(), pyramid(64, 1, 16), 64, 1,
     )));
     let mut scene = Scene::new();
     scene.add(volume.clone());

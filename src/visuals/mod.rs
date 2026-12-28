@@ -8,6 +8,7 @@ pub mod labels;
 pub mod lines;
 pub mod page_table;
 pub mod points;
+pub mod primitives;
 pub mod gpu_structs;
 mod tile_border;
 pub mod virtual_texture;
@@ -28,7 +29,7 @@ pub const OPTIONAL_FEATURES: wgpu::Features = {
 
 pub use custom::Custom;
 pub use geometry::{Markers, Mesh, Segments, Sprites};
-pub use image::{Image, SliceOrientation, SlicePlane};
+pub use image::{Image, SlicePlane};
 pub use labels::Labels;
 pub use lines::Lines;
 pub use points::Points;

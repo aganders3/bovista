@@ -31,7 +31,6 @@
 //! Note: the `zarrs_http` HTTP store pulls in openssl; see the example README
 //! for the build dependency.
 
-use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Mutex};
 
 use bovista::{SurfaceColor, Volume, VolumeDebug, VolumeRendering};
@@ -160,14 +159,13 @@ impl ExampleApp for VolumeRenderer {
         let r = ctx.renderer;
         let volume = Volume::new(
             r.device(),
-            r.queue(),
             r.surface_format(),
             r.camera_bind_group_layout(),
             self.setup.lods.clone(),
             self.args.cache,
             self.args.atlas_count,
         );
-        *self.setup.pending_slot.lock().unwrap() = volume.pending_chunks();
+        *self.setup.pending_slot.lock().unwrap() = Some(volume.pending_chunks());
         *self.setup.wanted_slot.lock().unwrap() = Some(volume.wanted_handle());
         let volume = Arc::new(Mutex::new(volume));
         ctx.scene.add(volume.clone());
@@ -341,8 +339,7 @@ fn main() {
     println!("[volume] OME-Zarr source: {} (mode {:?})", zarr, mode);
     let max_inflight = args.resolved_max_inflight();
 
-    let current_t = Arc::new(AtomicU32::new(0));
-    let setup = match ome_zarr::open(&zarr, current_t, ome_zarr::noop_hook(), max_inflight) {
+    let setup = match ome_zarr::open(&zarr, ome_zarr::noop_hook(), max_inflight) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("[volume] failed to open OME-Zarr at {}: {}", zarr, e);

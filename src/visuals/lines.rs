@@ -1,37 +1,8 @@
-use crate::visual::{Transform, Visual};
-use bytemuck::{Pod, Zeroable};
-use wgpu::util::DeviceExt;
-use wgpu::RenderPass;
-
-/// A vertex for line rendering with position and color
-#[repr(C)]
-#[derive(Copy, Clone, Debug, Pod, Zeroable)]
-pub struct LineVertex {
-    pub position: [f32; 3],
-    pub color: [f32; 3],
-}
-
-impl LineVertex {
-    const ATTRIBS: [wgpu::VertexAttribute; 2] =
-        wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
-
-    pub fn desc() -> wgpu::VertexBufferLayout<'static> {
-        wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<LineVertex>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &Self::ATTRIBS,
-        }
-    }
-}
+use crate::visuals::primitives::{impl_primitives_visual, ColorVertex, Primitives};
 
 /// Visual for rendering lines
 pub struct Lines {
-    vertex_buffer: wgpu::Buffer,
-    vertex_count: u32,
-    render_pipeline: wgpu::RenderPipeline,
-    transform: Transform,
-    visible: bool,
-    name: String,
+    inner: Primitives,
 }
 
 impl Lines {
@@ -41,96 +12,11 @@ impl Lines {
         device: &wgpu::Device,
         surface_format: wgpu::TextureFormat,
         camera_bind_group_layout: &wgpu::BindGroupLayout,
-        vertices: Vec<LineVertex>,
+        vertices: Vec<ColorVertex>,
     ) -> Self {
-        Self::with_shader(
-            device,
-            surface_format,
-            camera_bind_group_layout,
-            vertices,
-            include_str!("../shaders/lines.wgsl"),
-        )
-    }
-
-    /// Create a new Lines with a custom shader
-    pub fn with_shader(
-        device: &wgpu::Device,
-        surface_format: wgpu::TextureFormat,
-        camera_bind_group_layout: &wgpu::BindGroupLayout,
-        vertices: Vec<LineVertex>,
-        shader_source: &str,
-    ) -> Self {
-        let vertex_count = vertices.len() as u32;
-
-        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Lines Vertex Buffer"),
-            contents: bytemuck::cast_slice(&vertices),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Lines Shader"),
-            source: wgpu::ShaderSource::Wgsl(shader_source.into()),
-        });
-
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Lines Pipeline Layout"),
-            bind_group_layouts: &[camera_bind_group_layout],
-            push_constant_ranges: &[],
-        });
-
-        let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Lines Render Pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[LineVertex::desc()],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: surface_format,
-                    blend: Some(wgpu::BlendState::REPLACE),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: Default::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::LineList,
-                strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: None,
-                unclipped_depth: false,
-                polygon_mode: wgpu::PolygonMode::Fill,
-                conservative: false,
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth24PlusStencil8,
-                depth_write_enabled: true,
-                depth_compare: wgpu::CompareFunction::Less,
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState {
-                count: 1,
-                mask: !0,
-                alpha_to_coverage_enabled: false,
-            },
-            multiview: None,
-            cache: None,
-        });
-
-        Self {
-            vertex_buffer,
-            vertex_count,
-            render_pipeline,
-            transform: Transform::identity(),
-            visible: true,
-            name: "Lines".to_string(),
-        }
+        let topology = wgpu::PrimitiveTopology::LineList;
+        let inner = Primitives::new(device, surface_format, camera_bind_group_layout, topology, &vertices, "Lines");
+        Self { inner }
     }
 
     /// Create a test wireframe cube
@@ -162,11 +48,11 @@ impl Lines {
 
         let mut vertices = Vec::new();
         for (start, end) in edges.iter() {
-            vertices.push(LineVertex {
+            vertices.push(ColorVertex {
                 position: corners[*start],
                 color,
             });
-            vertices.push(LineVertex {
+            vertices.push(ColorVertex {
                 position: corners[*end],
                 color,
             });
@@ -184,29 +70,29 @@ impl Lines {
     ) -> Self {
         let vertices = vec![
             // X axis (red)
-            LineVertex {
+            ColorVertex {
                 position: [0.0, 0.0, 0.0],
                 color: [1.0, 0.0, 0.0],
             },
-            LineVertex {
+            ColorVertex {
                 position: [length, 0.0, 0.0],
                 color: [1.0, 0.0, 0.0],
             },
             // Y axis (green)
-            LineVertex {
+            ColorVertex {
                 position: [0.0, 0.0, 0.0],
                 color: [0.0, 1.0, 0.0],
             },
-            LineVertex {
+            ColorVertex {
                 position: [0.0, length, 0.0],
                 color: [0.0, 1.0, 0.0],
             },
             // Z axis (blue)
-            LineVertex {
+            ColorVertex {
                 position: [0.0, 0.0, 0.0],
                 color: [0.0, 0.0, 1.0],
             },
-            LineVertex {
+            ColorVertex {
                 position: [0.0, 0.0, length],
                 color: [0.0, 0.0, 1.0],
             },
@@ -216,38 +102,8 @@ impl Lines {
     }
 
     pub fn set_name(&mut self, name: String) {
-        self.name = name;
+        self.inner.name = name;
     }
 }
 
-impl Visual for Lines {
-    fn prepare(&mut self, _device: &wgpu::Device, _queue: &wgpu::Queue, _camera_info: &crate::visual::CameraInfo) {
-        // Lines don't need any per-frame preparation currently
-    }
-
-    fn render(&self, render_pass: &mut RenderPass) {
-        render_pass.set_pipeline(&self.render_pipeline);
-        render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-        render_pass.draw(0..self.vertex_count, 0..1);
-    }
-
-    fn set_transform(&mut self, transform: Transform) {
-        self.transform = transform;
-    }
-
-    fn transform(&self) -> &Transform {
-        &self.transform
-    }
-
-    fn is_visible(&self) -> bool {
-        self.visible
-    }
-
-    fn set_visible(&mut self, visible: bool) {
-        self.visible = visible;
-    }
-
-    fn name(&self) -> &str {
-        &self.name
-    }
-}
+impl_primitives_visual!(Lines);

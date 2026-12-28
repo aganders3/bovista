@@ -1,13 +1,9 @@
-//! Shared infrastructure for tile-based image rendering
-//!
-//! This module provides common types and utilities used by both simple and tiled
-//! image strategies for managing and rendering image data in chunks/tiles.
+//! Types that are shared with the GPU or by several visuals, and geometry of slices.
 
 use crate::visual::BlendMode;
+use crate::visuals::image::SlicePlane;
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec3, Vec4};
-use std::sync::Arc;
-use wgpu::{BindGroup, Buffer, Texture, TextureView};
 
 /// Additive blend (`src + dst` on both color and alpha). Correct only on
 /// premultiplied-alpha output (which both the image and volume shaders now
@@ -151,100 +147,6 @@ pub struct AABB {
 impl AABB {
     pub fn new(min: Vec3, max: Vec3) -> Self {
         Self { min, max }
-    }
-
-    pub fn center(&self) -> Vec3 {
-        (self.min + self.max) * 0.5
-    }
-
-    pub fn size(&self) -> Vec3 {
-        self.max - self.min
-    }
-}
-
-/// A single tile of image data with associated GPU resources
-///
-/// Tiles are the fundamental rendering unit. A simple image has one tile,
-/// while a large tiled image has many tiles. Each tile has its own texture
-/// and geometry, but shares the rendering pipeline with other tiles.
-pub struct Tile {
-    /// Unique identifier for this tile
-    pub key: TileKey,
-
-    /// GPU texture containing the voxel data
-    pub texture: Arc<Texture>,
-
-    /// Texture view for binding
-    pub texture_view: Arc<TextureView>,
-
-    /// World-space bounding box for this tile
-    pub bounds: AABB,
-
-    /// Size of this tile in voxels (Z, Y, X)
-    pub voxel_count: (u32, u32, u32),
-
-    /// Physical size of each voxel in world units (Z, Y, X)
-    pub voxel_size: (f32, f32, f32),
-
-    /// LOD level (0 = highest resolution, higher = coarser)
-    pub lod_level: usize,
-
-    /// Last frame this tile was accessed (for LRU eviction)
-    pub last_used_frame: u64,
-
-    /// Bind group for this tile's resources (texture, sampler, uniforms)
-    /// Created on-demand during rendering
-    pub bind_group: Option<Arc<BindGroup>>,
-
-    /// Vertex buffer containing the tile's geometry (slice intersection polygon)
-    /// Updated when slice plane changes
-    pub vertex_buffer: Option<Buffer>,
-
-    /// Number of vertices currently in the vertex buffer
-    pub vertex_count: u32,
-
-    /// Index buffer for rendering the tile geometry
-    pub index_buffer: Option<Buffer>,
-
-    /// Whether this tile is a placeholder (no real data loaded yet)
-    pub is_placeholder: bool,
-
-    /// Debug visualization color (for debugging LOD levels or spatial structure)
-    pub debug_color: Option<[f32; 3]>,
-}
-
-impl Tile {
-    /// Create a new tile with the given parameters
-    pub fn new(
-        key: TileKey,
-        texture: Arc<Texture>,
-        texture_view: Arc<TextureView>,
-        bounds: AABB,
-        voxel_count: (u32, u32, u32),
-        voxel_size: (f32, f32, f32),
-        lod_level: usize,
-    ) -> Self {
-        Self {
-            key,
-            texture,
-            texture_view,
-            bounds,
-            voxel_count,
-            voxel_size,
-            lod_level,
-            last_used_frame: 0,
-            bind_group: None,
-            vertex_buffer: None,
-            vertex_count: 0,
-            index_buffer: None,
-            is_placeholder: false,
-            debug_color: None,
-        }
-    }
-
-    /// Mark this tile as accessed in the current frame
-    pub fn touch(&mut self, frame: u64) {
-        self.last_used_frame = frame;
     }
 }
 
@@ -537,73 +439,9 @@ pub struct VolumeUniforms {
     pub iso_color: [f32; 4],
 }
 
-/// Shared uniforms for tile rendering
-///
-/// These uniforms are used by both simple and tiled strategies.
-#[repr(C)]
-#[derive(Copy, Clone, Debug, Pod, Zeroable)]
-pub struct TileUniforms {
-    /// Minimum value for contrast adjustment
-    pub contrast_min: f32,
-
-    /// Maximum value for contrast adjustment
-    pub contrast_max: f32,
-
-    /// Debug mode flag (0.0 = off, 1.0 = on)
-    pub debug_mode: f32,
-
-    pub _padding1: f32,
-
-    /// Slice plane position in world space
-    pub plane_position: [f32; 3],
-
-    pub _padding2: f32,
-
-    /// Slice plane normal vector
-    pub plane_normal: [f32; 3],
-
-    pub _padding3: f32,
-
-    /// Volume size in voxels (Z, Y, X)
-    pub volume_size: [f32; 3],
-
-    pub _padding4: f32,
-
-    /// Debug visualization color
-    pub debug_color: [f32; 3],
-
-    pub _padding5: f32,
-}
-
-impl Default for TileUniforms {
-    fn default() -> Self {
-        Self {
-            contrast_min: 0.0,
-            contrast_max: 1.0,
-            debug_mode: 0.0,
-            _padding1: 0.0,
-            plane_position: [0.0, 0.0, 0.0],
-            _padding2: 0.0,
-            plane_normal: [0.0, 0.0, 1.0],
-            _padding3: 0.0,
-            volume_size: [1.0, 1.0, 1.0],
-            _padding4: 0.0,
-            debug_color: [1.0, 1.0, 1.0],
-            _padding5: 0.0,
-        }
-    }
-}
-
 // ============================================================================
 // Geometry Utilities
 // ============================================================================
-
-/// Represents a slice plane in 3D space
-#[derive(Debug, Clone, Copy)]
-pub struct SlicePlane {
-    pub position: [f32; 3],
-    pub normal: [f32; 3],
-}
 
 /// Compute the intersection polygon between a plane and an AABB
 ///

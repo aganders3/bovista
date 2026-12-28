@@ -255,7 +255,7 @@ impl Default for Camera {
     }
 }
 
-/// Six planes that define the camera's view frustum
+/// The side planes of the camera's view frustum
 ///
 /// Each plane is represented as Vec4(a, b, c, d) where the plane equation is:
 /// ax + by + cz + d = 0
@@ -271,10 +271,6 @@ pub struct FrustumPlanes {
     pub top: Vec4,
     /// Bottom plane (points above are inside)
     pub bottom: Vec4,
-    /// Near plane (points farther are inside)
-    pub near: Vec4,
-    /// Far plane (points closer are inside)
-    pub far: Vec4,
 }
 
 impl FrustumPlanes {
@@ -286,7 +282,6 @@ impl FrustumPlanes {
         // Extract rows of the matrix
         let row0 = vp.row(0);
         let row1 = vp.row(1);
-        let row2 = vp.row(2);
         let row3 = vp.row(3);
 
         // Extract and normalize planes
@@ -294,40 +289,13 @@ impl FrustumPlanes {
         let right = normalize_plane(row3 - row0);
         let bottom = normalize_plane(row3 + row1);
         let top = normalize_plane(row3 - row1);
-        let near = normalize_plane(row3 + row2);
-        let far = normalize_plane(row3 - row2);
 
         Self {
             left,
             right,
             top,
             bottom,
-            near,
-            far,
         }
-    }
-
-    /// Test if an axis-aligned bounding box intersects this frustum
-    ///
-    /// Returns true if the AABB is fully or partially inside the frustum.
-    /// Uses the "p-vertex" method for efficiency.
-    pub fn contains_aabb(&self, min: Vec3, max: Vec3) -> bool {
-        // Test against each plane
-        for plane in [&self.left, &self.right, &self.top, &self.bottom, &self.near, &self.far] {
-            // Find the "positive vertex" - the corner of the AABB most in the direction of the plane normal
-            let p_vertex = Vec3::new(
-                if plane.x >= 0.0 { max.x } else { min.x },
-                if plane.y >= 0.0 { max.y } else { min.y },
-                if plane.z >= 0.0 { max.z } else { min.z },
-            );
-
-            // If the p-vertex is outside (negative side) of this plane, the whole AABB is outside
-            if plane.x * p_vertex.x + plane.y * p_vertex.y + plane.z * p_vertex.z + plane.w < 0.0 {
-                return false;
-            }
-        }
-
-        true
     }
 
     /// Test if an AABB is visible within the frustum, ignoring near/far planes

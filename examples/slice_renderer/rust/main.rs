@@ -25,7 +25,6 @@
 //! Note: the `zarrs_http` HTTP store pulls in openssl; see the example README
 //! for the build dependency.
 
-use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Mutex};
 
 use bovista::{Image, SlicePlane};
@@ -116,7 +115,6 @@ impl ExampleApp for SliceRenderer {
             .unwrap_or(self.setup.cache_capacity) as usize;
         let mut image = Image::new(
             r.device(),
-            r.queue(),
             r.surface_format(),
             r.camera_bind_group_layout(),
             self.setup.lods.clone(),
@@ -128,7 +126,7 @@ impl ExampleApp for SliceRenderer {
         image.set_name("slice".to_string());
 
         // Wire the loader: hand it the visual's pending + wanted handles.
-        *self.setup.pending_slot.lock().unwrap() = image.pending_chunks();
+        *self.setup.pending_slot.lock().unwrap() = Some(image.pending_chunks());
         *self.setup.wanted_slot.lock().unwrap() = Some(image.wanted_handle());
 
         let image = Arc::new(Mutex::new(image));
@@ -255,8 +253,7 @@ fn main() {
     println!("[slice] OME-Zarr source: {}", zarr);
     let max_inflight = args.resolved_max_inflight();
 
-    let current_t = Arc::new(AtomicU32::new(0));
-    let setup = match ome_zarr::open(&zarr, current_t, ome_zarr::noop_hook(), max_inflight) {
+    let setup = match ome_zarr::open(&zarr, ome_zarr::noop_hook(), max_inflight) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("[slice] failed to open OME-Zarr at {}: {}", zarr, e);

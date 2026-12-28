@@ -96,8 +96,7 @@ use crate::{
     visuals::virtual_texture::{push_tile, LodLevelConfig, PendingChunks},
     visuals::geometry::{Marker, MeshVertex, Segment, Sprite, Symbol},
     visuals::gpu_structs::{TileData, TileKey},
-    visuals::points::PointVertex,
-    visuals::lines::LineVertex,
+    visuals::primitives::ColorVertex,
 };
 use bovista_codegen::{camera_methods, visual_methods};
 
@@ -300,18 +299,6 @@ impl JsViewer {
         // Prepare scene (this triggers chunk loading callbacks)
         let camera_info = crate::visual::CameraInfo::new(&self.camera, self.config.width, self.config.height);
         self.scene.prepare(self.renderer.device(), self.renderer.queue(), &camera_info);
-
-        // DEBUG: Log once at frame 60
-        static mut FRAME_COUNTER: u32 = 0;
-        unsafe {
-            FRAME_COUNTER += 1;
-            if FRAME_COUNTER == 60 {
-                let msg = format!("[Rust] Frame 60: Canvas={}x{}, Visuals={}, Cam=({:.0},{:.0},{:.0})",
-                    self.config.width, self.config.height, self.scene.len(),
-                    self.camera.position.x, self.camera.position.y, self.camera.position.z);
-                console::log_1(&JsValue::from_str(&msg));
-            }
-        }
 
         // Get current frame
         let output = self.surface
@@ -635,7 +622,6 @@ macro_rules! js_vt_visual {
                 let renderer = viewer.renderer();
                 let visual = $rust_ty::with_format(
                     renderer.device(),
-                    renderer.queue(),
                     renderer.surface_format(),
                     renderer.camera_bind_group_layout(),
                     rust_levels,
@@ -644,7 +630,7 @@ macro_rules! js_vt_visual {
                     atlas_format,
                 );
                 let atlas_format = visual.atlas_format();
-                let pending_chunks = visual.pending_chunks().unwrap();
+                let pending_chunks = visual.pending_chunks();
                 let wanted = visual.wanted_handle();
                 let inner = Rc::new(RefCell::new(visual));
                 Ok(Self { inner, pending_chunks, wanted, atlas_format })
@@ -1226,8 +1212,8 @@ impl JsPoints {
             return Err(JsValue::from_str("positions and colors must be flat XYZ/RGB arrays of equal length"));
         }
         let n = pos.len() / 3;
-        let vertices: Vec<PointVertex> = (0..n)
-            .map(|i| PointVertex {
+        let vertices: Vec<ColorVertex> = (0..n)
+            .map(|i| ColorVertex {
                 position: [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]],
                 color:    [col[i * 3], col[i * 3 + 1], col[i * 3 + 2]],
             })
@@ -1276,8 +1262,8 @@ impl JsLines {
             return Err(JsValue::from_str("positions and colors must be flat XYZ/RGB arrays of equal length"));
         }
         let n = pos.len() / 3;
-        let vertices: Vec<LineVertex> = (0..n)
-            .map(|i| LineVertex {
+        let vertices: Vec<ColorVertex> = (0..n)
+            .map(|i| ColorVertex {
                 position: [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]],
                 color:    [col[i * 3], col[i * 3 + 1], col[i * 3 + 2]],
             })
