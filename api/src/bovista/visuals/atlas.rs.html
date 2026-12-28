@@ -19,27 +19,9 @@
 <a href=#19 id=19 data-nosnippet>19</a>        <span class="self">self</span>.free_slots.pop()
 <a href=#20 id=20 data-nosnippet>20</a>    }
 <a href=#21 id=21 data-nosnippet>21</a>
-<a href=#22 id=22 data-nosnippet>22</a>    <span class="doccomment">/// Return every slot to the free list (caller is responsible for forgetting
-<a href=#23 id=23 data-nosnippet>23</a>    /// any TileKey → slot mappings that referenced the old occupants).
-<a href=#24 id=24 data-nosnippet>24</a>    </span><span class="kw">pub fn </span>reset(<span class="kw-2">&amp;mut </span><span class="self">self</span>) {
-<a href=#25 id=25 data-nosnippet>25</a>        <span class="self">self</span>.free_slots = (<span class="number">0</span>..<span class="self">self</span>.capacity <span class="kw">as </span>u32).rev().collect();
-<a href=#26 id=26 data-nosnippet>26</a>    }
-<a href=#27 id=27 data-nosnippet>27</a>
-<a href=#28 id=28 data-nosnippet>28</a>    <span class="kw">pub fn </span>free(<span class="kw-2">&amp;mut </span><span class="self">self</span>, slot: u32) {
-<a href=#29 id=29 data-nosnippet>29</a>        <span class="macro">debug_assert!</span>((slot <span class="kw">as </span>usize) &lt; <span class="self">self</span>.capacity, <span class="string">"atlas slot out of range"</span>);
-<a href=#30 id=30 data-nosnippet>30</a>        <span class="self">self</span>.free_slots.push(slot);
-<a href=#31 id=31 data-nosnippet>31</a>    }
-<a href=#32 id=32 data-nosnippet>32</a>
-<a href=#33 id=33 data-nosnippet>33</a>    <span class="kw">pub fn </span>capacity(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; usize {
-<a href=#34 id=34 data-nosnippet>34</a>        <span class="self">self</span>.capacity
-<a href=#35 id=35 data-nosnippet>35</a>    }
-<a href=#36 id=36 data-nosnippet>36</a>
-<a href=#37 id=37 data-nosnippet>37</a>    <span class="kw">pub fn </span>used(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; usize {
-<a href=#38 id=38 data-nosnippet>38</a>        <span class="self">self</span>.capacity - <span class="self">self</span>.free_slots.len()
-<a href=#39 id=39 data-nosnippet>39</a>    }
-<a href=#40 id=40 data-nosnippet>40</a>
-<a href=#41 id=41 data-nosnippet>41</a>    <span class="kw">pub fn </span>is_full(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
-<a href=#42 id=42 data-nosnippet>42</a>        <span class="self">self</span>.free_slots.is_empty()
-<a href=#43 id=43 data-nosnippet>43</a>    }
-<a href=#44 id=44 data-nosnippet>44</a>}
+<a href=#22 id=22 data-nosnippet>22</a>    <span class="kw">pub fn </span>free(<span class="kw-2">&amp;mut </span><span class="self">self</span>, slot: u32) {
+<a href=#23 id=23 data-nosnippet>23</a>        <span class="macro">debug_assert!</span>((slot <span class="kw">as </span>usize) &lt; <span class="self">self</span>.capacity, <span class="string">"atlas slot out of range"</span>);
+<a href=#24 id=24 data-nosnippet>24</a>        <span class="self">self</span>.free_slots.push(slot);
+<a href=#25 id=25 data-nosnippet>25</a>    }
+<a href=#26 id=26 data-nosnippet>26</a>}
 </code></pre></div></section></main></body></html>

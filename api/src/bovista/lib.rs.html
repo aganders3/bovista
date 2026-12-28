@@ -99,30 +99,26 @@
 <a href=#99 id=99 data-nosnippet>99</a></span><span class="kw">pub mod </span>camera;
 <a href=#100 id=100 data-nosnippet>100</a><span class="kw">pub mod </span>renderer;
 <a href=#101 id=101 data-nosnippet>101</a><span class="kw">pub mod </span>scene;
-<a href=#102 id=102 data-nosnippet>102</a><span class="kw">pub mod </span>spatial;
-<a href=#103 id=103 data-nosnippet>103</a><span class="kw">pub mod </span>visual;
-<a href=#104 id=104 data-nosnippet>104</a><span class="kw">pub mod </span>visuals;
-<a href=#105 id=105 data-nosnippet>105</a>
-<a href=#106 id=106 data-nosnippet>106</a><span class="comment">// Shared utilities for bindings
-<a href=#107 id=107 data-nosnippet>107</a></span><span class="kw">pub mod </span>bindings_common;
-<a href=#108 id=108 data-nosnippet>108</a>
-<a href=#109 id=109 data-nosnippet>109</a><span class="attr">#[cfg(feature = <span class="string">"python"</span>)]
-<a href=#110 id=110 data-nosnippet>110</a></span><span class="kw">pub mod </span>python;
-<a href=#111 id=111 data-nosnippet>111</a>
-<a href=#112 id=112 data-nosnippet>112</a><span class="attr">#[cfg(target_arch = <span class="string">"wasm32"</span>)]
-<a href=#113 id=113 data-nosnippet>113</a></span><span class="kw">pub mod </span>wasm;
-<a href=#114 id=114 data-nosnippet>114</a>
-<a href=#115 id=115 data-nosnippet>115</a><span class="kw">pub use </span>camera::{Camera, FrustumPlanes, ProjectionMode};
-<a href=#116 id=116 data-nosnippet>116</a><span class="kw">pub use </span>renderer::{CameraUniforms, Renderer};
-<a href=#117 id=117 data-nosnippet>117</a><span class="kw">pub use </span>scene::{Scene, Viewport};
-<a href=#118 id=118 data-nosnippet>118</a><span class="kw">pub use </span>spatial::VolumeGrid;
-<a href=#119 id=119 data-nosnippet>119</a><span class="kw">pub use </span>visual::{BlendMode, DepthUse, Transform, VertexAttribute, VertexBufferLayout, VertexFormat, Visual};
-<a href=#120 id=120 data-nosnippet>120</a><span class="kw">pub use </span>visuals::gpu_structs::ClipPlanes;
-<a href=#121 id=121 data-nosnippet>121</a><span class="kw">pub use </span>visuals::{
-<a href=#122 id=122 data-nosnippet>122</a>    Custom, Image, LabelVolume, Labels,
-<a href=#123 id=123 data-nosnippet>123</a>    Lines, LodLevelConfig, Markers, Mesh, Points, Segments, Sprites, Volume, VolumeDebug,
-<a href=#124 id=124 data-nosnippet>124</a>    VolumeRendering,
-<a href=#125 id=125 data-nosnippet>125</a>    SurfaceColor,
-<a href=#126 id=126 data-nosnippet>126</a>    SliceOrientation, SlicePlane,
-<a href=#127 id=127 data-nosnippet>127</a>};
+<a href=#102 id=102 data-nosnippet>102</a><span class="kw">pub mod </span>visual;
+<a href=#103 id=103 data-nosnippet>103</a><span class="kw">pub mod </span>visuals;
+<a href=#104 id=104 data-nosnippet>104</a>
+<a href=#105 id=105 data-nosnippet>105</a><span class="comment">// Shared utilities for bindings
+<a href=#106 id=106 data-nosnippet>106</a></span><span class="kw">pub mod </span>bindings_common;
+<a href=#107 id=107 data-nosnippet>107</a>
+<a href=#108 id=108 data-nosnippet>108</a><span class="attr">#[cfg(feature = <span class="string">"python"</span>)]
+<a href=#109 id=109 data-nosnippet>109</a></span><span class="kw">pub mod </span>python;
+<a href=#110 id=110 data-nosnippet>110</a>
+<a href=#111 id=111 data-nosnippet>111</a><span class="attr">#[cfg(target_arch = <span class="string">"wasm32"</span>)]
+<a href=#112 id=112 data-nosnippet>112</a></span><span class="kw">pub mod </span>wasm;
+<a href=#113 id=113 data-nosnippet>113</a>
+<a href=#114 id=114 data-nosnippet>114</a><span class="kw">pub use </span>camera::{Camera, FrustumPlanes, ProjectionMode};
+<a href=#115 id=115 data-nosnippet>115</a><span class="kw">pub use </span>renderer::{CameraUniforms, Renderer};
+<a href=#116 id=116 data-nosnippet>116</a><span class="kw">pub use </span>scene::{Scene, Viewport};
+<a href=#117 id=117 data-nosnippet>117</a><span class="kw">pub use </span>visual::{BlendMode, DepthUse, Transform, VertexAttribute, VertexBufferLayout, VertexFormat, Visual};
+<a href=#118 id=118 data-nosnippet>118</a><span class="kw">pub use </span>visuals::gpu_structs::ClipPlanes;
+<a href=#119 id=119 data-nosnippet>119</a><span class="kw">pub use </span>visuals::{
+<a href=#120 id=120 data-nosnippet>120</a>    Custom, Image, LabelVolume, Labels,
+<a href=#121 id=121 data-nosnippet>121</a>    Lines, LodLevelConfig, Markers, Mesh, Points, Segments, Sprites, Volume, VolumeDebug,
+<a href=#122 id=122 data-nosnippet>122</a>    VolumeRendering, SlicePlane, SurfaceColor,
+<a href=#123 id=123 data-nosnippet>123</a>};
 </code></pre></div></section></main></body></html>

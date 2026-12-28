@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["LineVertex","Lines"]};
+window.SIDEBAR_ITEMS = {"struct":["Lines"]};

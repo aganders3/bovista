@@ -65,10 +65,6 @@ const MAX_PENDING_CHUNKS = 32;
 let wasmModule = null;
 let wasmInitialized = false;
 let viewer = null;
-let device = null;
-let queue = null;
-let context = null;
-let format = null;
 // One Image visual per channel. Length 1 for single-channel data (Normal blend,
 // identical to before); for multi-channel, each visual gets its own colormap and
 // additive blending so the channels composite order-independently.
@@ -119,9 +115,6 @@ const totalStats = () => {
 let volumeCenter = [0, 0, 0];
 let volumeScale = 1.0;  // Largest dimension of volume for adaptive zoom
 let cameraDistance = 1.0;  // Distance from target (synced from Rust after each zoom)
-let animationFrameId = null;
-
-let contrastDebounceTimer = null;
 
 // Chunk loading state (matching Python's pending_futures)
 // Rust TiledStrategy handles the actual tile cache with LRU eviction
@@ -663,17 +656,6 @@ async function loadDataset(datasetKey) {
             lod0.volumeSize[2] * lod0.voxelSize[2]
         ];
 
-        const volumeBoundsMin = [
-            lod0.translation[2],
-            lod0.translation[1],
-            lod0.translation[0]
-        ];
-        const volumeBoundsMax = [
-            lod0.translation[2] + volumeSizeWorld[2],
-            lod0.translation[1] + volumeSizeWorld[1],
-            lod0.translation[0] + volumeSizeWorld[0]
-        ];
-
         createVisual();
         const maxDimension = Math.max(...volumeSizeWorld);
         volumeScale = maxDimension;  // Store for adaptive zoom
@@ -795,21 +777,15 @@ setInterval(() => {
         if (stats) {
             loadedChunksEl.textContent = stats[0];
             visibleChunksEl.textContent = stats[1];
-
-            // Debug: log when cache is near full
-            if (stats[0] >= 250) {
-            }
         }
     }
 }, 500);
 
 // Rendering Loop
-let frameCount = 0;
 function renderLoop() {
     if (viewer && wasmInitialized) {
         try {
             viewer.renderFrame();
-            frameCount++;
         } catch (error) {
             // A render error (e.g. a Rust panic) leaves the wasm module
             // unusable, so stop the loop instead of rescheduling forever and
@@ -819,7 +795,7 @@ function renderLoop() {
             return;
         }
     }
-    animationFrameId = requestAnimationFrame(renderLoop);
+    requestAnimationFrame(renderLoop);
 }
 
 // Initialization
@@ -832,29 +808,6 @@ async function init() {
         if (!navigator.gpu) {
             throw new Error('WebGPU not supported in this browser');
         }
-
-        setStatus('Requesting WebGPU adapter...', 'status-loading');
-
-        // Request WebGPU adapter and device
-        const adapter = await navigator.gpu.requestAdapter();
-        if (!adapter) {
-            throw new Error('Failed to get WebGPU adapter');
-        }
-
-        device = await adapter.requestDevice();
-        queue = device.queue;
-
-        // Configure canvas context
-        context = canvas.getContext('webgpu');
-        format = navigator.gpu.getPreferredCanvasFormat();
-
-        context.configure({
-            device: device,
-            format: format,
-            alphaMode: 'opaque'
-        });
-
-        console.log('✓ WebGPU initialized');
 
         setStatus('Loading WASM module...', 'status-loading');
 

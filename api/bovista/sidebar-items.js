@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"mod":["bindings_common","camera","renderer","scene","spatial","visual","visuals"]};
+window.SIDEBAR_ITEMS = {"mod":["bindings_common","camera","renderer","scene","visual","visuals"]};

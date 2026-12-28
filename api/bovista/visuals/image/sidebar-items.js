@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["SliceOrientation"],"struct":["Image","SlicePlane"]};
+window.SIDEBAR_ITEMS = {"struct":["Image","SlicePlane"]};

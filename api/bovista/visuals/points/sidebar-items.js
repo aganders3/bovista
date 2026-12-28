@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["PointVertex","Points"]};
+window.SIDEBAR_ITEMS = {"struct":["Points"]};
