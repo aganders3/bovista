@@ -13,7 +13,6 @@
 #![allow(dead_code)]
 
 use std::error::Error;
-use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Mutex};
 
 use bovista::visuals::gpu_structs::{TileData, TileKey};
@@ -76,7 +75,6 @@ pub struct SceneSetup {
 
 pub fn open(
     path_or_url: &str,
-    current_t: Arc<AtomicU32>,
     tile_hook: TileHook,
     max_inflight: usize,
 ) -> Result<SceneSetup, Box<dyn Error>> {
@@ -272,7 +270,6 @@ pub fn open(
         lods: lods.clone(),
         pending_slot: pending_slot.clone(),
         wanted_slot: wanted_slot.clone(),
-        current_t,
         tile_hook,
     };
     loader::spawn_workers(handles, max_inflight);

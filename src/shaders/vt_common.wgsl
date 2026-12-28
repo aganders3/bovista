@@ -95,7 +95,6 @@ var<uniform> vt: VTUniforms;
 // ── Colors ───────────────────────────────────────────────────────────────────
 
 // Manual linear→sRGB encoding for linear-format surfaces (Bgra8Unorm).
-// Used when the GPU does not apply the conversion automatically (srgb_encode == 1).
 fn linear_to_srgb_channel(c: f32) -> f32 {
     if c <= 0.0031308 { return c * 12.92; }
     return 1.055 * pow(c, 1.0 / 2.4) - 0.055;

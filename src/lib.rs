@@ -99,7 +99,6 @@
 pub mod camera;
 pub mod renderer;
 pub mod scene;
-pub mod spatial;
 pub mod visual;
 pub mod visuals;
 
@@ -115,13 +114,10 @@ pub mod wasm;
 pub use camera::{Camera, FrustumPlanes, ProjectionMode};
 pub use renderer::{CameraUniforms, Renderer};
 pub use scene::{Scene, Viewport};
-pub use spatial::VolumeGrid;
 pub use visual::{BlendMode, DepthUse, Transform, VertexAttribute, VertexBufferLayout, VertexFormat, Visual};
 pub use visuals::gpu_structs::ClipPlanes;
 pub use visuals::{
     Custom, Image, LabelVolume, Labels,
     Lines, LodLevelConfig, Markers, Mesh, Points, Segments, Sprites, Volume, VolumeDebug,
-    VolumeRendering,
-    SurfaceColor,
-    SliceOrientation, SlicePlane,
+    VolumeRendering, SlicePlane, SurfaceColor,
 };

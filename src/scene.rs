@@ -7,6 +7,7 @@
 use crate::visual::{CameraInfo, DepthUse, Visual};
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, Mutex};
@@ -16,17 +17,37 @@ use std::rc::Rc;
 #[cfg(target_arch = "wasm32")]
 use std::cell::RefCell;
 
-/// Platform-appropriate reference type for visual objects (thread-safe on native)
+/// A visual that a scene shares with whoever added it.
 #[cfg(not(target_arch = "wasm32"))]
-type VisualRef = Arc<Mutex<dyn Visual>>;
+pub type VisualRef = Arc<Mutex<dyn Visual>>;
 #[cfg(not(target_arch = "wasm32"))]
 type WeakVisualRef = std::sync::Weak<Mutex<dyn Visual>>;
 
-/// Platform-appropriate reference type for visual objects (single-threaded on WASM)
+/// A visual that a scene shares with whoever added it.
 #[cfg(target_arch = "wasm32")]
-type VisualRef = Rc<RefCell<dyn Visual>>;
+pub type VisualRef = Rc<RefCell<dyn Visual>>;
 #[cfg(target_arch = "wasm32")]
 type WeakVisualRef = std::rc::Weak<RefCell<dyn Visual>>;
+
+/// Access to a visual, unless a panic or, on WASM, a caller further up prevents it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn borrow_mut(visual: &VisualRef) -> Result<impl DerefMut<Target = dyn Visual> + '_, String> {
+    visual.lock().map_err(|e| format!("Lock error: {e}"))
+}
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn borrow_mut(visual: &VisualRef) -> Result<impl DerefMut<Target = dyn Visual> + '_, String> {
+    visual.try_borrow_mut().map_err(|e| format!("Borrow error: {e}"))
+}
+
+/// The same, only to read.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn borrow(visual: &VisualRef) -> Result<impl Deref<Target = dyn Visual> + '_, String> {
+    borrow_mut(visual)
+}
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn borrow(visual: &VisualRef) -> Result<impl Deref<Target = dyn Visual> + '_, String> {
+    visual.try_borrow().map_err(|e| format!("Borrow error: {e}"))
+}
 
 /// Tells visuals apart.
 fn address(visual: &VisualRef) -> usize {
@@ -203,13 +224,14 @@ impl Scene {
         self.canvas_size = (camera_info.viewport_width, camera_info.viewport_height);
         let mut prepared = HashMap::new();
         for entry in &self.visuals {
-            let is_shown = Self::with_visual_mut(&entry.visual, |v| {
-                if v.is_visible() {
-                    v.prepare(device, queue, &entry.camera_info(camera_info));
+            let is_shown = borrow_mut(&entry.visual).map(|mut visual| {
+                if visual.is_visible() {
+                    visual.prepare(device, queue, &entry.camera_info(camera_info));
                 }
-                v.is_visible()
+                visual.is_visible()
             });
-            if is_shown != Some(false) {
+            // If it's in use elsewhere, there's no telling.
+            if is_shown != Ok(false) {
                 prepared.insert(address(&entry.visual), VisualRef::downgrade(&entry.visual));
             }
         }
@@ -220,39 +242,16 @@ impl Scene {
                 continue;
             }
             if let Some(visual) = visual.upgrade() {
-                Self::with_visual_mut(&visual, |v| v.stop_loading());
+                if let Ok(mut visual) = borrow_mut(&visual) { visual.stop_loading(); }
             }
         }
-    }
-
-    /// Call `f` with a visual, unless it's in use elsewhere.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn with_visual_mut<R>(visual: &VisualRef, f: impl FnOnce(&mut dyn Visual) -> R) -> Option<R> {
-        visual.lock().ok().map(|mut v| f(&mut *v))
-    }
-
-    /// Call `f` with a visual, unless it's in use elsewhere (WASM version).
-    #[cfg(target_arch = "wasm32")]
-    fn with_visual_mut<R>(visual: &VisualRef, f: impl FnOnce(&mut dyn Visual) -> R) -> Option<R> {
-        visual.try_borrow_mut().ok().map(|mut v| f(&mut *v))
-    }
-
-    /// Call `f` with a visual, unless it's in use elsewhere.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn with_visual<R>(visual: &VisualRef, f: impl FnOnce(&dyn Visual) -> R) -> Option<R> {
-        visual.lock().ok().map(|v| f(&*v))
-    }
-
-    /// Call `f` with a visual, unless it's in use elsewhere (WASM version).
-    #[cfg(target_arch = "wasm32")]
-    fn with_visual<R>(visual: &VisualRef, f: impl FnOnce(&dyn Visual) -> R) -> Option<R> {
-        visual.try_borrow().ok().map(|v| f(&*v))
     }
 
     /// The visible visuals, in the order to draw them in.
     pub(crate) fn plan(&self) -> Vec<Wave> {
         let visible = self.visuals.iter().enumerate().filter_map(|(i, entry)| {
-            let depth_use = Self::with_visual(&entry.visual, |v| v.is_visible().then(|| v.depth_use()))??;
+            let visual = borrow(&entry.visual).ok()?;
+            let depth_use = visual.is_visible().then(|| visual.depth_use())?;
             Some((i, entry.viewport, depth_use))
         });
         plan_waves(visible)
@@ -265,7 +264,7 @@ impl Scene {
         let mut current = None;
         for entry in indices.iter().map(|&i| &self.visuals[i]) {
             if self.enter_viewport(entry, &mut current, render_pass) {
-                Self::with_visual(&entry.visual, |v| v.render(render_pass));
+                if let Ok(visual) = borrow(&entry.visual) { visual.render(render_pass); }
             }
         }
     }
