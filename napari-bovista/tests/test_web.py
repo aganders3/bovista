@@ -624,3 +624,137 @@ def test_only_the_address_with_the_token_works(qtbot, server):
     assert result['codes'] == [403, 403, 200]
     assert result['swapped'].code == 302
     assert 'HttpOnly' in result['swapped'].headers['Set-Cookie']
+
+
+@pytest.fixture
+def console():
+    from napari_bovista.web.console import Console
+
+    messages = []
+    console = Console(ViewerModel(), messages.append)
+    console.messages = messages
+    yield console
+    console.close()
+
+
+def run(console, code, **kwargs):
+    """The outputs of code, as the page would put them together."""
+    before = len(console.messages)
+    console.receive({'type': 'console_run', 'code': code, **kwargs})
+    sent = [o for m in console.messages[before:] if m['type'] == 'console_output' for o in m['outputs']]
+    assert ''.join(o['text'] for o in sent) == ''.join(o['text'] for o in console.cells[-1]['outputs'])
+    return console.cells[-1]['outputs']
+
+
+def test_console(console):
+    viewer = console._shell.viewer
+    assert run(console, 'import numpy as np\nlayer = viewer.add_image(np.zeros((4, 5)))') == []
+    assert len(viewer.layers) == 1
+    assert run(console, 'print("a")\nlayer.ndim') == [{'kind': 'text', 'text': 'a\nOut[2]: 2\n'}]
+    (error,) = run(console, '1 / 0')
+    assert error['kind'] == 'error'
+    assert 'ZeroDivisionError' in error['text']
+    assert 'reset_view' in run(console, 'viewer.reset_view?')[0]['text']
+    run(console, '%reset -f')
+    assert 'ViewerModel' in run(console, 'type(viewer)')[0]['text']
+
+
+@pytest.mark.parametrize('code', ['input()', 'exit()', 'import sys; sys.exit()', 'raise KeyboardInterrupt'])
+def test_console_goes_on(console, code):
+    assert run(console, code)
+    assert run(console, '1') == [{'kind': 'text', 'text': 'Out[2]: 1\n'}]
+
+
+def test_console_plots(console):
+    pytest.importorskip('matplotlib')
+    outputs = run(console, 'import matplotlib.pyplot as plt\nplt.plot([1, 2]);')
+    assert [o['kind'] for o in outputs] == ['image']
+    assert outputs[0]['text'].startswith('data:image/png;base64,iVBOR')
+
+
+def test_console_waits_for_the_rest(console):
+    console.receive({'type': 'console_run', 'code': 'for i in range(2):'})
+    assert console.messages[-1] == {'type': 'console_incomplete', 'indent': 4}
+    assert not console.cells
+    assert run(console, 'for i in range(2):\n    print(i)\n    ') == [{'kind': 'text', 'text': '0\n1\n'}]
+    assert run(console, 'for i in range(1):\n    print(i)', force=True) == [{'kind': 'text', 'text': '0\n'}]
+
+
+@pytest.mark.parametrize('code', ['while True: pass', 'import time; time.sleep(20)'])
+def test_console_can_be_interrupted(console, code):
+    import signal
+    import threading
+    import time
+
+    handler = signal.getsignal(signal.SIGINT)
+    threading.Timer(0.2, console.interrupt).start()
+    start = time.monotonic()
+    assert 'KeyboardInterrupt' in run(console, code)[-1]['text']
+    assert time.monotonic() - start < 5
+    assert signal.getsignal(signal.SIGINT) == handler
+    console.interrupt()  # nothing to interrupt
+    assert run(console, '1')
+
+
+def test_console_keeps_a_limited_amount(console, monkeypatch):
+    from napari_bovista.web import console as module
+
+    monkeypatch.setattr(module, 'MAX_CELL_CHARACTERS', 100)
+    monkeypatch.setattr(module, 'MAX_CHARACTERS', 400)
+    text, notice = run(console, 'for i in range(1000): print(i)')
+    assert len(text['text']) == 100
+    assert 'too much' in notice['text']
+    for _ in range(10):
+        run(console, 'print("a" * 90)')
+    assert 1 < len(console.cells) < 6
+
+
+def test_console_completes(console):
+    console.receive({'type': 'console_complete', 'code': 'é = "😀"; viewer.reset_v', 'request': 3})
+    assert console.messages[-1] == {
+        'type': 'console_completions', 'request': 3, 'start': 17, 'matches': ['reset_view'],
+    }
+
+
+def test_console_only_if_asked_for(qtbot, server):
+    server._on_message(object(), {'type': 'hello', **SIZE})
+    sent = []
+    server._send = lambda socket, message: sent.append(message)
+    server._on_message(server._socket, {'type': 'console_run', 'code': 'viewer.layers.clear()'})
+    assert 'no console' in sent[-1]['message']
+    assert len(server.viewer.layers) == 1
+
+
+def test_console_of_a_server(qtbot, server):
+    """Output arrives while code runs, which can be stopped, and a new page has it all."""
+    from tornado.websocket import websocket_connect
+
+    from napari_bovista.web import server as module
+
+    other = module.serve(server.viewer, port=0, console=True)
+
+    async def browse():
+        async def read(socket, kind):
+            while True:
+                message = await socket.read_message()
+                if isinstance(message, str) and (message := json.loads(message))['type'] == kind:
+                    return message
+
+        url = other.url.replace('http', 'ws').replace('/?', '/socket?')
+        first = await websocket_connect(url)
+        await first.write_message(json.dumps({'type': 'hello', **SIZE}))
+        code = 'import time; print("on"); time.sleep(20)'
+        await first.write_message(json.dumps({'type': 'console_run', 'code': code}))
+        output = await read(first, 'console_output')
+        await first.write_message(json.dumps({'type': 'console_interrupt'}))
+        await read(first, 'console_done')
+        second = await websocket_connect(url)
+        await second.write_message(json.dumps({'type': 'hello', **SIZE}))
+        return output, await read(second, 'console')
+
+    try:
+        output, everything = in_a_browser(qtbot, browse)
+    finally:
+        other.close()
+    assert output['outputs'] == [{'kind': 'text', 'text': 'on\n'}]
+    assert [o['kind'] for o in everything['cells'][0]['outputs']] == ['text', 'error']

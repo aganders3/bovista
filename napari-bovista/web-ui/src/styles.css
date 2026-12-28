@@ -80,7 +80,7 @@
   input[type='number']::-webkit-inner-spin-button { display: none; }
   input[type='number'] { appearance: textfield; }
   /* iPhones zoom in on fields with smaller text */
-  @media (pointer: coarse) { input { font-size: 16px; } }
+  @media (pointer: coarse) { input, textarea { font-size: 16px !important; } }
   .scroll { scrollbar-width: thin; scrollbar-color: var(--input) transparent; }
 }
 

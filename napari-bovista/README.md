@@ -33,7 +33,7 @@ bovista draws the canvas there with WebGPU.
 ./build_wasm.sh napari-bovista/src/napari_bovista/web/static/pkg   # from the repository root
 (cd napari-bovista/web-ui && npm ci && npm run build)              # needs Node 20.19+ or 22.12+
 pip install -e "napari-bovista[web]"
-python -m napari_bovista.web [files...]
+python -m napari_bovista.web [--console] [files...]
 ```
 
 or, in a program that runs Qt's event loop (`QT_QPA_PLATFORM=offscreen` will do):
@@ -65,6 +65,14 @@ Whoever can use the page can see and change your data. So its address has a rand
 (like Jupyter's), and nothing works without it. The server only listens to this computer
 unless told otherwise, and shows one page at a time. It doesn't encrypt anything: from
 another computer, use an SSH tunnel.
+
+With `--console` (or `serve(viewer, console=True)`), the page also has a Python console, with
+`viewer` in it. It's IPython, so completion, `?`, `%` commands and plots work. It's off by
+default, because whoever has the address can then run anything on this computer, as you.
+Code runs in the viewer's thread, so nothing else happens until it's done, but it can be
+stopped, from the page or with Ctrl+C in the terminal. `viewer` is a `ViewerModel`: it has no
+`window` or `screenshot`. A program that already runs in IPython or Jupyter can't have the
+console in the page too.
 
 Each camera move makes a trip to Python and back, which would be felt over a slow
 connection. Qt is still needed, to draw text and handle events.
