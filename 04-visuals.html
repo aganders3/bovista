@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-2ebcc3d0.js";
+            window.path_to_searchindex_js = "searchindex-67ef7ec9.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-6532de03.js"></script>
@@ -197,6 +197,7 @@
 }
 <span class="boring">}</span></code></pre>
 <p>The <strong>prepare</strong> phase updates GPU resources (buffers, uniforms) before the frame. The <strong>render</strong> phase emits draw commands into the active render pass.</p>
+<p>Visuals are drawn in the order they were added, with one exception. Translucent and average volumes fill space, so other visuals can be inside them. With <code>Normal</code> or <code>Additive</code> blending, they are moved to after the visuals that write depth, and only the part of the volume in front of those covers them. The same goes for a <code>MipVolume</code> with <code>Normal</code> blending after <code>set_colormap_alpha(true)</code>, which makes it as opaque as its colormap says. Visuals that don’t write depth, such as those with a <code>...NoDepth</code> blend mode, keep their place, and nothing is moved past them. A visual says which kind it is with <code>Visual::depth_use</code>.</p>
 <h2 id="built-in-visual-types"><a class="header" href="#built-in-visual-types">Built-in Visual Types</a></h2>
 <div class="table-wrapper">
 <table>

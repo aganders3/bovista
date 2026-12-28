@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["AverageVolume","DirectVolume","IsosurfaceVolume","LabelVolume","MinipVolume","MipVolume","VolumeCore"]};
+window.SIDEBAR_ITEMS = {"struct":["AverageVolume","DirectVolume","IsosurfaceVolume","LabelVolume","MinipVolume","MipVolume","Volume","VolumeCore"]};

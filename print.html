@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-2ebcc3d0.js";
+            window.path_to_searchindex_js = "searchindex-67ef7ec9.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-6532de03.js"></script>
@@ -260,6 +260,7 @@ for lod, t, z, y, x, priority in volume.wanted_keys():
 }
 <span class="boring">}</span></code></pre>
 <p>The <strong>prepare</strong> phase updates GPU resources (buffers, uniforms) before the frame. The <strong>render</strong> phase emits draw commands into the active render pass.</p>
+<p>Visuals are drawn in the order they were added, with one exception. Translucent and average volumes fill space, so other visuals can be inside them. With <code>Normal</code> or <code>Additive</code> blending, they are moved to after the visuals that write depth, and only the part of the volume in front of those covers them. The same goes for a <code>MipVolume</code> with <code>Normal</code> blending after <code>set_colormap_alpha(true)</code>, which makes it as opaque as its colormap says. Visuals that don’t write depth, such as those with a <code>...NoDepth</code> blend mode, keep their place, and nothing is moved past them. A visual says which kind it is with <code>Visual::depth_use</code>.</p>
 <h2 id="built-in-visual-types"><a class="header" href="#built-in-visual-types">Built-in Visual Types</a></h2>
 <div class="table-wrapper">
 <table>
@@ -463,7 +464,7 @@ image.set_slice_plane(px, py, pz, nx, ny, nz)     # arbitrary plane
 image.set_colormap(rgba_array)                    # numpy (256, 4) uint8; None = grayscale
 image.set_lod_bias(bias)                          # positive = finer LOD
 image.set_opacity(opacity)
-image.set_blend_mode(bv.BlendMode.Additive)       # Normal, NormalNoDepth, Opaque, Minimum, Multiplicative
+image.set_blend_mode(bv.BlendMode.Additive)       # Normal, Opaque, Minimum, Multiplicative, ...NoDepth
 image.set_transform(matrix)                       # 4x4 row-major, data (x, y, z) -&gt; world
 image.set_display_colors(True)                    # colormap holds display (sRGB) values, not linear light
 image.set_interpolation(True)                     # blend neighboring voxels (labels never do)
@@ -596,7 +597,7 @@ viewer.add(custom)
 <li><code>image.wanted_keys()</code> (identical on every volume class) returns a list of <code>(lod, t, z, y, x, priority)</code> tuples sorted by priority (lower = more urgent; <code>0</code> = currently viewed). <code>t</code> is the timepoint.</li>
 <li><code>image.set_chunk_data_u16(lod, t, z, y, x, array)</code> pushes a fetched tile back in. <code>array</code> is a NumPy <code>uint16</code> array shaped <code>(z, y, x)</code>.</li>
 <li><code>image.set_chunk_data_f32(...)</code> does the same with <code>float32</code> data, stored as is: contrast limits are then in the data’s own units instead of 0–1. It’s the only way to fill an <code>r32float</code> atlas.</li>
-<li><code>image.set_chunk_data_rgba8(...)</code> takes color tiles: <code>uint8</code>, shaped <code>(z, y, x, 3 or 4)</code>. It needs an <code>r32float</code> atlas and <code>image.set_rgba(True)</code>, and only <code>Image</code> supports it.</li>
+<li><code>image.set_chunk_data_rgba8(...)</code> takes color tiles: <code>uint8</code>, shaped <code>(z, y, x, 3 or 4)</code>, with straight alpha. It needs <code>atlas_format="rgba8unorm"</code>. <code>set_chunk_data_rgba_f32(...)</code> is the same for <code>float32</code> and <code>"rgba16float"</code>. The volume classes take both too. Contrast limits (0–1 for <code>uint8</code>) and the colormap apply to each channel.</li>
 <li><code>image.set_desired_timepoint(t)</code> chooses the timepoint to show. Tiles of others stay cached.</li>
 <li>At most 16 tiles are uploaded per frame (<code>image.set_max_tiles_per_frame(n)</code>). If <code>image.pending_count()</code> is nonzero after a frame, draw another.</li>
 </ul>
