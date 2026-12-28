@@ -88,7 +88,9 @@ jobs:
         working-directory: bovista-wasm
         run: npm run build && npm pack
       - name: Test it in Chrome
-        run: node bovista-wasm/tests/run.mjs --software
+        run: |
+          sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+          node bovista-wasm/tests/run.mjs --software
       - uses: actions/upload-artifact@v7
         with:
           name: npm-bovista

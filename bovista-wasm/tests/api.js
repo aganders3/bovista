@@ -32,17 +32,16 @@ function fails(action, what) {
   throw new Error(`${what} is no error`);
 }
 
-// The canvas as the GPU has it: what the page shows, or a copy of it, also depends on how the
-// browser puts pages together, which without a GPU can fail.
+// It draws in this instead of the canvas, whose own texture belongs to how the browser puts
+// pages together. Without a GPU, that may not work.
 let device, texture;
-const { configure, getCurrentTexture } = GPUCanvasContext.prototype;
-GPUCanvasContext.prototype.configure = function (options) {
-  device = options.device;
-  return configure.call(this, { ...options, usage: options.usage | GPUTextureUsage.COPY_SRC });
+GPUCanvasContext.prototype.configure = function ({ device: given, format }) {
+  device = given;
+  texture?.destroy();
+  const { width, height } = this.canvas;
+  texture = device.createTexture({ size: [width, height], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
 };
-GPUCanvasContext.prototype.getCurrentTexture = function () {
-  return (texture = getCurrentTexture.call(this));
-};
+GPUCanvasContext.prototype.getCurrentTexture = () => texture;
 
 /** Draws, and gives what's at a place as [red, green, blue]. */
 async function draw() {
@@ -264,15 +263,16 @@ tests['the camera says how it is'] = async () => {
 
 // ── Running them ────────────────────────────────────────────────────────────
 
-const results = [];
+const report = (result) => fetch('/results', { method: 'POST', body: JSON.stringify(result) });
 
 async function run(name, test) {
+  let error;
   try {
     await test();
-    results.push({ name });
-  } catch (error) {
-    results.push({ name, error: String(error?.stack ?? error) });
+  } catch (e) {
+    error = String(e?.stack ?? e);
   }
+  await report({ name, error });
 }
 
 // wgpu only logs them
@@ -299,4 +299,4 @@ if (viewer) {
   await new Promise((resolve) => setTimeout(resolve, 200)); // the GPU's errors come later
   await run('no errors are logged', () => equal(errorsOfGPU, [], 'what was logged'));
 }
-await fetch('/results', { method: 'POST', body: JSON.stringify(results) });
+await report({ isDone: true });
