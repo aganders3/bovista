@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["Scene"]};
+window.SIDEBAR_ITEMS = {"struct":["Scene","Viewport"]};

@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-33a71755.js";
+            window.path_to_searchindex_js = "searchindex-8cd66c30.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-6532de03.js"></script>
@@ -268,6 +268,10 @@ for lod, t, z, y, x, priority in volume.wanted_keys():
 </thead>
 <tbody>
 <tr><td><code>Points</code></td><td>Colored point cloud; vertices uploaded once at construction</td></tr>
+<tr><td><code>Markers</code></td><td>Symbols with a size, border and color each</td></tr>
+<tr><td><code>Segments</code></td><td>Antialiased lines with a width in pixels</td></tr>
+<tr><td><code>Mesh</code></td><td>Triangles with optional lighting and texture</td></tr>
+<tr><td><code>Sprites</code></td><td>Pieces of a texture with a fixed size on screen, like labels</td></tr>
 <tr><td><code>Lines</code></td><td>Line segments and wireframes; same pattern as points</td></tr>
 <tr><td><code>Image</code></td><td>Arbitrary-orientation slice plane through a 3D volume; virtual texture streaming</td></tr>
 <tr><td><code>DirectVolume</code></td><td>Direct volume rendering via GPU ray marching (front-to-back alpha compositing); same streaming back-end as <code>Image</code></td></tr>
@@ -408,9 +412,11 @@ viewer.get_camera_distance() -&gt; float
 # or everything at once, for applications with their own camera model
 viewer.set_camera(position, target, up, near, far, ortho_height=h)  # or fov_y=degrees
 viewer.set_camera(..., mirrored=True)       # flip horizontally (left-handed axes)
+viewer.set_camera(..., aspect_ratio=w / h)  # of the viewports, if visuals are added in those
 </code></pre>
 <p>Scene management:</p>
 <pre><code class="language-python">idx = viewer.add(visual)          # add any visual; returns index
+viewer.add(visual, viewport=(x, y, w, h))  # draw it in part of the canvas, in pixels from the top left
 viewer.clear_visuals()            # remove all
 viewer.visual_count() -&gt; int
 </code></pre>
@@ -422,6 +428,7 @@ viewer.set_background_color(r, g, b)
 rgba = viewer.render_to_array()  # draw offscreen -&gt; numpy (height, width, 4) uint8
 viewer.prepare()                 # update wanted_keys() without drawing
 </code></pre>
+<p>There is one camera, and its image fills every viewport. So a grid of views needs viewports of the same size, and <code>aspect_ratio</code> set to match.</p>
 <h2 id="levelmetadata"><a class="header" href="#levelmetadata"><code>LevelMetadata</code></a></h2>
 <p>Describes one resolution level in a multi-resolution pyramid.</p>
 <pre><code class="language-python">level = bv.LevelMetadata(
@@ -459,6 +466,8 @@ image.set_opacity(opacity)
 image.set_blend_mode(bv.BlendMode.Additive)       # Normal, NormalNoDepth, Opaque, Minimum, Multiplicative
 image.set_transform(matrix)                       # 4x4 row-major, data (x, y, z) -&gt; world
 image.set_display_colors(True)                    # colormap holds display (sRGB) values, not linear light
+image.set_interpolation(True)                     # blend neighboring voxels (labels never do)
+image.set_clip_planes([[position, normal]])       # up to 8, (x, y, z) before the transform; shows the normal's side
 </code></pre>
 <p>Diagnostics:</p>
 <pre><code class="language-python">image.set_debug_mode(True)                        # LOD tint visualization
@@ -514,7 +523,7 @@ for lod, t, z, y, x, priority in volume.wanted_keys():
     ...
 volume.set_chunk_data_u16(lod, t, z, y, x, array)
 </code></pre>
-<h2 id="points-lines-custom"><a class="header" href="#points-lines-custom"><code>Points</code>, <code>Lines</code>, <code>Custom</code></a></h2>
+<h2 id="points-lines"><a class="header" href="#points-lines"><code>Points</code>, <code>Lines</code></a></h2>
 <p><code>Points</code> renders a point cloud; <code>Lines</code> renders segments (each vertex pair is one segment). Both are static geometry — no streaming.</p>
 <pre><code class="language-python">points = bv.Points.from_numpy(viewer, positions, colors)
 # positions: numpy (N, 1, 3) float32
@@ -525,6 +534,41 @@ viewer.add(bv.Points.test_cube(viewer, size=10))       # quick test shape
 viewer.add(bv.Lines.axis_helper(viewer, length=1.0))   # RGB axis gizmo
 viewer.add(bv.Lines.test_cube(viewer))
 </code></pre>
+<h2 id="markers-segments-mesh-sprites"><a class="header" href="#markers-segments-mesh-sprites"><code>Markers</code>, <code>Segments</code>, <code>Mesh</code>, <code>Sprites</code></a></h2>
+<p>Geometry with per-element colors, for annotations and plots. The data can be replaced at any time with <code>set_data</code>. Colors are <code>(n, 4)</code> <code>float32</code> display values (0-1) with straight alpha; positions are <code>(n, 3)</code> <code>float32</code> in xyz order.</p>
+<pre><code class="language-python">markers = bv.Markers(viewer)
+markers.set_data(
+    centers,         # (n, 3)
+    sizes,           # (n,) diameters in world units
+    face_colors, edge_colors,
+    edge_widths,     # (n,) in world units
+    symbols,         # (n,) uint32, indices into bv.Markers.symbols()
+)
+markers.set_size_limits(2, 1000)  # smallest and largest diameter in pixels
+markers.set_antialias(1)          # pixels
+markers.set_spherical(True)       # light them, and let them intersect, as spheres
+
+segments = bv.Segments(viewer)
+segments.set_data(starts, ends, start_colors, end_colors)
+segments.set_width(3)             # pixels
+
+mesh = bv.Mesh(viewer)
+mesh.set_data(vertices, faces, vertex_colors, normals=None, uvs=None)  # faces: (m, 3) uint32
+mesh.set_light((0, 0, 1))         # direction towards the light; None = unlit
+mesh.set_texture(rgba)            # (h, w, 4) uint8, multiplied with the colors
+
+sprites = bv.Sprites(viewer)      # pieces of a texture with a fixed size, e.g. labels
+sprites.set_texture(rgba)         # (h, w, 4) uint8, premultiplied alpha
+sprites.set_data(
+    anchors,         # (n, 3)
+    rects,           # (n, 4) left, top, width, height in pixels from the anchor
+    uvs,             # (n, 4) the same in texture coordinates
+    colors,
+    rotations,       # (n,) radians, clockwise
+)
+</code></pre>
+<p>Consecutive segments that share a point are joined without overlapping, so translucent paths have an even opacity. All of these have <code>set_transform</code>, <code>set_opacity</code>, <code>set_blend_mode</code>, <code>set_clip_planes</code>, and <code>set_screen_space(True)</code>, which takes positions as pixels from the top left corner of the viewport instead of world coordinates.</p>
+<h2 id="custom"><a class="header" href="#custom"><code>Custom</code></a></h2>
 <p><code>Custom</code> runs a user-defined WGSL shader. It must expose <code>vs_main</code> / <code>fs_main</code> entry points and declare the camera uniforms at <code>@group(0) @binding(0)</code>.</p>
 <pre><code class="language-python">shader = """
 struct Uniforms { view_proj: mat4x4&lt;f32&gt; }
@@ -552,6 +596,7 @@ viewer.add(custom)
 <li><code>image.wanted_keys()</code> (identical on every volume class) returns a list of <code>(lod, t, z, y, x, priority)</code> tuples sorted by priority (lower = more urgent; <code>0</code> = currently viewed). <code>t</code> is the timepoint.</li>
 <li><code>image.set_chunk_data_u16(lod, t, z, y, x, array)</code> pushes a fetched tile back in. <code>array</code> is a NumPy <code>uint16</code> array shaped <code>(z, y, x)</code>.</li>
 <li><code>image.set_chunk_data_f32(...)</code> does the same with <code>float32</code> data, stored as is: contrast limits are then in the data’s own units instead of 0–1. It’s the only way to fill an <code>r32float</code> atlas.</li>
+<li><code>image.set_chunk_data_rgba8(...)</code> takes color tiles: <code>uint8</code>, shaped <code>(z, y, x, 3 or 4)</code>, with straight alpha. It needs <code>atlas_format="rgba8unorm"</code>. <code>set_chunk_data_rgba_f32(...)</code> is the same for <code>float32</code> and <code>"rgba16float"</code>. The volume classes take both too. Contrast limits (0–1 for <code>uint8</code>) and the colormap apply to each channel.</li>
 <li><code>image.set_desired_timepoint(t)</code> chooses the timepoint to show. Tiles of others stay cached.</li>
 <li>At most 16 tiles are uploaded per frame (<code>image.set_max_tiles_per_frame(n)</code>). If <code>image.pending_count()</code> is nonzero after a frame, draw another.</li>
 </ul>
