@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-b0ff5e4d.js";
+            window.path_to_searchindex_js = "searchindex-96f22149.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -212,7 +212,7 @@ uv sync                                           # the Python package, and what
 uv run python examples/slice_renderer/python/remote_ome_zarr.py
 
 ./build_wasm.sh                                   # for the browser examples, in examples/pkg/
-python -m http.server 8000 --directory examples   # then open http://localhost:8000/slice_renderer/
+python -m http.server 8000 --directory examples   # then open http://localhost:8000/slice_renderer/web/
 </code></pre>
 <p><code>uv sync</code> builds the extension again when Rust code or shaders have changed. To put it in another environment, activate that and run <code>maturin develop --release</code> in the root.</p>
 <h3 id="napari-bovista"><a class="header" href="#napari-bovista">napari-bovista</a></h3>
