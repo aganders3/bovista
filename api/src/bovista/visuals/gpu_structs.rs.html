@@ -515,7 +515,7 @@
 <a href=#515 id=515 data-nosnippet>515</a>    <span class="doccomment">/// Voxel dimensions of the full volume at LOD 0 (x, y, z).
 <a href=#516 id=516 data-nosnippet>516</a>    </span><span class="kw">pub </span>lod0_dims: [u32; <span class="number">3</span>],
 <a href=#517 id=517 data-nosnippet>517</a>    <span class="doccomment">/// 0=normal DVR, 1=LOD tint + tile wireframe, 2=atlas direct, 3=step heatmap.
-<a href=#518 id=518 data-nosnippet>518</a>    /// Only honoured by the translucent pipeline (DirectVolume).
+<a href=#518 id=518 data-nosnippet>518</a>    /// Only honoured by the translucent pipeline .
 <a href=#519 id=519 data-nosnippet>519</a>    </span><span class="kw">pub </span>debug_mode: u32,
 <a href=#520 id=520 data-nosnippet>520</a>    <span class="doccomment">/// Isosurface threshold in contrast-normalised raw units (0..1). Used by fs_iso.
 <a href=#521 id=521 data-nosnippet>521</a>    </span><span class="kw">pub </span>iso_threshold: f32,
@@ -529,297 +529,299 @@
 <a href=#529 id=529 data-nosnippet>529</a>    </span><span class="kw">pub </span>orthographic: u32,
 <a href=#530 id=530 data-nosnippet>530</a>    <span class="doccomment">/// View direction in volume-local space (unit length).
 <a href=#531 id=531 data-nosnippet>531</a>    </span><span class="kw">pub </span>view_dir: [f32; <span class="number">3</span>],
-<a href=#532 id=532 data-nosnippet>532</a>    <span class="doccomment">/// Isosurface color: 0 = white, 1 = colormap at the surface's value.
+<a href=#532 id=532 data-nosnippet>532</a>    <span class="doccomment">/// Isosurface color: 0 = `iso_color`, 1 = colormap at the surface's value.
 <a href=#533 id=533 data-nosnippet>533</a>    </span><span class="kw">pub </span>iso_colormap: u32,
 <a href=#534 id=534 data-nosnippet>534</a>    <span class="doccomment">/// Volume-local → world transform.
 <a href=#535 id=535 data-nosnippet>535</a>    </span><span class="kw">pub </span>model: [[f32; <span class="number">4</span>]; <span class="number">4</span>],
-<a href=#536 id=536 data-nosnippet>536</a>}
-<a href=#537 id=537 data-nosnippet>537</a>
-<a href=#538 id=538 data-nosnippet>538</a><span class="doccomment">/// Shared uniforms for tile rendering
-<a href=#539 id=539 data-nosnippet>539</a>///
-<a href=#540 id=540 data-nosnippet>540</a>/// These uniforms are used by both simple and tiled strategies.
-<a href=#541 id=541 data-nosnippet>541</a></span><span class="attr">#[repr(C)]
-<a href=#542 id=542 data-nosnippet>542</a>#[derive(Copy, Clone, Debug, Pod, Zeroable)]
-<a href=#543 id=543 data-nosnippet>543</a></span><span class="kw">pub struct </span>TileUniforms {
-<a href=#544 id=544 data-nosnippet>544</a>    <span class="doccomment">/// Minimum value for contrast adjustment
-<a href=#545 id=545 data-nosnippet>545</a>    </span><span class="kw">pub </span>contrast_min: f32,
-<a href=#546 id=546 data-nosnippet>546</a>
-<a href=#547 id=547 data-nosnippet>547</a>    <span class="doccomment">/// Maximum value for contrast adjustment
-<a href=#548 id=548 data-nosnippet>548</a>    </span><span class="kw">pub </span>contrast_max: f32,
-<a href=#549 id=549 data-nosnippet>549</a>
-<a href=#550 id=550 data-nosnippet>550</a>    <span class="doccomment">/// Debug mode flag (0.0 = off, 1.0 = on)
-<a href=#551 id=551 data-nosnippet>551</a>    </span><span class="kw">pub </span>debug_mode: f32,
-<a href=#552 id=552 data-nosnippet>552</a>
-<a href=#553 id=553 data-nosnippet>553</a>    <span class="kw">pub </span>_padding1: f32,
+<a href=#536 id=536 data-nosnippet>536</a>    <span class="doccomment">/// Opaque.
+<a href=#537 id=537 data-nosnippet>537</a>    </span><span class="kw">pub </span>iso_color: [f32; <span class="number">4</span>],
+<a href=#538 id=538 data-nosnippet>538</a>}
+<a href=#539 id=539 data-nosnippet>539</a>
+<a href=#540 id=540 data-nosnippet>540</a><span class="doccomment">/// Shared uniforms for tile rendering
+<a href=#541 id=541 data-nosnippet>541</a>///
+<a href=#542 id=542 data-nosnippet>542</a>/// These uniforms are used by both simple and tiled strategies.
+<a href=#543 id=543 data-nosnippet>543</a></span><span class="attr">#[repr(C)]
+<a href=#544 id=544 data-nosnippet>544</a>#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+<a href=#545 id=545 data-nosnippet>545</a></span><span class="kw">pub struct </span>TileUniforms {
+<a href=#546 id=546 data-nosnippet>546</a>    <span class="doccomment">/// Minimum value for contrast adjustment
+<a href=#547 id=547 data-nosnippet>547</a>    </span><span class="kw">pub </span>contrast_min: f32,
+<a href=#548 id=548 data-nosnippet>548</a>
+<a href=#549 id=549 data-nosnippet>549</a>    <span class="doccomment">/// Maximum value for contrast adjustment
+<a href=#550 id=550 data-nosnippet>550</a>    </span><span class="kw">pub </span>contrast_max: f32,
+<a href=#551 id=551 data-nosnippet>551</a>
+<a href=#552 id=552 data-nosnippet>552</a>    <span class="doccomment">/// Debug mode flag (0.0 = off, 1.0 = on)
+<a href=#553 id=553 data-nosnippet>553</a>    </span><span class="kw">pub </span>debug_mode: f32,
 <a href=#554 id=554 data-nosnippet>554</a>
-<a href=#555 id=555 data-nosnippet>555</a>    <span class="doccomment">/// Slice plane position in world space
-<a href=#556 id=556 data-nosnippet>556</a>    </span><span class="kw">pub </span>plane_position: [f32; <span class="number">3</span>],
-<a href=#557 id=557 data-nosnippet>557</a>
-<a href=#558 id=558 data-nosnippet>558</a>    <span class="kw">pub </span>_padding2: f32,
+<a href=#555 id=555 data-nosnippet>555</a>    <span class="kw">pub </span>_padding1: f32,
+<a href=#556 id=556 data-nosnippet>556</a>
+<a href=#557 id=557 data-nosnippet>557</a>    <span class="doccomment">/// Slice plane position in world space
+<a href=#558 id=558 data-nosnippet>558</a>    </span><span class="kw">pub </span>plane_position: [f32; <span class="number">3</span>],
 <a href=#559 id=559 data-nosnippet>559</a>
-<a href=#560 id=560 data-nosnippet>560</a>    <span class="doccomment">/// Slice plane normal vector
-<a href=#561 id=561 data-nosnippet>561</a>    </span><span class="kw">pub </span>plane_normal: [f32; <span class="number">3</span>],
-<a href=#562 id=562 data-nosnippet>562</a>
-<a href=#563 id=563 data-nosnippet>563</a>    <span class="kw">pub </span>_padding3: f32,
+<a href=#560 id=560 data-nosnippet>560</a>    <span class="kw">pub </span>_padding2: f32,
+<a href=#561 id=561 data-nosnippet>561</a>
+<a href=#562 id=562 data-nosnippet>562</a>    <span class="doccomment">/// Slice plane normal vector
+<a href=#563 id=563 data-nosnippet>563</a>    </span><span class="kw">pub </span>plane_normal: [f32; <span class="number">3</span>],
 <a href=#564 id=564 data-nosnippet>564</a>
-<a href=#565 id=565 data-nosnippet>565</a>    <span class="doccomment">/// Volume size in voxels (Z, Y, X)
-<a href=#566 id=566 data-nosnippet>566</a>    </span><span class="kw">pub </span>volume_size: [f32; <span class="number">3</span>],
-<a href=#567 id=567 data-nosnippet>567</a>
-<a href=#568 id=568 data-nosnippet>568</a>    <span class="kw">pub </span>_padding4: f32,
+<a href=#565 id=565 data-nosnippet>565</a>    <span class="kw">pub </span>_padding3: f32,
+<a href=#566 id=566 data-nosnippet>566</a>
+<a href=#567 id=567 data-nosnippet>567</a>    <span class="doccomment">/// Volume size in voxels (Z, Y, X)
+<a href=#568 id=568 data-nosnippet>568</a>    </span><span class="kw">pub </span>volume_size: [f32; <span class="number">3</span>],
 <a href=#569 id=569 data-nosnippet>569</a>
-<a href=#570 id=570 data-nosnippet>570</a>    <span class="doccomment">/// Debug visualization color
-<a href=#571 id=571 data-nosnippet>571</a>    </span><span class="kw">pub </span>debug_color: [f32; <span class="number">3</span>],
-<a href=#572 id=572 data-nosnippet>572</a>
-<a href=#573 id=573 data-nosnippet>573</a>    <span class="kw">pub </span>_padding5: f32,
-<a href=#574 id=574 data-nosnippet>574</a>}
-<a href=#575 id=575 data-nosnippet>575</a>
-<a href=#576 id=576 data-nosnippet>576</a><span class="kw">impl </span>Default <span class="kw">for </span>TileUniforms {
-<a href=#577 id=577 data-nosnippet>577</a>    <span class="kw">fn </span>default() -&gt; <span class="self">Self </span>{
-<a href=#578 id=578 data-nosnippet>578</a>        <span class="self">Self </span>{
-<a href=#579 id=579 data-nosnippet>579</a>            contrast_min: <span class="number">0.0</span>,
-<a href=#580 id=580 data-nosnippet>580</a>            contrast_max: <span class="number">1.0</span>,
-<a href=#581 id=581 data-nosnippet>581</a>            debug_mode: <span class="number">0.0</span>,
-<a href=#582 id=582 data-nosnippet>582</a>            _padding1: <span class="number">0.0</span>,
-<a href=#583 id=583 data-nosnippet>583</a>            plane_position: [<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>],
-<a href=#584 id=584 data-nosnippet>584</a>            _padding2: <span class="number">0.0</span>,
-<a href=#585 id=585 data-nosnippet>585</a>            plane_normal: [<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">1.0</span>],
-<a href=#586 id=586 data-nosnippet>586</a>            _padding3: <span class="number">0.0</span>,
-<a href=#587 id=587 data-nosnippet>587</a>            volume_size: [<span class="number">1.0</span>, <span class="number">1.0</span>, <span class="number">1.0</span>],
-<a href=#588 id=588 data-nosnippet>588</a>            _padding4: <span class="number">0.0</span>,
-<a href=#589 id=589 data-nosnippet>589</a>            debug_color: [<span class="number">1.0</span>, <span class="number">1.0</span>, <span class="number">1.0</span>],
-<a href=#590 id=590 data-nosnippet>590</a>            _padding5: <span class="number">0.0</span>,
-<a href=#591 id=591 data-nosnippet>591</a>        }
-<a href=#592 id=592 data-nosnippet>592</a>    }
-<a href=#593 id=593 data-nosnippet>593</a>}
-<a href=#594 id=594 data-nosnippet>594</a>
-<a href=#595 id=595 data-nosnippet>595</a><span class="comment">// ============================================================================
-<a href=#596 id=596 data-nosnippet>596</a>// Geometry Utilities
-<a href=#597 id=597 data-nosnippet>597</a>// ============================================================================
-<a href=#598 id=598 data-nosnippet>598</a>
-<a href=#599 id=599 data-nosnippet>599</a></span><span class="doccomment">/// Represents a slice plane in 3D space
-<a href=#600 id=600 data-nosnippet>600</a></span><span class="attr">#[derive(Debug, Clone, Copy)]
-<a href=#601 id=601 data-nosnippet>601</a></span><span class="kw">pub struct </span>SlicePlane {
-<a href=#602 id=602 data-nosnippet>602</a>    <span class="kw">pub </span>position: [f32; <span class="number">3</span>],
-<a href=#603 id=603 data-nosnippet>603</a>    <span class="kw">pub </span>normal: [f32; <span class="number">3</span>],
-<a href=#604 id=604 data-nosnippet>604</a>}
-<a href=#605 id=605 data-nosnippet>605</a>
-<a href=#606 id=606 data-nosnippet>606</a><span class="doccomment">/// Compute the intersection polygon between a plane and an AABB
-<a href=#607 id=607 data-nosnippet>607</a>///
-<a href=#608 id=608 data-nosnippet>608</a>/// Returns vertices and indices for rendering the slice, or None if no intersection.
-<a href=#609 id=609 data-nosnippet>609</a>/// The vertices are sorted to form a convex polygon in counter-clockwise order.
-<a href=#610 id=610 data-nosnippet>610</a></span><span class="kw">pub fn </span>compute_plane_aabb_intersection(
-<a href=#611 id=611 data-nosnippet>611</a>    plane: <span class="kw-2">&amp;</span>SlicePlane,
-<a href=#612 id=612 data-nosnippet>612</a>    aabb: <span class="kw-2">&amp;</span>AABB,
-<a href=#613 id=613 data-nosnippet>613</a>) -&gt; <span class="prelude-ty">Option</span>&lt;(Vec&lt;TileVertex&gt;, Vec&lt;u16&gt;)&gt; {
-<a href=#614 id=614 data-nosnippet>614</a>    <span class="kw">let </span>plane_pos = Vec3::from(plane.position);
-<a href=#615 id=615 data-nosnippet>615</a>    <span class="kw">let </span>plane_normal = Vec3::from(plane.normal);
-<a href=#616 id=616 data-nosnippet>616</a>    <span class="kw">let </span>min = aabb.min;
-<a href=#617 id=617 data-nosnippet>617</a>    <span class="kw">let </span>max = aabb.max;
-<a href=#618 id=618 data-nosnippet>618</a>
-<a href=#619 id=619 data-nosnippet>619</a>    <span class="comment">// 12 edges of the AABB
-<a href=#620 id=620 data-nosnippet>620</a>    </span><span class="kw">let </span>edges = [
-<a href=#621 id=621 data-nosnippet>621</a>        <span class="comment">// Bottom face (y = min)
-<a href=#622 id=622 data-nosnippet>622</a>        </span>(Vec3::new(min.x, min.y, min.z), Vec3::new(max.x, min.y, min.z)),
-<a href=#623 id=623 data-nosnippet>623</a>        (Vec3::new(max.x, min.y, min.z), Vec3::new(max.x, min.y, max.z)),
-<a href=#624 id=624 data-nosnippet>624</a>        (Vec3::new(max.x, min.y, max.z), Vec3::new(min.x, min.y, max.z)),
-<a href=#625 id=625 data-nosnippet>625</a>        (Vec3::new(min.x, min.y, max.z), Vec3::new(min.x, min.y, min.z)),
-<a href=#626 id=626 data-nosnippet>626</a>        <span class="comment">// Top face (y = max)
-<a href=#627 id=627 data-nosnippet>627</a>        </span>(Vec3::new(min.x, max.y, min.z), Vec3::new(max.x, max.y, min.z)),
-<a href=#628 id=628 data-nosnippet>628</a>        (Vec3::new(max.x, max.y, min.z), Vec3::new(max.x, max.y, max.z)),
-<a href=#629 id=629 data-nosnippet>629</a>        (Vec3::new(max.x, max.y, max.z), Vec3::new(min.x, max.y, max.z)),
-<a href=#630 id=630 data-nosnippet>630</a>        (Vec3::new(min.x, max.y, max.z), Vec3::new(min.x, max.y, min.z)),
-<a href=#631 id=631 data-nosnippet>631</a>        <span class="comment">// Vertical edges
-<a href=#632 id=632 data-nosnippet>632</a>        </span>(Vec3::new(min.x, min.y, min.z), Vec3::new(min.x, max.y, min.z)),
-<a href=#633 id=633 data-nosnippet>633</a>        (Vec3::new(max.x, min.y, min.z), Vec3::new(max.x, max.y, min.z)),
-<a href=#634 id=634 data-nosnippet>634</a>        (Vec3::new(max.x, min.y, max.z), Vec3::new(max.x, max.y, max.z)),
-<a href=#635 id=635 data-nosnippet>635</a>        (Vec3::new(min.x, min.y, max.z), Vec3::new(min.x, max.y, max.z)),
-<a href=#636 id=636 data-nosnippet>636</a>    ];
-<a href=#637 id=637 data-nosnippet>637</a>
-<a href=#638 id=638 data-nosnippet>638</a>    <span class="kw">let </span><span class="kw-2">mut </span>intersection_points = Vec::new();
+<a href=#570 id=570 data-nosnippet>570</a>    <span class="kw">pub </span>_padding4: f32,
+<a href=#571 id=571 data-nosnippet>571</a>
+<a href=#572 id=572 data-nosnippet>572</a>    <span class="doccomment">/// Debug visualization color
+<a href=#573 id=573 data-nosnippet>573</a>    </span><span class="kw">pub </span>debug_color: [f32; <span class="number">3</span>],
+<a href=#574 id=574 data-nosnippet>574</a>
+<a href=#575 id=575 data-nosnippet>575</a>    <span class="kw">pub </span>_padding5: f32,
+<a href=#576 id=576 data-nosnippet>576</a>}
+<a href=#577 id=577 data-nosnippet>577</a>
+<a href=#578 id=578 data-nosnippet>578</a><span class="kw">impl </span>Default <span class="kw">for </span>TileUniforms {
+<a href=#579 id=579 data-nosnippet>579</a>    <span class="kw">fn </span>default() -&gt; <span class="self">Self </span>{
+<a href=#580 id=580 data-nosnippet>580</a>        <span class="self">Self </span>{
+<a href=#581 id=581 data-nosnippet>581</a>            contrast_min: <span class="number">0.0</span>,
+<a href=#582 id=582 data-nosnippet>582</a>            contrast_max: <span class="number">1.0</span>,
+<a href=#583 id=583 data-nosnippet>583</a>            debug_mode: <span class="number">0.0</span>,
+<a href=#584 id=584 data-nosnippet>584</a>            _padding1: <span class="number">0.0</span>,
+<a href=#585 id=585 data-nosnippet>585</a>            plane_position: [<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>],
+<a href=#586 id=586 data-nosnippet>586</a>            _padding2: <span class="number">0.0</span>,
+<a href=#587 id=587 data-nosnippet>587</a>            plane_normal: [<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">1.0</span>],
+<a href=#588 id=588 data-nosnippet>588</a>            _padding3: <span class="number">0.0</span>,
+<a href=#589 id=589 data-nosnippet>589</a>            volume_size: [<span class="number">1.0</span>, <span class="number">1.0</span>, <span class="number">1.0</span>],
+<a href=#590 id=590 data-nosnippet>590</a>            _padding4: <span class="number">0.0</span>,
+<a href=#591 id=591 data-nosnippet>591</a>            debug_color: [<span class="number">1.0</span>, <span class="number">1.0</span>, <span class="number">1.0</span>],
+<a href=#592 id=592 data-nosnippet>592</a>            _padding5: <span class="number">0.0</span>,
+<a href=#593 id=593 data-nosnippet>593</a>        }
+<a href=#594 id=594 data-nosnippet>594</a>    }
+<a href=#595 id=595 data-nosnippet>595</a>}
+<a href=#596 id=596 data-nosnippet>596</a>
+<a href=#597 id=597 data-nosnippet>597</a><span class="comment">// ============================================================================
+<a href=#598 id=598 data-nosnippet>598</a>// Geometry Utilities
+<a href=#599 id=599 data-nosnippet>599</a>// ============================================================================
+<a href=#600 id=600 data-nosnippet>600</a>
+<a href=#601 id=601 data-nosnippet>601</a></span><span class="doccomment">/// Represents a slice plane in 3D space
+<a href=#602 id=602 data-nosnippet>602</a></span><span class="attr">#[derive(Debug, Clone, Copy)]
+<a href=#603 id=603 data-nosnippet>603</a></span><span class="kw">pub struct </span>SlicePlane {
+<a href=#604 id=604 data-nosnippet>604</a>    <span class="kw">pub </span>position: [f32; <span class="number">3</span>],
+<a href=#605 id=605 data-nosnippet>605</a>    <span class="kw">pub </span>normal: [f32; <span class="number">3</span>],
+<a href=#606 id=606 data-nosnippet>606</a>}
+<a href=#607 id=607 data-nosnippet>607</a>
+<a href=#608 id=608 data-nosnippet>608</a><span class="doccomment">/// Compute the intersection polygon between a plane and an AABB
+<a href=#609 id=609 data-nosnippet>609</a>///
+<a href=#610 id=610 data-nosnippet>610</a>/// Returns vertices and indices for rendering the slice, or None if no intersection.
+<a href=#611 id=611 data-nosnippet>611</a>/// The vertices are sorted to form a convex polygon in counter-clockwise order.
+<a href=#612 id=612 data-nosnippet>612</a></span><span class="kw">pub fn </span>compute_plane_aabb_intersection(
+<a href=#613 id=613 data-nosnippet>613</a>    plane: <span class="kw-2">&amp;</span>SlicePlane,
+<a href=#614 id=614 data-nosnippet>614</a>    aabb: <span class="kw-2">&amp;</span>AABB,
+<a href=#615 id=615 data-nosnippet>615</a>) -&gt; <span class="prelude-ty">Option</span>&lt;(Vec&lt;TileVertex&gt;, Vec&lt;u16&gt;)&gt; {
+<a href=#616 id=616 data-nosnippet>616</a>    <span class="kw">let </span>plane_pos = Vec3::from(plane.position);
+<a href=#617 id=617 data-nosnippet>617</a>    <span class="kw">let </span>plane_normal = Vec3::from(plane.normal);
+<a href=#618 id=618 data-nosnippet>618</a>    <span class="kw">let </span>min = aabb.min;
+<a href=#619 id=619 data-nosnippet>619</a>    <span class="kw">let </span>max = aabb.max;
+<a href=#620 id=620 data-nosnippet>620</a>
+<a href=#621 id=621 data-nosnippet>621</a>    <span class="comment">// 12 edges of the AABB
+<a href=#622 id=622 data-nosnippet>622</a>    </span><span class="kw">let </span>edges = [
+<a href=#623 id=623 data-nosnippet>623</a>        <span class="comment">// Bottom face (y = min)
+<a href=#624 id=624 data-nosnippet>624</a>        </span>(Vec3::new(min.x, min.y, min.z), Vec3::new(max.x, min.y, min.z)),
+<a href=#625 id=625 data-nosnippet>625</a>        (Vec3::new(max.x, min.y, min.z), Vec3::new(max.x, min.y, max.z)),
+<a href=#626 id=626 data-nosnippet>626</a>        (Vec3::new(max.x, min.y, max.z), Vec3::new(min.x, min.y, max.z)),
+<a href=#627 id=627 data-nosnippet>627</a>        (Vec3::new(min.x, min.y, max.z), Vec3::new(min.x, min.y, min.z)),
+<a href=#628 id=628 data-nosnippet>628</a>        <span class="comment">// Top face (y = max)
+<a href=#629 id=629 data-nosnippet>629</a>        </span>(Vec3::new(min.x, max.y, min.z), Vec3::new(max.x, max.y, min.z)),
+<a href=#630 id=630 data-nosnippet>630</a>        (Vec3::new(max.x, max.y, min.z), Vec3::new(max.x, max.y, max.z)),
+<a href=#631 id=631 data-nosnippet>631</a>        (Vec3::new(max.x, max.y, max.z), Vec3::new(min.x, max.y, max.z)),
+<a href=#632 id=632 data-nosnippet>632</a>        (Vec3::new(min.x, max.y, max.z), Vec3::new(min.x, max.y, min.z)),
+<a href=#633 id=633 data-nosnippet>633</a>        <span class="comment">// Vertical edges
+<a href=#634 id=634 data-nosnippet>634</a>        </span>(Vec3::new(min.x, min.y, min.z), Vec3::new(min.x, max.y, min.z)),
+<a href=#635 id=635 data-nosnippet>635</a>        (Vec3::new(max.x, min.y, min.z), Vec3::new(max.x, max.y, min.z)),
+<a href=#636 id=636 data-nosnippet>636</a>        (Vec3::new(max.x, min.y, max.z), Vec3::new(max.x, max.y, max.z)),
+<a href=#637 id=637 data-nosnippet>637</a>        (Vec3::new(min.x, min.y, max.z), Vec3::new(min.x, max.y, max.z)),
+<a href=#638 id=638 data-nosnippet>638</a>    ];
 <a href=#639 id=639 data-nosnippet>639</a>
-<a href=#640 id=640 data-nosnippet>640</a>    <span class="comment">// Find intersections with each edge
-<a href=#641 id=641 data-nosnippet>641</a>    </span><span class="kw">for </span>(p0, p1) <span class="kw">in </span>edges.iter() {
-<a href=#642 id=642 data-nosnippet>642</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(t) = line_plane_intersection(<span class="kw-2">*</span>p0, <span class="kw-2">*</span>p1, plane_pos, plane_normal) {
-<a href=#643 id=643 data-nosnippet>643</a>            <span class="kw">if </span>(<span class="number">0.0</span>..=<span class="number">1.0</span>).contains(<span class="kw-2">&amp;</span>t) {
-<a href=#644 id=644 data-nosnippet>644</a>                <span class="kw">let </span>point = p0.lerp(<span class="kw-2">*</span>p1, t);
-<a href=#645 id=645 data-nosnippet>645</a>                <span class="comment">// Calculate 3D texture coordinate
-<a href=#646 id=646 data-nosnippet>646</a>                </span><span class="kw">let </span>texcoord = Vec3::new(
-<a href=#647 id=647 data-nosnippet>647</a>                    (point.x - min.x) / (max.x - min.x),
-<a href=#648 id=648 data-nosnippet>648</a>                    (point.y - min.y) / (max.y - min.y),
-<a href=#649 id=649 data-nosnippet>649</a>                    (point.z - min.z) / (max.z - min.z),
-<a href=#650 id=650 data-nosnippet>650</a>                );
-<a href=#651 id=651 data-nosnippet>651</a>                intersection_points.push((point, texcoord));
-<a href=#652 id=652 data-nosnippet>652</a>            }
-<a href=#653 id=653 data-nosnippet>653</a>        }
-<a href=#654 id=654 data-nosnippet>654</a>    }
-<a href=#655 id=655 data-nosnippet>655</a>
-<a href=#656 id=656 data-nosnippet>656</a>    <span class="comment">// Need at least 3 points for a polygon
-<a href=#657 id=657 data-nosnippet>657</a>    </span><span class="kw">if </span>intersection_points.len() &lt; <span class="number">3 </span>{
-<a href=#658 id=658 data-nosnippet>658</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
-<a href=#659 id=659 data-nosnippet>659</a>    }
-<a href=#660 id=660 data-nosnippet>660</a>
-<a href=#661 id=661 data-nosnippet>661</a>    <span class="comment">// Remove ALL duplicate points (not just consecutive ones). Compared as a fraction
-<a href=#662 id=662 data-nosnippet>662</a>    // of each axis: next to the diagonal, a thin box's opposite sides are the same.
-<a href=#663 id=663 data-nosnippet>663</a>    </span><span class="kw">const </span>TOLERANCE: f32 = <span class="number">1e-5</span>;
-<a href=#664 id=664 data-nosnippet>664</a>    <span class="kw">let </span><span class="kw-2">mut </span>unique_points = Vec::new();
-<a href=#665 id=665 data-nosnippet>665</a>    <span class="kw">for </span>point <span class="kw">in </span>intersection_points {
-<a href=#666 id=666 data-nosnippet>666</a>        <span class="kw">let </span>is_duplicate = unique_points.iter().any(|(<span class="kw">_</span>, texcoord): <span class="kw-2">&amp;</span>(Vec3, Vec3)| {
-<a href=#667 id=667 data-nosnippet>667</a>            texcoord.distance(point.<span class="number">1</span>) &lt; TOLERANCE
-<a href=#668 id=668 data-nosnippet>668</a>        });
-<a href=#669 id=669 data-nosnippet>669</a>        <span class="kw">if </span>!is_duplicate {
-<a href=#670 id=670 data-nosnippet>670</a>            unique_points.push(point);
-<a href=#671 id=671 data-nosnippet>671</a>        }
-<a href=#672 id=672 data-nosnippet>672</a>    }
-<a href=#673 id=673 data-nosnippet>673</a>
-<a href=#674 id=674 data-nosnippet>674</a>    <span class="kw">if </span>unique_points.len() &lt; <span class="number">3 </span>{
-<a href=#675 id=675 data-nosnippet>675</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
-<a href=#676 id=676 data-nosnippet>676</a>    }
-<a href=#677 id=677 data-nosnippet>677</a>
-<a href=#678 id=678 data-nosnippet>678</a>    <span class="kw">let </span>intersection_points = unique_points;
+<a href=#640 id=640 data-nosnippet>640</a>    <span class="kw">let </span><span class="kw-2">mut </span>intersection_points = Vec::new();
+<a href=#641 id=641 data-nosnippet>641</a>
+<a href=#642 id=642 data-nosnippet>642</a>    <span class="comment">// Find intersections with each edge
+<a href=#643 id=643 data-nosnippet>643</a>    </span><span class="kw">for </span>(p0, p1) <span class="kw">in </span>edges.iter() {
+<a href=#644 id=644 data-nosnippet>644</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(t) = line_plane_intersection(<span class="kw-2">*</span>p0, <span class="kw-2">*</span>p1, plane_pos, plane_normal) {
+<a href=#645 id=645 data-nosnippet>645</a>            <span class="kw">if </span>(<span class="number">0.0</span>..=<span class="number">1.0</span>).contains(<span class="kw-2">&amp;</span>t) {
+<a href=#646 id=646 data-nosnippet>646</a>                <span class="kw">let </span>point = p0.lerp(<span class="kw-2">*</span>p1, t);
+<a href=#647 id=647 data-nosnippet>647</a>                <span class="comment">// Calculate 3D texture coordinate
+<a href=#648 id=648 data-nosnippet>648</a>                </span><span class="kw">let </span>texcoord = Vec3::new(
+<a href=#649 id=649 data-nosnippet>649</a>                    (point.x - min.x) / (max.x - min.x),
+<a href=#650 id=650 data-nosnippet>650</a>                    (point.y - min.y) / (max.y - min.y),
+<a href=#651 id=651 data-nosnippet>651</a>                    (point.z - min.z) / (max.z - min.z),
+<a href=#652 id=652 data-nosnippet>652</a>                );
+<a href=#653 id=653 data-nosnippet>653</a>                intersection_points.push((point, texcoord));
+<a href=#654 id=654 data-nosnippet>654</a>            }
+<a href=#655 id=655 data-nosnippet>655</a>        }
+<a href=#656 id=656 data-nosnippet>656</a>    }
+<a href=#657 id=657 data-nosnippet>657</a>
+<a href=#658 id=658 data-nosnippet>658</a>    <span class="comment">// Need at least 3 points for a polygon
+<a href=#659 id=659 data-nosnippet>659</a>    </span><span class="kw">if </span>intersection_points.len() &lt; <span class="number">3 </span>{
+<a href=#660 id=660 data-nosnippet>660</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#661 id=661 data-nosnippet>661</a>    }
+<a href=#662 id=662 data-nosnippet>662</a>
+<a href=#663 id=663 data-nosnippet>663</a>    <span class="comment">// Remove ALL duplicate points (not just consecutive ones). Compared as a fraction
+<a href=#664 id=664 data-nosnippet>664</a>    // of each axis: next to the diagonal, a thin box's opposite sides are the same.
+<a href=#665 id=665 data-nosnippet>665</a>    </span><span class="kw">const </span>TOLERANCE: f32 = <span class="number">1e-5</span>;
+<a href=#666 id=666 data-nosnippet>666</a>    <span class="kw">let </span><span class="kw-2">mut </span>unique_points = Vec::new();
+<a href=#667 id=667 data-nosnippet>667</a>    <span class="kw">for </span>point <span class="kw">in </span>intersection_points {
+<a href=#668 id=668 data-nosnippet>668</a>        <span class="kw">let </span>is_duplicate = unique_points.iter().any(|(<span class="kw">_</span>, texcoord): <span class="kw-2">&amp;</span>(Vec3, Vec3)| {
+<a href=#669 id=669 data-nosnippet>669</a>            texcoord.distance(point.<span class="number">1</span>) &lt; TOLERANCE
+<a href=#670 id=670 data-nosnippet>670</a>        });
+<a href=#671 id=671 data-nosnippet>671</a>        <span class="kw">if </span>!is_duplicate {
+<a href=#672 id=672 data-nosnippet>672</a>            unique_points.push(point);
+<a href=#673 id=673 data-nosnippet>673</a>        }
+<a href=#674 id=674 data-nosnippet>674</a>    }
+<a href=#675 id=675 data-nosnippet>675</a>
+<a href=#676 id=676 data-nosnippet>676</a>    <span class="kw">if </span>unique_points.len() &lt; <span class="number">3 </span>{
+<a href=#677 id=677 data-nosnippet>677</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#678 id=678 data-nosnippet>678</a>    }
 <a href=#679 id=679 data-nosnippet>679</a>
-<a href=#680 id=680 data-nosnippet>680</a>    <span class="comment">// Sort points to form a convex polygon
-<a href=#681 id=681 data-nosnippet>681</a>    </span><span class="kw">let </span>sorted_points = sort_points_on_plane(<span class="kw-2">&amp;</span>intersection_points, plane_normal);
-<a href=#682 id=682 data-nosnippet>682</a>
-<a href=#683 id=683 data-nosnippet>683</a>    <span class="comment">// Convert to vertices
-<a href=#684 id=684 data-nosnippet>684</a>    </span><span class="kw">let </span>vertices: Vec&lt;TileVertex&gt; = sorted_points
-<a href=#685 id=685 data-nosnippet>685</a>        .iter()
-<a href=#686 id=686 data-nosnippet>686</a>        .map(|(pos, tex)| TileVertex {
-<a href=#687 id=687 data-nosnippet>687</a>            position: [pos.x, pos.y, pos.z],
-<a href=#688 id=688 data-nosnippet>688</a>            texcoord: [tex.x, tex.y, tex.z],
-<a href=#689 id=689 data-nosnippet>689</a>        })
-<a href=#690 id=690 data-nosnippet>690</a>        .collect();
-<a href=#691 id=691 data-nosnippet>691</a>
-<a href=#692 id=692 data-nosnippet>692</a>    <span class="comment">// Generate indices as a triangle fan (0,1,2, 0,2,3, 0,3,4, ...)
-<a href=#693 id=693 data-nosnippet>693</a>    </span><span class="kw">let </span><span class="kw-2">mut </span>indices = Vec::new();
-<a href=#694 id=694 data-nosnippet>694</a>    <span class="kw">for </span>i <span class="kw">in </span><span class="number">1</span>..(vertices.len() - <span class="number">1</span>) {
-<a href=#695 id=695 data-nosnippet>695</a>        indices.push(<span class="number">0</span>);
-<a href=#696 id=696 data-nosnippet>696</a>        indices.push(i <span class="kw">as </span>u16);
-<a href=#697 id=697 data-nosnippet>697</a>        indices.push((i + <span class="number">1</span>) <span class="kw">as </span>u16);
-<a href=#698 id=698 data-nosnippet>698</a>    }
-<a href=#699 id=699 data-nosnippet>699</a>
-<a href=#700 id=700 data-nosnippet>700</a>    <span class="prelude-val">Some</span>((vertices, indices))
-<a href=#701 id=701 data-nosnippet>701</a>}
-<a href=#702 id=702 data-nosnippet>702</a>
-<a href=#703 id=703 data-nosnippet>703</a><span class="doccomment">/// Find the intersection point of a line segment with a plane
-<a href=#704 id=704 data-nosnippet>704</a>///
-<a href=#705 id=705 data-nosnippet>705</a>/// Returns t value where intersection = p0 + t * (p1 - p0)
-<a href=#706 id=706 data-nosnippet>706</a></span><span class="kw">fn </span>line_plane_intersection(p0: Vec3, p1: Vec3, plane_pos: Vec3, plane_normal: Vec3) -&gt; <span class="prelude-ty">Option</span>&lt;f32&gt; {
-<a href=#707 id=707 data-nosnippet>707</a>    <span class="kw">let </span>ray_dir = p1 - p0;
-<a href=#708 id=708 data-nosnippet>708</a>    <span class="kw">let </span>denom = plane_normal.dot(ray_dir);
-<a href=#709 id=709 data-nosnippet>709</a>
-<a href=#710 id=710 data-nosnippet>710</a>    <span class="comment">// Line is parallel to plane, whatever the length of either vector
-<a href=#711 id=711 data-nosnippet>711</a>    </span><span class="kw">if </span>denom.abs() &lt;= <span class="number">1e-6 </span>* ray_dir.length() * plane_normal.length() {
-<a href=#712 id=712 data-nosnippet>712</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
-<a href=#713 id=713 data-nosnippet>713</a>    }
-<a href=#714 id=714 data-nosnippet>714</a>
-<a href=#715 id=715 data-nosnippet>715</a>    <span class="kw">let </span>t = plane_normal.dot(plane_pos - p0) / denom;
-<a href=#716 id=716 data-nosnippet>716</a>    <span class="prelude-val">Some</span>(t)
-<a href=#717 id=717 data-nosnippet>717</a>}
-<a href=#718 id=718 data-nosnippet>718</a>
-<a href=#719 id=719 data-nosnippet>719</a><span class="doccomment">/// Sort points to form a convex polygon in counter-clockwise order
-<a href=#720 id=720 data-nosnippet>720</a></span><span class="kw">fn </span>sort_points_on_plane(points: <span class="kw-2">&amp;</span>[(Vec3, Vec3)], plane_normal: Vec3) -&gt; Vec&lt;(Vec3, Vec3)&gt; {
-<a href=#721 id=721 data-nosnippet>721</a>    <span class="kw">if </span>points.is_empty() {
-<a href=#722 id=722 data-nosnippet>722</a>        <span class="kw">return </span>Vec::new();
-<a href=#723 id=723 data-nosnippet>723</a>    }
-<a href=#724 id=724 data-nosnippet>724</a>
-<a href=#725 id=725 data-nosnippet>725</a>    <span class="comment">// Find centroid
-<a href=#726 id=726 data-nosnippet>726</a>    </span><span class="kw">let </span>centroid = points.iter().map(|(p, <span class="kw">_</span>)| <span class="kw-2">*</span>p).sum::&lt;Vec3&gt;() / points.len() <span class="kw">as </span>f32;
-<a href=#727 id=727 data-nosnippet>727</a>
-<a href=#728 id=728 data-nosnippet>728</a>    <span class="comment">// Create a coordinate system on the plane
-<a href=#729 id=729 data-nosnippet>729</a>    </span><span class="kw">let </span>up = <span class="kw">if </span>plane_normal.y.abs() &lt; <span class="number">0.9 </span>{
-<a href=#730 id=730 data-nosnippet>730</a>        Vec3::Y
-<a href=#731 id=731 data-nosnippet>731</a>    } <span class="kw">else </span>{
-<a href=#732 id=732 data-nosnippet>732</a>        Vec3::X
-<a href=#733 id=733 data-nosnippet>733</a>    };
-<a href=#734 id=734 data-nosnippet>734</a>
-<a href=#735 id=735 data-nosnippet>735</a>    <span class="kw">let </span>tangent_unnormalized = plane_normal.cross(up);
-<a href=#736 id=736 data-nosnippet>736</a>    <span class="kw">let </span>tangent = <span class="kw">if </span>tangent_unnormalized.length() &gt; <span class="number">1e-6 </span>{
-<a href=#737 id=737 data-nosnippet>737</a>        tangent_unnormalized.normalize()
-<a href=#738 id=738 data-nosnippet>738</a>    } <span class="kw">else </span>{
-<a href=#739 id=739 data-nosnippet>739</a>        <span class="comment">// Fallback if cross product is too small
-<a href=#740 id=740 data-nosnippet>740</a>        </span>Vec3::X
-<a href=#741 id=741 data-nosnippet>741</a>    };
-<a href=#742 id=742 data-nosnippet>742</a>
-<a href=#743 id=743 data-nosnippet>743</a>    <span class="kw">let </span>bitangent_unnormalized = plane_normal.cross(tangent);
-<a href=#744 id=744 data-nosnippet>744</a>    <span class="kw">let </span>bitangent = <span class="kw">if </span>bitangent_unnormalized.length() &gt; <span class="number">1e-6 </span>{
-<a href=#745 id=745 data-nosnippet>745</a>        bitangent_unnormalized.normalize()
-<a href=#746 id=746 data-nosnippet>746</a>    } <span class="kw">else </span>{
-<a href=#747 id=747 data-nosnippet>747</a>        Vec3::Y
-<a href=#748 id=748 data-nosnippet>748</a>    };
-<a href=#749 id=749 data-nosnippet>749</a>
-<a href=#750 id=750 data-nosnippet>750</a>    <span class="comment">// Sort by angle around centroid
-<a href=#751 id=751 data-nosnippet>751</a>    </span><span class="kw">let </span><span class="kw-2">mut </span>sorted = points.to_vec();
-<a href=#752 id=752 data-nosnippet>752</a>    sorted.sort_by(|(a, <span class="kw">_</span>), (b, <span class="kw">_</span>)| {
-<a href=#753 id=753 data-nosnippet>753</a>        <span class="kw">let </span>va = <span class="kw-2">*</span>a - centroid;
-<a href=#754 id=754 data-nosnippet>754</a>        <span class="kw">let </span>vb = <span class="kw-2">*</span>b - centroid;
-<a href=#755 id=755 data-nosnippet>755</a>
-<a href=#756 id=756 data-nosnippet>756</a>        <span class="kw">let </span>angle_a = va.dot(tangent).atan2(va.dot(bitangent));
-<a href=#757 id=757 data-nosnippet>757</a>        <span class="kw">let </span>angle_b = vb.dot(tangent).atan2(vb.dot(bitangent));
-<a href=#758 id=758 data-nosnippet>758</a>
-<a href=#759 id=759 data-nosnippet>759</a>        <span class="comment">// Handle NaN safely
-<a href=#760 id=760 data-nosnippet>760</a>        </span>angle_a.partial_cmp(<span class="kw-2">&amp;</span>angle_b).unwrap_or(std::cmp::Ordering::Equal)
-<a href=#761 id=761 data-nosnippet>761</a>    });
-<a href=#762 id=762 data-nosnippet>762</a>
-<a href=#763 id=763 data-nosnippet>763</a>    sorted
-<a href=#764 id=764 data-nosnippet>764</a>}
-<a href=#765 id=765 data-nosnippet>765</a>
-<a href=#766 id=766 data-nosnippet>766</a><span class="attr">#[cfg(test)]
-<a href=#767 id=767 data-nosnippet>767</a></span><span class="kw">mod </span>tests {
-<a href=#768 id=768 data-nosnippet>768</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
-<a href=#769 id=769 data-nosnippet>769</a>
-<a href=#770 id=770 data-nosnippet>770</a>    <span class="attr">#[test]
-<a href=#771 id=771 data-nosnippet>771</a>    </span><span class="kw">fn </span>clip_planes_are_the_same_in_volume_uv() {
-<a href=#772 id=772 data-nosnippet>772</a>        <span class="kw">let </span>planes = ClipPlanes::new(<span class="kw-2">&amp;</span>[
-<a href=#773 id=773 data-nosnippet>773</a>            [[<span class="number">1.0</span>, <span class="number">2.0</span>, <span class="number">3.0</span>], [<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>]], <span class="comment">// no direction, so ignored
-<a href=#774 id=774 data-nosnippet>774</a>            </span>[[<span class="number">1.0</span>, <span class="number">2.0</span>, <span class="number">3.0</span>], [<span class="number">2.0</span>, -<span class="number">1.0</span>, <span class="number">0.5</span>]],
-<a href=#775 id=775 data-nosnippet>775</a>        ]);
-<a href=#776 id=776 data-nosnippet>776</a>        <span class="macro">assert_eq!</span>(planes.len(), <span class="number">1</span>);
-<a href=#777 id=777 data-nosnippet>777</a>        <span class="kw">let </span>aabb = AABB::new(Vec3::new(-<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">2.0</span>), Vec3::new(<span class="number">4.0</span>, <span class="number">8.0</span>, <span class="number">5.0</span>));
-<a href=#778 id=778 data-nosnippet>778</a>        <span class="kw">let </span>local = Vec4::from(planes.to_array()[<span class="number">0</span>]);
-<a href=#779 id=779 data-nosnippet>779</a>        <span class="kw">let </span>uv = Vec4::from(planes.in_volume_uv(<span class="kw-2">&amp;</span>aabb)[<span class="number">0</span>]);
-<a href=#780 id=780 data-nosnippet>780</a>        <span class="kw">for </span>point <span class="kw">in </span>[Vec3::new(<span class="number">1.0</span>, <span class="number">2.0</span>, <span class="number">3.0</span>), Vec3::new(<span class="number">3.0</span>, <span class="number">1.0</span>, <span class="number">4.0</span>), Vec3::new(<span class="number">0.0</span>, <span class="number">7.0</span>, <span class="number">2.5</span>)] {
-<a href=#781 id=781 data-nosnippet>781</a>            <span class="kw">let </span>distance = local.dot(point.extend(<span class="number">1.0</span>));
-<a href=#782 id=782 data-nosnippet>782</a>            <span class="kw">let </span>in_uv = (point - aabb.min) / (aabb.max - aabb.min);
-<a href=#783 id=783 data-nosnippet>783</a>            <span class="macro">assert!</span>((distance - uv.dot(in_uv.extend(<span class="number">1.0</span>))).abs() &lt; <span class="number">1e-5</span>);
-<a href=#784 id=784 data-nosnippet>784</a>        }
-<a href=#785 id=785 data-nosnippet>785</a>        <span class="macro">assert!</span>(local.dot(Vec4::new(<span class="number">1.0</span>, <span class="number">2.0</span>, <span class="number">3.0</span>, <span class="number">1.0</span>)).abs() &lt; <span class="number">1e-6</span>);
-<a href=#786 id=786 data-nosnippet>786</a>        <span class="macro">assert!</span>(local.dot(Vec4::new(<span class="number">2.0</span>, <span class="number">2.0</span>, <span class="number">3.0</span>, <span class="number">1.0</span>)) &gt; <span class="number">0.0</span>);
-<a href=#787 id=787 data-nosnippet>787</a>    }
-<a href=#788 id=788 data-nosnippet>788</a>
-<a href=#789 id=789 data-nosnippet>789</a>    <span class="attr">#[test]
-<a href=#790 id=790 data-nosnippet>790</a>    </span><span class="kw">fn </span>slices_of_any_size_have_four_corners() {
-<a href=#791 id=791 data-nosnippet>791</a>        <span class="kw">for </span>size <span class="kw">in </span>[
-<a href=#792 id=792 data-nosnippet>792</a>            [<span class="number">1e4</span>, <span class="number">1e4</span>, <span class="number">100.0</span>], [<span class="number">1e4</span>, <span class="number">1e4</span>, <span class="number">10.0</span>], [<span class="number">1e5</span>, <span class="number">1e5</span>, <span class="number">0.1</span>], <span class="comment">// much thinner than wide
-<a href=#793 id=793 data-nosnippet>793</a>            </span>[<span class="number">1e-4</span>, <span class="number">1e-4</span>, <span class="number">1e-5</span>], [<span class="number">1e-4</span>, <span class="number">1e-4</span>, <span class="number">5e-7</span>], [<span class="number">1e-9</span>; <span class="number">3</span>], <span class="comment">// micrometers, in meters
-<a href=#794 id=794 data-nosnippet>794</a>            </span>[<span class="number">1.0</span>; <span class="number">3</span>], [<span class="number">1e6</span>; <span class="number">3</span>],
-<a href=#795 id=795 data-nosnippet>795</a>        ] {
-<a href=#796 id=796 data-nosnippet>796</a>            <span class="kw">let </span>size = Vec3::from(size);
-<a href=#797 id=797 data-nosnippet>797</a>            <span class="kw">for </span>normal <span class="kw">in </span>[Vec3::X, Vec3::Y, Vec3::Z] {
-<a href=#798 id=798 data-nosnippet>798</a>                <span class="kw">for </span>depth <span class="kw">in </span>[<span class="number">0.0</span>, <span class="number">0.5</span>, <span class="number">1.0</span>] {
-<a href=#799 id=799 data-nosnippet>799</a>                    <span class="kw">let </span>plane = SlicePlane { position: (size * depth).into(), normal: normal.into() };
-<a href=#800 id=800 data-nosnippet>800</a>                    <span class="kw">let </span>(vertices, indices) =
-<a href=#801 id=801 data-nosnippet>801</a>                        compute_plane_aabb_intersection(<span class="kw-2">&amp;</span>plane, <span class="kw-2">&amp;</span>AABB::new(Vec3::ZERO, size))
-<a href=#802 id=802 data-nosnippet>802</a>                            .unwrap_or_else(|| <span class="macro">panic!</span>(<span class="string">"no slice: {size} along {normal} at {depth}"</span>));
-<a href=#803 id=803 data-nosnippet>803</a>                    <span class="macro">assert_eq!</span>((vertices.len(), indices.len()), (<span class="number">4</span>, <span class="number">6</span>), <span class="string">"{size} along {normal} at {depth}"</span>);
-<a href=#804 id=804 data-nosnippet>804</a>                }
-<a href=#805 id=805 data-nosnippet>805</a>            }
-<a href=#806 id=806 data-nosnippet>806</a>        }
-<a href=#807 id=807 data-nosnippet>807</a>    }
-<a href=#808 id=808 data-nosnippet>808</a>
-<a href=#809 id=809 data-nosnippet>809</a>    <span class="attr">#[test]
-<a href=#810 id=810 data-nosnippet>810</a>    </span><span class="kw">fn </span>slices_through_corners_have_no_duplicates() {
-<a href=#811 id=811 data-nosnippet>811</a>        <span class="kw">let </span>count = |normal: [f32; <span class="number">3</span>]| {
-<a href=#812 id=812 data-nosnippet>812</a>            <span class="kw">let </span>plane = SlicePlane { position: [<span class="number">0.5</span>; <span class="number">3</span>], normal };
-<a href=#813 id=813 data-nosnippet>813</a>            compute_plane_aabb_intersection(<span class="kw-2">&amp;</span>plane, <span class="kw-2">&amp;</span>AABB::new(Vec3::ZERO, Vec3::ONE)).unwrap().<span class="number">0</span>.len()
-<a href=#814 id=814 data-nosnippet>814</a>        };
-<a href=#815 id=815 data-nosnippet>815</a>        <span class="macro">assert_eq!</span>(count([<span class="number">1.0</span>, <span class="number">1.0</span>, <span class="number">0.0</span>]), <span class="number">4</span>); <span class="comment">// along two edges
-<a href=#816 id=816 data-nosnippet>816</a>        </span><span class="macro">assert_eq!</span>(count([<span class="number">1.0</span>, <span class="number">1.0</span>, <span class="number">1.0</span>]), <span class="number">6</span>);
-<a href=#817 id=817 data-nosnippet>817</a>        <span class="macro">assert_eq!</span>(count([<span class="number">1.0</span>, <span class="number">1.0</span>, <span class="number">2.0</span>]), <span class="number">4</span>); <span class="comment">// through two corners
-<a href=#818 id=818 data-nosnippet>818</a>    </span>}
-<a href=#819 id=819 data-nosnippet>819</a>
-<a href=#820 id=820 data-nosnippet>820</a>    <span class="attr">#[test]
-<a href=#821 id=821 data-nosnippet>821</a>    </span><span class="kw">fn </span>extra_clip_planes_are_ignored() {
-<a href=#822 id=822 data-nosnippet>822</a>        <span class="macro">assert_eq!</span>(ClipPlanes::new(<span class="kw-2">&amp;</span>[[[<span class="number">0.0</span>; <span class="number">3</span>], [<span class="number">1.0</span>; <span class="number">3</span>]]; <span class="number">12</span>]).len(), MAX_CLIP_PLANES);
-<a href=#823 id=823 data-nosnippet>823</a>    }
-<a href=#824 id=824 data-nosnippet>824</a>}
+<a href=#680 id=680 data-nosnippet>680</a>    <span class="kw">let </span>intersection_points = unique_points;
+<a href=#681 id=681 data-nosnippet>681</a>
+<a href=#682 id=682 data-nosnippet>682</a>    <span class="comment">// Sort points to form a convex polygon
+<a href=#683 id=683 data-nosnippet>683</a>    </span><span class="kw">let </span>sorted_points = sort_points_on_plane(<span class="kw-2">&amp;</span>intersection_points, plane_normal);
+<a href=#684 id=684 data-nosnippet>684</a>
+<a href=#685 id=685 data-nosnippet>685</a>    <span class="comment">// Convert to vertices
+<a href=#686 id=686 data-nosnippet>686</a>    </span><span class="kw">let </span>vertices: Vec&lt;TileVertex&gt; = sorted_points
+<a href=#687 id=687 data-nosnippet>687</a>        .iter()
+<a href=#688 id=688 data-nosnippet>688</a>        .map(|(pos, tex)| TileVertex {
+<a href=#689 id=689 data-nosnippet>689</a>            position: [pos.x, pos.y, pos.z],
+<a href=#690 id=690 data-nosnippet>690</a>            texcoord: [tex.x, tex.y, tex.z],
+<a href=#691 id=691 data-nosnippet>691</a>        })
+<a href=#692 id=692 data-nosnippet>692</a>        .collect();
+<a href=#693 id=693 data-nosnippet>693</a>
+<a href=#694 id=694 data-nosnippet>694</a>    <span class="comment">// Generate indices as a triangle fan (0,1,2, 0,2,3, 0,3,4, ...)
+<a href=#695 id=695 data-nosnippet>695</a>    </span><span class="kw">let </span><span class="kw-2">mut </span>indices = Vec::new();
+<a href=#696 id=696 data-nosnippet>696</a>    <span class="kw">for </span>i <span class="kw">in </span><span class="number">1</span>..(vertices.len() - <span class="number">1</span>) {
+<a href=#697 id=697 data-nosnippet>697</a>        indices.push(<span class="number">0</span>);
+<a href=#698 id=698 data-nosnippet>698</a>        indices.push(i <span class="kw">as </span>u16);
+<a href=#699 id=699 data-nosnippet>699</a>        indices.push((i + <span class="number">1</span>) <span class="kw">as </span>u16);
+<a href=#700 id=700 data-nosnippet>700</a>    }
+<a href=#701 id=701 data-nosnippet>701</a>
+<a href=#702 id=702 data-nosnippet>702</a>    <span class="prelude-val">Some</span>((vertices, indices))
+<a href=#703 id=703 data-nosnippet>703</a>}
+<a href=#704 id=704 data-nosnippet>704</a>
+<a href=#705 id=705 data-nosnippet>705</a><span class="doccomment">/// Find the intersection point of a line segment with a plane
+<a href=#706 id=706 data-nosnippet>706</a>///
+<a href=#707 id=707 data-nosnippet>707</a>/// Returns t value where intersection = p0 + t * (p1 - p0)
+<a href=#708 id=708 data-nosnippet>708</a></span><span class="kw">fn </span>line_plane_intersection(p0: Vec3, p1: Vec3, plane_pos: Vec3, plane_normal: Vec3) -&gt; <span class="prelude-ty">Option</span>&lt;f32&gt; {
+<a href=#709 id=709 data-nosnippet>709</a>    <span class="kw">let </span>ray_dir = p1 - p0;
+<a href=#710 id=710 data-nosnippet>710</a>    <span class="kw">let </span>denom = plane_normal.dot(ray_dir);
+<a href=#711 id=711 data-nosnippet>711</a>
+<a href=#712 id=712 data-nosnippet>712</a>    <span class="comment">// Line is parallel to plane, whatever the length of either vector
+<a href=#713 id=713 data-nosnippet>713</a>    </span><span class="kw">if </span>denom.abs() &lt;= <span class="number">1e-6 </span>* ray_dir.length() * plane_normal.length() {
+<a href=#714 id=714 data-nosnippet>714</a>        <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#715 id=715 data-nosnippet>715</a>    }
+<a href=#716 id=716 data-nosnippet>716</a>
+<a href=#717 id=717 data-nosnippet>717</a>    <span class="kw">let </span>t = plane_normal.dot(plane_pos - p0) / denom;
+<a href=#718 id=718 data-nosnippet>718</a>    <span class="prelude-val">Some</span>(t)
+<a href=#719 id=719 data-nosnippet>719</a>}
+<a href=#720 id=720 data-nosnippet>720</a>
+<a href=#721 id=721 data-nosnippet>721</a><span class="doccomment">/// Sort points to form a convex polygon in counter-clockwise order
+<a href=#722 id=722 data-nosnippet>722</a></span><span class="kw">fn </span>sort_points_on_plane(points: <span class="kw-2">&amp;</span>[(Vec3, Vec3)], plane_normal: Vec3) -&gt; Vec&lt;(Vec3, Vec3)&gt; {
+<a href=#723 id=723 data-nosnippet>723</a>    <span class="kw">if </span>points.is_empty() {
+<a href=#724 id=724 data-nosnippet>724</a>        <span class="kw">return </span>Vec::new();
+<a href=#725 id=725 data-nosnippet>725</a>    }
+<a href=#726 id=726 data-nosnippet>726</a>
+<a href=#727 id=727 data-nosnippet>727</a>    <span class="comment">// Find centroid
+<a href=#728 id=728 data-nosnippet>728</a>    </span><span class="kw">let </span>centroid = points.iter().map(|(p, <span class="kw">_</span>)| <span class="kw-2">*</span>p).sum::&lt;Vec3&gt;() / points.len() <span class="kw">as </span>f32;
+<a href=#729 id=729 data-nosnippet>729</a>
+<a href=#730 id=730 data-nosnippet>730</a>    <span class="comment">// Create a coordinate system on the plane
+<a href=#731 id=731 data-nosnippet>731</a>    </span><span class="kw">let </span>up = <span class="kw">if </span>plane_normal.y.abs() &lt; <span class="number">0.9 </span>{
+<a href=#732 id=732 data-nosnippet>732</a>        Vec3::Y
+<a href=#733 id=733 data-nosnippet>733</a>    } <span class="kw">else </span>{
+<a href=#734 id=734 data-nosnippet>734</a>        Vec3::X
+<a href=#735 id=735 data-nosnippet>735</a>    };
+<a href=#736 id=736 data-nosnippet>736</a>
+<a href=#737 id=737 data-nosnippet>737</a>    <span class="kw">let </span>tangent_unnormalized = plane_normal.cross(up);
+<a href=#738 id=738 data-nosnippet>738</a>    <span class="kw">let </span>tangent = <span class="kw">if </span>tangent_unnormalized.length() &gt; <span class="number">1e-6 </span>{
+<a href=#739 id=739 data-nosnippet>739</a>        tangent_unnormalized.normalize()
+<a href=#740 id=740 data-nosnippet>740</a>    } <span class="kw">else </span>{
+<a href=#741 id=741 data-nosnippet>741</a>        <span class="comment">// Fallback if cross product is too small
+<a href=#742 id=742 data-nosnippet>742</a>        </span>Vec3::X
+<a href=#743 id=743 data-nosnippet>743</a>    };
+<a href=#744 id=744 data-nosnippet>744</a>
+<a href=#745 id=745 data-nosnippet>745</a>    <span class="kw">let </span>bitangent_unnormalized = plane_normal.cross(tangent);
+<a href=#746 id=746 data-nosnippet>746</a>    <span class="kw">let </span>bitangent = <span class="kw">if </span>bitangent_unnormalized.length() &gt; <span class="number">1e-6 </span>{
+<a href=#747 id=747 data-nosnippet>747</a>        bitangent_unnormalized.normalize()
+<a href=#748 id=748 data-nosnippet>748</a>    } <span class="kw">else </span>{
+<a href=#749 id=749 data-nosnippet>749</a>        Vec3::Y
+<a href=#750 id=750 data-nosnippet>750</a>    };
+<a href=#751 id=751 data-nosnippet>751</a>
+<a href=#752 id=752 data-nosnippet>752</a>    <span class="comment">// Sort by angle around centroid
+<a href=#753 id=753 data-nosnippet>753</a>    </span><span class="kw">let </span><span class="kw-2">mut </span>sorted = points.to_vec();
+<a href=#754 id=754 data-nosnippet>754</a>    sorted.sort_by(|(a, <span class="kw">_</span>), (b, <span class="kw">_</span>)| {
+<a href=#755 id=755 data-nosnippet>755</a>        <span class="kw">let </span>va = <span class="kw-2">*</span>a - centroid;
+<a href=#756 id=756 data-nosnippet>756</a>        <span class="kw">let </span>vb = <span class="kw-2">*</span>b - centroid;
+<a href=#757 id=757 data-nosnippet>757</a>
+<a href=#758 id=758 data-nosnippet>758</a>        <span class="kw">let </span>angle_a = va.dot(tangent).atan2(va.dot(bitangent));
+<a href=#759 id=759 data-nosnippet>759</a>        <span class="kw">let </span>angle_b = vb.dot(tangent).atan2(vb.dot(bitangent));
+<a href=#760 id=760 data-nosnippet>760</a>
+<a href=#761 id=761 data-nosnippet>761</a>        <span class="comment">// Handle NaN safely
+<a href=#762 id=762 data-nosnippet>762</a>        </span>angle_a.partial_cmp(<span class="kw-2">&amp;</span>angle_b).unwrap_or(std::cmp::Ordering::Equal)
+<a href=#763 id=763 data-nosnippet>763</a>    });
+<a href=#764 id=764 data-nosnippet>764</a>
+<a href=#765 id=765 data-nosnippet>765</a>    sorted
+<a href=#766 id=766 data-nosnippet>766</a>}
+<a href=#767 id=767 data-nosnippet>767</a>
+<a href=#768 id=768 data-nosnippet>768</a><span class="attr">#[cfg(test)]
+<a href=#769 id=769 data-nosnippet>769</a></span><span class="kw">mod </span>tests {
+<a href=#770 id=770 data-nosnippet>770</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
+<a href=#771 id=771 data-nosnippet>771</a>
+<a href=#772 id=772 data-nosnippet>772</a>    <span class="attr">#[test]
+<a href=#773 id=773 data-nosnippet>773</a>    </span><span class="kw">fn </span>clip_planes_are_the_same_in_volume_uv() {
+<a href=#774 id=774 data-nosnippet>774</a>        <span class="kw">let </span>planes = ClipPlanes::new(<span class="kw-2">&amp;</span>[
+<a href=#775 id=775 data-nosnippet>775</a>            [[<span class="number">1.0</span>, <span class="number">2.0</span>, <span class="number">3.0</span>], [<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>]], <span class="comment">// no direction, so ignored
+<a href=#776 id=776 data-nosnippet>776</a>            </span>[[<span class="number">1.0</span>, <span class="number">2.0</span>, <span class="number">3.0</span>], [<span class="number">2.0</span>, -<span class="number">1.0</span>, <span class="number">0.5</span>]],
+<a href=#777 id=777 data-nosnippet>777</a>        ]);
+<a href=#778 id=778 data-nosnippet>778</a>        <span class="macro">assert_eq!</span>(planes.len(), <span class="number">1</span>);
+<a href=#779 id=779 data-nosnippet>779</a>        <span class="kw">let </span>aabb = AABB::new(Vec3::new(-<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">2.0</span>), Vec3::new(<span class="number">4.0</span>, <span class="number">8.0</span>, <span class="number">5.0</span>));
+<a href=#780 id=780 data-nosnippet>780</a>        <span class="kw">let </span>local = Vec4::from(planes.to_array()[<span class="number">0</span>]);
+<a href=#781 id=781 data-nosnippet>781</a>        <span class="kw">let </span>uv = Vec4::from(planes.in_volume_uv(<span class="kw-2">&amp;</span>aabb)[<span class="number">0</span>]);
+<a href=#782 id=782 data-nosnippet>782</a>        <span class="kw">for </span>point <span class="kw">in </span>[Vec3::new(<span class="number">1.0</span>, <span class="number">2.0</span>, <span class="number">3.0</span>), Vec3::new(<span class="number">3.0</span>, <span class="number">1.0</span>, <span class="number">4.0</span>), Vec3::new(<span class="number">0.0</span>, <span class="number">7.0</span>, <span class="number">2.5</span>)] {
+<a href=#783 id=783 data-nosnippet>783</a>            <span class="kw">let </span>distance = local.dot(point.extend(<span class="number">1.0</span>));
+<a href=#784 id=784 data-nosnippet>784</a>            <span class="kw">let </span>in_uv = (point - aabb.min) / (aabb.max - aabb.min);
+<a href=#785 id=785 data-nosnippet>785</a>            <span class="macro">assert!</span>((distance - uv.dot(in_uv.extend(<span class="number">1.0</span>))).abs() &lt; <span class="number">1e-5</span>);
+<a href=#786 id=786 data-nosnippet>786</a>        }
+<a href=#787 id=787 data-nosnippet>787</a>        <span class="macro">assert!</span>(local.dot(Vec4::new(<span class="number">1.0</span>, <span class="number">2.0</span>, <span class="number">3.0</span>, <span class="number">1.0</span>)).abs() &lt; <span class="number">1e-6</span>);
+<a href=#788 id=788 data-nosnippet>788</a>        <span class="macro">assert!</span>(local.dot(Vec4::new(<span class="number">2.0</span>, <span class="number">2.0</span>, <span class="number">3.0</span>, <span class="number">1.0</span>)) &gt; <span class="number">0.0</span>);
+<a href=#789 id=789 data-nosnippet>789</a>    }
+<a href=#790 id=790 data-nosnippet>790</a>
+<a href=#791 id=791 data-nosnippet>791</a>    <span class="attr">#[test]
+<a href=#792 id=792 data-nosnippet>792</a>    </span><span class="kw">fn </span>slices_of_any_size_have_four_corners() {
+<a href=#793 id=793 data-nosnippet>793</a>        <span class="kw">for </span>size <span class="kw">in </span>[
+<a href=#794 id=794 data-nosnippet>794</a>            [<span class="number">1e4</span>, <span class="number">1e4</span>, <span class="number">100.0</span>], [<span class="number">1e4</span>, <span class="number">1e4</span>, <span class="number">10.0</span>], [<span class="number">1e5</span>, <span class="number">1e5</span>, <span class="number">0.1</span>], <span class="comment">// much thinner than wide
+<a href=#795 id=795 data-nosnippet>795</a>            </span>[<span class="number">1e-4</span>, <span class="number">1e-4</span>, <span class="number">1e-5</span>], [<span class="number">1e-4</span>, <span class="number">1e-4</span>, <span class="number">5e-7</span>], [<span class="number">1e-9</span>; <span class="number">3</span>], <span class="comment">// micrometers, in meters
+<a href=#796 id=796 data-nosnippet>796</a>            </span>[<span class="number">1.0</span>; <span class="number">3</span>], [<span class="number">1e6</span>; <span class="number">3</span>],
+<a href=#797 id=797 data-nosnippet>797</a>        ] {
+<a href=#798 id=798 data-nosnippet>798</a>            <span class="kw">let </span>size = Vec3::from(size);
+<a href=#799 id=799 data-nosnippet>799</a>            <span class="kw">for </span>normal <span class="kw">in </span>[Vec3::X, Vec3::Y, Vec3::Z] {
+<a href=#800 id=800 data-nosnippet>800</a>                <span class="kw">for </span>depth <span class="kw">in </span>[<span class="number">0.0</span>, <span class="number">0.5</span>, <span class="number">1.0</span>] {
+<a href=#801 id=801 data-nosnippet>801</a>                    <span class="kw">let </span>plane = SlicePlane { position: (size * depth).into(), normal: normal.into() };
+<a href=#802 id=802 data-nosnippet>802</a>                    <span class="kw">let </span>(vertices, indices) =
+<a href=#803 id=803 data-nosnippet>803</a>                        compute_plane_aabb_intersection(<span class="kw-2">&amp;</span>plane, <span class="kw-2">&amp;</span>AABB::new(Vec3::ZERO, size))
+<a href=#804 id=804 data-nosnippet>804</a>                            .unwrap_or_else(|| <span class="macro">panic!</span>(<span class="string">"no slice: {size} along {normal} at {depth}"</span>));
+<a href=#805 id=805 data-nosnippet>805</a>                    <span class="macro">assert_eq!</span>((vertices.len(), indices.len()), (<span class="number">4</span>, <span class="number">6</span>), <span class="string">"{size} along {normal} at {depth}"</span>);
+<a href=#806 id=806 data-nosnippet>806</a>                }
+<a href=#807 id=807 data-nosnippet>807</a>            }
+<a href=#808 id=808 data-nosnippet>808</a>        }
+<a href=#809 id=809 data-nosnippet>809</a>    }
+<a href=#810 id=810 data-nosnippet>810</a>
+<a href=#811 id=811 data-nosnippet>811</a>    <span class="attr">#[test]
+<a href=#812 id=812 data-nosnippet>812</a>    </span><span class="kw">fn </span>slices_through_corners_have_no_duplicates() {
+<a href=#813 id=813 data-nosnippet>813</a>        <span class="kw">let </span>count = |normal: [f32; <span class="number">3</span>]| {
+<a href=#814 id=814 data-nosnippet>814</a>            <span class="kw">let </span>plane = SlicePlane { position: [<span class="number">0.5</span>; <span class="number">3</span>], normal };
+<a href=#815 id=815 data-nosnippet>815</a>            compute_plane_aabb_intersection(<span class="kw-2">&amp;</span>plane, <span class="kw-2">&amp;</span>AABB::new(Vec3::ZERO, Vec3::ONE)).unwrap().<span class="number">0</span>.len()
+<a href=#816 id=816 data-nosnippet>816</a>        };
+<a href=#817 id=817 data-nosnippet>817</a>        <span class="macro">assert_eq!</span>(count([<span class="number">1.0</span>, <span class="number">1.0</span>, <span class="number">0.0</span>]), <span class="number">4</span>); <span class="comment">// along two edges
+<a href=#818 id=818 data-nosnippet>818</a>        </span><span class="macro">assert_eq!</span>(count([<span class="number">1.0</span>, <span class="number">1.0</span>, <span class="number">1.0</span>]), <span class="number">6</span>);
+<a href=#819 id=819 data-nosnippet>819</a>        <span class="macro">assert_eq!</span>(count([<span class="number">1.0</span>, <span class="number">1.0</span>, <span class="number">2.0</span>]), <span class="number">4</span>); <span class="comment">// through two corners
+<a href=#820 id=820 data-nosnippet>820</a>    </span>}
+<a href=#821 id=821 data-nosnippet>821</a>
+<a href=#822 id=822 data-nosnippet>822</a>    <span class="attr">#[test]
+<a href=#823 id=823 data-nosnippet>823</a>    </span><span class="kw">fn </span>extra_clip_planes_are_ignored() {
+<a href=#824 id=824 data-nosnippet>824</a>        <span class="macro">assert_eq!</span>(ClipPlanes::new(<span class="kw-2">&amp;</span>[[[<span class="number">0.0</span>; <span class="number">3</span>], [<span class="number">1.0</span>; <span class="number">3</span>]]; <span class="number">12</span>]).len(), MAX_CLIP_PLANES);
+<a href=#825 id=825 data-nosnippet>825</a>    }
+<a href=#826 id=826 data-nosnippet>826</a>}
 </code></pre></div></section></main></body></html>

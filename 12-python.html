@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-67ef7ec9.js";
+            window.path_to_searchindex_js = "searchindex-bb8a17f9.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-6532de03.js"></script>
@@ -280,46 +280,45 @@ loaded, visible = image.get_stats()               # tile counts
     ...                                           # fetch + push
 image.set_chunk_data_u16(lod, t, z, y, x, array)  # numpy uint16 array
 </code></pre>
-<h2 id="volume-classes"><a class="header" href="#volume-classes">Volume classes</a></h2>
-<p>Direct volume rendering via GPU ray marching, sharing the same virtual-texture back-end as <code>Image</code>. There are five classes — one per ray-marching mode. They share an identical constructor and the common controls below; each adds the parameters relevant to its mode.</p>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>Class</th><th>Mode</th><th>Mode-specific params</th></tr>
-</thead>
-<tbody>
-<tr><td><code>bv.DirectVolume</code></td><td>Front-to-back alpha compositing (default DVR)</td><td><code>set_density_scale</code>, <code>set_early_exit_alpha</code>, <code>set_debug_mode</code>, <code>set_atlas_debug_mode</code>, <code>set_step_debug_mode</code></td></tr>
-<tr><td><code>bv.MipVolume</code></td><td>Maximum intensity projection (<code>set_attenuation &gt; 0</code> → napari-style attenuated MIP)</td><td><code>set_attenuation</code></td></tr>
-<tr><td><code>bv.MinipVolume</code></td><td>Minimum intensity projection</td><td>—</td></tr>
-<tr><td><code>bv.AverageVolume</code></td><td>Mean intensity along the ray</td><td>—</td></tr>
-<tr><td><code>bv.IsosurfaceVolume</code></td><td>First-hit isosurface with Phong shading</td><td><code>set_iso_threshold</code></td></tr>
-</tbody>
-</table>
-</div>
-<pre><code class="language-python">volume = bv.DirectVolume(
+<h2 id="volume"><a class="header" href="#volume"><code>Volume</code></a></h2>
+<p>Volume rendering via GPU ray marching, sharing the same virtual-texture back-end as <code>Image</code>.</p>
+<pre><code class="language-python">volume = bv.Volume(
     viewer,
     levels,
     max_tiles=2000,
     atlas_count=1,    # optional
 )
-viewer.add(volume)
-</code></pre>
-<p>Common controls (all five classes):</p>
-<pre><code class="language-python">volume.set_contrast(min_val, max_val)
+volume.set_contrast(min_val, max_val)
 volume.set_colormap(rgba_array)
 volume.set_relative_step_size(step)      # 1.0 = Nyquist; larger = faster, coarser
 volume.set_lod_bias(bias)
+viewer.add(volume)
 </code></pre>
-<p><code>DirectVolume</code> extras:</p>
-<pre><code class="language-python">volume.set_density_scale(scale)          # opacity multiplier per step
-volume.set_early_exit_alpha(alpha)       # terminate ray when opacity saturates
-volume.set_debug_mode(True)              # LOD tint (mode 1)
-volume.set_atlas_debug_mode(True)        # raw atlas visualization (mode 2)
-volume.set_step_debug_mode(True)         # ray-march step count heatmap (mode 3)
+<p>What it looks like is one of these, each with only the settings it uses:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Rendering</th><th>What it shows</th><th>Settings (all optional)</th></tr>
+</thead>
+<tbody>
+<tr><td><code>bv.Translucent</code></td><td>Front-to-back alpha compositing</td><td><code>density_scale</code>, <code>early_exit_alpha</code> (opacity at which rays stop), <code>debug</code></td></tr>
+<tr><td><code>bv.Mip</code></td><td>Maximum intensity projection (the default)</td><td><code>attenuation</code> (<code>&gt; 0</code>: napari-style attenuated MIP), <code>colormap_alpha</code></td></tr>
+<tr><td><code>bv.Minip</code></td><td>Minimum intensity projection</td><td><code>colormap_alpha</code></td></tr>
+<tr><td><code>bv.Average</code></td><td>Mean intensity along the ray</td><td><code>colormap_alpha</code></td></tr>
+<tr><td><code>bv.Iso</code></td><td>First-hit isosurface with Phong shading</td><td><code>threshold</code> (0–1 within the contrast limits), <code>color</code>: <code>bv.SurfaceColor.Solid(red, green, blue)</code> (default white), <code>.Colormap()</code> (by value) or <code>.ColormapAlpha()</code> (the same, with the colormap’s alpha)</td></tr>
+</tbody>
+</table>
+</div>
+<pre><code class="language-python">volume.set_rendering(bv.Translucent(density_scale=0.05))
+volume.set_rendering(bv.Mip(attenuation=0.5))
+volume.set_rendering(bv.Iso(threshold=0.3, color=bv.SurfaceColor.Solid(1.0, 0.5, 0.0)))
 </code></pre>
-<p><code>MipVolume</code> extra: <code>volume.set_attenuation(strength)</code> — <code>0</code> is plain MIP; <code>&gt; 0</code> attenuates.
-<code>IsosurfaceVolume</code> extras: <code>volume.set_iso_threshold(t)</code> — normalized 0–1 first-hit level; <code>volume.set_use_colormap(True)</code> — color the surface by its value instead of white.</p>
-<p>Stats / tile data (common to all):</p>
+<p>A solid color is taken like those of a colormap: as linear light, unless <code>set_display_colors</code> is on.</p>
+<p>Tiles stay loaded when it changes. A rendering is set as a whole: to change one setting, pass all of them again.</p>
+<p>Projections are opaque, unless <code>colormap_alpha</code> makes the colormap’s alpha count. A MIP is then drawn around what’s inside the volume.</p>
+<p><code>debug</code> shows how a translucent volume is drawn: <code>bv.VolumeDebug.LodTint</code>, <code>.Atlas</code> (the raw atlas) or <code>.Steps</code> (a heatmap of steps per ray).</p>
+<p>For segmentations there’s <code>bv.LabelVolume</code>, which has no renderings.</p>
+<p>Stats / tile data:</p>
 <pre><code class="language-python">loaded, visible = volume.get_stats()
 for lod, t, z, y, x, priority in volume.wanted_keys():
     ...

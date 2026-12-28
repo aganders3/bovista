@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["AverageVolume","DirectVolume","IsosurfaceVolume","LabelVolume","MinipVolume","MipVolume","Volume","VolumeCore"]};
+window.SIDEBAR_ITEMS = {"enum":["SurfaceColor","VolumeDebug","VolumeRendering"],"struct":["LabelVolume","Volume","VolumeCore"]};

@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-67ef7ec9.js";
+            window.path_to_searchindex_js = "searchindex-bb8a17f9.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-6532de03.js"></script>
@@ -197,12 +197,11 @@
 <tbody>
 <tr><td><code>bv.Viewer(w, h)</code></td><td><code>await Viewer.new("canvas-id")</code></td></tr>
 <tr><td><code>bv.Image(viewer, ...)</code></td><td><code>new Image(viewer, ...)</code></td></tr>
-<tr><td><code>bv.DirectVolume(viewer, ...)</code></td><td><code>new DirectVolume(viewer, ...)</code></td></tr>
-<tr><td><code>bv.MipVolume(viewer, ...)</code></td><td><code>new MipVolume(viewer, ...)</code></td></tr>
-<tr><td><code>bv.IsosurfaceVolume(viewer, ...)</code></td><td><code>new IsosurfaceVolume(viewer, ...)</code></td></tr>
+<tr><td><code>bv.Volume(viewer, ...)</code></td><td><code>new Volume(viewer, ...)</code></td></tr>
+<tr><td><code>volume.set_rendering(bv.Mip(attenuation=0.5))</code></td><td><code>volume.setRendering({ type: 'mip', attenuation: 0.5 })</code></td></tr>
 <tr><td><code>bv.LevelMetadata(...)</code></td><td><code>new LevelMetadata(...)</code></td></tr>
 <tr><td><code>viewer.add(image)</code></td><td><code>viewer.addImage(image)</code></td></tr>
-<tr><td><code>viewer.add(volume)</code></td><td><code>viewer.addDirectVolume(volume)</code></td></tr>
+<tr><td><code>viewer.add(volume)</code></td><td><code>viewer.addVolume(volume)</code></td></tr>
 <tr><td><code>viewer.add(points)</code></td><td><code>viewer.addPoints(points)</code></td></tr>
 <tr><td><code>viewer.add(lines)</code></td><td><code>viewer.addLines(lines)</code></td></tr>
 <tr><td><code>viewer.render_frame()</code></td><td><code>viewer.renderFrame()</code></td></tr>
@@ -212,8 +211,7 @@
 </table>
 </div>
 <h2 id="viewer"><a class="header" href="#viewer"><code>Viewer</code></a></h2>
-<pre><code class="language-javascript">import init, { Viewer, Image, DirectVolume, MipVolume, MinipVolume,
-               AverageVolume, IsosurfaceVolume, Points, Lines,
+<pre><code class="language-javascript">import init, { Viewer, Image, Volume, Points, Lines,
                LevelMetadata, ProjectionMode } from './bovista.js';
 
 await init();
@@ -235,10 +233,7 @@ viewer.getCameraDistance();
 
 // Scene
 viewer.addImage(image);            // returns index
-viewer.addDirectVolume(volume);    // one add* per volume mode:
-viewer.addMipVolume(volume);       //   addMipVolume / addMinipVolume /
-viewer.addAverageVolume(volume);   //   addAverageVolume / addIsosurfaceVolume
-viewer.addIsosurfaceVolume(volume);
+viewer.addVolume(volume);
 viewer.clearScene();
 viewer.visualCount();
 
@@ -289,12 +284,10 @@ image.getStats();                  // [loaded, visible]
 image.wantedKeys();                // Uint32Array [lod,t,z,y,x,prio, ...] (6 ints/key)
 image.setChunkDataU16(lod, t, z, y, x, uint16Array, zShape, yShape, xShape);
 </code></pre>
-<h2 id="volume-directvolume-mipvolume-minipvolume-averagevolume-isosurfacevolume"><a class="header" href="#volume-directvolume-mipvolume-minipvolume-averagevolume-isosurfacevolume">Volume (<code>DirectVolume</code>, <code>MipVolume</code>, <code>MinipVolume</code>, <code>AverageVolume</code>, <code>IsosurfaceVolume</code>)</a></h2>
-<p>Five classes, each constructed the same way and each exposing only the parameters that apply to it. <code>DirectVolume</code> is the default (front-to-back alpha-compositing DVR).</p>
-<pre><code class="language-javascript">const volume = new DirectVolume(viewer, levels, maxChunks, atlasCount);
-viewer.addDirectVolume(volume);
+<h2 id="volume"><a class="header" href="#volume"><code>Volume</code></a></h2>
+<pre><code class="language-javascript">const volume = new Volume(viewer, levels, maxChunks, atlasCount);
+viewer.addVolume(volume);
 
-// Shared by all five volume classes
 volume.setContrast(min, max);
 volume.setColormap(uint8Array);
 volume.setRelativeStepSize(step);   // 1.0 = Nyquist
@@ -305,17 +298,14 @@ volume.getStats();                  // [loaded, visible]
 volume.wantedKeys();                // Uint32Array [lod,t,z,y,x,prio, ...] (6 ints/key)
 volume.setChunkDataU16(lod, t, z, y, x, uint16Array, zShape, yShape, xShape);
 
-// DirectVolume extras
-volume.setDensityScale(scale);
-volume.setEarlyExitAlpha(alpha);
-volume.setDebugMode(true);          // LOD tint
-volume.setAtlasDebugMode(true);     // raw atlas
-volume.setStepDebugMode(true);      // step count heatmap
-
-// MipVolume extra:        mip.setAttenuation(attenuation);   // &gt;0 = attenuated MIP
-// IsosurfaceVolume extra: iso.setIsoThreshold(threshold);
-// MinipVolume / AverageVolume: no extras
+// What it looks like is one of these. All but `type` is optional
+volume.setRendering({ type: 'translucent', densityScale, earlyExitAlpha, debug });  // debug: 'lodTint', 'atlas' or 'steps'
+volume.setRendering({ type: 'mip', attenuation, colormapAlpha });       // the default; &gt; 0 = attenuated MIP
+volume.setRendering({ type: 'minip', colormapAlpha });
+volume.setRendering({ type: 'average', colormapAlpha });
+volume.setRendering({ type: 'iso', threshold, color });  // color: [red, green, blue], 'colormap' or 'colormapAlpha'
 </code></pre>
+<p>Tiles stay loaded when the rendering changes. It’s set as a whole, and a setting that its <code>type</code> doesn’t have is an error. In TypeScript, it’s the <code>VolumeRendering</code> type. The <a href="./12-python.html#volume">Python page</a> says what each setting does.</p>
 <h2 id="tile-loading-pull-based"><a class="header" href="#tile-loading-pull-based">Tile loading (pull-based)</a></h2>
 <p>There is no loader callback. Bovista publishes a “wanted” set every prepare/frame; the app polls it with <code>wantedKeys()</code>, fetches the tiles, and pushes data back with <code>setChunkDataU16(...)</code>. Keys are <code>(lod, t, z, y, x, priority)</code> sorted by priority (lower = more urgent, 0 = currently viewed). Cancellation is implicit: keys that leave the wanted set are no longer requested.</p>
 <pre><code class="language-javascript">const pending = new Set();
@@ -344,7 +334,7 @@ requestAnimationFrame(frame);
 <h2 id="differences-from-the-python-api"><a class="header" href="#differences-from-the-python-api">Differences from the Python API</a></h2>
 <ul>
 <li><strong>Initialization:</strong> <code>Viewer.new()</code> is async and takes a canvas element ID; Python’s <code>Viewer()</code> is sync, with a separate <code>initialize</code> call.</li>
-<li><strong><code>add*</code> methods:</strong> JS has one method per visual type (<code>addImage()</code>, <code>addDirectVolume()</code>, etc.) since wasm-bindgen can’t overload via <code>PyAny</code>; Python uses a single polymorphic <code>add()</code>.</li>
+<li><strong><code>add*</code> methods:</strong> JS has one method per visual type (<code>addImage()</code>, <code>addVolume()</code>, etc.) since wasm-bindgen can’t overload via <code>PyAny</code>; Python uses a single polymorphic <code>add()</code>.</li>
 <li><strong><code>wantedKeys()</code> return type:</strong> JS returns a flat <code>Uint32Array</code> (6 ints per key); Python returns a list of tuples. Both are sorted by priority.</li>
 <li><strong>Error handling:</strong> JS methods return <code>Result&lt;T, JsValue&gt;</code> (thrown exception); Python returns <code>PyResult&lt;T&gt;</code> (Python exception).</li>
 <li><strong><code>getStats()</code> return type:</strong> JS returns <code>number[]</code>; Python returns an <code>(int, int)</code> tuple.</li>

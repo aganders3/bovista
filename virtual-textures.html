@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-67ef7ec9.js";
+            window.path_to_searchindex_js = "searchindex-bb8a17f9.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-6532de03.js"></script>
@@ -180,7 +180,7 @@
                     <main>
                         <h1 id="virtual-textures"><a class="header" href="#virtual-textures">Virtual Textures</a></h1>
 <p>Volumetric datasets routinely dwarf VRAM — light-sheet and whole-brain imaging reach tens of terabytes, and 4D time-series go further. Bovista renders them by streaming through a <strong>virtual texture</strong>: the volume is divided into tiles at multiple LOD levels, and only the visible ones — typically tens resident out of millions virtual — ever reach the GPU. VRAM stays fixed (a bounded atlas with LRU eviction) regardless of dataset size, so terabyte-scale data renders interactively straight from remote storage (S3 / Zarr / HTTP).</p>
-<p>This back-end (<code>src/visuals/virtual_texture.rs</code>) is shared by <code>Image</code> (slice rendering) and the volume visuals (<code>DirectVolume</code>, <code>MipVolume</code>, <code>MinipVolume</code>, <code>AverageVolume</code>, <code>IsosurfaceVolume</code>). <code>Points</code>, <code>Lines</code>, and <code>Custom</code> visuals don’t use it.</p>
+<p>This back-end (<code>src/visuals/virtual_texture.rs</code>) is shared by <code>Image</code> (slice rendering) and the volume visuals (<code>Volume</code>, <code>LabelVolume</code>). <code>Points</code>, <code>Lines</code>, and <code>Custom</code> visuals don’t use it.</p>
 <h2 id="atlas-and-page-table"><a class="header" href="#atlas-and-page-table">Atlas and Page Table</a></h2>
 <p>The full volume is logically a grid of uniform tiles at each LOD, but only resident tiles live on the GPU. Two textures implement the indirection:</p>
 <ul>
@@ -222,11 +222,11 @@ while slot == ABSENT &amp;&amp; lod &lt; max_lod {
 </code></pre>
 <p>The web examples convert a GB budget into a tile count (<code>floor(budgetBytes * 0.8 / tileVram)</code>).</p>
 <h2 id="debug-modes"><a class="header" href="#debug-modes">Debug Modes</a></h2>
-<p>Both <code>Image</code> and the volume visuals support debug visualizations:</p>
+<p><code>Image</code> has the first of these, with <code>set_debug_mode(true)</code>. A translucent <code>Volume</code> has all of them, as the <code>debug</code> setting of its rendering:</p>
 <ul>
-<li><strong>LOD tint</strong> (<code>set_debug_mode(true)</code>) — colors tiles by loaded LOD (green = finest, red = coarsest).</li>
-<li><strong>Atlas debug</strong> (<code>set_atlas_debug_mode(true)</code>, volume only) — bypasses the page table to sample the raw atlas, showing tile packing.</li>
-<li><strong>Step count heatmap</strong> (<code>set_step_debug_mode(true)</code>, volume only) — colors pixels by ray-march step count.</li>
+<li><strong>LOD tint</strong> (<code>VolumeDebug::LodTint</code>) — colors tiles by loaded LOD (green = finest, red = coarsest).</li>
+<li><strong>Atlas debug</strong> (<code>VolumeDebug::Atlas</code>) — bypasses the page table to sample the raw atlas, showing tile packing.</li>
+<li><strong>Step count heatmap</strong> (<code>VolumeDebug::Steps</code>) — colors pixels by ray-march step count.</li>
 </ul>
 <h2 id="summary"><a class="header" href="#summary">Summary</a></h2>
 <div class="table-wrapper">
