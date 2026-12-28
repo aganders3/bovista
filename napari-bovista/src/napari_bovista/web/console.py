@@ -140,6 +140,9 @@ class Console:
         self._shell.restore_sys_module_state()
         _Shell.clear_instance()
 
+    def set_viewer(self, viewer: ViewerModel) -> None:
+        self._shell.viewer = self._shell.user_ns['viewer'] = viewer
+
     def receive(self, message: dict[str, Any]) -> None:
         getattr(self, '_receive_' + message['type'].removeprefix('console_'))(message)
 

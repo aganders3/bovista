@@ -38,6 +38,11 @@ uvx --python 3.12 --find-links https://github.com/aganders3/bovista/releases/exp
   --from 'napari-bovista[web]' python -m napari_bovista.web [files...]
 ```
 
+It also runs a script that makes a `napari.Viewer`, like
+[everything.py](https://github.com/napari/napari/blob/main/examples/everything.py) from napari's
+gallery: give the file or its URL as the only one. There's no window, so scripts that add
+widgets to it fail. With `--console`, the page has a box to run a script from a URL too.
+
 Pushing a tag that starts with `v` makes a release (`.github/workflows/wheels.yml`). To build it
 yourself:
 
@@ -85,6 +90,9 @@ Code runs in the viewer's thread, so nothing else happens until it's done, but i
 stopped, from the page or with Ctrl+C in the terminal. `viewer` is a `ViewerModel`: it has no
 `window` or `screenshot`. A program that already runs in IPython or Jupyter can't have the
 console in the page too.
+
+The page then also has a box for the URL of a script, whose viewer replaces the one shown. A
+link to a file on GitHub will do. It runs like code in the console, so only use scripts you trust.
 
 Each camera move makes a trip to Python and back, which would be felt over a slow
 connection. Qt is still needed, to draw text and handle events.

@@ -20,6 +20,12 @@ export function send(message: Record<string, unknown>) {
 export const command = (name: string, args: Record<string, unknown> = {}) =>
   send({ type: 'command', name, arguments: args });
 
+/** Python runs it and shows its viewer instead, for which the page starts again. */
+export function runScript(url: string) {
+  setStore({ script: { isRunning: true } });
+  send({ type: 'run_script', url });
+}
+
 function fail(error: unknown) {
   console.error(error);
   // the stack begins with the message, but not in Safari
@@ -137,6 +143,12 @@ function onMessage(message: Record<string, any>) {
       show(rest.message);
       break;
     }
+    case 'script_failed':
+      setStore({ script: { isRunning: false, error: rest.message } });
+      break;
+    case 'reload':
+      location.reload();
+      break;
     case 'replaced':
       hasStopped = true;
       stop('napari is open in another page', 'It can only be in one at a time.');

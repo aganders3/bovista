@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "napari-bovista"
-version = "0.1.0.dev0"
+version = "0.1.0.dev1"
 description = "Experimental bovista (WebGPU) rendering backend for napari"
 readme = "README.md"
 requires-python = ">=3.11"

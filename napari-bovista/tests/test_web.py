@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import napari
 import numpy as np
 import pytest
 from napari.components import ViewerModel
@@ -513,6 +514,33 @@ def server(qtbot, monkeypatch, tmp_path):
     server.close()
 
 
+def test_script(qtbot, tmp_path):
+    from napari_bovista.web.script import run_script
+
+    original = napari.Viewer
+    (tmp_path / 'helper.py').write_text('NAME = "from a script"')
+    script = tmp_path / 'script.py'
+    script.write_text(
+        'import napari, numpy as np\n'
+        'from helper import NAME\n'
+        'viewer, layer = napari.imshow(np.zeros((4, 5, 6)), name=NAME, ndisplay=3)\n'
+        'assert napari.current_viewer() is viewer\n'
+        'if __name__ == "__main__":\n'
+        '    napari.run()\n'
+    )
+    viewer = run_script(str(script))
+    assert [layer.name for layer in viewer.layers] == ['from a script']
+    assert viewer.dims.ndisplay == 3
+    assert napari.Viewer is original
+
+    script.write_text('import napari\nnapari.Viewer().window.add_dock_widget(None)')
+    with pytest.raises(RuntimeError, match='no napari window'):
+        run_script(str(script))
+    script.write_text('')
+    with pytest.raises(ValueError, match="didn't make"):
+        run_script(str(script))
+
+
 def in_a_browser(qtbot, browse):
     """Run a coroutine function while Qt's event loop runs too."""
     import asyncio
@@ -716,12 +744,81 @@ def test_console_completes(console):
     }
 
 
+@pytest.fixture
+def website(tmp_path):
+    """Serves the files in the folder it returns, at its address."""
+    import functools
+    import threading
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+    folder = tmp_path / 'website'
+    folder.mkdir()
+    website = ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(SimpleHTTPRequestHandler, directory=folder))
+    threading.Thread(target=website.serve_forever, daemon=True).start()
+    yield folder, f'http://127.0.0.1:{website.server_port}'
+    website.shutdown()
+    website.server_close()
+
+
+def test_script_from_the_page(qtbot, server, website):
+    from napari_bovista.web import server as module
+
+    folder, address = website
+    (folder / 'good.py').write_text('import napari; napari.Viewer(title="new"); raise SystemExit')
+    (folder / 'bad.py').write_text('1 / 0')
+    (folder / 'page.html').write_text('<p>')
+    other = module.serve(server.viewer, port=0, console=True)
+    sent = []
+    other._send = lambda socket, message: sent.append(message)
+
+    def run(name):
+        sent.clear()
+        other._on_message(other._socket, {'type': 'run_script', 'url': f'{address}/{name}'})
+        qtbot.waitUntil(lambda: not other._is_running_script)
+        return sent[-1]
+
+    try:
+        other._on_message(object(), {'type': 'hello', **SIZE})
+        assert 'division by zero' in run('bad.py')['message']
+        assert 'web page' in run('page.html')['message']
+        assert '404' in run('missing.py')['message']
+        assert other.viewer is server.viewer
+        assert other.session is not None
+        assert run('good.py') == {'type': 'reload'}
+        assert other.viewer.title == 'new'
+        assert other.console._shell.user_ns['viewer'] is other.viewer
+        other._on_message(object(), {'type': 'hello', **SIZE})  # the page is back
+        assert other.session.viewer is other.viewer
+    finally:
+        other.close()
+
+
+def test_script_from_github(monkeypatch, tmp_path):
+    from napari_bovista.web import script
+
+    asked = []
+
+    def urlopen(url, timeout):
+        asked.append(url)
+        raise OSError
+
+    monkeypatch.setattr(script.urllib.request, 'urlopen', urlopen)
+    with pytest.raises(OSError):
+        script.download(' https://github.com/napari/napari/blob/main/examples/everything.py ', tmp_path)
+    assert asked == ['https://raw.githubusercontent.com/napari/napari/main/examples/everything.py']
+    with pytest.raises(ValueError, match='http'):
+        script.download('file:///etc/passwd', tmp_path)
+
+
 def test_console_only_if_asked_for(qtbot, server):
     server._on_message(object(), {'type': 'hello', **SIZE})
     sent = []
     server._send = lambda socket, message: sent.append(message)
     server._on_message(server._socket, {'type': 'console_run', 'code': 'viewer.layers.clear()'})
     assert 'no console' in sent[-1]['message']
+    server._on_message(server._socket, {'type': 'run_script', 'url': 'http://127.0.0.1/x.py'})
+    assert 'may not run scripts' in sent[-1]['message']
+    assert not server._is_running_script
     assert len(server.viewer.layers) == 1
 
 
