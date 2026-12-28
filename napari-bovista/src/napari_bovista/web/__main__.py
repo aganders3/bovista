@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import signal
+import sys
 import webbrowser
 
 
@@ -24,6 +26,14 @@ def add_sample(viewer) -> None:
     viewer.add_labels(labels, name='labels', opacity=0.4)
     viewer.add_points(centers, name='centers', size=6, face_color='cyan', shading='spherical')
     viewer.dims.set_point(0, 32)
+
+
+def report(kind: type[BaseException], error: BaseException, traceback: object) -> None:
+    """Show an error that nothing handled, rather than let PyQt end the process."""
+    from napari.utils.notifications import show_error
+
+    logging.getLogger(__name__).error('Something went wrong', exc_info=(kind, error, traceback))
+    show_error(f'{kind.__name__}: {error}')
 
 
 def main() -> None:
@@ -92,6 +102,7 @@ def main() -> None:
     timer = QTimer()  # Python only handles signals when it gets to run
     timer.timeout.connect(lambda: None)
     timer.start(200)
+    sys.excepthook = report
     app.exec_()
     server.close()
 

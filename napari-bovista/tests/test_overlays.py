@@ -346,3 +346,18 @@ def test_default_font_size_setting(viewer):
     finally:
         appearance.font_size = original
     assert np.ptp(after[1::2]) == pytest.approx(20 / original * np.ptp(before[1::2]), rel=0.2)
+
+
+@pytest.mark.parametrize('name', ['orientation', 'axes', 'crosshair', 'coordinate_grid'])
+def test_flat_data_in_3d(viewer, name):
+    """It only has two axes there too."""
+    from napari_bovista.web.commands import overlay
+
+    viewer.add_image(np.zeros((40, 60)))
+    viewer.dims.ndisplay = 3
+    if (model := overlay(viewer, name)) is None:
+        pytest.skip('not in this version of napari')
+    without = shoot(viewer)
+    viewer.cursor.position = (20, 30)
+    model.visible = True
+    assert (shoot(viewer) != without).any()

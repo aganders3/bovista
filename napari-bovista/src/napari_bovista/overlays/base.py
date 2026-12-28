@@ -146,8 +146,10 @@ class CanvasOverlay(BovistaOverlay):
                 color[3] *= 0.8
             painter.fillRect(QRectF(0, 0, w, h), qcolor(color))
         painter.translate(pad_x, pad_y)
-        self.paint(painter)
-        painter.end()
+        try:
+            self.paint(painter)
+        finally:
+            painter.end()
 
         visual = self.visuals.get(gpu, 'picture', 'Sprites')
         pixels = image_to_array(image)

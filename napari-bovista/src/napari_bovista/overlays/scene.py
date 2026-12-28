@@ -20,7 +20,6 @@ class SceneAxesOverlay(SceneOverlay):
 
     def update(self, gpu: Any) -> list[Any]:
         overlay = self.overlay
-        ndisplay = self.viewer.dims.ndisplay
         length = self.LENGTH * self.world_per_pixel
         colors = np.asarray(axes_colors(self.viewer, overlay.colored, self.background_color()), float)
         lines, line_colors, triangles, triangle_colors = [], [], [], []
@@ -45,7 +44,7 @@ class SceneAxesOverlay(SceneOverlay):
         if overlay.labels:
             labels = [self.viewer.dims.axis_labels[d] for d in self.viewer.dims.displayed[::-1]]
             visuals += self.visuals.text(
-                gpu, 'labels', np.eye(3)[:ndisplay] * 1.3 * length, labels, colors,
+                gpu, 'labels', np.eye(3)[: len(labels)] * 1.3 * length, labels, colors,
                 self.font(pixel_ratio=self.canvas.pixel_ratio),
             )
         return visuals
@@ -142,7 +141,7 @@ class CrosshairOverlay(SceneOverlay):
         lines, line_colors = [], []
         # past the edges of the canvas and of everything in the scene
         far = 2 * sum(self.canvas.size) * self.world_per_pixel
-        for axis in range(dims.ndisplay):
+        for axis in range(len(dims.displayed)):  # 2D data has no third one, also in 3D
             seen_length = np.sqrt(max(1 - back[axis] ** 2, 0))
             if seen_length < 1e-3:
                 continue  # looking along this axis

@@ -377,18 +377,12 @@ class WebServer(QtCore.QObject):
             if self._socket is not None:
                 self._send(self._socket, {'type': 'replaced'}, is_last=True)
             self._end_session()
-            self._socket = socket
-            render = message.get('render')
-            self.session = Session(
-                self.viewer, lambda m: self._send(socket, m), message, render if render in self.renders else self.render
-            )
-            self.session.set_spectators(len(self.spectators))
-            if self.console is not None:
-                self.console.send_all()
-            if not self._was_shown and not has_window(self.viewer):
-                self._was_shown = True
-                # the canvas has its real size now, but the angles may have been chosen
-                self.viewer.reset_view(reset_camera_angle=False)
+            try:
+                self._start_session(socket, message)
+            except Exception as e:  # PyQt would end the process
+                logger.exception('Could not show the viewer')
+                self._end_session()
+                self._send(socket, {'type': 'failed', 'message': str(e) or type(e).__name__}, is_last=True)
         elif socket is not self._socket:
             return
         elif message['type'] == 'closed':
@@ -406,6 +400,20 @@ class WebServer(QtCore.QObject):
             except Exception as e:
                 logger.exception('Could not handle %s', json.dumps(message))
                 self._send(socket, {'type': 'notice', 'severity': 'error', 'message': str(e) or type(e).__name__})
+
+    def _start_session(self, socket: _Socket, message: dict[str, Any]) -> None:
+        render = message.get('render')
+        self._socket = socket
+        self.session = Session(
+            self.viewer, lambda m: self._send(socket, m), message, render if render in self.renders else self.render
+        )
+        self.session.set_spectators(len(self.spectators))
+        if self.console is not None:
+            self.console.send_all()
+        if not self._was_shown and not has_window(self.viewer):
+            self._was_shown = True
+            # the canvas has its real size now, but the angles may have been chosen
+            self.viewer.reset_view(reset_camera_angle=False)
 
     def _on_spectator_message(self, socket: _Socket, message: Any) -> None:
         session = self.spectators.get(socket)
@@ -480,9 +488,12 @@ class WebServer(QtCore.QObject):
             folder.cleanup()
 
     def _end_session(self) -> None:
-        if self.session is not None:
-            self.session.close()
-        self.session = self._socket = None
+        session, self.session, self._socket = self.session, None, None
+        if session is not None:
+            try:
+                session.close()
+            except Exception:  # PyQt would end the process
+                logger.exception('Could not close a page')
 
 
 def serve(

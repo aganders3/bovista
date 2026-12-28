@@ -1,6 +1,6 @@
 import { Check, ChevronDown } from 'lucide-react';
 import { Select as SelectPrimitive, Slider as SliderPrimitive, Switch as SwitchPrimitive } from 'radix-ui';
-import { useEffect, useState, type ComponentProps } from 'react';
+import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import { cn, formatNumber } from '@/lib/utils';
 
 const FIELD = 'border-input bg-background h-7 pointer-coarse:h-9 rounded-md border px-2 outline-none focus-visible:border-ring disabled:opacity-40';
@@ -9,16 +9,17 @@ export function Input({ className, ...props }: ComponentProps<'input'>) {
   return <input spellCheck={false} autoComplete="off" className={cn(FIELD, 'w-full', className)} {...props} />;
 }
 
-/** Takes effect on Enter or when it loses focus. */
+/** Takes effect on Enter or when it loses focus. Escape takes back what was typed. */
 export function NumberInput({ value, onChange, min = -Infinity, max = Infinity, step = 1, className, ...props }: Omit<ComponentProps<'input'>, 'onChange'> & {
   value: number; onChange: (value: number) => void; min?: number; max?: number; step?: number;
 }) {
   const [text, setText] = useState<string>();
+  const isCancelled = useRef(false);
   const shown = formatNumber(value, step);
+  const typed = text?.trim() && Number.isFinite(Number(text)) ? Number(text) : undefined;
   const finish = () => {
-    if (text !== undefined && text.trim() !== '' && Number.isFinite(Number(text)) && text !== shown) {
-      onChange(Math.min(Math.max(Number(text), min), max));
-    }
+    if (typed !== undefined && text !== shown && !isCancelled.current) onChange(Math.min(Math.max(typed, min), max));
+    isCancelled.current = false;
     setText(undefined);
   };
   return (
@@ -31,15 +32,14 @@ export function NumberInput({ value, onChange, min = -Infinity, max = Infinity, 
         if (event.key === 'Enter') event.currentTarget.blur();
         if (event.key === 'Escape') {
           event.stopPropagation();
-          setText(undefined);
-          event.currentTarget.value = shown;
+          isCancelled.current = true; // that's before the text is gone
           event.currentTarget.blur();
         }
         const direction = { ArrowUp: 1, ArrowDown: -1 }[event.key];
         if (direction) {
           event.preventDefault();
           setText(undefined);
-          const current = Number(text ?? value);
+          const current = typed ?? value;
           onChange(Math.min(Math.max(current + direction * step * (event.shiftKey ? 10 : 1), min), max));
         }
       }}

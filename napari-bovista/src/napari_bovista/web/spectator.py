@@ -110,7 +110,7 @@ class SpectatorCanvas(BovistaCanvas):
 
     has_pointer = False
     is_main = False
-    has_tools = False
+    acts_for_viewer = False
 
     def _process_mouse_event(self, mouse_callbacks: Any, event: MouseEvent) -> None:
         pressed = event.press_event
@@ -121,9 +121,6 @@ class SpectatorCanvas(BovistaCanvas):
 
     def _on_mouse_move(self, event: MouseEvent) -> None:
         self._process_mouse_event(None, event)
-
-    def _on_boxzoom(self, zoom_area: Any) -> None:
-        """That's for the viewer's camera."""
 
     def _on_cursor(self, event: Any = None) -> None:
         """The cursor is for the viewer's tools."""

@@ -75,12 +75,15 @@ function RangeView({ control, onChange }: Props<'range'>) {
   );
 }
 
-const NumberView = ({ control, onChange }: Props<'number'>) => (
-  <NumberInput
-    aria-label={control.label} className="w-full" min={control.min} max={control.max ?? undefined} step={control.step}
-    value={control.value} onChange={onChange}
-  />
-);
+function NumberView({ control, onChange }: Props<'number'>) {
+  const [value, setValue] = useDraft(control.value, onChange);
+  return (
+    <NumberInput
+      aria-label={control.label} className="w-full" min={control.min} max={control.max ?? undefined} step={control.step}
+      value={value} onChange={setValue}
+    />
+  );
+}
 
 const SelectView = ({ control, onChange }: Props<'select'>) => (
   <Select label={control.label} value={control.value} options={control.options} onChange={onChange} />
@@ -102,13 +105,14 @@ function ColorView({ control, onChange }: Props<'color'>) {
 }
 
 function LabelView({ control, layer, onChange }: Props<'label'>) {
+  const [value, setValue] = useDraft(control.value, onChange);
   return (
     <div className="flex items-center gap-1">
       <span
         title={control.color ? undefined : 'Background'} className="size-5 shrink-0 rounded-sm border"
         style={{ background: control.color ?? 'repeating-conic-gradient(var(--input) 0 25%, transparent 0 50%) 0 0 / 8px 8px' }}
       />
-      <NumberInput aria-label="Label" className="w-full min-w-0" min={control.min} max={control.max} value={control.value} onChange={onChange} />
+      <NumberInput aria-label="Label" className="w-full min-w-0" min={control.min} max={control.max} value={value} onChange={setValue} />
       <IconButton size="tiny" text="Next unused label" onClick={() => command('new_label', { layer })}><Plus /></IconButton>
     </div>
   );

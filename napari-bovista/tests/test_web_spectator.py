@@ -111,6 +111,41 @@ def test_everything_in_the_viewers_canvas_is_in_another_shape(viewer, show, qtbo
     assert tuple(viewer.canvas.size) == (200, 300)
 
 
+def test_made_up_answers(viewer, show, qtbot):
+    """They don't get more frames than others, nor chunks that don't exist."""
+    page = show(viewer, SpectatorSession)
+    page.last(qtbot)
+    widget = page.session.canvas.native
+    for _ in range(50):
+        page.session.receive({'type': 'drawn', 'wanted': {}})
+    count = len(page.frames)
+    for zoom in (2, 3, 4):
+        viewer.scene.camera.zoom = zoom
+        qtbot.wait(20)
+    assert len(page.frames) == count + 1
+    ((visual_id, _),) = page.frames[-1]['scene']['visuals']
+    page.session.receive({'type': 'drawn', 'wanted': {str(visual_id): [
+        5, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ]}})
+    (visual,) = [reference() for reference in widget._gpu._streaming.values()]
+    assert visual._wanted == [(0, 0, 0, 0, 0, 0)]
+
+
+def test_warnings_come_once(viewer, show, qtbot):
+    from napari.utils.notifications import notification_manager
+
+    viewer.add_image(np.zeros((5, 40, 60)), units='s')
+    viewer.layers[0].units = 'um'
+    seen = []
+    notification_manager.notification_ready.connect(seen.append)
+    try:
+        for page in (show(viewer, Session), show(viewer, SpectatorSession), show(viewer, SpectatorSession)):
+            page.last(qtbot)
+    finally:
+        notification_manager.notification_ready.disconnect(seen.append)
+    assert len([n for n in seen if 'units' in str(n.message)]) == 1
+
+
 def test_fit_is_for_the_own_view(viewer, show, qtbot):
     page = show(viewer, SpectatorSession, {'width': 600, 'height': 400, 'ratio': 1})
     before, fits = camera_of(viewer), []
