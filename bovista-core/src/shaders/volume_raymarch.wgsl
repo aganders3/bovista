@@ -889,18 +889,39 @@ fn average(s: RaySetup, weight: f32) -> vec4f {
     return encode_output(projected_color(sum / f32(n)) * vol.opacity) * weight;
 }
 
-// ── Mode: isosurface ─────────────────────────────────────────────────────────
-// Coarse Nearest ray-march to first sample above threshold, then a short
-// bisection to refine where in the last step the surface lies, then estimate
+// ── Modes: isosurface, and that of labels ────────────────────────────────────
+// Coarse Nearest ray-march to the first sample in the surface, then a short
+// bisection to refine where in the last step it lies, then estimate
 // the normal via a 3³ Sobel-Feldman kernel.
+//
+// Of values, the surface is where they reach a threshold. Of labels, it's that of "any
+// nonzero label": its normal comes from the *binary foreground mask*, since IDs have no
+// meaningful gradient, and they're never blended. `labels` is always a constant.
 
-fn is_inside(voxel: Voxel) -> bool {
+// Whether a raw value is part of a segment: any nonzero label, or with a label
+// table, any label whose color isn't fully transparent.
+fn is_label(raw: f32) -> bool {
+    if vt.color_mode == 2u { return lookup_label(u32(round(max(raw, 0.0)))).a > 0.0; }
+    return raw >= 0.5;
+}
+
+fn is_inside(voxel: Voxel, labels: bool) -> bool {
+    if labels { return is_label(value(voxel)); }
     return contrast_normalise(value(voxel)) >= vol.iso_threshold;
 }
 
-fn sample_adjusted(vol_uv: vec3f) -> f32 {
-    let found = sample_at(vol_uv, LINEAR);
+/// Whether no sample of a run can be in the surface.
+fn is_outside(run: Run, labels: bool) -> bool {
+    if labels { return run.range.x == run.range.y && !is_label(run.range.x); }
+    return highest_normalised(run) < vol.iso_threshold;
+}
+
+/// What the surface is a level of: the normalised value, or 1 in labels and 0 outside. It's
+/// 0 too where nothing is resident.
+fn sample_field(vol_uv: vec3f, labels: bool) -> f32 {
+    let found = sample_at(vol_uv, LINEAR && !labels);
     if found.lod < 0 { return 0.0; }
+    if labels { return select(0.0, 1.0, is_label(value(found.voxel))); }
     return contrast_normalise(value(found.voxel));
 }
 
@@ -919,14 +940,14 @@ fn lod_voxel_size_uv(lod_i: i32) -> vec3f {
 /// than a 6-tap central-difference stencil — at the cost of ~4× page-table
 /// walks per hit pixel, but still ~3× cheaper than the previous manual-
 /// trilinear approach. Ported from napari's `calculateGradient` GLSL.
-fn sobel_gradient(loc: vec3f, step: vec3f) -> vec3f {
+fn sobel_gradient(loc: vec3f, step: vec3f, labels: bool) -> vec3f {
     var G = vec3f(0.0);
     for (var i = -1; i <= 1; i++) {
         for (var j = -1; j <= 1; j++) {
             for (var k = -1; k <= 1; k++) {
                 if (i == 0 && j == 0 && k == 0) { continue; }
                 let sample_loc = loc + vec3f(f32(i), f32(j), f32(k)) * step;
-                let val = sample_adjusted(sample_loc);
+                let val = sample_field(sample_loc, labels);
                 let on_axis_x = f32(j == 0 && k == 0);
                 let face_x    = f32(j == 0 || k == 0);
                 let wx = f32(-i) * (1.0 + face_x + 2.0 * on_axis_x);
@@ -945,15 +966,26 @@ fn sobel_gradient(loc: vec3f, step: vec3f) -> vec3f {
 
 @fragment
 fn fs_iso(in: VertexOutput) -> @location(0) vec4<f32> {
-    return iso(in);
+    return iso(in, false);
 }
 
 @fragment
 fn fs_iso_depth(in: VertexOutput) -> WithDepth {
-    return with_depth(iso(in));
+    return with_depth(iso(in, false));
 }
 
-fn iso(in: VertexOutput) -> vec4f {
+@fragment
+fn fs_label_iso(in: VertexOutput) -> @location(0) vec4<f32> {
+    return iso(in, true);
+}
+
+@fragment
+fn fs_label_iso_depth(in: VertexOutput) -> WithDepth {
+    return with_depth(iso(in, true));
+}
+
+fn iso(in: VertexOutput, labels: bool) -> vec4f {
+    let linear = LINEAR && !labels;
     let s = setup_ray(in.local_pos);
     if !s.hit { discard; return vec4f(0.0); }
 
@@ -965,21 +997,21 @@ fn iso(in: VertexOutput) -> vec4f {
     var t_before = s.t_enter;
 
     while t < s.t_exit && hit_t < 0.0 {
-        let run = start_run(s, t, LINEAR);
+        let run = start_run(s, t, linear);
         t += run.advance * f32(run.count);
-        if run.resident && !(highest_normalised(run) < vol.iso_threshold) {
+        if run.resident && !is_outside(run, labels) {
             // Sample that's in the surface.
             var hit = run.count;
             var i = 0;
             for (; i + 3 < run.count && hit == run.count; i += 4) {
-                let v = sample_four(run, i, LINEAR);
-                if is_inside(v.d) { hit = i + 3; }
-                if is_inside(v.c) { hit = i + 2; }
-                if is_inside(v.b) { hit = i + 1; }
-                if is_inside(v.a) { hit = i; }
+                let v = sample_four(run, i, linear);
+                if is_inside(v.d, labels) { hit = i + 3; }
+                if is_inside(v.c, labels) { hit = i + 2; }
+                if is_inside(v.b, labels) { hit = i + 1; }
+                if is_inside(v.a, labels) { hit = i; }
             }
             for (; i < run.count && hit == run.count; i++) {
-                if is_inside(sample_run(run, i, LINEAR)) { hit = i; }
+                if is_inside(sample_run(run, i, linear), labels) { hit = i; }
             }
             if hit < run.count {
                 hit_t = run.t + run.advance * f32(hit);
@@ -997,14 +1029,14 @@ fn iso(in: VertexOutput) -> vec4f {
     // invisible and we avoid 8 page-table walks per probe. 3 halvings = 1/8
     // of the coarse step, which at step_size = 1 LOD-0 voxel is well below
     // the visible pixel.
+    let level = select(vol.iso_threshold, 0.5, labels);
     var lo = t_prev;
     var hi = hit_t;
     for (var i = 0; i < 3; i++) {
         let mid = 0.5 * (lo + hi);
         let p   = s.ray_origin + s.ray_dir * mid;
         let uv  = clamp((p - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
-        let a   = sample_adjusted(uv);
-        if a >= vol.iso_threshold { hi = mid; } else { lo = mid; }
+        if sample_field(uv, labels) >= level { hi = mid; } else { lo = mid; }
     }
     let surface_t  = hi;
     let surface_p  = s.ray_origin + s.ray_dir * surface_t;
@@ -1019,10 +1051,10 @@ fn iso(in: VertexOutput) -> vec4f {
     // sobel_gradient uses napari's `-i` formulation, so the result IS the
     // outward-pointing normal (= −∇f, pointing from high-density interior
     // toward low-density exterior) — used directly without another flip.
-    let surface_center = sample_at(surface_uv, LINEAR);
+    let surface_center = sample_at(surface_uv, linear);
     let lod_i = max(surface_center.lod, 0);
     let voxel = lod_voxel_size_uv(lod_i);
-    let grad = sobel_gradient(surface_uv, voxel);
+    let grad = sobel_gradient(surface_uv, voxel, labels);
     let glen = length(grad);
     let normal = select(vec3f(0.0, 0.0, 1.0), grad / glen, glen > 1e-6);
 
@@ -1033,146 +1065,21 @@ fn iso(in: VertexOutput) -> vec4f {
     let refl  = reflect(-light, normal);
     let spec  = pow(max(dot(refl, view), 0.0), 32.0);
 
-    let base = surface_color(surface_voxel(surface_center.voxel, surface_uv, voxel));
-    let ambient  = 0.2 * base.rgb;
-    let diffuse  = 0.7 * ndotl * base.rgb;
-    let specular = 0.3 * spec * base.a;
-    return encode_output(vec4f(ambient + diffuse + specular, base.a) * vol.opacity);
-}
-
-// ── Mode: label isosurface ───────────────────────────────────────────────────
-// First-hit surface of a segmentation, colored per label. Identical march to
-// fs_iso but: the surface is "any nonzero label" (not a contrast threshold),
-// the normal comes from the *binary foreground mask* (the raw ID field has no
-// meaningful gradient across categories), and the surface color is a hash of
-// the hit label's ID into the categorical colormap.
-
-// Whether a raw value is part of a segment: any nonzero label, or with a label
-// table, any label whose color isn't fully transparent.
-fn is_label(raw: f32) -> bool {
-    if vt.color_mode == 2u { return lookup_label(u32(round(max(raw, 0.0)))).a > 0.0; }
-    return raw >= 0.5;
-}
-
-// 1.0 where a visible, resident label sits; 0.0 otherwise (background /
-// not-resident). This binary mask is the field whose gradient is the segment's
-// surface normal.
-fn sample_foreground(vol_uv: vec3f) -> f32 {
-    let found = sample_at(vol_uv, false);
-    return select(0.0, 1.0, found.lod >= 0 && is_label(value(found.voxel)));
-}
-
-// Sobel-Feldman gradient of the foreground mask (see sobel_gradient; same
-// weights, but samples the 0/1 label mask instead of the contrast field).
-fn sobel_gradient_mask(loc: vec3f, step: vec3f) -> vec3f {
-    var G = vec3f(0.0);
-    for (var i = -1; i <= 1; i++) {
-        for (var j = -1; j <= 1; j++) {
-            for (var k = -1; k <= 1; k++) {
-                if (i == 0 && j == 0 && k == 0) { continue; }
-                let sample_loc = loc + vec3f(f32(i), f32(j), f32(k)) * step;
-                let val = sample_foreground(sample_loc);
-                let on_axis_x = f32(j == 0 && k == 0);
-                let face_x    = f32(j == 0 || k == 0);
-                let wx = f32(-i) * (1.0 + face_x + 2.0 * on_axis_x);
-                let on_axis_y = f32(i == 0 && k == 0);
-                let face_y    = f32(i == 0 || k == 0);
-                let wy = f32(-j) * (1.0 + face_y + 2.0 * on_axis_y);
-                let on_axis_z = f32(i == 0 && j == 0);
-                let face_z    = f32(i == 0 || j == 0);
-                let wz = f32(-k) * (1.0 + face_z + 2.0 * on_axis_z);
-                G += val * vec3f(wx, wy, wz);
-            }
-        }
+    var base: vec4f;
+    var ambient = 0.2;
+    var specular = 0.3;
+    if labels {
+        // By ID: its table entry, or a hash into the palette.
+        let id = u32(round(max(value(surface_center.voxel), 0.0)));
+        base = lookup_label(id);
+        if vt.color_mode != 2u { base = sample_colormap(hash01(id, bitcast<u32>(vt.label_seed))); }
+        base.a = 1.0;
+        ambient = 0.3;
+        // No highlights on table colors: they'd wash out a color key.
+        specular = select(0.2, 0.0, vt.color_mode == 2u);
+    } else {
+        base = surface_color(surface_voxel(surface_center.voxel, surface_uv, voxel));
     }
-    return G;
-}
-
-@fragment
-fn fs_label_iso(in: VertexOutput) -> @location(0) vec4<f32> {
-    return label_iso(in);
-}
-
-@fragment
-fn fs_label_iso_depth(in: VertexOutput) -> WithDepth {
-    return with_depth(label_iso(in));
-}
-
-fn label_iso(in: VertexOutput) -> vec4f {
-    let s = setup_ray(in.local_pos);
-    if !s.hit { discard; return vec4f(0.0); }
-
-    var t = s.t_start;
-    var t_prev = s.t_enter;
-    var hit_t = -1.0;
-
-    // Last sample before the run.
-    var t_before = s.t_enter;
-
-    while t < s.t_exit && hit_t < 0.0 {
-        let run = start_run(s, t, false);
-        t += run.advance * f32(run.count);
-        if run.resident && !(run.range.x == run.range.y && !is_label(run.range.x)) {
-            // Sample that's in the surface.
-            var hit = run.count;
-            var i = 0;
-            for (; i + 3 < run.count && hit == run.count; i += 4) {
-                let v = sample_four(run, i, false);
-                if is_label(value(v.d)) { hit = i + 3; }
-                if is_label(value(v.c)) { hit = i + 2; }
-                if is_label(value(v.b)) { hit = i + 1; }
-                if is_label(value(v.a)) { hit = i; }
-            }
-            for (; i < run.count && hit == run.count; i++) {
-                if is_label(value(sample_run(run, i, false))) { hit = i; }
-            }
-            if hit < run.count {
-                hit_t = run.t + run.advance * f32(hit);
-                t_prev = select(hit_t - run.advance, t_before, hit == 0);
-            }
-        }
-        if run.resident { t_before = t - run.advance; }
-    }
-
-    if hit_t < 0.0 { discard; }
-
-    // Bisection on the foreground mask crossing (background → label).
-    var lo = t_prev;
-    var hi = hit_t;
-    for (var i = 0; i < 3; i++) {
-        let mid = 0.5 * (lo + hi);
-        let p   = s.ray_origin + s.ray_dir * mid;
-        let uv  = clamp((p - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
-        if sample_foreground(uv) >= 0.5 { hi = mid; } else { lo = mid; }
-    }
-    let surface_t  = hi;
-    let surface_p  = s.ray_origin + s.ray_dir * surface_t;
-    shown = surface_p;
-    let surface_uv = clamp((surface_p - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
-
-    // Normal from the binary-mask gradient (outward = −∇mask, high inside).
-    let surface_center = sample_at(surface_uv, false);
-    let lod_i  = max(surface_center.lod, 0);
-    let voxel  = lod_voxel_size_uv(lod_i);
-    let grad   = sobel_gradient_mask(surface_uv, voxel);
-    let glen   = length(grad);
-    let normal = select(vec3f(0.0, 0.0, 1.0), grad / glen, glen > 1e-6);
-
-    // Color by the hit label's ID: its table entry, or a hash into the palette.
-    let id = u32(round(max(value(surface_center.voxel), 0.0)));
-    var base = lookup_label(id).rgb;
-    if vt.color_mode != 2u { base = sample_colormap(hash01(id, bitcast<u32>(vt.label_seed))).rgb; }
-
-    // Phong: headlight + ambient (same as fs_iso, tinted by the label color).
-    let view  = -s.ray_dir;
-    let light = view;
-    let ndotl = max(dot(normal, light), 0.0);
-    let refl  = reflect(-light, normal);
-    let spec  = pow(max(dot(refl, view), 0.0), 32.0);
-
-    let ambient  = 0.3 * base;
-    let diffuse  = 0.7 * ndotl * base;
-    // No highlights on table colors: they'd wash out a color key.
-    let specular = select(0.2, 0.0, vt.color_mode == 2u) * spec * vec3f(1.0);
-    return encode_output(vec4f((ambient + diffuse + specular) * vol.opacity, vol.opacity));
+    let color = (ambient + 0.7 * ndotl) * base.rgb + specular * spec * base.a;
+    return encode_output(vec4f(color, base.a) * vol.opacity);
 }
