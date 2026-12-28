@@ -7,7 +7,6 @@ import hmac
 import json
 import logging
 import secrets
-import ssl
 import tempfile
 import threading
 import urllib.parse
@@ -19,7 +18,6 @@ import tornado.web
 import tornado.websocket
 from qtpy import QtCore
 
-from napari_bovista.web import share
 from napari_bovista.web.script import download, run_script
 from napari_bovista.web.session import Session, has_window
 from napari_bovista.web.spectator import SpectatorSession
@@ -37,17 +35,11 @@ _PING_SECONDS = 20
 logger = logging.getLogger(__name__)
 
 
-def _links(origin: str, tokens: tuple[str, str]) -> tuple[str, str]:
-    """To control the viewer, and to only look."""
-    token, view_token = map(urllib.parse.quote, tokens)
-    return f'{origin}/?token={token}', f'{origin}/view/?token={view_token}'
-
-
 class _Access:
     """What the handlers have in common.
 
     Those that control the viewer are at the top, and those that only look below ``view/``. Each has a
-    token of its own, which doesn't work for the other. So do links that are shared.
+    token of its own, which doesn't work for the other.
     """
 
     request: Any
@@ -57,18 +49,10 @@ class _Access:
         self.is_view = is_view
         self._cookie = server._cookie + ('-view' if is_view else '')
 
-    @property
-    def is_shared(self) -> bool:
-        """Whether it came through what :meth:`WebServer.share` opened."""
-        return self.request.protocol == 'https'
-
     def _is_allowed(self) -> bool:
         """Whether the request has a token, in the address or as the cookie it was swapped for."""
         given = self.get_query_argument('token', None) or self.get_cookie(self._cookie) or ''
-        links = [self._server._own_tokens]
-        if (shared := self._server._shared_tokens) is not None:
-            links.append(shared)
-        return any(hmac.compare_digest(given.encode(), tokens[self.is_view].encode()) for tokens in links)
+        return hmac.compare_digest(given.encode(), self._server._tokens[self.is_view].encode())
 
 
 def _why_not(render: str) -> Exception | None:
@@ -104,7 +88,6 @@ class _Socket(_Access, tornado.websocket.WebSocketHandler):
 
     def open(self) -> None:
         self.set_nodelay(True)
-        self._server._open_sockets.add(self)
 
     def end(self) -> None:
         """Close it, and ignore it from now on, as the page may take a while to close too."""
@@ -122,7 +105,6 @@ class _Socket(_Access, tornado.websocket.WebSocketHandler):
         self._server._received.emit(self, message)
 
     def on_close(self) -> None:
-        self._server._open_sockets.discard(self)
         self._server._received.emit(self, {'type': 'closed'})
 
 
@@ -155,7 +137,7 @@ class _Files(_Access, tornado.web.StaticFileHandler):
         if (token := self.get_query_argument('token', None)) and self._is_allowed():
             # keeps it out of the address bar and history
             path = '/view/' if self.is_view else '/'
-            is_secure = self.is_shared or self.request.headers.get('X-Forwarded-Proto') == 'https'  # or by a tunnel
+            is_secure = self.request.headers.get('X-Forwarded-Proto') == 'https'  # through a tunnel
             self.set_cookie(self._cookie, token, path=path, httponly=True, samesite='Strict', secure=is_secure)
             self.redirect('./')
 
@@ -194,18 +176,11 @@ class WebServer(QtCore.QObject):
         self.view_renders = self.renders if render == 'browser' else ['server']
         self.token = token or secrets.token_urlsafe(18)
         self.view_token = secrets.token_urlsafe(18)
-        # Each for control, then for only looking
-        self._own_tokens = self.token, self.view_token
-        self._shared_tokens: tuple[str, str] | None = None
+        self._tokens = self.token, self.view_token
         self.session: Session | None = None
         self._socket: _Socket | None = None
-        self._open_sockets: set[_Socket] = set()  # all that are open, for the server's thread
         self.spectators: dict[_Socket, SpectatorSession] = {}
         self._was_shown = False
-        self.shared_url: str | None = None
-        """For other computers, while it's shared with :meth:`share`."""
-        self.shared_view_url: str | None = None
-        self._shared_server: tornado.httpserver.HTTPServer | None = None
         self.console: Console | None = None
         if console:
             from napari_bovista.web.console import Console
@@ -229,71 +204,11 @@ class WebServer(QtCore.QObject):
     def close(self) -> None:
         if not self._thread.is_alive():
             return
-        self.stop_sharing()
         self._end_session()
         self._end_spectators()
         self._loop.call_soon_threadsafe(self._stop.set)
         self._thread.join(5)
         self._close_console()
-
-    def share(self) -> str:
-        """Let other computers in the local network open the page too, and return the link for them.
-
-        Browsers warn about its certificate the first time. Whoever has the link controls the viewer.
-        The one for those who may only look is the ``shared_view_url``. Both are new each time, and
-        work until :meth:`stop_sharing`.
-        """
-        self.stop_sharing()
-        address = share.network_address()
-        certificate = share.certificate_for(address)
-        port = asyncio.run_coroutine_threadsafe(self._listen(address, certificate), self._loop).result(10)
-        origin = f'https://{address}:{port}'
-        self._shared_tokens = secrets.token_urlsafe(18), secrets.token_urlsafe(18)
-        self.shared_url, self.shared_view_url = _links(origin, self._shared_tokens)
-        return self.shared_url
-
-    async def _listen(self, address: str, certificate: ssl.SSLContext) -> int:
-        server = tornado.httpserver.HTTPServer(self._app, ssl_options=certificate)
-        try:
-            server.listen(self.port, address)
-        except OSError:  # in use there
-            server.listen(0, address)
-        self._shared_server = server
-        return next(iter(server._sockets.values())).getsockname()[1]
-
-    def stop_sharing(self) -> None:
-        """End :meth:`share`. Pages that were opened with its links stop.
-
-        The links that were shared don't work again, also if it's shared again.
-        """
-        was_shared = self.shared_url is not None
-        self._shared_tokens = None
-        if was_shared:
-            self._disconnect_shared()
-        if (server := self._shared_server) is not None:
-            self._shared_server = None
-
-            async def stop() -> None:
-                server.stop()
-                await server.close_all_connections()
-
-            asyncio.run_coroutine_threadsafe(stop(), self._loop).result(10)
-        if was_shared:
-            self._disconnect_shared()  # those that came while it stopped
-        self.shared_url = self.shared_view_url = None
-
-    def _disconnect_shared(self) -> None:
-        """Also those that don't show anything, as they could ask to at any time."""
-        async def end() -> list[_Socket]:
-            shared = [socket for socket in self._open_sockets if socket.is_shared]
-            for socket in shared:
-                socket.end()
-            return shared
-
-        ended = asyncio.run_coroutine_threadsafe(end(), self._loop).result(10)
-        self._end_spectators(ended)
-        if self._socket in ended:
-            self._end_session()
 
     def _close_console(self) -> None:
         if self.console is not None:
@@ -304,7 +219,7 @@ class WebServer(QtCore.QObject):
     def _run(self, port: int, address: str, started: threading.Event) -> None:
         async def main() -> None:
             self._loop, self._stop = asyncio.get_running_loop(), asyncio.Event()
-            app = self._app = tornado.web.Application(
+            app = tornado.web.Application(
                 [
                     route
                     for prefix, access in (
@@ -323,7 +238,9 @@ class WebServer(QtCore.QObject):
             actual = self.port = next(iter(server._sockets.values())).getsockname()[1]
             self._cookie = f'napari-bovista-{actual}'  # cookies are shared between ports
             host = 'localhost' if address in ('', '0.0.0.0') else address  # those are all addresses
-            self.url, self.view_url = _links(f'http://{host}:{actual}', self._own_tokens)
+            token, view_token = map(urllib.parse.quote, self._tokens)
+            self.url = f'http://{host}:{actual}/?token={token}'  # to control the viewer
+            self.view_url = f'http://{host}:{actual}/view/?token={view_token}'  # to only look
             started.set()
             await self._stop.wait()
             server.stop()
@@ -499,7 +416,7 @@ def serve(
     Whoever has the ``url`` can see and change the viewer. The server's ``view_url`` is for
     others to look on: they move their own camera, and can't change anything. So each
     has a ``token``, a random one by default, and nobody can connect without that. It
-    isn't encrypted: for another computer, use the server's ``share()`` or an SSH tunnel
+    isn't encrypted: for another computer, use a tunnel, such as SSH or Tailscale
     rather than ``address``.
 
     With ``console``, the page has a Python console. Whoever has the ``url`` can then run

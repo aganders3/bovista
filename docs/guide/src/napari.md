@@ -32,7 +32,6 @@ uvx --python 3.12 --from 'napari-bovista[web]' python -m napari_bovista.web [fil
 | `--port` | 8765 if not given. If that's in use, choose another, or 0 for any |
 | `--render` | What draws: `browser` (the default) or `server`. See [below](#drawing-on-the-server) |
 | `--console` | Have a [Python console](#python-in-the-page) in the page |
-| `--share` | Let others in the local network open it. See [Sharing](./napari-sharing.md) |
 | `--no-browser` | Only print the address |
 
 ### Run a script
@@ -58,12 +57,12 @@ server = serve(viewer)  # open server.url
 | `serve(viewer, ...)` | |
 |--|--|
 | `port=8765` | 0 for any that's free |
-| `address='127.0.0.1'` | Where to listen. Only that one is `localhost`: for other computers, use `server.share()` instead |
+| `address='127.0.0.1'` | Where to listen. [Tunnels](./napari-sharing.md) work with that one. Another, such as `'0.0.0.0'` in a container, needs something with `https` in front of it |
 | `render='browser'` | or `'server'` |
 | `token=None` | For the address; a new one each time if not given |
 | `console=False` | See [below](#python-in-the-page) |
 
-`server.view_url` is the address for others to only watch. `server.share()` returns one for [other computers](./napari-sharing.md), with `server.shared_view_url` to only watch, until `server.stop_sharing()`.
+`server.view_url` is the address for others to only watch. To open either on [other computers](./napari-sharing.md), use a tunnel.
 
 ## What's in the page
 
@@ -99,7 +98,7 @@ Video blurs text and thin lines a little. When the view stops changing, the last
 ## Security
 
 - The address has a random token, like Jupyter's, and nothing works without it. Treat the link like a password.
-- The server only listens to your own computer, unless you share it.
+- The server only listens to your own computer, unless you give `serve` another `address`. A tunnel opens it to whoever can reach that.
 - Whoever has the link can change the viewer. With `--console`, they can run any code.
 - The view-only link is a different one, and can't do either.
 - If the browser draws, it gets the image data, which someone could keep. With `--render server`, those who only watch just get video.

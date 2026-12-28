@@ -10,7 +10,6 @@ import numpy as np
 import pytest
 from napari.components import ViewerModel
 
-from napari_bovista.web import share
 from napari_bovista.web.session import PageSession, Session
 from napari_bovista.web.spectator import SpectatorSession
 
@@ -298,9 +297,6 @@ def server(viewer, monkeypatch, tmp_path):
     (tmp_path / 'pkg' / 'bovista.js').touch()
     (tmp_path / 'index.html').write_text('the page')
     monkeypatch.setattr(module, 'STATIC', tmp_path)
-    monkeypatch.setattr(share, 'network_address', lambda: '127.0.0.1')
-    certificate_for = share.certificate_for
-    monkeypatch.setattr(share, 'certificate_for', lambda address: certificate_for(address, tmp_path / 'certificates'))
     server = module.serve(viewer, port=0, console=True)
     yield server
     server.close()
@@ -412,17 +408,6 @@ def test_only_so_many(server, qtbot, monkeypatch):
     assert future.result() == ({'type': 'full'}, None)  # and closed, so it can't try again later
 
 
-def test_stops_with_sharing(server, qtbot):
-    server.share()
-    assert '/view/?token=' in server.shared_view_url
-    connect(server, server.view_url, qtbot, 1)
-    (here,) = server.spectators
-    connect(server, server.shared_view_url, qtbot, 2)
-    server.stop_sharing()
-    assert list(server.spectators) == [here]
-    assert server.shared_view_url is None
-
-
 def test_data_stays_here_if_drawn_here(viewer, monkeypatch, server):
     from napari_bovista.web import server as module
 
@@ -448,7 +433,7 @@ def test_the_command_can_start():
         [sys.executable, '-m', 'napari_bovista.web', '--help'], capture_output=True, text=True, timeout=60, check=False
     )
     assert done.returncode == 0, done.stderr
-    assert 'a link to only watch' in ' '.join(done.stdout.split())
+    assert 'a Python console in the page' in ' '.join(done.stdout.split())
 
 
 @pytest.mark.parametrize('has_window', [False, True])

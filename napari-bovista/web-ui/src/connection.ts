@@ -176,6 +176,14 @@ function onRatioChange(callback: () => void) {
 }
 
 async function start(canvas: HTMLCanvasElement) {
+  if (!isSecureContext) { // has neither WebGPU nor WebCodecs
+    stop(
+      "Browsers can't draw at this address",
+      'They only do on https pages, or at localhost. To open napari from another computer, use a tunnel, such as SSH or Tailscale.',
+      { canReload: false },
+    );
+    return;
+  }
   const response = await fetch('settings.json');
   if (response.status === 403) {
     stop('This page needs its full address', 'Open the link that napari printed when it started. It has a token at the end.', { canReload: false });
