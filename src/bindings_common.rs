@@ -99,6 +99,32 @@ pub fn pack_f32_tile(
     TileData { data: bytes, z_shape, y_shape, x_shape, format }
 }
 
+/// Pack an RGBA8 color into a float that survives a trip through an `R32Float`
+/// texture: red's top bit is the sign, the other color bits the mantissa, and
+/// alpha the exponent. Exponents 0 and 255 are avoided, since GPUs may flush
+/// subnormals and rewrite NaNs, so alpha is rounded to 254 levels.
+pub fn pack_rgba8([r, g, b, a]: [u8; 4]) -> f32 {
+    let rgb = u32::from_be_bytes([0, r, g, b]);
+    let exponent = 1 + (a as u32 * 253 + 127) / 255;
+    f32::from_bits((rgb >> 23) << 31 | exponent << 23 | rgb & 0x7f_ffff)
+}
+
+/// Pack a color tile for [`ColorMode::Rgba`](crate::visual::ColorMode::Rgba).
+/// `data` has `channels` (3 or 4) bytes per voxel.
+pub fn pack_rgba8_tile(
+    data: &[u8],
+    channels: usize,
+    z_shape: u32,
+    y_shape: u32,
+    x_shape: u32,
+) -> TileData {
+    let bytes = data
+        .chunks_exact(channels)
+        .flat_map(|c| pack_rgba8([c[0], c[1], c[2], c.get(3).copied().unwrap_or(255)]).to_le_bytes())
+        .collect();
+    TileData { data: bytes, z_shape, y_shape, x_shape, format: wgpu::TextureFormat::R32Float }
+}
+
 // Type alias that works for both platforms
 #[cfg(not(target_arch = "wasm32"))]
 pub type VisualRef = Arc<Mutex<dyn Visual>>;
@@ -219,5 +245,18 @@ mod tests {
             assert_eq!(v, *id as f32);
         }
     }
-}
 
+    #[test]
+    fn packed_colors_are_normal_floats_and_unpack() {
+        for rgba in [[0, 0, 0, 0], [255, 255, 255, 255], [128, 0, 1, 77], [127, 255, 0, 254]] {
+            let packed = pack_rgba8(rgba);
+            assert!(packed.is_normal());
+            // what the shader does
+            let bits = packed.to_bits();
+            let rgb = (bits >> 31) << 23 | bits & 0x7f_ffff;
+            assert_eq!([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8], rgba[..3]);
+            let alpha = (((bits >> 23) & 0xff) - 1) as f32 / 253.0;
+            assert!((alpha - rgba[3] as f32 / 255.0).abs() < 0.0021);
+        }
+    }
+}

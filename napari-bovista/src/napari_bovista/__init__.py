@@ -1,0 +1,26 @@
+"""napari-bovista: a bovista (WebGPU) rendering backend for napari.
+
+Turn it on before creating viewers::
+
+    import napari, napari_bovista
+    napari_bovista.install()
+    viewer = napari.Viewer()
+
+or start napari with it: ``python -m napari_bovista [files...]``.
+"""
+
+from typing import Any
+
+from napari_bovista._install import install, uninstall
+
+__version__ = '0.1.0.dev0'
+__all__ = ['BovistaCanvas', 'install', 'uninstall']
+
+
+def __getattr__(name: str) -> Any:
+    # imported lazily: it pulls in Qt
+    if name == 'BovistaCanvas':
+        from napari_bovista.canvas import BovistaCanvas
+
+        return BovistaCanvas
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')

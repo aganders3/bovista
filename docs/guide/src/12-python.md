@@ -50,12 +50,14 @@ viewer.get_camera_distance() -> float
 # or everything at once, for applications with their own camera model
 viewer.set_camera(position, target, up, near, far, ortho_height=h)  # or fov_y=degrees
 viewer.set_camera(..., mirrored=True)       # flip horizontally (left-handed axes)
+viewer.set_camera(..., aspect_ratio=w / h)  # of the viewports, if visuals are added in those
 ```
 
 Scene management:
 
 ```python
 idx = viewer.add(visual)          # add any visual; returns index
+viewer.add(visual, viewport=(x, y, w, h))  # draw it in part of the canvas, in pixels from the top left
 viewer.clear_visuals()            # remove all
 viewer.visual_count() -> int
 ```
@@ -70,6 +72,8 @@ viewer.set_background_color(r, g, b)
 rgba = viewer.render_to_array()  # draw offscreen -> numpy (height, width, 4) uint8
 viewer.prepare()                 # update wanted_keys() without drawing
 ```
+
+There is one camera, and its image fills every viewport. So a grid of views needs viewports of the same size, and `aspect_ratio` set to match.
 
 ## `LevelMetadata`
 
@@ -123,6 +127,8 @@ image.set_opacity(opacity)
 image.set_blend_mode(bv.BlendMode.Additive)       # Normal, NormalNoDepth, Opaque, Minimum, Multiplicative
 image.set_transform(matrix)                       # 4x4 row-major, data (x, y, z) -> world
 image.set_display_colors(True)                    # colormap holds display (sRGB) values, not linear light
+image.set_interpolation(True)                     # blend neighboring voxels (labels never do)
+image.set_clip_planes([[position, normal]])       # up to 8, (x, y, z) before the transform; shows the normal's side
 ```
 
 Diagnostics:
@@ -193,7 +199,7 @@ for lod, t, z, y, x, priority in volume.wanted_keys():
 volume.set_chunk_data_u16(lod, t, z, y, x, array)
 ```
 
-## `Points`, `Lines`, `Custom`
+## `Points`, `Lines`
 
 `Points` renders a point cloud; `Lines` renders segments (each vertex pair is one segment). Both are static geometry — no streaming.
 
@@ -207,6 +213,47 @@ viewer.add(bv.Points.test_cube(viewer, size=10))       # quick test shape
 viewer.add(bv.Lines.axis_helper(viewer, length=1.0))   # RGB axis gizmo
 viewer.add(bv.Lines.test_cube(viewer))
 ```
+
+## `Markers`, `Segments`, `Mesh`, `Sprites`
+
+Geometry with per-element colors, for annotations and plots. The data can be replaced at any time with `set_data`. Colors are `(n, 4)` `float32` display values (0-1) with straight alpha; positions are `(n, 3)` `float32` in xyz order.
+
+```python
+markers = bv.Markers(viewer)
+markers.set_data(
+    centers,         # (n, 3)
+    sizes,           # (n,) diameters in world units
+    face_colors, edge_colors,
+    edge_widths,     # (n,) in world units
+    symbols,         # (n,) uint32, indices into bv.Markers.symbols()
+)
+markers.set_size_limits(2, 1000)  # smallest and largest diameter in pixels
+markers.set_antialias(1)          # pixels
+markers.set_spherical(True)       # light them, and let them intersect, as spheres
+
+segments = bv.Segments(viewer)
+segments.set_data(starts, ends, start_colors, end_colors)
+segments.set_width(3)             # pixels
+
+mesh = bv.Mesh(viewer)
+mesh.set_data(vertices, faces, vertex_colors, normals=None, uvs=None)  # faces: (m, 3) uint32
+mesh.set_light((0, 0, 1))         # direction towards the light; None = unlit
+mesh.set_texture(rgba)            # (h, w, 4) uint8, multiplied with the colors
+
+sprites = bv.Sprites(viewer)      # pieces of a texture with a fixed size, e.g. labels
+sprites.set_texture(rgba)         # (h, w, 4) uint8, premultiplied alpha
+sprites.set_data(
+    anchors,         # (n, 3)
+    rects,           # (n, 4) left, top, width, height in pixels from the anchor
+    uvs,             # (n, 4) the same in texture coordinates
+    colors,
+    rotations,       # (n,) radians, clockwise
+)
+```
+
+Consecutive segments that share a point are joined without overlapping, so translucent paths have an even opacity. All of these have `set_transform`, `set_opacity`, `set_blend_mode`, `set_clip_planes`, and `set_screen_space(True)`, which takes positions as pixels from the top left corner of the viewport instead of world coordinates.
+
+## `Custom`
 
 `Custom` runs a user-defined WGSL shader. It must expose `vs_main` / `fs_main` entry points and declare the camera uniforms at `@group(0) @binding(0)`.
 
@@ -239,6 +286,7 @@ Bovista uses a **pull** model: each frame it publishes the tiles it wants, sorte
 - `image.wanted_keys()` (identical on every volume class) returns a list of `(lod, t, z, y, x, priority)` tuples sorted by priority (lower = more urgent; `0` = currently viewed). `t` is the timepoint.
 - `image.set_chunk_data_u16(lod, t, z, y, x, array)` pushes a fetched tile back in. `array` is a NumPy `uint16` array shaped `(z, y, x)`.
 - `image.set_chunk_data_f32(...)` does the same with `float32` data, stored as is: contrast limits are then in the data's own units instead of 0–1. It's the only way to fill an `r32float` atlas.
+- `image.set_chunk_data_rgba8(...)` takes color tiles: `uint8`, shaped `(z, y, x, 3 or 4)`. It needs an `r32float` atlas and `image.set_rgba(True)`, and only `Image` supports it.
 - `image.set_desired_timepoint(t)` chooses the timepoint to show. Tiles of others stay cached.
 - At most 16 tiles are uploaded per frame (`image.set_max_tiles_per_frame(n)`). If `image.pending_count()` is nonzero after a frame, draw another.
 
