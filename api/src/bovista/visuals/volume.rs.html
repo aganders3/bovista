@@ -177,8 +177,8 @@
 <a href=#177 id=177 data-nosnippet>177</a>];
 <a href=#178 id=178 data-nosnippet>178</a>
 <a href=#179 id=179 data-nosnippet>179</a><span class="doccomment">/// 12 triangles (36 indices), CW winding viewed from outside (inward-wound).
-<a href=#180 id=180 data-nosnippet>180</a>/// Combined with `cull_mode: Front`, this renders only the far/exit faces —
-<a href=#181 id=181 data-nosnippet>181</a>/// the box's back faces from the camera's POV.
+<a href=#180 id=180 data-nosnippet>180</a>/// Combined with `cull_mode: Back`, this renders only the far/exit faces, which are
+<a href=#181 id=181 data-nosnippet>181</a>/// also in view when the camera is in the box.
 <a href=#182 id=182 data-nosnippet>182</a></span><span class="attr">#[rustfmt::skip]
 <a href=#183 id=183 data-nosnippet>183</a></span><span class="kw">const </span>BOX_INDICES: <span class="kw-2">&amp;</span>[u16] = <span class="kw-2">&amp;</span>[
 <a href=#184 id=184 data-nosnippet>184</a>    <span class="number">0</span>, <span class="number">1</span>, <span class="number">2</span>,  <span class="number">0</span>, <span class="number">2</span>, <span class="number">3</span>,    <span class="comment">// -Z
@@ -411,7 +411,7 @@
 <a href=#411 id=411 data-nosnippet>411</a>                    ..Default::default()
 <a href=#412 id=412 data-nosnippet>412</a>                },
 <a href=#413 id=413 data-nosnippet>413</a>            }),
-<a href=#414 id=414 data-nosnippet>414</a>            primitive: wgpu::PrimitiveState { cull_mode: <span class="prelude-val">Some</span>(wgpu::Face::Front), ..Default::default() },
+<a href=#414 id=414 data-nosnippet>414</a>            primitive: wgpu::PrimitiveState { cull_mode: <span class="prelude-val">Some</span>(wgpu::Face::Back), ..Default::default() },
 <a href=#415 id=415 data-nosnippet>415</a>            <span class="comment">// What reads depth is drawn in a pass without a depth buffer.
 <a href=#416 id=416 data-nosnippet>416</a>            </span>depth_stencil: (!reads_depth).then_some(depth_stencil),
 <a href=#417 id=417 data-nosnippet>417</a>            multisample: wgpu::MultisampleState::default(),
