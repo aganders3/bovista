@@ -162,24 +162,21 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
             )
             for level in geometry.levels
         ]
-        chunk_bytes = int(np.prod(geometry.tile)) * voxel_bytes(gpu, class_name, geometry.atlas_format)
+        self._visual = self._new_visual(gpu, class_name, levels, geometry)
+        self._visual.set_display_colors(True)
+        if self._source.in_memory:
+            # the whole view should appear in one frame
+            self._visual.set_max_tiles_per_frame(2**31)
+
+    def _new_visual(self, gpu: Any, class_name: str, levels: list[Any], geometry: Geometry) -> Any:
+        chunk_bytes = int(np.prod(geometry.tile)) * voxel_bytes(gpu, geometry.atlas_format)
         limit = CHUNK_BUDGET_BYTES // chunk_bytes
         useful = geometry.tile_count
         if geometry.tile[0] == 1:
             limit = min(limit, MAX_CHUNKS_2D)
             if self.layer.multiscale:
                 useful *= CACHED_SLICES
-        self._visual = new_visual(
-            gpu,
-            class_name,
-            levels,
-            max(1, min(limit, useful)),
-            atlas_format=geometry.atlas_format,
-        )
-        self._visual.set_display_colors(True)
-        if self._source.in_memory:
-            # the whole view should appear in one frame
-            self._visual.set_max_tiles_per_frame(2**31)
+        return new_visual(gpu, class_name, levels, max(1, min(limit, useful)), atlas_format=geometry.atlas_format)
 
     # -- chunks ----------------------------------------------------------------------
     def serve(self) -> bool:
@@ -189,10 +186,13 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         if self._source.in_memory:
             for level, slice_id, z, y, x in wanted:
                 self._push(self._visual, self._source, (level, slice_id, z, y, x))
-            return bool(wanted)
-        self._load(wanted)
+            if wanted:
+                return True
+        else:
+            self._load(wanted)
         if self._visual.pending_count():
-            # more chunks arrived than bovista uploads per frame
+            # more chunks arrived than bovista uploads per frame, or it still has to
+            # compress labels again without those that are hidden
             self.update()
         return False
 

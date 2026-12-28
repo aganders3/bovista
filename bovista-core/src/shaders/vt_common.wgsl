@@ -76,6 +76,8 @@ struct VTUniforms {
     // Voxels of the next tiles that each atlas slot holds after its own, per axis.
     // Only volumes have any.
     apron: u32,
+    // Labels below this are hidden, most often just 0: that saves looking up its color.
+    first_shown_label: u32,
     lods: array<VTLodInfo, 16>,
     // The visible side of plane i is where dot(xyz, uv) + w >= 0.
     clip_planes: array<vec4<f32>, 8>,

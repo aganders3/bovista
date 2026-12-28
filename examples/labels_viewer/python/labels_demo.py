@@ -223,7 +223,7 @@ class MainWindow(QMainWindow):
             Thread(target=poll, daemon=True).start()
 
         def setup_scene(viewer):
-            labels = bv.Labels(viewer, lod_levels, 500)
+            labels = bv.Labels(viewer, lod_levels)
             start_loader(labels)
 
             lod0 = lod_levels[0]

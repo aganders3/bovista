@@ -10,7 +10,7 @@ This back-end (`bovista-core/src/visuals/virtual_texture.rs`) is shared by `Imag
 
 The full volume is logically a grid of uniform tiles at each LOD, but only resident tiles live on the GPU. Two textures implement the indirection:
 
-- **Atlas** (`AtlasAllocator` + 3D `wgpu::Texture`) — a fixed-size 3D texture holding all resident tiles in a uniform grid of slots, sized at creation from `max_tiles` and the finest LOD's tile size. When it fills, the least-recently-used slot is evicted.
+- **Atlas** (`Atlas` + 3D `wgpu::Texture`) — a fixed-size 3D texture holding all resident tiles in a uniform grid of slots, sized at creation from `max_tiles` and the finest LOD's tile size. When it fills, the least-recently-used slot is evicted.
 - **Page table** (`PageTable` + 2D-array `wgpu::Texture`; `bovista-core/src/visuals/page_table.rs`) — an integer texture with one layer per LOD, and a texel for each tile. That says whether the tile is resident, in which atlas slot, for which timepoint, and what its lowest and highest values are. The shader reads it at runtime to locate a tile, or to learn that it's absent and fall back to a coarser LOD. Ray marching also skips tiles whose values are all outside the contrast limits, where that can't change the picture.
 
 ```
@@ -23,12 +23,23 @@ Atlas slot index → 3D atlas sample
 
 Because the indirection is resolved in the shader, both `Image` and the volume visuals issue a **single draw call per frame** regardless of resident tile count — no per-tile state changes.
 
+## Labels
+
+Labels are streamed in the same way, but aren't kept in an atlas. Each tile is compressed when it's pushed, as a tree whose nodes have 4×4×4 children: a cube with a single label is one value, however large it is. Trees take as much room as they need, one after another in a pool (`TreePool` in `tree_pool.rs`; `label_tree.rs` has the format), and a tile with a single label takes none. The page table says where a tile's tree starts, or what its only label is.
+
+That's exact for any 32-bit ID, and usually takes a hundredth of what the voxels would, or less. Dense segmentations of small cells take the most.
+
+- **Slices** look up one voxel per pixel, which goes down a few nodes at most.
+- **Volumes** also use the trees to skip empty space: each lookup says how large a cube has that label, and the ray crosses it in one step. So there's no step size, and no voxel is missed.
+
+Rays would have to stop at each boundary between hidden labels too. So when labels are hidden with `set_label_table`, the tiles of a volume are compressed again without them, for up to 6 ms per frame. The picture is right from the first frame on, and drawing gets faster as that goes on. The complete trees stay in CPU memory, so nothing has to be loaded again to show labels.
+
 ## Per-Frame Streaming Loop
 
 This happens in every frame, in `VirtualTextureData`:
 
 1. **LOD selection** — the size of a voxel on screen selects the ideal LOD (biased by `lod_bias`): one for a whole slice, and one for each part of a volume.
-2. **Tile visibility** — finds which tiles of those LODs are in view, and on the slice plane for slices. The coarsest tiles in view are always included, as a fallback. If all of them don't fit in the atlas, coarser LODs are used.
+2. **Tile visibility** — finds which tiles of those LODs are in view, and on the slice plane for slices. The coarsest tiles in view are always included, as a fallback. If all of them don't fit in GPU memory, coarser LODs are used.
 3. **Upload arrived tiles** — moves tiles from `PendingChunks`, where they're pushed, into atlas slots, and updates the page table. That's 16 per frame, unless you change it.
 4. **Publish wanted tiles** — lists the key `(lod, t, z, y, x)` of each tile that's missing, with a priority (lower = more urgent).
 
@@ -70,6 +81,8 @@ image = bv.Image(viewer, levels, max_tiles=2000)
 
 In a `Volume`, each tile also has a border of one voxel for interpolation, which takes 5% more for 64³ tiles. The page table comes on top of that: see [Limits](#limits).
 
+For `Labels` and `LabelVolume`, the budget is `max_bytes` instead, 256 MiB if you don't set it. GPU memory is only allocated when there's need for it. `max_bytes` can be up to 4 GiB on most GPUs.
+
 The web examples have a budget in GB, and use the most tiles whose atlas fits in it.
 
 ## Debug Modes
@@ -85,8 +98,9 @@ The web examples have a budget in GB, and use the most tiles whose atlas fits in
 | Component | Role |
 |-----------|------|
 | `VirtualTextureData` | Orchestrates streaming, atlas, page table, LOD selection |
-| `AtlasAllocator` | Slot assignment and LRU eviction in the 3D atlas texture |
-| `PageTable` | GPU indirection: maps `(lod, t, z, y, x)` → atlas slot |
+| `Atlas` | The 3D textures with the tiles of images, in slots |
+| `TreePool` | The texture with the compressed tiles of labels |
+| `PageTable` | GPU indirection: maps `(lod, t, z, y, x)` → atlas slot, or place in the pool |
 | `PendingChunks` | Lock-protected queue for tile data pushed from background threads |
 | Wanted set | Engine-published set of desired tiles; the loader polls it via `wanted_keys()` |
 | `set_chunk_data_u16()` | Pushes arrived tile data into `PendingChunks` |
@@ -99,7 +113,7 @@ Tiles stream on demand, so the atlas doesn't limit the size of a dataset. These 
 |-------|-------|--------|
 | Voxels per axis | 2³² ≈ 4.3 billion | `volume_size` is `u32` per axis |
 | Tiles in the finest LOD | `max_texture_dimension_2d²`: 8192² ≈ 67 million in Python, and up to 16384² in browsers, depending on the GPU | they share a layer of the page table; with more, making the visual fails |
-| Resident tiles | 4 atlases × 65,536 = 262,144 | a page-table texel has 16 bits for the slot and 2 for the atlas. The size of a 3D texture usually limits it sooner |
+| Resident tiles of images | 4 atlases × 65,536 = 262,144 | a page-table texel has 16 bits for the slot and 2 for the atlas. The size of a 3D texture usually limits it sooner |
 | Timepoints (4D) | 8,192 | 13-bit `t` field in the page-table texel |
 | LOD levels | 16 | `VT_MAX_LODS` |
 

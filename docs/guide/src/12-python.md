@@ -144,13 +144,13 @@ Then give it the tiles it wants: see [Tile loading](#tile-loading).
 A slice of a label image. It's an `Image` in every other way, but each ID has its own color, and 0 is transparent.
 
 ```python
-labels = bv.Labels(viewer, levels, max_tiles=500)
-labels.set_chunk_data_u16(lod, t, z, y, x, array)  # or set_chunk_data_u8; the IDs themselves
+labels = bv.Labels(viewer, levels, max_bytes=2**28)  # optional; the most GPU memory it may take
+labels.set_chunk_data_u32(lod, t, z, y, x, array)  # or u8, u16; the IDs themselves
 labels.set_label_seed(0.5)                         # shuffle the colors
 labels.set_label_table(rgba_bytes)                 # or choose them: 4 bytes per ID, from 0; alpha 0 hides one
 ```
 
-IDs are exact up to 2048 in the default atlas format. For higher ones, use `atlas_format="r32float"` and push them with `set_chunk_data_f32`.
+Tiles are [compressed](./virtual-textures.md#labels) as you push them, and any `uint32` ID is exact. `LabelVolume` has the same constructor and methods, and shows the surfaces of labels in 3D.
 
 ## `Volume`
 
@@ -284,7 +284,7 @@ Bovista uses a **pull** model: each frame it publishes the tiles it wants, sorte
 
 ### Atlas formats
 
-`atlas_format`, for the constructors, is how the GPU keeps tiles. It decides which data you can push, and the units of `set_contrast`:
+`atlas_format`, for the constructors of `Image` and `Volume`, is how the GPU keeps tiles. It decides which data you can push, and the units of `set_contrast`:
 
 | `atlas_format` | Push with | Contrast limits |
 |--|--|--|

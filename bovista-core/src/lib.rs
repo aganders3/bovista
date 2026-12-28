@@ -68,6 +68,7 @@
 //! Both are thin wrappers around this crate, in the same repository.
 
 pub mod camera;
+pub mod label_tree;
 pub mod packing;
 pub mod renderer;
 pub mod scene;
@@ -81,7 +82,7 @@ pub use scene::{Scene, Viewport};
 pub use visual::{BlendMode, DepthUse, Styled, Transform, VertexAttribute, VertexBufferLayout, VertexFormat, Visual};
 pub use visuals::gpu_structs::ClipPlanes;
 pub use visuals::{
-    AtlasOptions, Custom, Geometry, Image, LabelColors, LabelVolume, Labels, Lines, LodLevelConfig, Markers,
+    AtlasOptions, Custom, Geometry, Image, LabelColors, LabelDebug, LabelVolume, Labels, Lines, LodLevelConfig, Markers,
     Mesh, Points, Segments, SlicePlane, Sliced, Sprites, SurfaceColor, Tiled, Volume, VolumeDebug, VolumeRendering,
 };
 

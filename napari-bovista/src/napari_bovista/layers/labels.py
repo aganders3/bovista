@@ -12,9 +12,10 @@ from typing import Any
 import numpy as np
 from napari.utils.colormaps.colormap import CyclicLabelColormap
 
-from napari_bovista.chunks import SliceSource
+from napari_bovista.chunks import Geometry, SliceSource
 from napari_bovista.layers.image import to_uint8
-from napari_bovista.layers.scalar_field import BovistaScalarFieldLayer
+from napari_bovista.layers.scalar_field import CHUNK_BUDGET_BYTES, BovistaScalarFieldLayer
+from napari_bovista.visuals import new_visual
 
 
 class BovistaLabelsLayer(BovistaScalarFieldLayer):
@@ -27,6 +28,10 @@ class BovistaLabelsLayer(BovistaScalarFieldLayer):
 
     def _visual_class(self) -> str:
         return 'Labels' if self.layer._slice_input.ndisplay == 2 else 'LabelVolume'
+
+    def _new_visual(self, gpu: Any, class_name: str, levels: list[Any], geometry: Geometry) -> Any:
+        # They're compressed, and bovista only allocates what they take.
+        return new_visual(gpu, class_name, levels, CHUNK_BUDGET_BYTES)
 
     def _slice_values(self) -> np.ndarray:
         return self.layer._slice.image.view  # already indices, with contours applied

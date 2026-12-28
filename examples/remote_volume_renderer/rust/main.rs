@@ -466,11 +466,11 @@ fn main() {
                 "[perf] render fps={:.1} prep avg={:.1}ms max={:.1}ms | \
                  pp={:.1}ms (in {}, drop {}, atlas {}, pt {}) | \
                  refresh={:.1}ms | publish={:.1}ms | \
-                 slot_map={} pending={}",
+                 resident={} pending={}",
                 fps, avg_ms, max_ms,
                 pp_ms, s.tiles_installed, s.tiles_dropped, s.atlas_writes, s.page_table_writes,
                 rpt_ms, pw_ms,
-                s.slot_map_len, s.pending_len,
+                s.resident_len, s.pending_len,
             );
             println!(
                 "[perf] writer fps={:.1} ({:.1} MiB/s to ffmpeg) | \

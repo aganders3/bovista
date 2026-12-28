@@ -512,7 +512,14 @@ macro_rules! styled_methods {
     )+};
 }
 
-/// For those that load tiles, with the class to make them.
+fn configs(levels: &[JsLevelMetadata]) -> Result<Vec<LodLevelConfig>, JsValue> {
+    if levels.is_empty() {
+        return Err(js_error("must provide at least one level"));
+    }
+    Ok(levels.iter().map(JsLevelMetadata::to_lod_level_config).collect())
+}
+
+/// For those that load tiles, with the class but not how to make one.
 macro_rules! tiled_visual {
     ($(#[$doc:meta])* $class:ident, $js_name:literal, $rust:ty) => {
         $(#[$doc])*
@@ -526,38 +533,6 @@ macro_rules! tiled_visual {
 
         #[wasm_bindgen]
         impl $class {
-            /// `atlas_format` is "r16float" (default), "r32float", "r16unorm" or "r8unorm" for
-            /// values, "rgba8unorm" or "rgba16float" for colors.
-            /// r32float holds uint16 and float32 data exactly at twice the
-            /// memory. r16unorm holds uint16 data exactly at no extra memory;
-            /// where the device or visual doesn't support it, it means r32float.
-            /// Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
-            /// r8unorm holds uint8 data exactly at half the memory, and takes it through
-            /// `setChunkDataU8` too; for labels, it means r16float.
-            /// rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
-            /// through `setChunkDataRgbaF32`. Contrast limits and the colormap then
-            /// apply to each channel. Labels can't be colors.
-            #[wasm_bindgen(constructor)]
-            pub fn new(
-                viewer: &JsViewer,
-                levels: Vec<JsLevelMetadata>,
-                max_chunks: usize,
-                atlas_count: Option<usize>,
-                atlas_format: Option<String>,
-            ) -> Result<Self, JsValue> {
-                if levels.is_empty() {
-                    return Err(js_error("must provide at least one level"));
-                }
-                let atlas = AtlasOptions {
-                    max_tiles: max_chunks,
-                    count: atlas_count.unwrap_or(1),
-                    format: packing::atlas_format(atlas_format.as_deref().unwrap_or("r16float")).map_err(js_error)?,
-                };
-                let levels = levels.iter().map(JsLevelMetadata::to_lod_level_config).collect();
-                let visual = <$rust>::new(&viewer.renderer, levels, atlas);
-                Ok(Self { loader: visual.loader(), visual: share(visual) })
-            }
-
             /// Snapshot of the tile keys bovista currently wants. Returned as a
             /// flat Uint32Array `[lod, t, z, y, x, priority, lod, t, ...]`
             /// sorted by priority.
@@ -640,7 +615,7 @@ macro_rules! tiled_visual {
             }
 
             /// Provide uint16 tile data. In an r16float atlas, the full u16 range
-            /// maps to [0, 1], except for labels, whose IDs stay what they are up to 2048.
+            /// maps to [0, 1], except for labels, whose IDs stay what they are.
             /// Others store it as is, so that contrast limits are in the data's units.
             #[wasm_bindgen(js_name = setChunkDataU16)]
             #[allow(clippy::too_many_arguments)]
@@ -693,6 +668,42 @@ macro_rules! tiled_visual {
     };
 }
 
+/// For those that keep tiles in an atlas.
+macro_rules! atlas_methods {
+    ($($class:ty, $rust:ty);+) => {$(
+        #[wasm_bindgen]
+        impl $class {
+            /// `atlas_format` is "r16float" (default), "r32float", "r16unorm" or "r8unorm" for
+            /// values, "rgba8unorm" or "rgba16float" for colors.
+            /// r32float holds uint16 and float32 data exactly at twice the
+            /// memory. r16unorm holds uint16 data exactly at no extra memory;
+            /// where the device or visual doesn't support it, it means r32float.
+            /// Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
+            /// r8unorm holds uint8 data exactly at half the memory, and takes it through
+            /// `setChunkDataU8` too.
+            /// rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
+            /// through `setChunkDataRgbaF32`. Contrast limits and the colormap then
+            /// apply to each channel.
+            #[wasm_bindgen(constructor)]
+            pub fn new(
+                viewer: &JsViewer,
+                levels: Vec<JsLevelMetadata>,
+                max_chunks: usize,
+                atlas_count: Option<usize>,
+                atlas_format: Option<String>,
+            ) -> Result<Self, JsValue> {
+                let atlas = AtlasOptions {
+                    max_tiles: max_chunks,
+                    count: atlas_count.unwrap_or(1),
+                    format: packing::atlas_format(atlas_format.as_deref().unwrap_or("r16float")).map_err(js_error)?,
+                };
+                let visual = <$rust>::new(&viewer.renderer, configs(&levels)?, atlas);
+                Ok(Self { loader: visual.loader(), visual: share(visual) })
+            }
+        }
+    )+};
+}
+
 /// For those that show a slice of a volume.
 macro_rules! slice_methods {
     ($($class:ty),+) => {$(
@@ -740,25 +751,33 @@ macro_rules! slice_methods {
     )+};
 }
 
-/// For those that march rays.
-macro_rules! volume_methods {
-    ($($class:ty),+) => {$(
-        #[wasm_bindgen]
-        impl $class {
-            /// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
-            #[wasm_bindgen(js_name = setRelativeStepSize)]
-            pub fn set_relative_step_size(&self, step: f32) -> Result<(), JsValue> {
-                with(&self.visual, |v| v.set_relative_step_size(step))
-            }
-        }
-    )+};
-}
-
 /// For those of a segmentation.
 macro_rules! label_methods {
-    ($($class:ty),+) => {$(
+    ($($class:ty, $rust:ty);+) => {$(
         #[wasm_bindgen]
         impl $class {
+            /// Tiles are compressed, and any ID up to 2^32 - 1 is exact. They take up to
+            /// `max_bytes` of GPU memory (256 MiB by default), but no more than there's need for.
+            #[wasm_bindgen(constructor)]
+            pub fn new(
+                viewer: &JsViewer, levels: Vec<JsLevelMetadata>, max_bytes: Option<f64>,
+            ) -> Result<Self, JsValue> {
+                let max_bytes = max_bytes.map_or(1 << 28, |bytes| bytes as u64);
+                let visual = <$rust>::new(&viewer.renderer, configs(&levels)?, max_bytes);
+                Ok(Self { loader: visual.loader(), visual: share(visual) })
+            }
+
+            /// Provide uint32 tile data.
+            #[wasm_bindgen(js_name = setChunkDataU32)]
+            #[allow(clippy::too_many_arguments)]
+            pub fn set_chunk_data_u32(
+                &self, lod: usize, t: u32, z: u32, y: u32, x: u32,
+                data: Vec<u32>, z_shape: u32, y_shape: u32, x_shape: u32,
+            ) -> Result<(), JsValue> {
+                let key = TileKey::new(lod, t, z, y, x);
+                self.loader.push_u32(key, [z_shape, y_shape, x_shape], data.into()).map_err(js_error)
+            }
+
             /// Reshuffle the label→color mapping (napari "shuffle colors").
             #[wasm_bindgen(js_name = setLabelSeed)]
             pub fn set_label_seed(&self, seed: f32) -> Result<(), JsValue> {
@@ -823,8 +842,17 @@ tiled_visual!(
     JsLabelVolume, "LabelVolume", LabelVolume
 );
 slice_methods!(JsImage, JsLabels);
-volume_methods!(JsVolume, JsLabelVolume);
-label_methods!(JsLabels, JsLabelVolume);
+atlas_methods!(JsImage, Image; JsVolume, Volume);
+label_methods!(JsLabels, Labels; JsLabelVolume, LabelVolume);
+
+#[wasm_bindgen]
+impl JsVolume {
+    /// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
+    #[wasm_bindgen(js_name = setRelativeStepSize)]
+    pub fn set_relative_step_size(&self, step: f32) -> Result<(), JsValue> {
+        with(&self.visual, |v| v.set_relative_step_size(step))
+    }
+}
 
 #[wasm_bindgen(typescript_custom_section)]
 const VOLUME_RENDERING_TYPE: &str = r#"

@@ -1,19 +1,16 @@
 //! Labels visual — 2D segmentation-mask rendering (napari "Labels" layer).
 //!
-//! Labels reuse the entire virtual-texture slice path of [`Image`]: atlas,
-//! page table, slice geometry, LOD walk, nearest sampling, blend modes,
-//! timepoints, prefetch. The *only* differences are:
+//! It's an [`Image`] in most ways: page table, slice geometry, LOD walk, blend modes,
+//! timepoints, prefetch. The differences are:
 //!
-//!   * the fragment shader runs in `ColorMode::LabelHash` — it reads the atlas
-//!     sample as an integer ID, treats 0 as transparent background, and hashes
-//!     every other ID to a stable colormap coordinate (see `virtual_tile.wgsl`);
-//!   * label data is packed into the R16Float atlas *by magnitude* (exact to
-//!     2048), not normalized — [`TileLoader`](crate::packing::TileLoader) does that;
+//!   * tiles are compressed, without loss, instead of being in an atlas;
+//!   * each integer ID has its own color, by a hash into a palette or from a table, and 0 is
+//!     transparent (see `label_slice.wgsl`);
 //!   * the default palette is categorical.
 
 use crate::renderer::Renderer;
 use crate::visuals::image::{Image, Slice, Sliced};
-use crate::visuals::tiled::{wrap_tiled, AtlasOptions, LabelColors};
+use crate::visuals::tiled::{wrap_tiled, LabelColors};
 use crate::visuals::virtual_texture::LodLevelConfig;
 
 /// Segmentation-mask visual. See the module docs; behaves like [`Image`] but
@@ -23,9 +20,11 @@ pub struct Labels {
 }
 
 impl Labels {
-    /// `lod_levels` go from high to low resolution.
-    pub fn new(renderer: &Renderer, lod_levels: Vec<LodLevelConfig>, atlas: AtlasOptions) -> Self {
-        Self { inner: Image::build(renderer, lod_levels, atlas, true) }
+    /// `lod_levels` go from high to low resolution. The tiles take up to `max_bytes` of GPU
+    /// memory, but only as much as they need. As they're compressed, that's often far less than
+    /// a byte per voxel.
+    pub fn new(renderer: &Renderer, lod_levels: Vec<LodLevelConfig>, max_bytes: u64) -> Self {
+        Self { inner: Image::of_labels(renderer, lod_levels, max_bytes) }
     }
 }
 
