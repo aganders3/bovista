@@ -177,8 +177,8 @@ const BOX_VERTICES: &[[f32; 3]] = &[
 ];
 
 /// 12 triangles (36 indices), CW winding viewed from outside (inward-wound).
-/// Combined with `cull_mode: Front`, this renders only the far/exit faces —
-/// the box's back faces from the camera's POV.
+/// Combined with `cull_mode: Back`, this renders only the far/exit faces, which are
+/// also in view when the camera is in the box.
 #[rustfmt::skip]
 const BOX_INDICES: &[u16] = &[
     0, 1, 2,  0, 2, 3,    // -Z
@@ -411,7 +411,7 @@ impl VolumeCore {
                     ..Default::default()
                 },
             }),
-            primitive: wgpu::PrimitiveState { cull_mode: Some(wgpu::Face::Front), ..Default::default() },
+            primitive: wgpu::PrimitiveState { cull_mode: Some(wgpu::Face::Back), ..Default::default() },
             // What reads depth is drawn in a pass without a depth buffer.
             depth_stencil: (!reads_depth).then_some(depth_stencil),
             multisample: wgpu::MultisampleState::default(),

@@ -10,7 +10,7 @@ use bovista::visual::CameraInfo;
 use bovista::visuals::gpu_structs::{TileData, TileKey};
 use bovista::visuals::virtual_texture::{push_tile, wanted_sorted, PendingChunks, Wanted};
 use bovista::prelude::*;
-use bovista::{AtlasOptions, Camera, Image, LodLevelConfig, ProjectionMode, Renderer, Scene, SurfaceColor, Volume, VolumeDebug, VolumeRendering};
+use bovista::{AtlasOptions, Camera, Image, LabelVolume, LodLevelConfig, ProjectionMode, Renderer, Scene, SurfaceColor, Volume, VolumeDebug, VolumeRendering};
 use glam::Vec3;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -295,4 +295,83 @@ fn a_volume_draws_in_every_rendering() {
         let error = pollster::block_on(r.device().pop_error_scope());
         assert!(error.is_none(), "{rendering:?}: {error:?}");
     }
+}
+
+#[test]
+fn volumes_show_from_inside_too() {
+    const PIXELS: u32 = 64;
+    let Some(r) = renderer() else { return };
+    let texture = r.device().create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d { width: PIXELS, height: PIXELS, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let (color, depth) = (texture.create_view(&Default::default()), r.create_depth_texture(PIXELS, PIXELS));
+
+    // Ones everywhere.
+    let mut volume = Volume::new(&r, pyramid(64, 1, 16), AtlasOptions::new(64));
+    volume.set_rendering(VolumeRendering::Mip { attenuation: 0.0, colormap_alpha: false });
+    let mut labels = LabelVolume::new(&r, pyramid(64, 1, 16), AtlasOptions::new(64));
+    let ones = [0x00, 0x3c].repeat(16 * 16 * 16);
+    for (pending, wanted, prepare) in [
+        (volume.pending_chunks(), volume.wanted_handle(), &mut volume as &mut dyn Visual),
+        (labels.pending_chunks(), labels.wanted_handle(), &mut labels),
+    ] {
+        prepare.prepare(r.device(), r.queue(), &view_of(64, 64));
+        let all = keys(&wanted);
+        assert_eq!(all.len(), 64);
+        for key in all {
+            push_tile(&pending, &wanted, key, TileData { data: ones.clone(), ..tile(16) });
+        }
+    }
+
+    let visuals: [(&str, Arc<Mutex<dyn Visual>>); 2] =
+        [("Volume", Arc::new(Mutex::new(volume))), ("LabelVolume", Arc::new(Mutex::new(labels)))];
+    for (name, visual) in visuals {
+        let mut scene = Scene::new();
+        scene.add(visual);
+        for (distance, mirrored) in [(200.0, false), (200.0, true), (10.0, false), (10.0, true)] {
+            let mut camera = Camera::new(1.0);
+            camera.target = Vec3::splat(32.0);
+            camera.position = camera.target + Vec3::Z * distance;
+            (camera.near, camera.far) = (1.0, 500.0);
+            camera.mirrored = mirrored;
+            r.update_camera(&camera);
+            // More than once, as only so many tiles are uploaded per frame.
+            for _ in 0..64 {
+                scene.prepare(r.device(), r.queue(), &CameraInfo::new(&camera, PIXELS, PIXELS));
+            }
+            r.render(&scene, &color, &depth, wgpu::Color::TRANSPARENT);
+            let middle = pixel(&r, &texture, PIXELS / 2, PIXELS / 2);
+            assert_ne!(middle, [0; 4], "{name} from {distance} away, mirrored: {mirrored}");
+        }
+    }
+}
+
+fn pixel(r: &Renderer, texture: &wgpu::Texture, x: u32, y: u32) -> [u8; 4] {
+    let buffer = r.device().create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 256,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = r.device().create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo { origin: wgpu::Origin3d { x, y, z: 0 }, ..texture.as_image_copy() },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: None },
+        },
+        wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+    );
+    r.queue().submit([encoder.finish()]);
+    buffer.slice(..).map_async(wgpu::MapMode::Read, |result| result.unwrap());
+    r.device().poll(wgpu::PollType::Wait).unwrap();
+    let bytes = buffer.slice(..).get_mapped_range();
+    bytes[..4].try_into().unwrap()
 }
