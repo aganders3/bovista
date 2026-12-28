@@ -103,6 +103,9 @@ impl Visual for Labels {
     fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, camera_info: &crate::visual::CameraInfo) {
         self.inner.prepare(device, queue, camera_info);
     }
+    fn stop_loading(&mut self) {
+        self.inner.stop_loading();
+    }
     fn render(&self, render_pass: &mut wgpu::RenderPass) {
         self.inner.render(render_pass);
     }

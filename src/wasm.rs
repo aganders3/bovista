@@ -93,9 +93,9 @@ use crate::{
     BlendMode, Camera, Image, Labels, Lines, Markers, Mesh, Points, Renderer, Scene, Segments,
     SlicePlane, Sprites, Visual,
     AverageVolume, DirectVolume, IsosurfaceVolume, LabelVolume, MinipVolume, MipVolume, Volume,
-    visuals::virtual_texture::{LodLevelConfig, PendingChunks},
+    visuals::virtual_texture::{push_tile, LodLevelConfig, PendingChunks},
     visuals::geometry::{Marker, MeshVertex, Segment, Sprite, Symbol},
-    visuals::gpu_structs::TileKey,
+    visuals::gpu_structs::{TileData, TileKey},
     visuals::points::PointVertex,
     visuals::lines::LineVertex,
 };
@@ -619,9 +619,15 @@ macro_rules! js_vt_visual {
         #[wasm_bindgen(js_name = $js_name)]
         pub struct $wrapper {
             inner: VisualRef,
-            pending_chunks: Option<PendingChunks>,
+            pending_chunks: PendingChunks,
             wanted: crate::visuals::virtual_texture::Wanted,
             atlas_format: wgpu::TextureFormat,
+        }
+
+        impl $wrapper {
+            fn push_tile(&self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, tile: TileData) {
+                push_tile(&self.pending_chunks, &self.wanted, TileKey { lod_level, t, z, y, x }, tile);
+            }
         }
 
         #[visual_methods($rust_ty)]
@@ -663,7 +669,7 @@ macro_rules! js_vt_visual {
                     atlas_format,
                 );
                 let atlas_format = visual.atlas_format();
-                let pending_chunks = visual.pending_chunks();
+                let pending_chunks = visual.pending_chunks().unwrap();
                 let wanted = visual.wanted_handle();
                 let inner = Rc::new(RefCell::new(visual));
                 Ok(Self { inner, pending_chunks, wanted, atlas_format })
@@ -768,7 +774,7 @@ macro_rules! js_vt_visual {
             /// nonzero after a frame, draw another one to show more of them.
             #[wasm_bindgen(js_name = pendingCount)]
             pub fn pending_count(&self) -> usize {
-                self.pending_chunks.as_ref().map_or(0, |p| p.lock().unwrap().len())
+                self.pending_chunks.lock().unwrap().len()
             }
 
             /// Provide float32 tile data, stored as is (rounded to half floats
@@ -784,11 +790,8 @@ macro_rules! js_vt_visual {
                 if !check_chunk_len(data.len() as u32, lod, t, z, y, x, z_shape, y_shape, x_shape) {
                     return;
                 }
-                if let Some(ref pending_chunks) = self.pending_chunks {
-                    let tile = bindings_common::pack_f32_tile(data, z_shape, y_shape, x_shape, self.atlas_format);
-                    pending_chunks.lock().unwrap()
-                        .insert(TileKey { lod_level: lod, t, z, y, x }, tile);
-                }
+                let tile = bindings_common::pack_f32_tile(data, z_shape, y_shape, x_shape, self.atlas_format);
+                self.push_tile(lod, t, z, y, x, tile);
             }
 
             /// Provide uint16 tile data. In an r16float atlas, the full u16 range
@@ -808,16 +811,13 @@ macro_rules! js_vt_visual {
                 if !check_chunk_len(data.length(), lod, t, z, y, x, z_shape, y_shape, x_shape) {
                     return Ok(());
                 }
-                if let Some(ref pending_chunks) = self.pending_chunks {
-                    let values = data.to_vec();
-                    let tile = if self.atlas_format == wgpu::TextureFormat::R16Float {
-                        $pack16(values, z_shape, y_shape, x_shape)
-                    } else {
-                        bindings_common::pack_exact_u16_tile(&values, z_shape, y_shape, x_shape, self.atlas_format)
-                    };
-                    pending_chunks.lock().unwrap()
-                        .insert(TileKey { lod_level: lod, t, z, y, x }, tile);
-                }
+                let values = data.to_vec();
+                let tile = if self.atlas_format == wgpu::TextureFormat::R16Float {
+                    $pack16(values, z_shape, y_shape, x_shape)
+                } else {
+                    bindings_common::pack_exact_u16_tile(&values, z_shape, y_shape, x_shape, self.atlas_format)
+                };
+                self.push_tile(lod, t, z, y, x, tile);
                 Ok(())
             }
 
@@ -840,10 +840,8 @@ macro_rules! js_vt_visual {
                 if !check_chunk_len((data.len() / channels) as u32, lod, t, z, y, x, z_shape, y_shape, x_shape) {
                     return Ok(());
                 }
-                if let Some(ref pending_chunks) = self.pending_chunks {
-                    let tile = bindings_common::pack_rgba8_tile(data, channels, z_shape, y_shape, x_shape);
-                    pending_chunks.lock().unwrap().insert(TileKey { lod_level: lod, t, z, y, x }, tile);
-                }
+                let tile = bindings_common::pack_rgba8_tile(data, channels, z_shape, y_shape, x_shape);
+                self.push_tile(lod, t, z, y, x, tile);
                 Ok(())
             }
 
@@ -866,10 +864,8 @@ macro_rules! js_vt_visual {
                 if !check_chunk_len((data.len() / channels) as u32, lod, t, z, y, x, z_shape, y_shape, x_shape) {
                     return Ok(());
                 }
-                if let Some(ref pending_chunks) = self.pending_chunks {
-                    let tile = bindings_common::pack_rgba_f32_tile(data, channels, z_shape, y_shape, x_shape);
-                    pending_chunks.lock().unwrap().insert(TileKey { lod_level: lod, t, z, y, x }, tile);
-                }
+                let tile = bindings_common::pack_rgba_f32_tile(data, channels, z_shape, y_shape, x_shape);
+                self.push_tile(lod, t, z, y, x, tile);
                 Ok(())
             }
 
@@ -889,15 +885,12 @@ macro_rules! js_vt_visual {
                 if !check_chunk_len(data.length(), lod, t, z, y, x, z_shape, y_shape, x_shape) {
                     return Ok(());
                 }
-                if let Some(ref pending_chunks) = self.pending_chunks {
-                    let tile = if self.atlas_format == wgpu::TextureFormat::R8Unorm {
-                        bindings_common::pack_exact_u8_tile(data.to_vec(), z_shape, y_shape, x_shape)
-                    } else {
-                        $pack8(data.to_vec(), z_shape, y_shape, x_shape)
-                    };
-                    pending_chunks.lock().unwrap()
-                        .insert(TileKey { lod_level: lod, t, z, y, x }, tile);
-                }
+                let tile = if self.atlas_format == wgpu::TextureFormat::R8Unorm {
+                    bindings_common::pack_exact_u8_tile(data.to_vec(), z_shape, y_shape, x_shape)
+                } else {
+                    $pack8(data.to_vec(), z_shape, y_shape, x_shape)
+                };
+                self.push_tile(lod, t, z, y, x, tile);
                 Ok(())
             }
 
