@@ -34,7 +34,7 @@
 use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Mutex};
 
-use bovista::{Volume, VolumeDebug, VolumeRendering};
+use bovista::{SurfaceColor, Volume, VolumeDebug, VolumeRendering};
 use winit::keyboard::Key;
 
 #[path = "../../common/app.rs"]
@@ -126,10 +126,10 @@ impl VolumeRenderer {
                 early_exit_alpha: VolumeRendering::DEFAULT_EARLY_EXIT_ALPHA,
                 debug: self.debug.then_some(VolumeDebug::LodTint),
             },
-            VolumeMode::Mip => VolumeRendering::Mip { attenuation: self.attenuation },
-            VolumeMode::Minip => VolumeRendering::Minip,
-            VolumeMode::Average => VolumeRendering::Average,
-            VolumeMode::Iso => VolumeRendering::Iso { threshold: self.iso_threshold, use_colormap: false },
+            VolumeMode::Mip => VolumeRendering::Mip { attenuation: self.attenuation, colormap_alpha: false },
+            VolumeMode::Minip => VolumeRendering::Minip { colormap_alpha: false },
+            VolumeMode::Average => VolumeRendering::Average { colormap_alpha: false },
+            VolumeMode::Iso => VolumeRendering::Iso { threshold: self.iso_threshold, color: SurfaceColor::White },
         }
     }
 

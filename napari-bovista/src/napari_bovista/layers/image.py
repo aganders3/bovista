@@ -105,10 +105,8 @@ class BovistaImageLayer(BovistaScalarFieldLayer):
         visual.set_colormap(colors.reshape(256, 1, 4))
 
         if is_volume:
-            visual.set_rendering(self._volume_rendering(rendering, low, high))
-            visual.set_colormap_alpha(
-                rendering != 'translucent' and not layer.rgb and bool((colors[:, 3] < 255).any())
-            )
+            has_alpha = not layer.rgb and bool((colors[:, 3] < 255).any())
+            visual.set_rendering(self._volume_rendering(rendering, low, high, has_alpha))
         else:
             if self._is_volume():
                 position = np.asarray(layer.plane.position, float)[-3:][::-1]
@@ -117,8 +115,11 @@ class BovistaImageLayer(BovistaScalarFieldLayer):
             else:
                 visual.set_slice_z(0.0)
 
-    def _volume_rendering(self, name: str, low: float, high: float) -> Any:
-        """The bovista rendering ``name``, with the layer's settings."""
+    def _volume_rendering(self, name: str, low: float, high: float, has_alpha: bool) -> Any:
+        """The bovista rendering ``name``, with the layer's settings.
+
+        ``has_alpha`` is whether its colormap isn't opaque.
+        """
         import bovista
 
         layer = self.layer
@@ -126,13 +127,18 @@ class BovistaImageLayer(BovistaScalarFieldLayer):
             # where rays stop shows as rings in smooth data if it's any earlier
             return bovista.Translucent(density_scale=1.0, early_exit_alpha=0.995)
         if name == 'minip':
-            return bovista.Minip()
+            return bovista.Minip(colormap_alpha=has_alpha)
         if name == 'average':
-            return bovista.Average()
+            return bovista.Average(colormap_alpha=has_alpha)
         if name == 'iso':
-            return bovista.Iso(threshold=(float(layer.iso_threshold) - low) / (high - low), use_colormap=True)
+            colors = bovista.SurfaceColor
+            return bovista.Iso(
+                threshold=(float(layer.iso_threshold) - low) / (high - low),
+                color=colors.ColormapAlpha if has_alpha else colors.Colormap,
+            )
         if str(layer.rendering) != 'attenuated_mip':
-            return bovista.Mip()
+            return bovista.Mip(colormap_alpha=has_alpha)
         # napari attenuates per voxel passed, bovista per fraction of
         # the ray; this makes them agree for an average ray
-        return bovista.Mip(attenuation=float(layer.attenuation) * float(np.mean(self._source.geometry.levels[0].shape)))
+        attenuation = float(layer.attenuation) * float(np.mean(self._source.geometry.levels[0].shape))
+        return bovista.Mip(attenuation=attenuation, colormap_alpha=has_alpha)

@@ -47,14 +47,19 @@ def _rendering(rendering: Any) -> dict[str, Any]:
     match rendering:
         case bv.Translucent(density_scale=scale, early_exit_alpha=alpha, debug=None):
             return {'type': 'translucent', 'densityScale': scale, 'earlyExitAlpha': alpha}
-        case bv.Mip(attenuation=attenuation):
-            return {'type': 'mip', 'attenuation': attenuation}
-        case bv.Minip():
-            return {'type': 'minip'}
-        case bv.Average():
-            return {'type': 'average'}
-        case bv.Iso(threshold=threshold, use_colormap=use_colormap):
-            return {'type': 'iso', 'threshold': threshold, 'useColormap': use_colormap}
+        case bv.Mip(attenuation=attenuation, colormap_alpha=alpha):
+            return {'type': 'mip', 'attenuation': attenuation, 'colormapAlpha': alpha}
+        case bv.Minip(colormap_alpha=alpha):
+            return {'type': 'minip', 'colormapAlpha': alpha}
+        case bv.Average(colormap_alpha=alpha):
+            return {'type': 'average', 'colormapAlpha': alpha}
+        case bv.Iso(threshold=threshold, color=color):
+            names = {
+                bv.SurfaceColor.White: 'white',
+                bv.SurfaceColor.Colormap: 'colormap',
+                bv.SurfaceColor.ColormapAlpha: 'colormapAlpha',
+            }
+            return {'type': 'iso', 'threshold': threshold, 'color': names[color]}
     raise TypeError(f"can't send {rendering!r}")
 
 

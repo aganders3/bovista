@@ -34,5 +34,5 @@ pub use lines::Lines;
 pub use points::Points;
 pub use virtual_texture::LodLevelConfig;
 pub use volume::{
-    LabelVolume, Volume, VolumeDebug, VolumeRendering,
+    LabelVolume, SurfaceColor, Volume, VolumeDebug, VolumeRendering,
 };

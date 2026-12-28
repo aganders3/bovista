@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use bovista::visual::CameraInfo;
 use bovista::visuals::gpu_structs::{TileData, TileKey};
 use bovista::visuals::virtual_texture::{push_tile, wanted_sorted, PendingChunks, Wanted};
-use bovista::{Camera, Image, LodLevelConfig, ProjectionMode, Renderer, Scene, Visual, Volume, VolumeDebug, VolumeRendering};
+use bovista::{Camera, Image, LodLevelConfig, ProjectionMode, Renderer, Scene, SurfaceColor, Visual, Volume, VolumeDebug, VolumeRendering};
 use glam::Vec3;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -272,11 +272,17 @@ fn a_volume_draws_in_every_rendering() {
         translucent(Some(VolumeDebug::LodTint)),
         translucent(Some(VolumeDebug::Atlas)),
         translucent(Some(VolumeDebug::Steps)),
-        VolumeRendering::Mip { attenuation: 0.0 },
-        VolumeRendering::Mip { attenuation: 0.5 },
-        VolumeRendering::Minip,
-        VolumeRendering::Average,
-        VolumeRendering::Iso { threshold: 0.5, use_colormap: true },
+        VolumeRendering::Mip { attenuation: 0.0, colormap_alpha: false },
+        VolumeRendering::Mip { attenuation: 0.0, colormap_alpha: true },
+        VolumeRendering::Mip { attenuation: 0.5, colormap_alpha: false },
+        VolumeRendering::Mip { attenuation: 0.5, colormap_alpha: true },
+        VolumeRendering::Minip { colormap_alpha: false },
+        VolumeRendering::Minip { colormap_alpha: true },
+        VolumeRendering::Average { colormap_alpha: false },
+        VolumeRendering::Average { colormap_alpha: true },
+        VolumeRendering::Iso { threshold: 0.5, color: SurfaceColor::White },
+        VolumeRendering::Iso { threshold: 0.5, color: SurfaceColor::Colormap },
+        VolumeRendering::Iso { threshold: 0.5, color: SurfaceColor::ColormapAlpha },
     ] {
         volume.lock().unwrap().set_rendering(rendering);
         r.device().push_error_scope(wgpu::ErrorFilter::Validation);

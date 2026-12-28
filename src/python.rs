@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use crate::{
     bindings_common::{self, VisualRef},
     BlendMode, Camera, Custom, Image, Labels, Lines, Markers, Mesh, Points, Segments, Sprites, Renderer, Scene, SlicePlane,
-    LabelVolume, Volume, VolumeDebug, VolumeRendering,
+    LabelVolume, SurfaceColor, Volume, VolumeDebug, VolumeRendering,
     VertexBufferLayout, Visual,
     visuals::gpu_structs::{TileData, TileKey},
     visuals::virtual_texture::push_tile,
@@ -1320,33 +1320,39 @@ pub enum PyVolumeRendering {
     ))]
     Translucent { density_scale: f32, early_exit_alpha: f32, debug: Option<PyVolumeDebug> },
     /// Maximum intensity projection. An `attenuation` of more than 0 (the default) makes
-    /// what's near the camera stand out.
-    #[pyo3(constructor = (attenuation=0.0))]
-    Mip { attenuation: f32 },
-    /// Minimum intensity projection.
-    Minip {},
-    /// Mean intensity along the ray.
-    Average {},
+    /// what's near the camera stand out. It's opaque, unless the colormap's alpha counts
+    /// with `colormap_alpha`; it's then drawn around what's inside the volume.
+    #[pyo3(constructor = (attenuation=0.0, colormap_alpha=false))]
+    Mip { attenuation: f32, colormap_alpha: bool },
+    /// Minimum intensity projection. It's opaque, unless the colormap's alpha counts with
+    /// `colormap_alpha`.
+    #[pyo3(constructor = (colormap_alpha=false))]
+    Minip { colormap_alpha: bool },
+    /// Mean intensity along the ray. It's opaque, unless the colormap's alpha counts with
+    /// `colormap_alpha`.
+    #[pyo3(constructor = (colormap_alpha=false))]
+    Average { colormap_alpha: bool },
     /// The first surface that rays hit, at `threshold`: from 0 to 1 within the contrast
-    /// limits, by default 0.5. It's white, or colored by its value with `use_colormap`.
-    #[pyo3(constructor = (threshold=VolumeRendering::DEFAULT_ISO_THRESHOLD, use_colormap=false))]
-    Iso { threshold: f32, use_colormap: bool },
+    /// limits, by default 0.5. `color` is a `SurfaceColor`, by default white.
+    #[pyo3(constructor = (threshold=VolumeRendering::DEFAULT_ISO_THRESHOLD, color=PySurfaceColor::White))]
+    Iso { threshold: f32, color: PySurfaceColor },
 }
 
 #[pymethods]
 impl PyVolumeRendering {
     fn __repr__(&self) -> String {
+        let python_bool = |value: &bool| if *value { "True" } else { "False" };
         match self {
             Self::Translucent { density_scale, early_exit_alpha, debug } => {
                 let debug = debug.map_or("None".to_owned(), |debug| format!("VolumeDebug.{debug:?}"));
                 format!("Translucent(density_scale={density_scale}, early_exit_alpha={early_exit_alpha}, debug={debug})")
             }
-            Self::Mip { attenuation } => format!("Mip(attenuation={attenuation})"),
-            Self::Minip {} => "Minip()".to_owned(),
-            Self::Average {} => "Average()".to_owned(),
-            Self::Iso { threshold, use_colormap } => format!(
-                "Iso(threshold={threshold}, use_colormap={})", if *use_colormap { "True" } else { "False" },
-            ),
+            Self::Mip { attenuation, colormap_alpha } => {
+                format!("Mip(attenuation={attenuation}, colormap_alpha={})", python_bool(colormap_alpha))
+            }
+            Self::Minip { colormap_alpha } => format!("Minip(colormap_alpha={})", python_bool(colormap_alpha)),
+            Self::Average { colormap_alpha } => format!("Average(colormap_alpha={})", python_bool(colormap_alpha)),
+            Self::Iso { threshold, color } => format!("Iso(threshold={threshold}, color=SurfaceColor.{color:?})"),
         }
     }
 }
@@ -1357,17 +1363,38 @@ impl From<PyVolumeRendering> for VolumeRendering {
             PyVolumeRendering::Translucent { density_scale, early_exit_alpha, debug } => {
                 Self::Translucent { density_scale, early_exit_alpha, debug: debug.map(Into::into) }
             }
-            PyVolumeRendering::Mip { attenuation } => Self::Mip { attenuation },
-            PyVolumeRendering::Minip {} => Self::Minip,
-            PyVolumeRendering::Average {} => Self::Average,
-            PyVolumeRendering::Iso { threshold, use_colormap } => Self::Iso { threshold, use_colormap },
+            PyVolumeRendering::Mip { attenuation, colormap_alpha } => Self::Mip { attenuation, colormap_alpha },
+            PyVolumeRendering::Minip { colormap_alpha } => Self::Minip { colormap_alpha },
+            PyVolumeRendering::Average { colormap_alpha } => Self::Average { colormap_alpha },
+            PyVolumeRendering::Iso { threshold, color } => Self::Iso { threshold, color: color.into() },
+        }
+    }
+}
+
+/// The color of an `Iso` surface.
+#[pyclass(name = "SurfaceColor", eq, eq_int, frozen, hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PySurfaceColor {
+    White,
+    /// That of its value in the colormap, but opaque.
+    Colormap,
+    /// The same, as opaque as the colormap says.
+    ColormapAlpha,
+}
+
+impl From<PySurfaceColor> for SurfaceColor {
+    fn from(color: PySurfaceColor) -> Self {
+        match color {
+            PySurfaceColor::White => Self::White,
+            PySurfaceColor::Colormap => Self::Colormap,
+            PySurfaceColor::ColormapAlpha => Self::ColormapAlpha,
         }
     }
 }
 
 /// What a `Translucent` volume shows instead, to see how it's drawn.
-#[pyclass(name = "VolumeDebug", eq, eq_int)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[pyclass(name = "VolumeDebug", eq, eq_int, frozen, hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PyVolumeDebug {
     /// Tiles have a wireframe, and a tint for their level of detail.
     LodTint = 1,
@@ -1394,9 +1421,6 @@ py_vt_visual!(PyVolume, "Volume", Volume, extra: {
         bindings_common::with_visual_mut::<Volume, _, _>(&self.inner, |v| v.set_rendering(rendering.into()))
             .map_err(pyo3::exceptions::PyTypeError::new_err)
     }
-    /// Whether the colormap's alpha counts; if not, the volume is opaque (the default).
-    /// If it does, a MIP is drawn around what's inside it. It always does for `Translucent`.
-    fn set_colormap_alpha(&self, enabled: bool) -> PyResult<()> {}
     /// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
     fn set_relative_step_size(&self, step: f32) -> PyResult<()> {}
 });
@@ -1771,6 +1795,7 @@ fn bovista(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyVolume>()?;
     m.add_class::<PyVolumeDebug>()?;
     m.add_class::<PyVolumeRendering>()?;
+    m.add_class::<PySurfaceColor>()?;
     for name in ["Translucent", "Mip", "Minip", "Average", "Iso"] {
         m.add(name, m.py().get_type_bound::<PyVolumeRendering>().getattr(name)?)?;
     }

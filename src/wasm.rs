@@ -92,7 +92,7 @@ use crate::{
     bindings_common::{self, VisualRef},
     BlendMode, Camera, Image, Labels, Lines, Markers, Mesh, Points, Renderer, Scene, Segments,
     SlicePlane, Sprites, Visual,
-    LabelVolume, Volume, VolumeDebug, VolumeRendering,
+    LabelVolume, SurfaceColor, Volume, VolumeDebug, VolumeRendering,
     visuals::virtual_texture::{push_tile, LodLevelConfig, PendingChunks},
     visuals::geometry::{Marker, MeshVertex, Segment, Sprite, Symbol},
     visuals::gpu_structs::{TileData, TileKey},
@@ -1020,15 +1020,31 @@ export type VolumeRendering =
         type: 'mip',
         /** More than 0, the default, makes what's near the camera stand out. */
         attenuation?: number,
+        /**
+         * Whether the colormap's alpha counts, instead of being opaque. By default false.
+         * If it does, it's drawn around what's inside the volume.
+         */
+        colormapAlpha?: boolean,
     }
-    | { type: 'minip' }
-    | { type: 'average' }
+    | {
+        type: 'minip',
+        /** Whether the colormap's alpha counts, instead of being opaque. By default false. */
+        colormapAlpha?: boolean,
+    }
+    | {
+        type: 'average',
+        /** Whether the colormap's alpha counts, instead of being opaque. By default false. */
+        colormapAlpha?: boolean,
+    }
     | {
         type: 'iso',
         /** From 0 to 1 within the contrast limits. By default 0.5. */
         threshold?: number,
-        /** Color the surface by its value, instead of white. */
-        useColormap?: boolean,
+        /**
+         * White, the default, or that of its value in the colormap: opaque with 'colormap',
+         * as opaque as the colormap says with 'colormapAlpha'.
+         */
+        color?: 'white' | 'colormap' | 'colormapAlpha',
     };
 "#;
 
@@ -1072,6 +1088,22 @@ impl Settings {
         Ok(self.take(name, "a number", JsValue::as_f64)?.map_or(default, |value| value as f32))
     }
 
+    fn colormap_alpha(&mut self) -> Result<bool, JsValue> {
+        Ok(self.take("colormapAlpha", "true or false", JsValue::as_bool)?.unwrap_or(false))
+    }
+
+    fn surface_color(&mut self) -> Result<SurfaceColor, JsValue> {
+        let color = self.take("color", "'white', 'colormap' or 'colormapAlpha'", |value| {
+            match value.as_string()?.as_str() {
+                "white" => Some(SurfaceColor::White),
+                "colormap" => Some(SurfaceColor::Colormap),
+                "colormapAlpha" => Some(SurfaceColor::ColormapAlpha),
+                _ => None,
+            }
+        })?;
+        Ok(color.unwrap_or_default())
+    }
+
     fn debug(&mut self) -> Result<Option<VolumeDebug>, JsValue> {
         let debug = self.take("debug", "'lodTint', 'atlas', 'steps' or null", |value| {
             if value.is_null() { return Some(None); }
@@ -1092,12 +1124,15 @@ impl Settings {
                 early_exit_alpha: self.number("earlyExitAlpha", VolumeRendering::DEFAULT_EARLY_EXIT_ALPHA)?,
                 debug: self.debug()?,
             },
-            "mip" => VolumeRendering::Mip { attenuation: self.number("attenuation", 0.0)? },
-            "minip" => VolumeRendering::Minip,
-            "average" => VolumeRendering::Average,
+            "mip" => VolumeRendering::Mip {
+                attenuation: self.number("attenuation", 0.0)?,
+                colormap_alpha: self.colormap_alpha()?,
+            },
+            "minip" => VolumeRendering::Minip { colormap_alpha: self.colormap_alpha()? },
+            "average" => VolumeRendering::Average { colormap_alpha: self.colormap_alpha()? },
             "iso" => VolumeRendering::Iso {
                 threshold: self.number("threshold", VolumeRendering::DEFAULT_ISO_THRESHOLD)?,
-                use_colormap: self.take("useColormap", "true or false", JsValue::as_bool)?.unwrap_or(false),
+                color: self.surface_color()?,
             },
             other => return Err(js_error(format!(
                 "a rendering's type must be 'translucent', 'mip', 'minip', 'average' or 'iso', not '{other}'"
@@ -1119,10 +1154,6 @@ js_vt_visual!(JsVolume, "Volume", Volume, extra: {
         bindings_common::with_visual_mut::<Volume, _, _>(&self.inner, |v| v.set_rendering(rendering))
             .map_err(js_error)
     }
-    /// Whether the colormap's alpha counts; if not, the volume is opaque (the default).
-    /// If it does, a MIP is drawn around what's inside it. It always does for 'translucent'.
-    #[wasm_bindgen(js_name = setColormapAlpha)]
-    pub fn set_colormap_alpha(&self, enabled: bool) -> Result<(), JsValue> {}
     pub fn set_relative_step_size(&self, step: f32) -> Result<(), JsValue> {}
 });
 

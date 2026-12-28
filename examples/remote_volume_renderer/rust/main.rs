@@ -39,7 +39,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use bovista::visual::CameraInfo;
-use bovista::{Camera, ProjectionMode, Renderer, Scene, Volume, VolumeRendering};
+use bovista::{Camera, ProjectionMode, Renderer, Scene, SurfaceColor, Volume, VolumeRendering};
 
 // Shared OME-Zarr loader machinery, lifted out of this file into examples/common/
 // and dedup'd across the native examples. `loader` and `ome_zarr` are mutually
@@ -244,10 +244,10 @@ fn main() {
         VolumeMode::Direct => VolumeRendering::Translucent {
             density_scale, early_exit_alpha: VolumeRendering::DEFAULT_EARLY_EXIT_ALPHA, debug: None,
         },
-        VolumeMode::Mip => VolumeRendering::Mip { attenuation: mip_attenuation },
-        VolumeMode::Minip => VolumeRendering::Minip,
-        VolumeMode::Average => VolumeRendering::Average,
-        VolumeMode::Iso => VolumeRendering::Iso { threshold: iso_threshold, use_colormap: false },
+        VolumeMode::Mip => VolumeRendering::Mip { attenuation: mip_attenuation, colormap_alpha: false },
+        VolumeMode::Minip => VolumeRendering::Minip { colormap_alpha: false },
+        VolumeMode::Average => VolumeRendering::Average { colormap_alpha: false },
+        VolumeMode::Iso => VolumeRendering::Iso { threshold: iso_threshold, color: SurfaceColor::White },
     };
     println!(
         "[orbit] render mode: {:?} (--attenuation={} --iso-threshold={})",

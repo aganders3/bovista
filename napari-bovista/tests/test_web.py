@@ -945,10 +945,16 @@ def test_renderings_are_sent_as_javascript_takes_them():
             volume.set_rendering(rendering)
         return [args for _, _, name, args in viewer._operations if name == 'set_rendering']
 
-    assert sent(bv.Mip(attenuation=0.5), bv.Mip(attenuation=0.5)) == [[{'type': 'mip', 'attenuation': 0.5}]]
-    assert sent(bv.Mip()) == [[{'type': 'mip', 'attenuation': 0.0}]]
-    assert sent(bv.Minip(), bv.Average()) == [[{'type': 'minip'}], [{'type': 'average'}]]
-    assert sent(bv.Iso(threshold=0.25)) == [[{'type': 'iso', 'threshold': 0.25, 'useColormap': False}]]
+    assert sent(bv.Mip(attenuation=0.5), bv.Mip(attenuation=0.5)) == [
+        [{'type': 'mip', 'attenuation': 0.5, 'colormapAlpha': False}]
+    ]
+    assert sent(bv.Mip(colormap_alpha=True)) == [[{'type': 'mip', 'attenuation': 0.0, 'colormapAlpha': True}]]
+    assert sent(bv.Minip(), bv.Average(colormap_alpha=True)) == [
+        [{'type': 'minip', 'colormapAlpha': False}], [{'type': 'average', 'colormapAlpha': True}]
+    ]
+    colors = bv.SurfaceColor
+    for color, name in ((colors.White, 'white'), (colors.Colormap, 'colormap'), (colors.ColormapAlpha, 'colormapAlpha')):
+        assert sent(bv.Iso(0.25, color)) == [[{'type': 'iso', 'threshold': 0.25, 'color': name}]]
     assert sent(bv.Translucent(density_scale=2, early_exit_alpha=0.5)) == [
         [{'type': 'translucent', 'densityScale': 2.0, 'earlyExitAlpha': 0.5}]
     ]

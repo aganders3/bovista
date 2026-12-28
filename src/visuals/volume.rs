@@ -29,18 +29,38 @@ pub enum VolumeRendering {
         /// where `sum` is that of the normalised values before it, so that what's near the
         /// camera stands out ("attenuated MIP" in napari).
         attenuation: f32,
+        /// Whether the colormap's alpha counts. If not, the projection is opaque. If it
+        /// does, it's drawn around what's inside the volume, like a translucent one.
+        /// Volumes that hold colors have alpha of their own instead.
+        colormap_alpha: bool,
     },
     /// Minimum intensity projection.
-    Minip,
+    Minip {
+        /// Whether the colormap's alpha counts. If not, the projection is opaque.
+        colormap_alpha: bool,
+    },
     /// Mean intensity along the ray.
-    Average,
+    Average {
+        /// Whether the colormap's alpha counts. If not, the projection is opaque.
+        colormap_alpha: bool,
+    },
     /// The first surface that rays hit, with Phong shading.
     Iso {
         /// Where the surface is, from 0 to 1 within the contrast limits.
         threshold: f32,
-        /// Color it by its value through the colormap, instead of white.
-        use_colormap: bool,
+        color: SurfaceColor,
     },
+}
+
+/// The color of an isosurface. Volumes that hold colors use those instead.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum SurfaceColor {
+    #[default]
+    White,
+    /// That of its value in the colormap, but opaque.
+    Colormap,
+    /// The same, as opaque as the colormap says.
+    ColormapAlpha,
 }
 
 /// What a translucent volume shows instead, to see how it's drawn.
@@ -63,7 +83,7 @@ impl VolumeRendering {
 }
 
 impl Default for VolumeRendering {
-    fn default() -> Self { Self::Mip { attenuation: 0.0 } }
+    fn default() -> Self { Self::Mip { attenuation: 0.0, colormap_alpha: false } }
 }
 
 /// What the rays do.
@@ -77,16 +97,30 @@ enum RayMode {
 impl RayMode {
     /// Whether rays show one place in the volume, which then has a depth.
     fn has_depth(self) -> bool {
-        !matches!(self, Self::Image(VolumeRendering::Translucent { .. } | VolumeRendering::Average))
+        !matches!(self, Self::Image(VolumeRendering::Translucent { .. } | VolumeRendering::Average { .. }))
+    }
+
+    /// Whether the colormap's alpha counts, for modes where it doesn't always.
+    fn colormap_alpha(self) -> bool {
+        use VolumeRendering::*;
+        match self {
+            Self::Image(Mip { colormap_alpha, .. } | Minip { colormap_alpha } | Average { colormap_alpha }) => {
+                colormap_alpha
+            }
+            Self::Image(Iso { color, .. }) => color == SurfaceColor::ColormapAlpha,
+            Self::Image(Translucent { .. }) | Self::Labels => false,
+        }
     }
 
     /// What to do with depth. The other modes could stop at what's in front of them
     /// too, but they paint opaque pixels: all that's in the volume would get lost
     /// behind the slightest noise.
-    /// Unless the colormap has alpha, for `colormap_alpha`.
-    fn depth_use(self, blend_mode: BlendMode, see_through: bool, colormap_alpha: bool) -> DepthUse {
+    /// Unless the colormap's alpha counts.
+    fn depth_use(self, blend_mode: BlendMode, see_through: bool) -> DepthUse {
         match blend_mode {
-            BlendMode::Normal if colormap_alpha && matches!(self, Self::Image(VolumeRendering::Mip { .. })) => {
+            BlendMode::Normal
+                if matches!(self, Self::Image(VolumeRendering::Mip { colormap_alpha: true, .. })) =>
+            {
                 DepthUse::Reads
             }
             BlendMode::Normal | BlendMode::Additive if !self.has_depth() => DepthUse::Reads,
@@ -104,10 +138,10 @@ impl RayMode {
         let mode = match self {
             Self::Image(Translucent { debug: Some(_), .. }) => "fs_translucent_debug",
             Self::Image(Translucent { .. }) => "fs_translucent",
-            Self::Image(Mip { attenuation }) if attenuation > 0.0 => "fs_attenuated_mip",
+            Self::Image(Mip { attenuation, .. }) if attenuation > 0.0 => "fs_attenuated_mip",
             Self::Image(Mip { .. }) => "fs_mip",
-            Self::Image(Minip) => "fs_minip",
-            Self::Image(Average) => "fs_average",
+            Self::Image(Minip { .. }) => "fs_minip",
+            Self::Image(Average { .. }) => "fs_average",
             Self::Image(Iso { .. }) => "fs_iso",
             Self::Labels => "fs_label_iso",
         };
@@ -194,7 +228,6 @@ pub struct VolumeCore {
     color_mode: ColorMode,
     display_colors: bool,
     interpolate: bool,
-    colormap_alpha: bool,
     /// Whether the device can blend voxels of the atlas's format when sampling.
     filterable: bool,
     clip_planes: ClipPlanes,
@@ -418,7 +451,6 @@ impl VolumeCore {
             color_mode: ColorMode::Intensity,
             display_colors: false,
             interpolate: false,
-            colormap_alpha: false,
             filterable,
             clip_planes: ClipPlanes::default(),
             frame_number: 0,
@@ -436,11 +468,12 @@ impl VolumeCore {
         // Opaque volumes without a depth of their own count as being where their box ends:
         // hidden by all that's in it, and they hide nothing.
         depth_stencil.depth_write_enabled &= with_depth;
-        let see_through = self.opacity < 1.0 || self.vt.holds_colors() || self.colormap_alpha;
-        self.depth_use = self.mode.depth_use(self.blend_mode, see_through, self.colormap_alpha);
+        let colormap_alpha = self.mode.colormap_alpha();
+        let see_through = self.opacity < 1.0 || self.vt.holds_colors() || colormap_alpha;
+        self.depth_use = self.mode.depth_use(self.blend_mode, see_through);
         let reads_depth = self.depth_use == DepthUse::Reads;
         let entry = self.mode.fragment_entry(with_depth, self.depth_use);
-        self.pipeline_key = (entry, self.blend_mode, self.interpolate, self.colormap_alpha);
+        self.pipeline_key = (entry, self.blend_mode, self.interpolate, colormap_alpha);
         if self.pipelines.contains_key(&self.pipeline_key) {
             return;
         }
@@ -449,7 +482,7 @@ impl VolumeCore {
             ("LINEAR", self.interpolate as u32 as f64),
             ("FILTERABLE", self.filterable as u32 as f64),
             ("ATLAS_COUNT", self.vt.atlas_count as f64),
-            ("COLORMAP_ALPHA", self.colormap_alpha as u32 as f64),
+            ("COLORMAP_ALPHA", colormap_alpha as u32 as f64),
         ];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Volume Render Pipeline"),
@@ -549,14 +582,14 @@ impl VolumeCore {
                 vol_uniforms.early_exit_alpha = early_exit_alpha.clamp(0.0, 1.0);
                 vol_uniforms.debug_mode = debug.map_or(0, |debug| debug as u32);
             }
-            RayMode::Image(VolumeRendering::Mip { attenuation }) => {
+            RayMode::Image(VolumeRendering::Mip { attenuation, .. }) => {
                 vol_uniforms.attenuation = attenuation.max(0.0);
             }
-            RayMode::Image(VolumeRendering::Iso { threshold, use_colormap }) => {
+            RayMode::Image(VolumeRendering::Iso { threshold, color }) => {
                 vol_uniforms.iso_threshold = threshold.clamp(0.0, 1.0);
-                vol_uniforms.iso_colormap = use_colormap as u32;
+                vol_uniforms.iso_colormap = (color != SurfaceColor::White) as u32;
             }
-            RayMode::Image(VolumeRendering::Minip | VolumeRendering::Average) | RayMode::Labels => {}
+            RayMode::Image(VolumeRendering::Minip { .. } | VolumeRendering::Average { .. }) | RayMode::Labels => {}
         }
 
         queue.write_buffer(&self.vt_uniform_buffer,  0, bytemuck::cast_slice(&[vt_uniforms]));
@@ -600,10 +633,6 @@ impl VolumeCore {
     }
     /// See [`crate::Image::set_display_colors`].
     pub fn set_display_colors(&mut self, enabled: bool) { self.display_colors = enabled; }
-    /// Whether the colormap's alpha counts in projections and isosurfaces, which are
-    /// opaque by default. A MIP is then drawn around what's inside it, like a translucent
-    /// volume. Doesn't affect volumes that hold colors, nor translucent ones.
-    pub fn set_colormap_alpha(&mut self, enabled: bool) { self.colormap_alpha = enabled; }
     /// See [`crate::Image::set_interpolation`].
     pub fn set_interpolation(&mut self, linear: bool) { self.interpolate = linear; }
     /// See [`crate::Image::set_clip_planes`].
@@ -678,7 +707,6 @@ macro_rules! impl_common_volume_methods {
             pub fn set_contrast_limits(&mut self, min: f32, max: f32) { self.core.set_contrast_limits(min, max); }
             pub fn set_colormap(&mut self, rgba: &[u8]) { self.core.set_colormap(rgba); }
             pub fn set_display_colors(&mut self, enabled: bool) { self.core.set_display_colors(enabled); }
-            pub fn set_colormap_alpha(&mut self, enabled: bool) { self.core.set_colormap_alpha(enabled); }
             pub fn set_interpolation(&mut self, linear: bool) { self.core.set_interpolation(linear); }
             pub fn set_clip_planes(&mut self, planes: ClipPlanes) { self.core.set_clip_planes(planes); }
             pub fn set_max_tiles_per_frame(&mut self, tiles: usize) { self.core.set_max_tiles_per_frame(tiles); }

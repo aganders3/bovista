@@ -122,5 +122,6 @@ pub use visuals::{
     Custom, Image, LabelVolume, Labels,
     Lines, LodLevelConfig, Markers, Mesh, Points, Segments, Sprites, Volume, VolumeDebug,
     VolumeRendering,
+    SurfaceColor,
     SliceOrientation, SlicePlane,
 };

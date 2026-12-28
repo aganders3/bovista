@@ -169,10 +169,10 @@ What it looks like is one of these, each with only the settings it uses:
 | Rendering | What it shows | Settings (all optional) |
 |-----------|---------------|-------------------------|
 | `bv.Translucent` | Front-to-back alpha compositing | `density_scale`, `early_exit_alpha` (opacity at which rays stop), `debug` |
-| `bv.Mip` | Maximum intensity projection (the default) | `attenuation` (`> 0`: napari-style attenuated MIP) |
-| `bv.Minip` | Minimum intensity projection | — |
-| `bv.Average` | Mean intensity along the ray | — |
-| `bv.Iso` | First-hit isosurface with Phong shading | `threshold` (0–1 within the contrast limits), `use_colormap` (color it by value instead of white) |
+| `bv.Mip` | Maximum intensity projection (the default) | `attenuation` (`> 0`: napari-style attenuated MIP), `colormap_alpha` |
+| `bv.Minip` | Minimum intensity projection | `colormap_alpha` |
+| `bv.Average` | Mean intensity along the ray | `colormap_alpha` |
+| `bv.Iso` | First-hit isosurface with Phong shading | `threshold` (0–1 within the contrast limits), `color`: `bv.SurfaceColor.White`, `.Colormap` (by value) or `.ColormapAlpha` (the same, with the colormap's alpha) |
 
 ```python
 volume.set_rendering(bv.Translucent(density_scale=0.05))
@@ -180,6 +180,8 @@ volume.set_rendering(bv.Mip(attenuation=0.5))
 ```
 
 Tiles stay loaded when it changes. A rendering is set as a whole: to change one setting, pass all of them again.
+
+Projections are opaque, unless `colormap_alpha` makes the colormap's alpha count. A MIP is then drawn around what's inside the volume.
 
 `debug` shows how a translucent volume is drawn: `bv.VolumeDebug.LodTint`, `.Atlas` (the raw atlas) or `.Steps` (a heatmap of steps per ray).
 
