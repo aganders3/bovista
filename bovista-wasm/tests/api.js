@@ -1,7 +1,8 @@
 // Whether what JavaScript passes on gets to the screen, and mistakes are errors. See run.mjs.
 // How it's drawn is tested in Rust.
 import init, {
-  Image, LabelVolume, Labels, LevelMetadata, Lines, Markers, Mesh, Points, ProjectionMode, Segments, Sprites, Viewer, Volume,
+  Custom, Image, LabelVolume, Labels, LevelMetadata, Lines, Markers, Mesh, Points, ProjectionMode, Segments, Sprites,
+  VertexBufferLayout, Viewer, Volume,
 } from '/pkg/bovista.js';
 
 const SIZE = 64;
@@ -31,18 +32,41 @@ function fails(action, what) {
   throw new Error(`${what} is no error`);
 }
 
-/** What's drawn there. The canvas only has its picture until the browser shows it. */
-function colorAt([x, y]) {
+// The canvas as the GPU has it: what the page shows, or a copy of it, also depends on how the
+// browser puts pages together, which without a GPU can fail.
+let device, texture;
+const { configure, getCurrentTexture } = GPUCanvasContext.prototype;
+GPUCanvasContext.prototype.configure = function (options) {
+  device = options.device;
+  return configure.call(this, { ...options, usage: options.usage | GPUTextureUsage.COPY_SRC });
+};
+GPUCanvasContext.prototype.getCurrentTexture = function () {
+  return (texture = getCurrentTexture.call(this));
+};
+
+/** Draws, and gives what's at a place as [red, green, blue]. */
+async function draw() {
   viewer.renderFrame();
-  const copy = new OffscreenCanvas(SIZE, SIZE).getContext('2d');
-  copy.drawImage(document.getElementById('canvas'), 0, 0);
-  return [...copy.getImageData(x, y, 1, 1).data.slice(0, 3)];
+  const bytesPerRow = 256; // at least, and what 64 pixels take
+  const { width, height, format } = texture;
+  const buffer = device.createBuffer({ size: bytesPerRow * height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  const encoder = device.createCommandEncoder();
+  encoder.copyTextureToBuffer({ texture }, { buffer, bytesPerRow }, [width, height]);
+  device.queue.submit([encoder.finish()]);
+  await buffer.mapAsync(GPUMapMode.READ);
+  const pixels = new Uint8Array(buffer.getMappedRange());
+  return ([x, y]) => {
+    const color = [...pixels.slice(y * bytesPerRow + 4 * x, y * bytesPerRow + 4 * x + 3)];
+    return format.startsWith('bgra') ? color.reverse() : color;
+  };
 }
+const colorAt = async (place) => (await draw())(place);
 
 /** The brightest red around the center, for what's one pixel wide. */
-function nearCenter() {
+async function nearCenter() {
   const places = [31, 32, 33].flatMap((x) => [31, 32, 33].map((y) => [x, y]));
-  return Math.max(...places.map((place) => colorAt(place)[0]));
+  const picture = await draw();
+  return Math.max(...places.map((place) => picture(place)[0]));
 }
 
 const makeLevels = () => [
@@ -71,27 +95,27 @@ const fillWith = (visual, value) => {
 const tests = {};
 
 for (const Class of [Image, Volume]) {
-  tests[`${Class.name} draws its tiles`] = () => {
+  tests[`${Class.name} draws its tiles`] = async () => {
     const visual = new Class(viewer, makeLevels(), 50);
     visual.addTo(viewer);
     fillWith(visual, 255);
-    equal(colorAt(CENTER), WHITE, 'the center');
-    equal(colorAt([2, 2]), BLACK, 'the corner');
+    equal(await colorAt(CENTER), WHITE, 'the center');
+    equal(await colorAt([2, 2]), BLACK, 'the corner');
     const red = new Uint8Array(1024).map((_, i) => (i % 4 === 0 || i % 4 === 3 ? 255 : 0));
     visual.setColormap(red);
-    equal(colorAt(CENTER), RED, 'with a colormap, the center');
+    equal(await colorAt(CENTER), RED, 'with a colormap, the center');
     visual.setOpacity(0);
-    equal(colorAt(CENTER), BLACK, 'without opacity, the center');
+    equal(await colorAt(CENTER), BLACK, 'without opacity, the center');
   };
 }
 
 for (const Class of [Labels, LabelVolume]) {
-  tests[`${Class.name} has the colors of its table`] = () => {
+  tests[`${Class.name} has the colors of its table`] = async () => {
     const visual = new Class(viewer, makeLevels(), 50);
     visual.addTo(viewer);
     visual.setLabelTable(new Uint8Array([0, 0, 0, 0, 0, 255, 0, 255]));
     fillWith(visual, 1);
-    const [red, green, blue] = colorAt(CENTER);
+    const [red, green, blue] = await colorAt(CENTER);
     equal([red, green > 100, blue], [0, true, 0], 'the center');
   };
 }
@@ -124,35 +148,80 @@ const geometry = {
   },
 };
 for (const [name, make] of Object.entries(geometry)) {
-  tests[`${name} draw`] = () => {
+  tests[`${name} draw`] = async () => {
     make().addTo(viewer);
-    equal(colorAt(CENTER), RED, 'the center');
-    equal(colorAt([2, 2]), BLACK, 'the corner');
+    equal(await colorAt(CENTER), RED, 'the center');
+    equal(await colorAt([2, 2]), BLACK, 'the corner');
   };
 }
 
-tests['Points and Lines draw'] = () => {
+tests['Points and Lines draw'] = async () => {
   const place = [16.5, 15.5, 16]; // the middle of a pixel
   const points = new Points(viewer, new Float32Array(place), new Float32Array([1, 0, 0]));
   const line = new Lines(viewer, new Float32Array([0, 15.5, 16, 32, 15.5, 16]), new Float32Array([1, 0, 0, 1, 0, 0]));
   for (const visual of [points, line]) {
-    viewer.clearScene();
+    viewer.clearVisuals();
     visual.addTo(viewer);
-    equal(nearCenter(), 255, 'the brightest red near the center');
+    equal(await nearCenter(), 255, 'the brightest red near the center');
   }
 };
 
-tests['viewports and clearing'] = () => {
-  geometry.Markers().addTo(viewer, new Uint32Array([32, 0, 32, 32])); // top right
-  equal(colorAt([48, 16]), RED, 'the viewport');
-  equal(colorAt([16, 48]), BLACK, 'the rest');
-  equal(viewer.visualCount(), 1, 'the number of visuals');
-  viewer.clearScene();
-  equal(viewer.visualCount(), 0, 'the number of visuals');
-  equal(colorAt([48, 16]), BLACK, 'the viewport');
+const SHADER = `
+struct Uniforms { view_proj: mat4x4<f32> }
+@group(0) @binding(0) var<uniform> uniforms: Uniforms;
+@vertex fn vs_main(@location(0) place: vec3<f32>) -> @builtin(position) vec4<f32> {
+  return uniforms.view_proj * vec4<f32>(place, 1.0);
+}
+@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0); }`;
+
+tests['shaders of your own draw'] = async () => {
+  const corners = new Uint8Array(new Float32Array([0, 0, 16, 32, 0, 16, 16, 32, 16]).buffer);
+  const layout = new VertexBufferLayout(12, [[0, 'Float32x3', 0]]);
+  const pending = Custom.new(viewer, SHADER, corners, layout, 'triangle-list');
+  viewer.renderFrame(); // it can go on meanwhile
+  (await pending).addTo(viewer);
+  equal(await colorAt(CENTER), RED, 'the center');
+
+  const error = await Custom.new(viewer, 'not a shader', corners, layout, 'triangle_list').then(() => null, (e) => e);
+  if (!(error instanceof Error)) throw new Error(`a bad shader gives ${error}`);
+  fails(() => Custom.new(viewer, SHADER, corners, layout, 'circle_list'), 'an unknown topology');
+  fails(() => new VertexBufferLayout(0, []), 'a stride of 0');
+  fails(() => new VertexBufferLayout(12, [[0, 'Float64', 0]]), 'an unknown format');
+  fails(() => new VertexBufferLayout(12, [[0, 'Float32']]), 'an attribute without an offset');
 };
 
-tests['a volume takes every rendering'] = () => {
+tests['timepoints can be loaded ahead'] = async () => {
+  const image = new Image(viewer, makeLevels(), 100);
+  image.addTo(viewer);
+  image.setDesiredTimepoint(3);
+  image.setPrefetch(2, 5); // so not past 4
+  viewer.renderFrame();
+  const wanted = image.wantedKeys();
+  const times = new Set();
+  for (let k = 0; k < wanted.length; k += 6) times.add(`${wanted[k + 1]}: ${wanted[k + 5]}`);
+  equal([...times], ['3: 0', '4: 1'], 'the timepoints and their priorities');
+};
+
+tests['one visual can be removed'] = async () => {
+  const [first, second] = [geometry.Markers(), geometry.Markers()];
+  first.addTo(viewer);
+  second.addTo(viewer, new Uint32Array([32, 0, 32, 32]));
+  equal([first.removeFrom(viewer), first.removeFrom(viewer), viewer.visualCount()], [true, false, 1], 'what is removed');
+  const picture = await draw();
+  equal([picture(CENTER), picture([48, 16])], [BLACK, RED], 'the center and the viewport');
+};
+
+tests['viewports and clearing'] = async () => {
+  geometry.Markers().addTo(viewer, new Uint32Array([32, 0, 32, 32])); // top right
+  equal(await colorAt([48, 16]), RED, 'the viewport');
+  equal(await colorAt([16, 48]), BLACK, 'the rest');
+  equal(viewer.visualCount(), 1, 'the number of visuals');
+  viewer.clearVisuals();
+  equal(viewer.visualCount(), 0, 'the number of visuals');
+  equal(await colorAt([48, 16]), BLACK, 'the viewport');
+};
+
+tests['a volume takes every rendering'] = async () => {
   const volume = new Volume(viewer, makeLevels(), 50);
   volume.addTo(viewer);
   fillWith(volume, 200); // a minimum of white shows nothing
@@ -161,13 +230,14 @@ tests['a volume takes every rendering'] = () => {
     { type: 'minip', colormapAlpha: false }, { type: 'average', colormapAlpha: false }, { type: 'iso', threshold: 0.5, color: [1, 0, 0] },
   ]) {
     volume.setRendering(rendering);
-    if (colorAt(CENTER)[0] < 50) throw new Error(`${rendering.type} is dark: ${colorAt(CENTER)}`);
+    const color = await colorAt(CENTER);
+    if (color[0] < 50) throw new Error(`${rendering.type} is dark: ${color}`);
   }
   fails(() => volume.setRendering({ type: 'mip', threshold: 1 }), "a setting that the rendering doesn't have");
   fails(() => volume.setRendering({ type: 'other' }), 'an unknown rendering');
 };
 
-tests['mistakes are errors'] = () => {
+tests['mistakes are errors'] = async () => {
   const level = (volume, chunk) => [new LevelMetadata(volume, chunk, [1, 1, 1], 1, [0, 0, 0])];
   for (const Class of [Image, Labels, Volume, LabelVolume]) {
     fails(() => new Class(viewer, [], 10), 'having no levels');
@@ -184,7 +254,7 @@ tests['mistakes are errors'] = () => {
   fails(() => new LevelMetadata([1, 1], [1, 1, 1], [1, 1, 1], 1, [0, 0, 0]), 'a size with 2 numbers');
 };
 
-tests['the camera says how it is'] = () => {
+tests['the camera says how it is'] = async () => {
   equal(viewer.getCameraProjectionMode(), ProjectionMode.Orthographic, 'the projection');
   equal(viewer.getCameraOrthoHeight(), 64, 'the height');
   equal(viewer.getCameraDistance(), 64, 'the distance');
@@ -221,7 +291,7 @@ await run('it starts', async () => {
 });
 if (viewer) {
   for (const [name, test] of Object.entries(tests)) {
-    viewer.clearScene();
+    viewer.clearVisuals();
     viewer.resize(SIZE, SIZE);
     viewer.setCamera([16, 16, 80], [16, 16, 16], [0, 1, 0], 1, 200, 64, null, false, 1);
     await run(name, test);

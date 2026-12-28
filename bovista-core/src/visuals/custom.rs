@@ -96,3 +96,18 @@ impl Custom {
 }
 
 wrap_primitives!(Custom);
+
+/// The topology with this name in the Python and JavaScript packages. WebGPU's names, with
+/// hyphens, will do too.
+pub fn topology(name: &str) -> Result<wgpu::PrimitiveTopology, String> {
+    match name.to_lowercase().replace('-', "_").as_str() {
+        "point_list" => Ok(wgpu::PrimitiveTopology::PointList),
+        "line_list" => Ok(wgpu::PrimitiveTopology::LineList),
+        "line_strip" => Ok(wgpu::PrimitiveTopology::LineStrip),
+        "triangle_list" => Ok(wgpu::PrimitiveTopology::TriangleList),
+        "triangle_strip" => Ok(wgpu::PrimitiveTopology::TriangleStrip),
+        _ => Err(format!(
+            "topology must be 'point_list', 'line_list', 'line_strip', 'triangle_list' or 'triangle_strip', not '{name}'"
+        )),
+    }
+}

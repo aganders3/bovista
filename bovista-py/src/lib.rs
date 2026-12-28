@@ -11,13 +11,14 @@
 use bovista_core::packing::{self, TileLoader};
 use bovista_core::prelude::*;
 use bovista_core::scene::{borrow, borrow_mut, share, Shared};
+use bovista_core::visuals::custom;
 use bovista_core::visuals::geometry::{Marker, MeshVertex, Segment, Sprite, Symbol};
 use bovista_core::visuals::gpu_structs::TileKey;
 use bovista_core::visuals::primitives::ColorVertex;
 use bovista_core::{
     AtlasOptions, BlendMode, Camera, ClipPlanes, Custom, Image, LabelVolume, Labels, Lines, LodLevelConfig, Markers,
     Mesh, Points, ProjectionMode, Renderer, Scene, Segments, SlicePlane, Sprites, SurfaceColor, Transform,
-    VertexAttribute, VertexBufferLayout, VertexFormat, Viewport, Volume, VolumeDebug, VolumeRendering,
+    VertexBufferLayout, Viewport, Volume, VolumeDebug, VolumeRendering,
 };
 use numpy::ndarray::Dimension;
 use numpy::{
@@ -343,18 +344,24 @@ impl PyViewer {
             .map_err(value_error)
     }
 
-    /// Add a visual to the scene, and return its index there.
+    /// Add a visual to the scene, after those that are there.
     ///
     /// `viewport` is (x, y, width, height) in pixels from the top left, to draw the visual
     /// in that part of the canvas. Viewports that share a visual must have the same size.
     /// See also `aspect_ratio` in `set_camera`.
     #[pyo3(signature = (visual, viewport=None))]
-    fn add(&mut self, visual: PyRef<'_, PyVisual>, viewport: Option<(u32, u32, u32, u32)>) -> usize {
+    fn add(&mut self, visual: PyRef<'_, PyVisual>, viewport: Option<(u32, u32, u32, u32)>) {
         let visual = visual.0.clone();
         match viewport {
             None => self.scene.add(visual),
             Some((x, y, width, height)) => self.scene.add_in_viewport(visual, Viewport { x, y, width, height }),
         }
+    }
+
+    /// Remove a visual, from all of its viewports, and return whether it was there. It keeps
+    /// the tiles it has, and can be added again.
+    fn remove(&mut self, visual: PyRef<'_, PyVisual>) -> bool {
+        self.scene.remove(&visual.0)
     }
 
     /// Remove all visuals. They keep the tiles they have, and can be added again.
@@ -771,6 +778,13 @@ impl PyTiledVisual {
     /// `set_chunk_data_*`. Tiles of other timepoints stay cached.
     fn set_desired_timepoint(&self, t: u32) -> PyResult<()> {
         with(&self.visual, |v| v.set_desired_timepoint(t))
+    }
+
+    /// Also ask for the tiles of the next `lookahead` timepoints, of `t_count` in all, once
+    /// those of the one that's shown are there. None by default. `wanted_keys()` has them
+    /// last, with how many timepoints ahead they are as the priority.
+    fn set_prefetch(&self, lookahead: u32, t_count: u32) -> PyResult<()> {
+        with(&self.visual, |v| v.set_prefetch(lookahead, t_count))
     }
 
     /// Provide uint8 tile data, shaped (z, y, x). In an r16float atlas, the full u8 range
@@ -1332,6 +1346,13 @@ impl PySprites {
 
 // ── Simple visuals that can't be changed ─────────────────────────────────────
 
+fn vertices(positions: &PyReadonlyArray3<f32>, colors: &PyReadonlyArray3<f32>) -> PyResult<Vec<ColorVertex>> {
+    if positions.shape()[1..] != [1, 3] || colors.shape()[1..] != [1, 3] {
+        return Err(value_error("Positions and colors must have shape (n, 1, 3)"));
+    }
+    ColorVertex::from_columns(values(positions).as_chunks().0, values(colors).as_chunks().0).map_err(value_error)
+}
+
 /// Points of one pixel. See also `Markers`.
 #[pyclass(name = "Points", extends = PyVisual)]
 pub struct PyPoints;
@@ -1354,11 +1375,7 @@ impl PyPoints {
     fn from_numpy(
         py: Python<'_>, viewer: &PyViewer, positions: PyReadonlyArray3<f32>, colors: PyReadonlyArray3<f32>,
     ) -> PyResult<Py<Self>> {
-        if positions.shape()[1..] != [1, 3] || colors.shape()[1..] != [1, 3] {
-            return Err(value_error("Positions and colors must have shape (n, 1, 3)"));
-        }
-        let vertices = ColorVertex::from_columns(values(&positions).as_chunks().0, values(&colors).as_chunks().0)
-            .map_err(value_error)?;
+        let vertices = vertices(&positions, &colors)?;
         Py::new(py, Self::wrap(Points::new(viewer.initialized_renderer()?, vertices)))
     }
 
@@ -1381,6 +1398,20 @@ impl PyLines {
 
 #[pymethods]
 impl PyLines {
+    /// Create lines from numpy arrays, with a line between each pair of points
+    ///
+    /// Args:
+    ///     viewer: The viewer instance
+    ///     positions: float32 array of the points, shaped (2 * n, 1, 3)
+    ///     colors: float32 array of RGB colors (0-1 range), shaped (2 * n, 1, 3)
+    #[staticmethod]
+    fn from_numpy(
+        py: Python<'_>, viewer: &PyViewer, positions: PyReadonlyArray3<f32>, colors: PyReadonlyArray3<f32>,
+    ) -> PyResult<Py<Self>> {
+        let vertices = vertices(&positions, &colors)?;
+        Py::new(py, Self::wrap(Lines::new(viewer.initialized_renderer()?, vertices)))
+    }
+
     /// Create an axis helper
     #[staticmethod]
     fn axis_helper(py: Python<'_>, viewer: &PyViewer, length: f32) -> PyResult<Py<Self>> {
@@ -1459,21 +1490,11 @@ impl PyCustom {
         vertex_layout: PyVertexBufferLayout,
         topology: &str,
     ) -> PyResult<Py<Self>> {
-        let topology = match topology.to_lowercase().as_str() {
-            "point_list" | "pointlist" => wgpu::PrimitiveTopology::PointList,
-            "line_list" | "linelist" => wgpu::PrimitiveTopology::LineList,
-            "line_strip" | "linestrip" => wgpu::PrimitiveTopology::LineStrip,
-            "triangle_list" | "trianglelist" => wgpu::PrimitiveTopology::TriangleList,
-            "triangle_strip" | "trianglestrip" => wgpu::PrimitiveTopology::TriangleStrip,
-            _ => return Err(value_error(format!(
-                "Invalid topology: '{topology}'. Use 'point_list', 'line_list', 'line_strip', 'triangle_list', or 'triangle_strip'"
-            ))),
-        };
-        let layout = vertex_layout.to_layout()?;
+        let topology = custom::topology(topology).map_err(value_error)?;
         let renderer = viewer.initialized_renderer()?;
         // Without this, wgpu panics if there's anything wrong.
         renderer.device().push_error_scope(wgpu::ErrorFilter::Validation);
-        let visual = Custom::new(renderer, shader_source, vertex_data, layout, topology);
+        let visual = Custom::new(renderer, shader_source, vertex_data, vertex_layout.0, topology);
         if let Some(error) = pollster::block_on(renderer.device().pop_error_scope()) {
             return Err(value_error(error));
         }
@@ -1484,39 +1505,16 @@ impl PyCustom {
 /// Where a vertex has what. `stride` is the number of bytes from one vertex to the next, and
 /// `attributes` has a (location, format, offset) for each input of the shader, with the offset
 /// in bytes from the start of a vertex. Formats are "Float32", "Float32x2", "Float32x3" and
-/// "Float32x4".
+/// "Float32x4", and the same with "Uint32".
 #[pyclass(name = "VertexBufferLayout")]
 #[derive(Clone)]
-pub struct PyVertexBufferLayout {
-    stride: u64,
-    attributes: Vec<(u32, String, u64)>,  // (location, format, offset)
-}
+pub struct PyVertexBufferLayout(VertexBufferLayout);
 
 #[pymethods]
 impl PyVertexBufferLayout {
     #[new]
     fn new(stride: u64, attributes: Vec<(u32, String, u64)>) -> PyResult<Self> {
-        if stride == 0 {
-            return Err(value_error("stride must be more than 0"));
-        }
-        Ok(Self { stride, attributes })
-    }
-}
-
-impl PyVertexBufferLayout {
-    fn to_layout(&self) -> PyResult<VertexBufferLayout> {
-        let attribute = |(location, format, offset): &(u32, String, u64)| {
-            let format = match format.to_lowercase().as_str() {
-                "float32" => VertexFormat::Float32,
-                "float32x2" => VertexFormat::Float32x2,
-                "float32x3" => VertexFormat::Float32x3,
-                "float32x4" => VertexFormat::Float32x4,
-                _ => return Err(value_error(format!("Unknown vertex format: {format}"))),
-            };
-            Ok(VertexAttribute { location: *location, format, offset: *offset })
-        };
-        let attributes = self.attributes.iter().map(attribute).collect::<PyResult<_>>()?;
-        Ok(VertexBufferLayout { stride: self.stride, attributes })
+        VertexBufferLayout::from_names(stride, &attributes).map(Self).map_err(value_error)
     }
 }
 

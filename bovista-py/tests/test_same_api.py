@@ -20,25 +20,23 @@ GEOMETRY = ('Markers', 'Segments', 'Mesh', 'Sprites')
 
 # -- what's different on purpose -------------------------------------------------------
 ONLY_PYTHON = {
-    'Custom': 'JavaScript has no shaders of your own yet',
-    'VertexBufferLayout': 'for Custom',
     'Viewer.initialize_offscreen': 'JavaScript always draws in a canvas',
     'Viewer.initialize_with_window': 'the same',
     'Viewer.prepare': 'the same',
     'Viewer.render_to_array': 'the same',
     'Viewer.add': 'visual.addTo(viewer)',
-    'Viewer.clear_visuals': 'viewer.clearScene()',
+    'Viewer.remove': 'visual.removeFrom(viewer)',
     'Points.from_numpy': 'new Points()',
+    'Lines.from_numpy': 'new Lines()',
     **{name: 'a base class, for isinstance()' for name in
        ('Visual', 'StyledVisual', 'TiledVisual', 'SliceVisual', 'GeometryVisual')},
 }
 ONLY_JAVASCRIPT = {
     'Viewer.new': 'bv.Viewer() and initialize_...()',
-    'Viewer.clear_scene': 'viewer.clear_visuals()',
-    'Lines.constructor': 'Python only has the two shapes: Segments can do the rest',
+    'Lines.constructor': 'bv.Lines.from_numpy()',
     'Points.constructor': 'bv.Points.from_numpy()',
 }
-IN_ALL_JAVASCRIPT = {'free', 'add_to', 'constructor'}  # memory, viewer.add(), and classes that Python can call
+IN_ALL_JAVASCRIPT = {'free', 'add_to', 'remove_from', 'constructor'}  # memory, viewer.add() and remove(), and classes that Python can call
 # of arrays, which NumPy's know
 SHAPES = {'z_shape', 'y_shape', 'x_shape', 'channels', 'width', 'height'}
 OTHER_NAMES = {'lod_level': 'lod'}
@@ -49,7 +47,6 @@ ONLY_RUST = {
     'loader': 'set_chunk_data_...() and wanted_keys()',
     'pending_chunks': 'the same, and pending_count()',
     'wanted_handle': 'wanted_keys()',
-    'set_prefetch': 'not there yet: loading timepoints ahead',
     **{name: 'gives back what was set' for name in (
         'blend_mode', 'opacity', 'transform', 'contrast_limits', 'desired_t', 'atlas_format', 'slice_plane')},
     **{name: 'for the implementation, or to measure it' for name in (
@@ -62,12 +59,9 @@ CAMERA_IN_VIEWER = {
     'projection_mode': 'get_camera_projection_mode', 'ortho_height': 'get_camera_ortho_height',
     'update_aspect_ratio': 'resize',
 }
-SCENE_IN_VIEWER = {'add': 'add', 'add_in_viewport': 'add', 'clear': 'clear_visuals', 'len': 'visual_count'}
+SCENE_IN_VIEWER = {'add': 'add', 'add_in_viewport': 'add', 'remove': 'remove', 'clear': 'clear_visuals', 'len': 'visual_count'}
 CAMERA_ONLY_RUST = {'new', 'view_matrix', 'projection_matrix', 'view_projection_matrix', 'frustum_planes'}  # math
-SCENE_ONLY_RUST = {
-    'new', 'is_empty', 'iter', 'prepare',
-    'remove',  # not there yet
-}
+SCENE_ONLY_RUST = {'new', 'is_empty', 'iter', 'prepare'}
 
 
 # -- reading them ----------------------------------------------------------------------
@@ -107,6 +101,7 @@ def javascript_classes(types):
     for name, body in re.findall(r'^export class (\w+) \{\n(.*?)^\}', types, re.S | re.M):
         members = classes[name] = {}
         for member, call in re.findall(r'^    (?!private)(?:static |readonly )*(\w+)(\(.*\))?.*;$', body, re.M):
+            call = call and re.sub(r'\[[^\[\]]*\]', '', call)  # types can have names too
             members[snake(member)] = [snake(p) for p in re.findall(r'(\w+)\??:', call)] if call else None
     return classes
 
@@ -126,10 +121,9 @@ def test_python_and_javascript_have_the_same(types):
     javascript = javascript_classes(types)
     python = {name: cls for name, cls in python_classes().items() if not is_enum(cls)}
     only_python = {
-        name if name not in javascript else f'{name}.{member}'
-        for name, cls in python.items() for member in [m for m in dir(cls) if not m.startswith('_')] or ['']
-        if name not in javascript or member not in javascript[name]
-    }
+        f'{name}.{member}' for name, cls in python.items() if name in javascript
+        for member in dir(cls) if not member.startswith('_') and member not in javascript[name]
+    } | {name for name in python if name not in javascript}
     only_javascript = {
         f'{name}.{member}' for name, members in javascript.items() for member in members
         if name not in python or not hasattr(python[name], member)

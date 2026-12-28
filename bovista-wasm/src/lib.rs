@@ -7,13 +7,14 @@
 use bovista_core::packing::{self, TileLoader};
 use bovista_core::prelude::*;
 use bovista_core::scene::{borrow_mut, share, Shared};
+use bovista_core::visuals::custom;
 use bovista_core::visuals::geometry::{Marker, MeshVertex, Segment, Sprite, Symbol};
 use bovista_core::visuals::gpu_structs::TileKey;
 use bovista_core::visuals::primitives::ColorVertex;
 use bovista_core::{
-    AtlasOptions, BlendMode, Camera, ClipPlanes, Image, LabelVolume, Labels, Lines, LodLevelConfig, Markers, Mesh,
-    Points, ProjectionMode, Renderer, Scene, Segments, SlicePlane, Sprites, SurfaceColor, Transform, Viewport,
-    Volume, VolumeDebug, VolumeRendering,
+    AtlasOptions, BlendMode, Camera, ClipPlanes, Custom, Image, LabelVolume, Labels, Lines, LodLevelConfig, Markers, Mesh,
+    Points, ProjectionMode, Renderer, Scene, Segments, SlicePlane, Sprites, SurfaceColor, Transform,
+    VertexBufferLayout, Viewport, Volume, VolumeDebug, VolumeRendering,
 };
 use wasm_bindgen::prelude::*;
 use web_sys::console;
@@ -102,10 +103,14 @@ fn clip_planes(flat: &[f32]) -> Result<ClipPlanes, JsValue> {
 
 /// Draw `visual` in the whole canvas, or in the part of it given by
 /// `[x, y, width, height]` in pixels from the top left.
-fn add_to(viewer: &mut JsViewer, visual: Shared<dyn Visual>, viewport: Option<Vec<u32>>) -> Result<usize, JsValue> {
-    let Some(viewport) = viewport else { return Ok(viewer.scene.add(visual)) };
+fn add_to(viewer: &mut JsViewer, visual: Shared<dyn Visual>, viewport: Option<Vec<u32>>) -> Result<(), JsValue> {
+    let Some(viewport) = viewport else {
+        viewer.scene.add(visual);
+        return Ok(());
+    };
     let [x, y, width, height] = fixed("viewport", &viewport)?;
-    Ok(viewer.scene.add_in_viewport(visual, Viewport { x, y, width, height }))
+    viewer.scene.add_in_viewport(visual, Viewport { x, y, width, height });
+    Ok(())
 }
 
 /// JavaScript viewer for Bovista
@@ -362,8 +367,8 @@ impl JsViewer {
     }
 
     /// Remove all visuals. They keep the tiles they have, and can be added again.
-    #[wasm_bindgen(js_name = clearScene)]
-    pub fn clear_scene(&mut self) {
+    #[wasm_bindgen(js_name = clearVisuals)]
+    pub fn clear_visuals(&mut self) {
         self.scene.clear();
     }
 
@@ -486,8 +491,15 @@ macro_rules! visual_methods {
             /// Add this to the scene, in all of the canvas or in the viewport
             /// `[x, y, width, height]` (pixels from the top left).
             #[wasm_bindgen(js_name = addTo)]
-            pub fn add_to(&self, viewer: &mut JsViewer, viewport: Option<Vec<u32>>) -> Result<usize, JsValue> {
+            pub fn add_to(&self, viewer: &mut JsViewer, viewport: Option<Vec<u32>>) -> Result<(), JsValue> {
                 add_to(viewer, self.visual.clone(), viewport)
+            }
+
+            /// Remove this from the scene, and from all of its viewports, and return whether
+            /// it was there. It keeps the tiles it has, and can be added again.
+            #[wasm_bindgen(js_name = removeFrom)]
+            pub fn remove_from(&self, viewer: &mut JsViewer) -> bool {
+                viewer.scene.remove(&self.visual)
             }
         }
     )+};
@@ -645,6 +657,15 @@ macro_rules! tiled_visual {
             #[wasm_bindgen(js_name = setDesiredTimepoint)]
             pub fn set_desired_timepoint(&self, t: u32) -> Result<(), JsValue> {
                 with(&self.visual, |v| v.set_desired_timepoint(t))
+            }
+
+            /// Also ask for the tiles of the next `lookahead` timepoints, of `t_count` in
+            /// all, once those of the one that's shown are there. None by default.
+            /// `wantedKeys()` has them last, with how many timepoints ahead they are as the
+            /// priority.
+            #[wasm_bindgen(js_name = setPrefetch)]
+            pub fn set_prefetch(&self, lookahead: u32, t_count: u32) -> Result<(), JsValue> {
+                with(&self.visual, |v| v.set_prefetch(lookahead, t_count))
             }
 
             /// Provide uint8 tile data. In an r16float atlas, the full u8 range maps to
@@ -1067,7 +1088,70 @@ impl JsLines {
     }
 }
 
-visual_methods!(JsPoints, JsLines);
+/// Vertices drawn by a shader of your own.
+#[wasm_bindgen(js_name = "Custom")]
+pub struct JsCustom {
+    visual: Shared<Custom>,
+}
+
+#[wasm_bindgen]
+impl JsCustom {
+    /// Create a visual with a WGSL shader, which has the entry points `vs_main` and `fs_main`,
+    /// and the camera at `@group(0) @binding(0)`. Fails if anything is wrong with it.
+    ///
+    /// `vertex_data` is the bytes of all vertices, such as `new Uint8Array(floats.buffer)`.
+    /// `topology` is "point_list", "line_list", "line_strip", "triangle_list" or
+    /// "triangle_strip".
+    // Not an async function: that would keep the viewer borrowed, so it couldn't draw meanwhile.
+    #[wasm_bindgen(unchecked_return_type = "Promise<Custom>")]
+    #[allow(clippy::new_ret_no_self)] // it does, later
+    pub fn new(
+        viewer: &JsViewer, shader_source: &str, vertex_data: &[u8], vertex_layout: &JsVertexBufferLayout, topology: &str,
+    ) -> Result<js_sys::Promise, JsValue> {
+        let topology = custom::topology(topology).map_err(js_error)?;
+        let device = viewer.renderer.device();
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let visual = Custom::new(&viewer.renderer, shader_source, vertex_data, vertex_layout.0.clone(), topology);
+        let error = device.pop_error_scope();
+        Ok(wasm_bindgen_futures::future_to_promise(async move {
+            match error.await {
+                Some(error) => Err(js_error(error)),
+                None => Ok(Self { visual: share(visual) }.into()),
+            }
+        }))
+    }
+}
+
+/// Where a vertex has what, for `Custom`.
+#[wasm_bindgen(js_name = "VertexBufferLayout")]
+pub struct JsVertexBufferLayout(VertexBufferLayout);
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(typescript_type = "readonly (readonly [location: number, format: string, offset: number])[]")]
+    pub type JsVertexAttributes;
+}
+
+#[wasm_bindgen]
+impl JsVertexBufferLayout {
+    /// `stride` is the number of bytes from one vertex to the next. `attributes` has a
+    /// `[location, format, offset]` for each input of the shader, with the offset in bytes from
+    /// the start of a vertex. Formats are "Float32", "Float32x2", "Float32x3" and "Float32x4",
+    /// and the same with "Uint32".
+    #[wasm_bindgen(constructor)]
+    pub fn new(stride: u32, attributes: &JsVertexAttributes) -> Result<JsVertexBufferLayout, JsValue> {
+        let attribute = |value: JsValue| {
+            let [location, format, offset] = <[JsValue; 3]>::try_from(value.dyn_into::<js_sys::Array>().ok()?.to_vec()).ok()?;
+            Some((location.as_f64()? as u32, format.as_string()?, offset.as_f64()? as u64))
+        };
+        let attributes: Option<Vec<_>> =
+            attributes.dyn_ref::<js_sys::Array>().and_then(|array| array.iter().map(attribute).collect());
+        let attributes = attributes.ok_or_else(|| js_error("attributes must be an array of [location, format, offset]"))?;
+        VertexBufferLayout::from_names(stride.into(), &attributes).map(Self).map_err(js_error)
+    }
+}
+
+visual_methods!(JsPoints, JsLines, JsCustom);
 
 // ── Geometry ─────────────────────────────────────────────────────────────────
 

@@ -64,6 +64,7 @@ Scene management:
 ```python
 viewer.add(visual)                # add any visual
 viewer.add(visual, viewport=(x, y, w, h))  # draw it in part of the canvas, in pixels from the top left
+viewer.remove(visual)             # from all of its viewports; whether it was there
 viewer.clear_visuals()            # remove all
 count = viewer.visual_count()
 ```
@@ -83,7 +84,7 @@ rgba = viewer.render_to_array()  # draw offscreen -> numpy (height, width, 4) ui
 viewer.prepare()                 # update wanted_keys() without drawing
 ```
 
-To hide or remove one visual, clear them all and add the others again. They keep their tiles, so nothing is loaded twice.
+To hide a visual, remove it and add it again later. It keeps its tiles, so nothing is loaded twice. Visuals are drawn in the order they were added: to put one back in its place, clear them all and add them again.
 
 There is one camera, and its image fills every viewport. So a grid of views needs viewports of the same size, and `aspect_ratio` set to match. Viewports have to fit in the canvas, or nothing is drawn in them.
 
@@ -219,7 +220,7 @@ Opacity, blending, transforms, clip planes, interpolation, statistics and tile l
 
 ## `Points`, `Lines`
 
-A point cloud, and wireframes. Both are one pixel wide and opaque, and can't be changed once they're made. In Python, `Lines` only has these two shapes: use `Segments` for your own.
+A point cloud, and wireframes. Both are one pixel wide and opaque, and can't be changed once they're made. For more than that, there are `Markers` and `Segments`.
 
 ```python
 points = bv.Points.from_numpy(viewer, positions, colors)
@@ -228,6 +229,7 @@ points = bv.Points.from_numpy(viewer, positions, colors)
 viewer.add(points)
 viewer.add(bv.Points.test_cube(viewer, size=10))       # quick test shape
 
+viewer.add(bv.Lines.from_numpy(viewer, positions, colors))  # a line between each pair of points
 viewer.add(bv.Lines.axis_helper(viewer, length=1.0))   # RGB axis gizmo
 viewer.add(bv.Lines.test_cube(viewer))
 ```
@@ -301,15 +303,16 @@ custom = bv.Custom.new(viewer, shader, vertices.tobytes(), layout, "triangle_lis
 viewer.add(custom)
 ```
 
-Formats are `Float32`, `Float32x2`, `Float32x3` and `Float32x4`. The last argument is `point_list`, `line_list`, `line_strip`, `triangle_list` or `triangle_strip`. A shader that doesn't compile, or doesn't match the layout, is a `ValueError`. Custom visuals write depth, and have no transform, opacity or blend mode.
+Formats are `Float32`, `Float32x2`, `Float32x3` and `Float32x4`, and the same with `Uint32`. The last argument is `point_list`, `line_list`, `line_strip`, `triangle_list` or `triangle_strip`. A shader that doesn't compile, or doesn't match the layout, is a `ValueError`. Custom visuals write depth, and have no transform, opacity or blend mode.
 
 ## Tile loading
 
 Bovista uses a **pull** model: each frame it publishes the tiles it wants, sorted by priority, and the application polls that set and pushes data back. There is no loader callback and no hot-path FFI; cancellation is implicit, since keys that leave the wanted set are never re-fetched.
 
-- `image.wanted_keys()` (the same on every tiled visual) returns a list of `(lod, t, z, y, x, priority)` tuples the most urgent first: those of coarse levels, to have something to show soon. `t` is the timepoint. (`priority` is always 0 from Python and JavaScript. It's for loading timepoints ahead, which only Rust can do so far.)
+- `image.wanted_keys()` (the same on every tiled visual) returns a list of `(lod, t, z, y, x, priority)` tuples the most urgent first: those of coarse levels, to have something to show soon. `t` is the timepoint. `priority` is how many timepoints ahead it is.
 - `image.set_chunk_data_u16(lod, t, z, y, x, array)` pushes a tile back. There's one for each kind of data; see below. Pushing one that's loaded replaces it, such as after an edit. One that's larger than its level's `chunk_size` is dropped.
 - `image.set_desired_timepoint(t)` chooses the timepoint to show, from 0. Tiles of others stay cached. Until all of its own are there, coarser ones stand in.
+- `image.set_prefetch(lookahead, t_count)` also asks for the next `lookahead` timepoints, of `t_count` in all, for smooth playback. They come after those of the timepoint that's shown, and only as far as the atlas has room.
 - At most 16 tiles are uploaded per frame (`image.set_max_tiles_per_frame(n)`). If `image.pending_count()` is nonzero after a frame, draw another.
 
 ### Atlas formats

@@ -523,7 +523,7 @@ impl VirtualTextureData {
     /// (used to clamp range). Pass `lookahead = 0` to disable.
     pub fn set_prefetch(&mut self, lookahead: u32, t_count: u32) {
         self.prefetch_lookahead = lookahead;
-        self.t_count = t_count.max(1);
+        self.t_count = t_count.clamp(1, MAX_TIMEPOINT + 1);
     }
 
     /// Caller-facing knob: request that the displayed timepoint be `t`.
@@ -884,8 +884,11 @@ impl VirtualTextureData {
     /// and decide what to fetch and in what order.
     fn publish_wanted(&mut self) {
         let t0 = web_time::Instant::now();
-        // Up to the last timepoint. The one that's shown counts regardless.
-        let lookahead = self.prefetch_lookahead.min((self.t_count - 1).saturating_sub(self.desired_t));
+        // Up to the last timepoint, and no more than there's room for if each needs a tile.
+        // The one that's shown counts regardless.
+        let lookahead = self.prefetch_lookahead
+            .min((self.t_count - 1).saturating_sub(self.desired_t))
+            .min(self.atlas_capacity as u32);
 
         // If the visible working set alone exceeds the atlas, not every
         // visible tile can be resident at once — they evict each other and

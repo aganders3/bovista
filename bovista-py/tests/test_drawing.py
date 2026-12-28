@@ -119,6 +119,61 @@ def test_geometry(viewer, make):
     assert color_at(viewer)[:3] == [0, 0, 0]
 
 
+@pytest.mark.parametrize('cls', [bv.Points, bv.Lines])
+def test_what_is_one_pixel_wide(viewer, cls):
+    red = np.array([[[1, 0, 0]]] * 2, 'f4')
+    viewer.add(cls.from_numpy(viewer, np.array([[[16.5, 15.5, 16]], [[30.5, 15.5, 16]]], 'f4'), red))
+    row = viewer.render_to_array()[31:34, :, 0].max(0)  # rounding decides which row
+    assert row[31:34].max() == row[45:48].max() == 255
+    assert row[40] == (255 if cls is bv.Lines else 0)
+    with pytest.raises(ValueError):
+        cls.from_numpy(viewer, np.zeros((2, 1, 3), 'f4'), red[:1])
+
+
+SHADER = """
+struct Uniforms { view_proj: mat4x4<f32> }
+@group(0) @binding(0) var<uniform> uniforms: Uniforms;
+struct Vertex { @builtin(position) place: vec4<f32>, @location(0) color: vec3<f32> }
+@vertex fn vs_main(@location(0) place: vec3<f32>, @location(1) @interpolate(flat) id: u32) -> Vertex {
+    return Vertex(uniforms.view_proj * vec4<f32>(place, 1.0), select(vec3(0.0), vec3(1.0, 0.0, 0.0), id == 7u));
+}
+@fragment fn fs_main(vertex: Vertex) -> @location(0) vec4<f32> { return vec4<f32>(vertex.color, 1.0); }
+"""
+
+
+@pytest.mark.parametrize('topology', ['triangle_list', 'triangle-list'])
+def test_shaders_of_your_own(viewer, topology):
+    vertices = np.zeros(3, [('place', 'f4', 3), ('id', 'u4')])
+    vertices['place'] = (0, 0, 16), (32, 0, 16), (16, 32, 16)
+    vertices['id'] = 7
+    layout = bv.VertexBufferLayout(16, [(0, 'Float32x3', 0), (1, 'uint32', 12)])
+    viewer.add(bv.Custom.new(viewer, SHADER, vertices.tobytes(), layout, topology))
+    assert color_at(viewer) == [255, 0, 0, 255]
+
+
+def test_timepoints_can_be_loaded_ahead(viewer):
+    image = bv.Image(viewer, make_levels(), max_tiles=100)
+    viewer.add(image)
+    image.set_desired_timepoint(3)
+    image.set_prefetch(2, 5)
+    viewer.prepare()
+    keys = image.wanted_keys()
+    assert {(t, priority) for _, t, *_, priority in keys} == {(3, 0), (4, 1)}  # 5 would be past the end
+    assert [key[-1] for key in keys] == sorted(key[-1] for key in keys)
+
+
+def test_one_visual_can_be_removed(viewer):
+    first, second = markers(viewer), markers(viewer)
+    viewer.add(first)
+    viewer.add(first, viewport=(0, 0, 32, 32))
+    viewer.add(second, viewport=(32, 0, 32, 32))
+    assert viewer.remove(first)
+    assert not viewer.remove(first)
+    assert viewer.visual_count() == 1
+    assert color_at(viewer)[:3] == [0, 0, 0]
+    assert color_at(viewer, (16, 48)) == [255, 0, 0, 255]
+
+
 def test_viewports_and_clearing(viewer):
     viewer.add(markers(viewer), viewport=(32, 0, 32, 32))  # top right
     assert color_at(viewer, (16, 48)) == [255, 0, 0, 255]
@@ -170,6 +225,9 @@ def test_mistakes_are_errors(viewer):
         viewer.set_camera((0, 0, 5), (0, 0, 0), (0, 1, 0), 1, 10)  # neither ortho_height nor fov_y
     with pytest.raises(ValueError):
         bv.Markers(viewer).set_data(np.zeros((1, 3), 'f4'), np.zeros(2, 'f4'), RED, RED, np.zeros(1, 'f4'), np.zeros(1, 'u4'))
+    for stride, format_ in ((0, 'Float32x3'), (12, 'Float64x3')):
+        with pytest.raises(ValueError):
+            bv.VertexBufferLayout(stride, [(0, format_, 0)])
     with pytest.raises(ValueError):
         bv.Custom.new(viewer, 'not a shader', b'', bv.VertexBufferLayout(12, [(0, 'Float32x3', 0)]), 'triangle_list')
 

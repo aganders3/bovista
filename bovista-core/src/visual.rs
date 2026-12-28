@@ -24,6 +24,22 @@ pub enum VertexFormat {
 }
 
 impl VertexFormat {
+    /// The one with this name in the Python and JavaScript packages, which is WebGPU's. Case
+    /// doesn't matter.
+    pub fn from_name(name: &str) -> Result<Self, String> {
+        match name.to_lowercase().as_str() {
+            "float32" => Ok(Self::Float32),
+            "float32x2" => Ok(Self::Float32x2),
+            "float32x3" => Ok(Self::Float32x3),
+            "float32x4" => Ok(Self::Float32x4),
+            "uint32" => Ok(Self::Uint32),
+            "uint32x2" => Ok(Self::Uint32x2),
+            "uint32x3" => Ok(Self::Uint32x3),
+            "uint32x4" => Ok(Self::Uint32x4),
+            _ => Err(format!("a vertex format must be 'Float32' or 'Uint32', or either with 'x2', 'x3' or 'x4', not '{name}'")),
+        }
+    }
+
     pub fn to_wgpu(&self) -> wgpu::VertexFormat {
         match self {
             VertexFormat::Float32 => wgpu::VertexFormat::Float32,
@@ -77,6 +93,20 @@ impl VertexBufferLayout {
             })
             .collect();
         Self { attributes, stride }
+    }
+
+    /// From a (location, name of the format, offset) for each attribute.
+    pub fn from_names(stride: u64, attributes: &[(u32, String, u64)]) -> Result<Self, String> {
+        if stride == 0 {
+            return Err("stride must be more than 0".into());
+        }
+        let attributes = attributes
+            .iter()
+            .map(|(location, format, offset)| {
+                Ok(VertexAttribute { location: *location, format: VertexFormat::from_name(format)?, offset: *offset })
+            })
+            .collect::<Result<_, String>>()?;
+        Ok(Self { attributes, stride })
     }
 
     pub fn to_wgpu(&self) -> wgpu::VertexBufferLayout<'static> {

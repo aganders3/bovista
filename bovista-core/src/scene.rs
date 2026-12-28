@@ -67,8 +67,8 @@ pub use sharing::{borrow, borrow_mut, share, Shared};
 pub type VisualRef = Shared<dyn Visual>;
 
 /// Tells visuals apart.
-fn address(visual: &VisualRef) -> usize {
-    VisualRef::as_ptr(visual).cast::<()>() as usize
+fn address<T: ?Sized>(visual: &Shared<T>) -> usize {
+    Shared::<T>::as_ptr(visual).cast::<()>() as usize
 }
 
 /// Part of the canvas, in physical pixels from its top left corner.
@@ -137,14 +137,14 @@ impl Entry {
 /// let mut scene = Scene::new();
 ///
 /// // Add a visual (wrapped for the scene's interior mutability).
-/// let index = scene.add(Arc::new(Mutex::new(points)));
+/// let points = Arc::new(Mutex::new(points));
+/// scene.add(points.clone());
 ///
 /// // Per frame: prepare (updates GPU buffers) then render.
 /// scene.prepare(&device, &queue, &camera_info);
 /// renderer.render(&scene, &view, &depth_view, clear_color);
 ///
-/// // Remove a visual by its insertion index.
-/// scene.remove(index);
+/// scene.remove(&points);
 /// ```
 pub struct Scene {
     visuals: Vec<Entry>,
@@ -164,9 +164,9 @@ impl Scene {
         }
     }
 
-    /// Returns an index that can be used to remove the visual later
-    pub fn add(&mut self, visual: VisualRef) -> usize {
-        self.push(visual, None)
+    /// Draw a visual in all of the canvas, after those that are there.
+    pub fn add(&mut self, visual: VisualRef) {
+        self.visuals.push(Entry { visual, viewport: None });
     }
 
     /// Like [`add`](Self::add), but draw the visual in part of the canvas only.
@@ -175,13 +175,8 @@ impl Scene {
     /// should have its aspect ratio. A visual can be in several viewports of
     /// the same size. It isn't drawn where the viewport is empty or reaches
     /// outside of the canvas.
-    pub fn add_in_viewport(&mut self, visual: VisualRef, viewport: Viewport) -> usize {
-        self.push(visual, Some(viewport))
-    }
-
-    fn push(&mut self, visual: VisualRef, viewport: Option<Viewport>) -> usize {
-        self.visuals.push(Entry { visual, viewport });
-        self.visuals.len() - 1
+    pub fn add_in_viewport(&mut self, visual: VisualRef, viewport: Viewport) {
+        self.visuals.push(Entry { visual, viewport: Some(viewport) });
     }
 
     /// Point the render pass at an entry's viewport. Returns false if the entry
@@ -203,12 +198,12 @@ impl Scene {
         true
     }
 
-    pub fn remove(&mut self, index: usize) -> Option<VisualRef> {
-        if index < self.visuals.len() {
-            Some(self.visuals.remove(index).visual)
-        } else {
-            None
-        }
+    /// Remove a visual, from all of its viewports, and return whether it was there. It keeps
+    /// the tiles it has, and can be added again.
+    pub fn remove<T: ?Sized>(&mut self, visual: &Shared<T>) -> bool {
+        let count = self.visuals.len();
+        self.visuals.retain(|entry| address(&entry.visual) != address(visual));
+        self.visuals.len() < count
     }
 
     /// Get the number of visuals in the scene
@@ -417,13 +412,17 @@ mod tests {
         assert_eq!(scene.len(), 0);
         assert!(scene.is_empty());
 
-        let idx = scene.add(share(DummyVisual(Base::new("dummy"))));
-        assert_eq!(idx, 0);
-        assert_eq!(scene.len(), 1);
+        let [first, second] = [(); 2].map(|_| share(DummyVisual(Base::new("dummy"))));
+        scene.add(first.clone());
+        scene.add(second.clone());
+        scene.add_in_viewport(first.clone(), Viewport { x: 0, y: 0, width: 1, height: 1 });
+        assert_eq!(scene.len(), 3);
         assert!(!scene.is_empty());
 
-        let removed = scene.remove(idx);
-        assert!(removed.is_some());
-        assert_eq!(scene.len(), 0);
+        assert!(scene.remove(&first)); // from both
+        assert!(!scene.remove(&first));
+        assert_eq!(scene.len(), 1);
+        assert!(scene.remove(&second));
+        assert!(scene.is_empty());
     }
 }
