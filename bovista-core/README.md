@@ -20,6 +20,6 @@ renderer is on PyPI and npm, also as `bovista`.
 
 This is an early release: expect the API to change.
 
-On Linux with NVIDIA and no Vulkan, wgpu may fall back to an OpenGL 3.3 context, where some
-visuals draw wrongly. This repository's `Cargo.toml` has a patch of `wgpu-hal` that avoids it,
+If you let wgpu use OpenGL, some visuals draw wrongly on NVIDIA GPUs in Linux, where it gets an
+OpenGL 3.3 context. This repository's `Cargo.toml` has a patch of `wgpu-hal` that avoids it,
 which Cargo doesn't apply for those who depend on the crate. Copy it to yours if you need it.

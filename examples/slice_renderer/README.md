@@ -8,19 +8,20 @@ Renders an arbitrary-orientation cross-section through a remote OME-Zarr volume 
 |----------|-------------|------------|
 | Python | `python/remote_ome_zarr.py` | `uv run python examples/slice_renderer/python/remote_ome_zarr.py` |
 | Web | `web/index.html` | `./build_wasm.sh && python -m http.server 8000 --directory examples` → `http://localhost:8000/slice_renderer/` |
-| Rust | `rust/main.rs` | stub — see comments |
+| Rust | `rust/main.rs` | `cargo run --release --example slice_renderer` |
 
 ## Controls
 
 | Input | Action |
 |-------|--------|
-| Left-drag | Orbit camera |
-| Right-drag | Pan camera |
-| Scroll / pinch | Zoom |
-| Middle-drag | Adjust contrast (window/level) |
-| P | Toggle perspective / orthographic |
-| D | Toggle LOD debug tint |
-| ↑ / ↓ | Move slice plane |
+| Left-drag | Orbit the camera, or pan it if orthographic |
+| Right-drag ↔ | Move the slice |
+| Right-drag ↕ | Rotate the slice, about Y or with Shift about X |
+| Middle-drag | Contrast: ↔ moves the window, ↕ changes its width |
+| Scroll | Zoom |
+| D | Tint tiles by level. In Python, that's a button |
+
+Perspective or orthographic, and the LOD bias, are in the window or page. In Rust, they're P and `[` / `]`, and R resets the slice and contrast.
 
 ## API pattern (Python)
 

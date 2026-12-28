@@ -1,7 +1,7 @@
 [book]
-title = "Bovista Architecture Guide"
+title = "Bovista"
 authors = ["Bovista Team"]
-description = "Understanding Bovista's GPU-accelerated volumetric visualization architecture built with WGPU"
+description = "A WebGPU renderer for large volumes, images and annotations, and napari in a browser"
 language = "en"
 src = "src"
 

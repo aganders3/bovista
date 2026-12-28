@@ -4,10 +4,12 @@ A WebGPU renderer for large volumes, images and annotations. Data loads in tiles
 resolution that's needed, so it can be much larger than the GPU's memory.
 
 ```sh
-pip install --pre bovista
+pip install bovista
 ```
 
-It draws in a window of your toolkit, such as Qt, or offscreen to a NumPy array:
+It draws in a window of your toolkit, such as Qt, on macOS and Windows so far
+([Linux is planned](https://github.com/aganders3/bovista/issues/53)). Or it draws offscreen, to a
+NumPy array:
 
 ```python
 import bovista as bv

@@ -5,6 +5,7 @@ __pycache__/
 *.pyc
 .DS_Store
 web/pkg/
+examples/pkg/
 bovista-wasm/pkg/
 bovista-wasm/LICENSE
 *.tgz

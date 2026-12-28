@@ -10,19 +10,18 @@ What it looks like is set with `volume.set_rendering(...)` in Python and `volume
 |----------|-------------|------------|
 | Python | `python/volume_ome_zarr.py` | `uv run python examples/volume_renderer/python/volume_ome_zarr.py` |
 | Web | `web/index.html` | `./build_wasm.sh && python -m http.server 8000 --directory examples` → `http://localhost:8000/volume_renderer/` |
-| Rust | `rust/main.rs` | stub — see comments |
+| Rust | `rust/main.rs` | `cargo run --release --example volume_renderer` |
 
 ## Controls
 
-| Input | Action |
-|-------|--------|
-| Left-drag | Orbit camera |
-| Right-drag | Pan camera |
-| Scroll / pinch | Zoom |
-| Middle-drag | Adjust contrast |
-| D | LOD tint debug |
-| A | Atlas debug |
-| S | Step count heatmap |
+| Input | Action | In |
+|-------|--------|----|
+| Left-drag | Orbit the camera | all |
+| Scroll | Zoom | all |
+| Middle-drag | Contrast: ↔ moves the window, ↕ changes its width | browser and Rust |
+| D | Tint tiles by level | browser and Rust |
+
+In Python and the browser, the rest is in the window or page: rendering, contrast, density, step size, LOD bias, and views for debugging. In Rust, everything has a key, which it lists when it starts.
 
 ## API pattern (Python)
 

@@ -10,45 +10,51 @@
 
 # Introduction
 
-Bovista is a visualization library for large 3D imaging datasets. The thesis: write the rendering engine once in Rust and run it anywhere — as a Python extension, a WebAssembly module in the browser, or a native binary.
+Bovista draws large 3D images: slices, volumes, segmentations, and points, lines and meshes with them. Data loads in tiles, at the resolution that's needed, so it can be much larger than the GPU's memory.
 
-It provides:
+The rendering engine is written once, in Rust, and runs anywhere: in native apps, in Python, and in browsers. There's no separate port to keep up to date.
 
-- **Slice rendering** — arbitrary-orientation plane intersections through 3D volumes, via 3D texture sampling
-- **Volume rendering** — translucent, maximum, minimum, average or isosurface, via GPU ray casting
-- **Virtual texture streaming** — keeps only the visible tiles resident in VRAM, used in both slice
-  and volume rendering
-- **Multi-resolution LOD** — coarse-to-fine pyramid; LOD selection by screen-space voxel error
-- **Remote OME-Zarr** — pull-based loading; Zarr chunking maps directly to atlas tiles
-- **Points, lines, custom visuals** — simple annotations and visuals with user-defined shaders
+![napari in a browser, showing a volume, labels and points in 3D](./images/napari-web.jpg)
 
+| Package | From | What it is |
+|---------|------|------------|
+| `napari-bovista` | PyPI | Shows [napari](https://napari.org) in a browser, and can draw napari's own window |
+| `bovista` | PyPI | The renderer for Python, in a window of your toolkit or offscreen |
+| `bovista` | npm | The renderer for browsers |
+| `bovista` | crates.io | The renderer for Rust |
 
-## Key Concepts
+[Getting Started](./getting-started.md) shows how to install each. To look at your data without writing code, start with [napari in a Browser](./napari.md).
 
-### One Codebase, Multiple Targets
+## What it can do
 
-The core library has no Python or browser dependencies. The Python and JavaScript packages are thin wrappers around it, in `bovista-py/` and `bovista-wasm/`.
+- **Slices** in any orientation through a volume
+- **Volumes** as direct rendering, maximum, minimum or average projection, or isosurface
+- **Label images** in 2D and 3D, with a color for each label
+- **Points, markers, lines, meshes and text**, which hide and are hidden by volumes at the right depth
+- **Your own visuals**, from a WGSL shader
+- **Several resolutions at once**: each part of the view gets the level it needs, and coarser data shows until finer data arrives
+- **Data from anywhere**, since your app does the loading. The examples stream OME-Zarr over HTTP
 
-### Pull-Based Loading
+## Key concepts
 
-Loading is decoupled from rendering. Bovista visuals publish a **wanted** set — the tiles it needs, sorted by priority. The app polls that set and pushes arrived tiles back:
+### You load the data
+
+Loading and drawing are separate. A visual publishes the tiles it **wants**, most urgent first. Your app looks at that list, gets the data however it likes, and pushes it back:
 
 ```python
-# poll what's wanted, then load and push back.
 for lod, t, z, y, x, priority in volume.wanted_keys():
-    # priority: lower = more urgent, 0 = currently viewed
-    data = load_tile(lod, t, z, y, x)          # however you like
+    data = load_tile(lod, t, z, y, x)          # threads, asyncio, a cache...
     volume.set_chunk_data_u16(lod, t, z, y, x, data)
 ```
 
-`wanted_keys()` returns `(lod, t, z, y, x, priority)` tuples sorted by priority — tile keys carry a timepoint `t`. Load them however you like (thread pools, `asyncio`, JS `fetch()`) and push results back via `set_chunk_data_u16()`, which queues the GPU upload for the next `prepare()`. Cancellation is implicit: tiles no longer needed simply drop out of the `wanted` set.
+The renderer never calls your code. Nothing has to be cancelled either: tiles that aren't needed anymore are no longer in the list. It works the same in JavaScript, with `wantedKeys()` and `setChunkDataU16()`.
 
-In WASM the same set is `volume.wantedKeys()`, returning a flat `Uint32Array` of `[lod, t, z, y, x, priority, ...]` (6 ints per key); tiles go back via `volume.setChunkDataU16(lod, t, z, y, x, u16, zShape, yShape, xShape)`.
+Tiles have a time point (`t`) and three spatial axes. Each visual shows one channel, or RGB(A) colors. For more channels, add a visual for each and blend them with `Additive`.
 
-This relies an assumption of TCZYX dimensions, though only single-channel data is currently supported.
+### Only what's visible is on the GPU
 
-### Virtual Texture Streaming
+Tiles go in a fixed-size texture, the **atlas**. A small **page table** says where each one is, or which coarser tile to use instead. So a volume is one draw call, and can have trillions of voxels, if the data has a proper multiscale pyramid. See [Virtual Textures](./virtual-textures.md#limits).
 
-The `Image` and volume visuals share one streaming back-end. The volume is divided into uniform tiles. A 3D texture **atlas** holds the resident tiles; a **page table** (a small 2D-array texture indexed by LOD + tile grid coordinates) maps each virtual tile address to its atlas slot. The fragment shader looks up the page table at runtime; if a tile is missing it falls back to the nearest loaded coarser LOD. The entire volume renders in a **single draw call** — no per-tile state changes.
+## Status
 
-Because only the visible tiles are ever resident, the addressable dataset is bounded by indexing rather than memory: up to ~4 billion voxels per axis and many teravoxels overall — ballpark a ~26,000³ volume in the browser and larger on desktop GPUs. This assumes the dataset ships a proper multiscale pyramid and sane chunking — bovista renders large volumes by streaming coarse LODs, so the coarse levels are what make it tractable. In practice you'll hit your storage and network long before bovista's limits; see [Virtual Textures](./virtual-textures.md#limits) for the specifics.
+Bovista is an early, experimental project. Expect the APIs to change. It was built largely with AI coding tools, which the [README](https://github.com/aganders3/bovista#a-note-on-project-goals-and-ai-usage) says more about.

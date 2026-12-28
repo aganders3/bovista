@@ -42,9 +42,11 @@ cp examples/index.html             "$LIVE_DIR/index.html"
 
 # Deployed layout has examples/live/{viewer}/main.js one level from pkg;
 # the source files use ../../pkg (two levels from examples/*/web/).
-sed -i '' "s|../../pkg/bovista\.js|../pkg/bovista.js|g" \
+# With a suffix, -i works with the sed of both macOS and Linux.
+sed -i.bak "s|../../pkg/bovista\.js|../pkg/bovista.js|g" \
     "$LIVE_DIR/slice_renderer/main.js" \
     "$LIVE_DIR/volume_renderer/main.js"
+rm "$LIVE_DIR"/*/main.js.bak
 
 echo ""
 echo "Serving at http://localhost:$PORT"
