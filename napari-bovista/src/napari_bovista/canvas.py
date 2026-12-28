@@ -64,6 +64,11 @@ class _SceneCanvasShim:
 class BovistaCanvas:
     """bovista implementation of napari's canvas backend."""
 
+    is_main = True
+    """Whether napari loads what this one shows, and plays as fast as it draws."""
+    has_pointer = True
+    """Whether what follows the mouse is drawn: the brush, and the box to zoom to."""
+
     def __init__(
         self,
         viewer: ViewerModel,
@@ -228,13 +233,15 @@ class BovistaCanvas:
     # -- drawing ------------------------------------------------------------------
     def _draw_scene(self, gpu: Any) -> None:
         """Bring ``gpu``'s scene up to date with the model. Called for each frame."""
-        self.viewer.dims._play_ready = True
+        if self.is_main:
+            self.viewer.dims._play_ready = True
         gpu.clear_visuals()
         gpu.set_background_color(*(float(c) for c in self._bgcolor[:3]))
         if self._closing:
             return
         self._update_world_units()
-        self._tell_layers_whats_in_view()
+        if self.is_main:
+            self._tell_layers_whats_in_view()
         boxes = viewboxes(self.viewer)
         ratio = self.pixel_ratio
         # All viewboxes look the same to the camera. Whole pixels can make them

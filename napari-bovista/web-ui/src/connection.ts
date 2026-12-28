@@ -149,6 +149,10 @@ function onMessage(message: Record<string, any>) {
     case 'reload':
       location.reload();
       break;
+    case 'full':
+      hasStopped = true;
+      stop('Too many people are watching', 'Try again when someone has left.');
+      break;
     case 'replaced':
       hasStopped = true;
       stop('napari is open in another page', 'It can only be in one at a time.');
@@ -172,10 +176,10 @@ async function start(canvas: HTMLCanvasElement) {
     return;
   }
   if (!response.ok) throw new Error(`The server answered with ${response.status}.`);
-  const { render: initial, renders, console: hasConsole } = await response.json();
+  const { render: initial, renders, console: hasConsole, viewOnly: isViewOnly } = await response.json();
   const chosen = sessionStorage.getItem(RENDER_KEY) as Render;
   const render: Render = renders.includes(chosen) ? chosen : initial;
-  setStore({ render, renders });
+  setStore({ render, renders, isViewOnly });
   if (hasConsole) setStore({ console: { cells: [] } });
   const { width, height, ratio } = sizeOf(canvas);
   canvas.width = Math.round(width * ratio);

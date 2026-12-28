@@ -17,7 +17,8 @@ export function Properties() {
   const active = useStore((s) => s.viewer?.active);
   const name = useStore((s) => s.viewer?.layers.find((l) => l.active)?.name);
   const isReady = useStore((s) => s.viewer !== null);
-  if (!isReady) return null;
+  const isViewOnly = useStore((s) => s.isViewOnly);
+  if (!isReady || isViewOnly) return null;
   if (!active) return <p className="text-muted-foreground p-3">Select a layer to see its settings.</p>;
   const sections = Map.groupBy(active.controls, (control) => control.section);
   return (

@@ -101,6 +101,7 @@ export function useInput(ref: RefObject<HTMLCanvasElement | null>) {
     }, options);
     canvas.addEventListener('pointermove', (event) => {
       if (!isPinching) {
+        if (getStore().isViewOnly && !event.buttons) return; // there it only drags
         if (press && Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) < 5) return;
         sendPress();
         sendMouse(event, 'move');
@@ -128,7 +129,7 @@ export function useInput(ref: RefObject<HTMLCanvasElement | null>) {
     };
     canvas.addEventListener('pointerup', lift, options);
     canvas.addEventListener('pointercancel', lift, options);
-    canvas.addEventListener('pointerleave', () => send({ type: 'leave' }), options);
+    canvas.addEventListener('pointerleave', () => !getStore().isViewOnly && send({ type: 'leave' }), options);
     canvas.addEventListener('dblclick', (event) => sendMouse(event, 'double_click'), options);
     canvas.addEventListener('contextmenu', (event) => event.preventDefault(), options);
     canvas.addEventListener('wheel', (event) => {
@@ -140,7 +141,7 @@ export function useInput(ref: RefObject<HTMLCanvasElement | null>) {
 
     const pressed = new Map<string, string>(); // by the key on the keyboard, as Shift changes `key`
     window.addEventListener('keydown', (event) => {
-      if (belongsToPage(event)) return;
+      if (getStore().isViewOnly || belongsToPage(event)) return;
       event.preventDefault();
       if (event.repeat && event.key === ' ') return;
       pressed.set(event.code, event.key);

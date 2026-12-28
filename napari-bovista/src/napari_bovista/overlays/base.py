@@ -171,6 +171,9 @@ class CanvasOverlay(BovistaOverlay):
 class FreeCanvasOverlay(BovistaOverlay):
     """Drawn anywhere on the canvas; positions are logical pixels (x, y, 0)."""
 
+    def is_shown(self) -> bool:
+        return self.canvas.has_pointer and super().is_shown()
+
     def draw(self, gpu: Any) -> list[Any]:
         visuals = self.update(gpu)
         ratio = self.canvas.pixel_ratio
