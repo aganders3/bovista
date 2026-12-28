@@ -44,13 +44,13 @@ Visuals are drawn in the order they were added, with one exception. Translucent 
 | Visual | Description |
 |--------|-------------|
 | `Points` | Colored point cloud; vertices uploaded once at construction |
+| `Lines` | Line segments and wireframes, one pixel wide; same pattern as points |
 | `Markers` | Symbols with a size, border and color each |
 | `Segments` | Antialiased lines with a width in pixels |
 | `Mesh` | Triangles with optional lighting and texture |
 | `Sprites` | Pieces of a texture with a fixed size on screen, like labels |
-| `Lines` | Line segments and wireframes; same pattern as points |
-| `Labels` | Slice of a label image, with a color for each ID; the same as `Image` otherwise |
 | `Image` | Arbitrary-orientation slice plane through a 3D volume; virtual texture streaming |
+| `Labels` | Slice of a label image, with a color for each ID; the same as `Image` otherwise |
 | `Volume` | Ray marching through a volume; same streaming back-end as `Image` |
 | `LabelVolume` | The surfaces of a label image in 3D, with a color for each ID |
 | `Custom` | User-supplied WGSL shader; Bovista provides the camera bind group and depth buffer |
@@ -59,4 +59,4 @@ What a `Volume` looks like is a `VolumeRendering`: `Translucent`, `Mip`, `Minip`
 
 ## Adding a New Visual Type
 
-For a single shader, `Custom` may be enough, from any of the languages. Otherwise, implement the `Visual` trait in Rust. Construct your struct with what `Renderer::device()`, `surface_format()` and `camera_bind_group_layout()` return. `bovista-core/src/visuals/primitives.rs`, which `Points` and `Lines` share, is the simplest example; `bovista-core/src/visuals/image.rs` shows per-frame GPU updates. All visuals share the camera bind group (`@group(0)`), which `Renderer` sets once per frame before iterating the scene.
+For a single shader, `Custom` may be enough, from Rust or Python. Otherwise, implement the `Visual` trait in Rust. Construct your struct with what `Renderer::device()`, `surface_format()` and `camera_bind_group_layout()` return. `bovista-core/src/visuals/primitives.rs`, which `Points` and `Lines` share, is the simplest example; `bovista-core/src/visuals/image.rs` shows per-frame GPU updates. All visuals share the camera bind group (`@group(0)`), which `Renderer` sets once per frame before iterating the scene.

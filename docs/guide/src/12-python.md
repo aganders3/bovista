@@ -18,7 +18,7 @@ viewer = bv.Viewer(width=800, height=600)
 
 Initialization:
 
-- `viewer.initialize_with_window(handle, width, height)` — attach to a native window handle (NSView / HWND / X11 Window) for embedding in Qt or another toolkit, then drive rendering yourself via `render_frame()` (see the render loop below). The host toolkit owns the window and event loop.
+- `viewer.initialize_with_window(handle, width, height)` — attach to a native window handle (NSView or HWND) for embedding in Qt or another toolkit, then drive rendering yourself via `render_frame()` (see the render loop below). The host toolkit owns the window and event loop. This doesn't work on Linux yet: draw offscreen there.
 - `viewer.initialize_offscreen(width, height)` — no window; draw with `render_to_array()`.
 
 Camera:
@@ -118,7 +118,7 @@ Appearance:
 
 ```python
 image.set_contrast(min_val, max_val)              # 0–1, or the data's units; see Atlas formats
-image.set_colormap(rgba_array)                    # numpy (256, 4) uint8; None = grayscale
+image.set_colormap(rgba_array)                    # numpy (1, 256, 4) uint8; None = grayscale
 image.set_lod_bias(bias)                          # positive = finer LOD
 image.set_opacity(opacity)
 image.set_blend_mode(bv.BlendMode.Additive)       # see Visual System for all of them

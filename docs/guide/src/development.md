@@ -6,7 +6,7 @@
 |--|--|
 | `bovista-core/` | The renderer: the crate `bovista` |
 | `bovista-py/` | The Python package `bovista`, with [PyO3](https://pyo3.rs) and maturin. Its `pyproject.toml` is in the root |
-| `bovista-wasm/` | The npm package `bovista`, with [wasm-bindgen](https://rustwasm.github.io/wasm-bindgen/) |
+| `bovista-wasm/` | The npm package `bovista`, with [wasm-bindgen](https://wasm-bindgen.github.io/wasm-bindgen/) |
 | `bovista-codegen/` | Macros that both use, for methods that only pass their arguments on |
 | `napari-bovista/` | The napari plugin and renderer, in Python. The page is in its `web-ui/` |
 | `examples/` | Apps for Python, browsers and Rust |

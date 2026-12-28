@@ -1,6 +1,6 @@
 # Getting Started
 
-> **Not released yet.** The first alpha isn't on PyPI, npm or crates.io so far, so the install commands below don't work until then. Meanwhile, [build it yourself](./development.md), or use the wheels of a [preview release](https://github.com/aganders3/bovista/releases).
+> **Not released yet.** The first alpha isn't on PyPI, npm or crates.io so far, so the install commands below don't work until then. Meanwhile, [build it yourself](./development.md). The wheels under Releases on GitHub are older previews, which these pages don't describe.
 
 ## napari in a browser
 
@@ -38,7 +38,7 @@ viewer.add(bv.Points.from_numpy(viewer, positions, colors))
 image = viewer.render_to_array()  # (300, 400, 4), uint8
 ```
 
-To draw in a window, use its handle: see the [Python API](./12-python.md) and the [examples](./examples.md).
+To draw in a window, on macOS and Windows so far, use its handle: see the [Python API](./12-python.md) and the [examples](./examples.md).
 
 ## JavaScript
 

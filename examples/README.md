@@ -1,6 +1,6 @@
 # Bovista Examples
 
-Each example below is written for Python, browsers and Rust, so you can compare the APIs side by side. The two for browsers are also [online](https://aganders3.github.io/bovista/examples/live/).
+The first two examples are written for Python, browsers and Rust, so you can compare the APIs side by side. Those for browsers are also [online](https://aganders3.github.io/bovista/examples/live/).
 
 ## Examples
 
@@ -9,7 +9,10 @@ Each example below is written for Python, browsers and Rust, so you can compare 
 | [Slice Renderer](slice_renderer/) | Arbitrary-orientation cross-section through a 3D volume | [slice_renderer/python/](slice_renderer/python/) | [slice_renderer/web/](slice_renderer/web/) | [slice_renderer/rust/](slice_renderer/rust/) |
 | [Volume Renderer](volume_renderer/) | Direct volume rendering via GPU ray marching | [volume_renderer/python/](volume_renderer/python/) | [volume_renderer/web/](volume_renderer/web/) | [volume_renderer/rust/](volume_renderer/rust/) |
 
-A third native-only example, [remote_volume_renderer/](remote_volume_renderer/), renders a volume headlessly with an orbiting camera and streams the frames as video — the server-side rendering use case.
+There are two more:
+
+- [remote_volume_renderer/](remote_volume_renderer/), in Rust: renders a volume without a window, with an orbiting camera, and streams the frames as video. It needs `ffmpeg`
+- [labels_viewer/](labels_viewer/), in Python: label images as slices and as surfaces, from data that it makes itself
 
 ## Running the Python examples
 
@@ -17,7 +20,10 @@ A third native-only example, [remote_volume_renderer/](remote_volume_renderer/),
 uv sync                                                    # builds Rust extension + installs deps
 uv run python examples/slice_renderer/python/remote_ome_zarr.py
 uv run python examples/volume_renderer/python/volume_ome_zarr.py
+uv run python examples/labels_viewer/python/labels_demo.py          # or labels_volume_demo.py
 ```
+
+These need macOS or Windows, as bovista can't draw in Python windows on Linux yet.
 
 ## Running the Web examples
 
@@ -34,21 +40,25 @@ python -m http.server 8000 --directory examples
 cargo run --release --example slice_renderer               # defaults to marmoset_neurons
 cargo run --release --example volume_renderer              # defaults to beechnut
 # pass --zarr <path-or-url> for any other OME-Zarr; each prints its controls on startup
+
+cargo run --release --example remote_volume_renderer -- --zarr <path-or-url>   # then open http://localhost:8080
 ```
 
 `zarrs_http`, which loads remote data, links OpenSSL. If the build can't find it, install its development files or set `OPENSSL_DIR`.
 
 ## Datasets
 
-All examples stream from publicly accessible S3 buckets — no download required.
+The slice and volume renderers stream these from public servers, so there's nothing to download. Not every version has all of them.
 
-| Dataset | Format | Resolution | Provider |
+| Dataset | Format | Size | Provider |
 |---------|--------|------------|----------|
-| Marmoset neurons | OME-Zarr 0.5 (v3) | 8 LOD levels | AWS public |
+| Marmoset neurons | OME-Zarr 0.5 (v3) | 4 LOD levels | AWS public |
 | Pawpawsaurus fossil | OME-Zarr 0.5 (v3) | 4 LOD levels | AWS public |
-| Beechnut CT scan | OME-Zarr 0.5 (v3) | 6 LOD levels | AWS public |
+| Beechnut CT scan | OME-Zarr 0.5 (v3) | 5 LOD levels | AWS public |
 | Platybrowser embryo | OME-Zarr 0.4 (v2) | 10 LOD levels | EMBL Embassy |
-| HeLa cell (idr0062) | OME-Zarr 0.4 (v2) | 3 channels | EBI |
+| HeLa cell (idr0062) | OME-Zarr 0.4 (v2) | 3 LOD levels, several channels | EBI |
+| Mouse brain (exaSPIM 844958) | OME-Zarr 0.4 (v2) | 7 LOD levels | AIND, on AWS |
+| Zebrafish embryo (Zebrahub) | OME-Zarr 0.4 (v2) | 5 LOD levels, 2 channels | CZ Biohub |
 
 ## How they load data
 

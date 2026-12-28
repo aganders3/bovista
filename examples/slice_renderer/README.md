@@ -14,13 +14,14 @@ Renders an arbitrary-orientation cross-section through a remote OME-Zarr volume 
 
 | Input | Action |
 |-------|--------|
-| Left-drag | Orbit camera |
-| Right-drag | Pan camera |
-| Scroll / pinch | Zoom |
-| Middle-drag | Adjust contrast (window/level) |
-| P | Toggle perspective / orthographic |
-| D | Toggle LOD debug tint |
-| ↑ / ↓ | Move slice plane |
+| Left-drag | Orbit the camera, or pan it if orthographic |
+| Right-drag ↔ | Move the slice |
+| Right-drag ↕ | Rotate the slice, about Y or with Shift about X |
+| Middle-drag | Contrast: ↔ moves the window, ↕ changes its width |
+| Scroll | Zoom |
+| D | Tint tiles by level. In Python, that's a button |
+
+Perspective or orthographic, and the LOD bias, are in the window or page. In Rust, they're P and `[` / `]`, and R resets the slice and contrast.
 
 ## API pattern (Python)
 

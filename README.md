@@ -17,7 +17,7 @@ The idea is simple: **write the core visualization once in Rust, run it anywhere
 | `bovista` (npm) | Web apps | [`bovista-wasm/`](bovista-wasm/) |
 | `bovista` (crates.io) | Rust apps | [`bovista-core/`](bovista-core/) |
 
-None of these are published yet: the first alpha is on its way. Until then, there are [preview wheels](https://github.com/aganders3/bovista/releases), or [build it yourself](https://aganders3.github.io/bovista/development.html).
+None of these are published yet: the first alpha is on its way. Until then, [build it yourself](https://aganders3.github.io/bovista/development.html). The wheels under Releases are older previews, with another API.
 
 ## What it can do
 
@@ -74,6 +74,6 @@ Bovista is inspired/influenced by many other cool projects:
 - **[idetik](https://github.com/chanzuckerberg/idetik)** — OME-Zarr image viewing library
 - **[three.js](https://github.com/mrdoob/three.js/)** - Web-based 3D graphics library
 - **[neuroglancer](https://github.com/google/neuroglancer)** - WebGL-based volumetric image viewer
-- **[viv](https://github.com/hms-dbmi/viv)** -A deck.gl-based visualization library for large image datasets (microscopy)
+- **[viv](https://github.com/hms-dbmi/viv)** - A deck.gl-based visualization library for large image datasets (microscopy)
 - **[napari](https://github.com/napari/napari)** - a fast, interactive, multi-dimensional image viewer for python
 - **[kiln](https://github.com/MPanknin/kiln-render)** — Standalone TypeScript/WebGPU browser volume renderer using virtual textures. This was particularly helpful implementation in the development of Bovista.
