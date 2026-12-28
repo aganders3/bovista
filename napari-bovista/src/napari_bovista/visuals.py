@@ -9,6 +9,15 @@ import numpy as np
 from napari_bovista.text import render_strings
 
 
+def new_visual(gpu: Any, class_name: str, *args: Any, **kwargs: Any) -> Any:
+    """Create a visual of a bovista class for ``gpu``, wherever that draws."""
+    if hasattr(gpu, 'new_visual'):  # a stand-in for a viewer in a browser
+        return gpu.new_visual(class_name, *args, **kwargs)
+    import bovista
+
+    return getattr(bovista, class_name)(gpu, *args, **kwargs)
+
+
 class VisualSet:
     """Named bovista visuals, created when first used.
 
@@ -31,9 +40,7 @@ class VisualSet:
     def get(self, gpu: Any, name: str, class_name: str) -> Any:
         """The visual called ``name``."""
         if name not in self._visuals:
-            import bovista
-
-            self._visuals[name] = getattr(bovista, class_name)(gpu)
+            self._visuals[name] = new_visual(gpu, class_name)
         return self._visuals[name]
 
     def segments(

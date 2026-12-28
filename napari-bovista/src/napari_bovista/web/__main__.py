@@ -1,0 +1,65 @@
+"""Show files in a web page: ``python -m napari_bovista.web [files...]``."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import signal
+import webbrowser
+
+
+def add_sample(viewer) -> None:
+    """Something to look at: a 3D image, its segmentation and points."""
+    import numpy as np
+    from scipy import ndimage
+
+    noise = np.random.default_rng(0).random((64, 256, 256), dtype=np.float32)
+    blobs = ndimage.gaussian_filter(noise, 7)
+    labels, n = ndimage.label(blobs > np.percentile(blobs, 85))
+    centers = np.array(ndimage.center_of_mass(labels > 0, labels, range(1, n + 1)))
+    # filters shrink the range of the noise, so stretch it again
+    low, high = np.percentile(blobs, [50, 99.9])
+    image = ((blobs - low) / (high - low) + 0.15 * noise).clip(0, 1.15)
+    viewer.add_image((image * 220).astype(np.uint8), name='blobs', colormap='magma')
+    viewer.add_labels(labels, name='labels', opacity=0.4)
+    viewer.add_points(centers, name='centers', size=6, face_color='cyan', shading='spherical')
+    viewer.dims.set_point(0, 32)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog='python -m napari_bovista.web', description=__doc__)
+    parser.add_argument('files', nargs='*', help='files to open; a sample if there are none')
+    parser.add_argument('--port', type=int, default=8765)
+    parser.add_argument('--no-browser', action='store_true', help="don't open the page")
+    args = parser.parse_args()
+
+    # Qt draws text and dispatches events, but nothing needs a display
+    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+    from napari.components import ViewerModel
+    from qtpy.QtCore import QTimer
+    from qtpy.QtWidgets import QApplication
+
+    from napari_bovista.web import serve
+
+    app = QApplication.instance() or QApplication([])
+    viewer = ViewerModel()
+    if args.files:
+        viewer.open(args.files)
+    else:
+        add_sample(viewer)
+    server = serve(viewer, port=args.port)
+    print(f'napari is at {server.url} (Ctrl+C to stop)', flush=True)
+    if not args.no_browser:
+        webbrowser.open(server.url)
+
+    signal.signal(signal.SIGINT, lambda *_: app.quit())
+    signal.signal(signal.SIGTERM, lambda *_: app.quit())
+    timer = QTimer()  # Python only handles signals when it gets to run
+    timer.timeout.connect(lambda: None)
+    timer.start(200)
+    app.exec_()
+    server.close()
+
+
+if __name__ == '__main__':
+    main()

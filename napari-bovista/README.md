@@ -24,6 +24,39 @@ viewer = napari.Viewer()
 Works with napari 0.10.1 and with the `CanvasBackend` protocol proposed for
 later versions.
 
+## In a web page
+
+An experiment: napari runs in Python, without a window, and bovista draws its
+canvas in a browser with WebGPU.
+
+```sh
+./build_wasm.sh napari-bovista/src/napari_bovista/web/static/pkg   # from the repository root
+pip install -e "napari-bovista[web]"
+python -m napari_bovista.web [files...]
+```
+
+or, in a program that runs Qt's event loop (`QT_QPA_PLATFORM=offscreen` will do):
+
+```python
+from napari.components import ViewerModel
+from napari_bovista.web import serve
+
+viewer = ViewerModel()
+server = serve(viewer)  # open server.url
+```
+
+The layer and overlay adapters are the same as in a window. In place of bovista's
+Python objects they get stand-ins (`web/remote.py`), which send what's called on
+them to the page once per frame. The page sends back mouse and key events, and
+the chunks it's missing. So a chunk crosses the network once, and turning the
+view only sends a new camera.
+
+It has layers, their modes, visibility and opacity, sliders and shortcuts, but none of
+napari's other controls. It serves one page at a time, only to this computer
+unless told otherwise; there is no password. Each camera move makes a trip to
+Python and back, which would be felt over a slow connection. Qt is still needed,
+to draw text and handle events.
+
 ## How it works
 
 napari layers are the chunk servers. For every frame, bovista lists the chunks
@@ -45,6 +78,7 @@ it's missing for the current view, and the layer's adapter supplies them:
 | `canvas.py` | What napari's Qt code expects from a canvas |
 | `widget.py` | The Qt widget and the `bovista.Viewer` in it |
 | `camera.py`, `events.py` | Camera and input, shared with napari-pygfx |
+| `web/` | The same canvas in a web page |
 
 Text and overlays that stay in place on the canvas are painted by Qt and shown
 as textures.

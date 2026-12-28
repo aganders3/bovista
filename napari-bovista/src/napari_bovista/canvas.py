@@ -73,6 +73,7 @@ class BovistaCanvas:
         *,
         parent: Any = None,
         size: tuple[int, int] = (600, 800),
+        widget_class: Any = CanvasWidget,
         **kwargs: Any,
     ) -> None:
         self.viewer = viewer
@@ -87,7 +88,7 @@ class BovistaCanvas:
 
         self._translator = QtEventTranslator()
         h, w = size
-        self._native = CanvasWidget(self._translator, self._draw_scene, parent, (w, h))
+        self._native = widget_class(self._translator, self._draw_scene, parent, (w, h))
         self._scene_canvas = _SceneCanvasShim(self._translator, self._native)
         self.camera = BovistaCamera(viewer.scene.camera, viewer.dims)
 

@@ -5,6 +5,7 @@ __pycache__/
 *.pyc
 .DS_Store
 web/pkg/
+napari-bovista/src/napari_bovista/web/static/pkg/
 TODO.txt
 /*.md
 .claude/

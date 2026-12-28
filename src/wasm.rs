@@ -82,10 +82,12 @@ use web_sys::console;
 
 use crate::{
     bindings_common::{self, VisualRef},
-    BlendMode, Camera, Image, Labels, Lines, Points, Renderer, Scene, SlicePlane, Visual,
+    BlendMode, Camera, Image, Labels, Lines, Markers, Mesh, Points, Renderer, Scene, Segments,
+    SlicePlane, Sprites, Visual, visual::ColorMode,
     AverageVolume, DirectVolume, IsosurfaceVolume, LabelVolume, MinipVolume, MipVolume,
     visuals::virtual_texture::{LodLevelConfig, PendingChunks},
-    visuals::gpu_structs::TileKey,
+    visuals::geometry::{Marker, MeshVertex, Segment, Sprite, Symbol},
+    visuals::gpu_structs::{TileKey, MAX_CLIP_PLANES},
     visuals::points::PointVertex,
     visuals::lines::LineVertex,
 };
@@ -114,6 +116,65 @@ fn check_chunk_len(
     false
 }
 
+fn js_error(message: impl std::fmt::Display) -> JsValue {
+    js_sys::Error::new(&message.to_string()).into()
+}
+
+/// A flat array as rows of `N`.
+fn rows<'a, const N: usize, T>(name: &str, flat: &'a [T]) -> Result<&'a [[T; N]], JsValue> {
+    let (rows, rest) = flat.as_chunks::<N>();
+    if rest.is_empty() {
+        Ok(rows)
+    } else {
+        Err(js_error(format!("{name} must hold {N} values per row, got {} in total", flat.len())))
+    }
+}
+
+fn check_length(name: &str, length: usize, expected: usize) -> Result<(), JsValue> {
+    if length == expected {
+        Ok(())
+    } else {
+        Err(js_error(format!("{name} has {length} rows, expected {expected}")))
+    }
+}
+
+/// `N` values, as in a vector or a color.
+fn fixed<const N: usize>(name: &str, values: &[f32]) -> Result<[f32; N], JsValue> {
+    values.try_into().map_err(|_| js_error(format!("{name} must have {N} values, got {}", values.len())))
+}
+
+/// A row-major 4x4 matrix as a transform.
+fn transform(matrix: &[f32]) -> Result<crate::Transform, JsValue> {
+    let matrix = glam::Mat4::from_cols_array(&fixed::<16>("matrix", matrix)?).transpose();
+    Ok(crate::Transform::from_matrix(matrix))
+}
+
+/// Six values per plane: a position and a normal, each (x, y, z).
+fn clip_planes(flat: &[f32]) -> Result<crate::ClipPlanes, JsValue> {
+    let planes: Vec<[[f32; 3]; 2]> = rows::<6, _>("planes", flat)?
+        .iter()
+        .map(|&[x, y, z, nx, ny, nz]| [[x, y, z], [nx, ny, nz]])
+        .collect();
+    if planes.len() > MAX_CLIP_PLANES {
+        return Err(js_error(format!(
+            "at most {MAX_CLIP_PLANES} clip planes are supported, got {}", planes.len()
+        )));
+    }
+    Ok(crate::ClipPlanes::new(&planes))
+}
+
+/// Draw `visual` in the whole canvas, or in the part of it given by
+/// `[x, y, width, height]` in pixels from the top left.
+fn add_to(viewer: &mut JsViewer, visual: VisualRef, viewport: Option<Vec<u32>>) -> Result<usize, JsValue> {
+    Ok(match viewport.as_deref() {
+        None => viewer.scene.add(visual),
+        Some(&[x, y, width, height]) => {
+            viewer.scene.add_in_viewport(visual, crate::Viewport { x, y, width, height })
+        }
+        Some(_) => return Err(js_error("viewport must be [x, y, width, height]")),
+    })
+}
+
 /// JavaScript viewer for Bovista
 #[wasm_bindgen(js_name = "Viewer")]
 pub struct JsViewer {
@@ -123,6 +184,7 @@ pub struct JsViewer {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     depth_texture: wgpu::TextureView,
+    background: wgpu::Color,
 }
 
 #[camera_methods]
@@ -221,6 +283,12 @@ impl JsViewer {
             surface,
             config,
             depth_texture,
+            background: wgpu::Color {
+                r: 0.05098,  // #0d1117 page background
+                g: 0.06667,
+                b: 0.09020,
+                a: 1.0,
+            },
         })
     }
 
@@ -253,17 +321,56 @@ impl JsViewer {
 
         let view = output.texture.create_view(&wgpu::TextureViewDescriptor::default());
 
-        // Render with proper parameters
-        let clear_color = wgpu::Color {
-            r: 0.05098,  // #0d1117 page background
-            g: 0.06667,
-            b: 0.09020,
-            a: 1.0,
-        };
-        self.renderer.render(&self.scene, &view, &self.depth_texture, clear_color);
+        self.renderer.render(&self.scene, &view, &self.depth_texture, self.background);
 
         output.present();
 
+        Ok(())
+    }
+
+    /// Set the color the canvas is cleared to, as display (sRGB) values in 0..1.
+    #[wasm_bindgen(js_name = setBackgroundColor)]
+    pub fn set_background_color(&mut self, r: f64, g: f64, b: f64) {
+        self.background = wgpu::Color { r, g, b, a: 1.0 };
+    }
+
+    /// Set the whole camera state at once. `position`, `target` and `up` are
+    /// `[x, y, z]`.
+    ///
+    /// Pass `ortho_height` (world units across the viewport's height) for an
+    /// orthographic view, or `fov_y` (degrees) for perspective. `mirrored` flips
+    /// the view left-right. `aspect_ratio` is the width of the view over its
+    /// height, by default that of the canvas.
+    #[wasm_bindgen(js_name = setCamera)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_camera(
+        &mut self,
+        position: &[f32], target: &[f32], up: &[f32],
+        near: f32, far: f32,
+        ortho_height: Option<f32>, fov_y: Option<f32>,
+        mirrored: bool, aspect_ratio: Option<f32>,
+    ) -> Result<(), JsValue> {
+        let (position, target, up) =
+            (fixed::<3>("position", position)?, fixed::<3>("target", target)?, fixed::<3>("up", up)?);
+        match (ortho_height, fov_y) {
+            (Some(height), None) => {
+                self.camera.projection_mode = crate::ProjectionMode::Orthographic;
+                self.camera.ortho_height = height;
+            }
+            (None, Some(degrees)) => {
+                self.camera.projection_mode = crate::ProjectionMode::Perspective;
+                self.camera.fov_y = degrees.to_radians();
+            }
+            _ => return Err(js_error("Pass exactly one of ortho_height and fov_y")),
+        }
+        self.camera.position = position.into();
+        self.camera.target = target.into();
+        self.camera.up = up.into();
+        self.camera.near = near;
+        self.camera.far = far;
+        self.camera.mirrored = mirrored;
+        self.camera.aspect_ratio =
+            aspect_ratio.unwrap_or(self.config.width as f32 / self.config.height as f32);
         Ok(())
     }
 
@@ -526,22 +633,34 @@ macro_rules! js_vt_visual {
             inner: VisualRef,
             pending_chunks: Option<PendingChunks>,
             wanted: crate::visuals::virtual_texture::Wanted,
+            atlas_format: wgpu::TextureFormat,
         }
 
         #[visual_methods($rust_ty)]
         #[wasm_bindgen]
         impl $wrapper {
+            /// `atlas_format` is "r16float" (default) or "r32float". r32float
+            /// holds uint16 and float32 data exactly at twice the memory; it
+            /// only accepts tiles through `setChunkDataF32`.
             #[wasm_bindgen(constructor)]
             pub fn new(
                 viewer: &JsViewer,
                 levels: Vec<JsLevelMetadata>,
                 max_chunks: usize,
                 atlas_count: Option<usize>,
-            ) -> Self {
+                atlas_format: Option<String>,
+            ) -> Result<Self, JsValue> {
+                let atlas_format = match atlas_format.as_deref() {
+                    None | Some("r16float") => wgpu::TextureFormat::R16Float,
+                    Some("r32float") => wgpu::TextureFormat::R32Float,
+                    Some(other) => return Err(js_error(format!(
+                        "atlas_format must be 'r16float' or 'r32float', not '{other}'"
+                    ))),
+                };
                 let rust_levels: Vec<LodLevelConfig> =
                     levels.iter().map(|l| l.to_lod_level_config()).collect();
                 let renderer = viewer.renderer();
-                let visual = $rust_ty::new(
+                let visual = $rust_ty::with_format(
                     renderer.device(),
                     renderer.queue(),
                     renderer.surface_format(),
@@ -549,11 +668,12 @@ macro_rules! js_vt_visual {
                     rust_levels,
                     max_chunks,
                     atlas_count.unwrap_or(1),
+                    atlas_format,
                 );
                 let pending_chunks = visual.pending_chunks();
                 let wanted = visual.wanted_handle();
                 let inner = Rc::new(RefCell::new(visual));
-                Self { inner, pending_chunks, wanted }
+                Ok(Self { inner, pending_chunks, wanted, atlas_format })
             }
 
             /// Snapshot of the tile keys bovista currently wants. Returned as a
@@ -604,6 +724,80 @@ macro_rules! js_vt_visual {
 
             pub fn set_lod_bias(&self, bias: f32) -> Result<(), JsValue> {}
 
+            /// Place the visual in the world: a row-major 4x4 matrix taking
+            /// (x, y, z, 1) in the space of `LevelMetadata` to world space.
+            #[wasm_bindgen(js_name = setTransform)]
+            pub fn set_transform(&self, matrix: &[f32]) -> Result<(), JsValue> {
+                let transform = transform(matrix)?;
+                bindings_common::with_visual_mut::<$rust_ty, _, _>(
+                    &self.inner, |v| v.set_transform(transform)
+                ).map_err(js_error)
+            }
+
+            /// Hide what's behind any of these planes (at most 8). `planes` holds
+            /// six values for each: a position and a normal, as (x, y, z) before the
+            /// transform. The side that the normal points to stays visible.
+            #[wasm_bindgen(js_name = setClipPlanes)]
+            pub fn set_clip_planes(&self, planes: &[f32]) -> Result<(), JsValue> {
+                let planes = clip_planes(planes)?;
+                bindings_common::with_visual_mut::<$rust_ty, _, _>(
+                    &self.inner, |v| v.set_clip_planes(planes)
+                ).map_err(js_error)
+            }
+
+            /// Add this to the scene, in all of the canvas or in the viewport
+            /// `[x, y, width, height]` (pixels from the top left).
+            #[wasm_bindgen(js_name = addTo)]
+            pub fn add_to(&self, viewer: &mut JsViewer, viewport: Option<Vec<u32>>) -> Result<usize, JsValue> {
+                add_to(viewer, self.inner.clone(), viewport)
+            }
+
+            /// Treat colormap colors as display (sRGB) values and output them
+            /// unchanged. By default they are linear light and get encoded.
+            #[wasm_bindgen(js_name = setDisplayColors)]
+            pub fn set_display_colors(&self, enabled: bool) -> Result<(), JsValue> {}
+
+            /// Blend neighboring voxels linearly instead of showing the nearest
+            /// one (the default). Labels ignore this.
+            #[wasm_bindgen(js_name = setInterpolation)]
+            pub fn set_interpolation(&self, linear: bool) -> Result<(), JsValue> {}
+
+            /// Tiles uploaded per frame (default 16).
+            #[wasm_bindgen(js_name = setMaxTilesPerFrame)]
+            pub fn set_max_tiles_per_frame(&self, tiles: usize) -> Result<(), JsValue> {}
+
+            /// Show timepoint `t` (0..=8191), the `t` of `wantedKeys()` and
+            /// `setChunkData*`. Tiles of other timepoints stay cached.
+            #[wasm_bindgen(js_name = setDesiredTimepoint)]
+            pub fn set_desired_timepoint(&self, t: u32) -> Result<(), JsValue> {}
+
+            /// Number of tiles that were pushed but not uploaded yet. If this is
+            /// nonzero after a frame, draw another one to show more of them.
+            #[wasm_bindgen(js_name = pendingCount)]
+            pub fn pending_count(&self) -> usize {
+                self.pending_chunks.as_ref().map_or(0, |p| p.lock().unwrap().len())
+            }
+
+            /// Provide float32 tile data, stored as is (rounded to half floats
+            /// in an r16float atlas): contrast limits are in the data's units.
+            #[wasm_bindgen(js_name = setChunkDataF32)]
+            #[allow(clippy::too_many_arguments)]
+            pub fn set_chunk_data_f32(
+                &self,
+                lod: usize, t: u32, z: u32, y: u32, x: u32,
+                data: &[f32],
+                z_shape: u32, y_shape: u32, x_shape: u32,
+            ) {
+                if !check_chunk_len(data.len() as u32, lod, t, z, y, x, z_shape, y_shape, x_shape) {
+                    return;
+                }
+                if let Some(ref pending_chunks) = self.pending_chunks {
+                    let tile = bindings_common::pack_f32_tile(data, z_shape, y_shape, x_shape, self.atlas_format);
+                    pending_chunks.lock().unwrap()
+                        .insert(TileKey { lod_level: lod, t, z, y, x }, tile);
+                }
+            }
+
             /// Provide uint16 tile data (full u16 range maps to [0, 1]).
             ///
             /// TODO: switch to `({ lod, t, z, y, x, shape, channel }, data)` object-args
@@ -615,15 +809,19 @@ macro_rules! js_vt_visual {
                 lod: usize, t: u32, z: u32, y: u32, x: u32,
                 data: &js_sys::Uint16Array,
                 z_shape: u32, y_shape: u32, x_shape: u32,
-            ) {
+            ) -> Result<(), JsValue> {
+                if self.atlas_format != wgpu::TextureFormat::R16Float {
+                    return Err(js_error("r32float atlases take tiles through setChunkDataF32"));
+                }
                 if !check_chunk_len(data.length(), lod, t, z, y, x, z_shape, y_shape, x_shape) {
-                    return;
+                    return Ok(());
                 }
                 if let Some(ref pending_chunks) = self.pending_chunks {
                     let tile = $pack16(data.to_vec(), z_shape, y_shape, x_shape);
                     pending_chunks.lock().unwrap()
                         .insert(TileKey { lod_level: lod, t, z, y, x }, tile);
                 }
+                Ok(())
             }
 
             /// Provide uint8 tile data (full u8 range maps to [0, 1]).
@@ -634,15 +832,19 @@ macro_rules! js_vt_visual {
                 lod: usize, t: u32, z: u32, y: u32, x: u32,
                 data: &js_sys::Uint8Array,
                 z_shape: u32, y_shape: u32, x_shape: u32,
-            ) {
+            ) -> Result<(), JsValue> {
+                if self.atlas_format != wgpu::TextureFormat::R16Float {
+                    return Err(js_error("r32float atlases take tiles through setChunkDataF32"));
+                }
                 if !check_chunk_len(data.length(), lod, t, z, y, x, z_shape, y_shape, x_shape) {
-                    return;
+                    return Ok(());
                 }
                 if let Some(ref pending_chunks) = self.pending_chunks {
                     let tile = $pack8(data.to_vec(), z_shape, y_shape, x_shape);
                     pending_chunks.lock().unwrap()
                         .insert(TileKey { lod_level: lod, t, z, y, x }, tile);
                 }
+                Ok(())
             }
 
             /// Returns [loaded, visible] tile counts.
@@ -697,6 +899,44 @@ js_vt_visual!(JsImage, "Image", Image, extra: {
         ).map_err(|e| JsValue::from_str(&e))
     }
 
+    /// Whether tiles hold colors, pushed with `setChunkDataRgba8`. Needs an
+    /// r32float atlas.
+    #[wasm_bindgen(js_name = setRgba)]
+    pub fn set_rgba(&self, enabled: bool) -> Result<(), JsValue> {
+        if enabled && self.atlas_format != wgpu::TextureFormat::R32Float {
+            return Err(js_error("colors need an r32float atlas"));
+        }
+        let mode = if enabled { ColorMode::Rgba } else { ColorMode::Intensity };
+        bindings_common::with_visual_mut::<Image, _, _>(&self.inner, |v| v.set_color_mode(mode))
+            .map_err(js_error)
+    }
+
+    /// Provide color tile data: `channels` (3 or 4) bytes per voxel, with
+    /// unpremultiplied alpha. Only shown correctly after `setRgba(true)`.
+    #[wasm_bindgen(js_name = setChunkDataRgba8)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_chunk_data_rgba8(
+        &self,
+        lod: usize, t: u32, z: u32, y: u32, x: u32,
+        data: &[u8],
+        z_shape: u32, y_shape: u32, x_shape: u32, channels: usize,
+    ) -> Result<(), JsValue> {
+        if self.atlas_format != wgpu::TextureFormat::R32Float {
+            return Err(js_error("colors need an r32float atlas"));
+        }
+        if !(3..=4).contains(&channels) || !data.len().is_multiple_of(channels) {
+            return Err(js_error("data must have 3 or 4 channels"));
+        }
+        if !check_chunk_len((data.len() / channels) as u32, lod, t, z, y, x, z_shape, y_shape, x_shape) {
+            return Ok(());
+        }
+        if let Some(ref pending_chunks) = self.pending_chunks {
+            let tile = bindings_common::pack_rgba8_tile(data, channels, z_shape, y_shape, x_shape);
+            pending_chunks.lock().unwrap().insert(TileKey { lod_level: lod, t, z, y, x }, tile);
+        }
+        Ok(())
+    }
+
     /// Enable or disable debug LOD tinting (green=LOD0, red=coarsest).
     #[wasm_bindgen(js_name = setDebugMode)]
     pub fn set_debug_mode(&self, enabled: bool) -> Result<(), JsValue> {}
@@ -741,6 +981,14 @@ js_vt_visual!(@full JsLabels, "Labels", Labels,
         #[wasm_bindgen(js_name = setLabelSeed)]
         pub fn set_label_seed(&self, seed: f32) -> Result<(), JsValue> {}
 
+        /// Color labels by exact lookup: `rgba` holds 4 bytes per entry, and
+        /// ID `i` gets entry `i`. Alpha 0 makes a label background.
+        #[wasm_bindgen(js_name = setLabelTable)]
+        pub fn set_label_table(&self, rgba: &[u8]) -> Result<(), JsValue> {
+            bindings_common::with_visual_mut::<Labels, _, _>(&self.inner, |v| v.set_label_table(rgba))
+                .map_err(js_error)
+        }
+
         /// Provide uint16 label tile data (raw integer IDs; exact up to 2048).
         #[wasm_bindgen(js_name = setLabelDataU16)]
         #[allow(clippy::too_many_arguments)]
@@ -749,8 +997,8 @@ js_vt_visual!(@full JsLabels, "Labels", Labels,
             lod: usize, t: u32, z: u32, y: u32, x: u32,
             data: &js_sys::Uint16Array,
             z_shape: u32, y_shape: u32, x_shape: u32,
-        ) {
-            self.set_chunk_data_u16(lod, t, z, y, x, data, z_shape, y_shape, x_shape);
+        ) -> Result<(), JsValue> {
+            self.set_chunk_data_u16(lod, t, z, y, x, data, z_shape, y_shape, x_shape)
         }
 
         /// Provide uint8 label tile data (raw integer IDs).
@@ -761,8 +1009,8 @@ js_vt_visual!(@full JsLabels, "Labels", Labels,
             lod: usize, t: u32, z: u32, y: u32, x: u32,
             data: &js_sys::Uint8Array,
             z_shape: u32, y_shape: u32, x_shape: u32,
-        ) {
-            self.set_chunk_data_u8(lod, t, z, y, x, data, z_shape, y_shape, x_shape);
+        ) -> Result<(), JsValue> {
+            self.set_chunk_data_u8(lod, t, z, y, x, data, z_shape, y_shape, x_shape)
         }
 
         /// Enable or disable debug LOD tinting.
@@ -795,6 +1043,9 @@ js_vt_visual!(JsAverageVolume, "AverageVolume", AverageVolume, extra: {
 js_vt_visual!(JsIsosurfaceVolume, "IsosurfaceVolume", IsosurfaceVolume, extra: {
     pub fn set_relative_step_size(&self, step: f32) -> Result<(), JsValue> {}
     pub fn set_iso_threshold(&self, threshold: f32) -> Result<(), JsValue> {}
+    /// Color the surface by its value through the colormap (default: white).
+    #[wasm_bindgen(js_name = setUseColormap)]
+    pub fn set_use_colormap(&self, enabled: bool) -> Result<(), JsValue> {}
 });
 
 // LabelVolume: 3D segmentation as a first-hit isosurface colored per label.
@@ -808,6 +1059,14 @@ js_vt_visual!(@full JsLabelVolume, "LabelVolume", LabelVolume,
         #[wasm_bindgen(js_name = setLabelSeed)]
         pub fn set_label_seed(&self, seed: f32) -> Result<(), JsValue> {}
 
+        /// Color labels by exact lookup: `rgba` holds 4 bytes per entry, and
+        /// ID `i` gets entry `i`. Alpha 0 makes a label background.
+        #[wasm_bindgen(js_name = setLabelTable)]
+        pub fn set_label_table(&self, rgba: &[u8]) -> Result<(), JsValue> {
+            bindings_common::with_visual_mut::<LabelVolume, _, _>(&self.inner, |v| v.set_label_table(rgba))
+                .map_err(js_error)
+        }
+
         /// Provide uint16 label tile data (raw integer IDs; exact up to 2048).
         #[wasm_bindgen(js_name = setLabelDataU16)]
         #[allow(clippy::too_many_arguments)]
@@ -816,8 +1075,8 @@ js_vt_visual!(@full JsLabelVolume, "LabelVolume", LabelVolume,
             lod: usize, t: u32, z: u32, y: u32, x: u32,
             data: &js_sys::Uint16Array,
             z_shape: u32, y_shape: u32, x_shape: u32,
-        ) {
-            self.set_chunk_data_u16(lod, t, z, y, x, data, z_shape, y_shape, x_shape);
+        ) -> Result<(), JsValue> {
+            self.set_chunk_data_u16(lod, t, z, y, x, data, z_shape, y_shape, x_shape)
         }
 
         /// Provide uint8 label tile data (raw integer IDs).
@@ -828,8 +1087,8 @@ js_vt_visual!(@full JsLabelVolume, "LabelVolume", LabelVolume,
             lod: usize, t: u32, z: u32, y: u32, x: u32,
             data: &js_sys::Uint8Array,
             z_shape: u32, y_shape: u32, x_shape: u32,
-        ) {
-            self.set_chunk_data_u8(lod, t, z, y, x, data, z_shape, y_shape, x_shape);
+        ) -> Result<(), JsValue> {
+            self.set_chunk_data_u8(lod, t, z, y, x, data, z_shape, y_shape, x_shape)
         }
     }
 );
@@ -945,3 +1204,266 @@ impl JsLines {
         Self { inner: Rc::new(RefCell::new(visual)) }
     }
 }
+
+// ── Geometry ─────────────────────────────────────────────────────────────────
+
+/// Generate the JS wrapper struct + `#[wasm_bindgen]` impl for a geometry
+/// visual. `extra` holds what's specific to it.
+macro_rules! js_geometry_visual {
+    ($(#[$doc:meta])* $wrapper:ident, $js_name:literal, $rust_ty:ident, extra: { $($extra:tt)* }) => {
+        $(#[$doc])*
+        #[wasm_bindgen(js_name = $js_name)]
+        pub struct $wrapper {
+            inner: VisualRef,
+        }
+
+        impl $wrapper {
+            fn with_visual<R>(&self, f: impl FnOnce(&mut $rust_ty) -> R) -> Result<R, JsValue> {
+                bindings_common::with_visual_mut::<$rust_ty, _, _>(&self.inner, f).map_err(js_error)
+            }
+        }
+
+        #[wasm_bindgen]
+        impl $wrapper {
+            #[wasm_bindgen(constructor)]
+            pub fn new(viewer: &JsViewer) -> Self {
+                let renderer = viewer.renderer();
+                let visual = $rust_ty::new(
+                    renderer.device(), renderer.surface_format(), renderer.camera_bind_group_layout(),
+                );
+                Self { inner: Rc::new(RefCell::new(visual)) }
+            }
+
+            /// Take positions as pixels from the top left corner of the viewport,
+            /// y down, instead of world coordinates. The camera then has no effect.
+            #[wasm_bindgen(js_name = setScreenSpace)]
+            pub fn set_screen_space(&self, enabled: bool) -> Result<(), JsValue> {
+                self.with_visual(|v| v.set_screen_space(enabled))
+            }
+
+            #[wasm_bindgen(js_name = setBlendMode)]
+            pub fn set_blend_mode(&self, mode: JsBlendMode) -> Result<(), JsValue> {
+                self.with_visual(|v| v.set_blend_mode(mode.into()))
+            }
+
+            /// Set the opacity multiplier in [0, 1].
+            #[wasm_bindgen(js_name = setOpacity)]
+            pub fn set_opacity(&self, opacity: f32) -> Result<(), JsValue> {
+                self.with_visual(|v| v.set_opacity(opacity))
+            }
+
+            /// Place the visual in the world: a row-major 4x4 matrix taking
+            /// data (x, y, z, 1) to world space.
+            #[wasm_bindgen(js_name = setTransform)]
+            pub fn set_transform(&self, matrix: &[f32]) -> Result<(), JsValue> {
+                let transform = transform(matrix)?;
+                self.with_visual(|v| v.set_transform(transform))
+            }
+
+            /// Hide what's behind any of these planes (at most 8). `planes` holds
+            /// six values for each: a position and a normal, as (x, y, z) before the
+            /// transform. The side that the normal points to stays visible.
+            #[wasm_bindgen(js_name = setClipPlanes)]
+            pub fn set_clip_planes(&self, planes: &[f32]) -> Result<(), JsValue> {
+                let planes = clip_planes(planes)?;
+                self.with_visual(|v| v.set_clip_planes(planes))
+            }
+
+            /// Add this to the scene, in all of the canvas or in the viewport
+            /// `[x, y, width, height]` (pixels from the top left).
+            #[wasm_bindgen(js_name = addTo)]
+            pub fn add_to(&self, viewer: &mut JsViewer, viewport: Option<Vec<u32>>) -> Result<usize, JsValue> {
+                add_to(viewer, self.inner.clone(), viewport)
+            }
+
+            $($extra)*
+        }
+    };
+}
+
+js_geometry_visual!(
+    /// Symbols at 3D positions, always facing the camera. Colors are RGBA in 0-1
+    /// with straight alpha, in display (sRGB) values. All arrays are flat.
+    JsMarkers, "Markers", Markers, extra: {
+        /// Marker shapes, in the order `setData` numbers them.
+        pub fn symbols() -> Vec<String> {
+            Symbol::ALL.iter().map(|(name, _)| name.to_string()).collect()
+        }
+
+        /// Replace all markers. Per marker: `centers` has 3 values, `sizes`
+        /// (diameters) and `edge_widths` one each, in world units, the colors 4,
+        /// and `symbols` an index into `Markers.symbols()`.
+        #[wasm_bindgen(js_name = setData)]
+        pub fn set_data(
+            &self, centers: &[f32], sizes: &[f32], face_colors: &[f32], edge_colors: &[f32],
+            edge_widths: &[f32], symbols: &[u32],
+        ) -> Result<(), JsValue> {
+            let centers = rows::<3, _>("centers", centers)?;
+            let face_colors = rows::<4, _>("face_colors", face_colors)?;
+            let edge_colors = rows::<4, _>("edge_colors", edge_colors)?;
+            let n = centers.len();
+            check_length("sizes", sizes.len(), n)?;
+            check_length("face_colors", face_colors.len(), n)?;
+            check_length("edge_colors", edge_colors.len(), n)?;
+            check_length("edge_widths", edge_widths.len(), n)?;
+            check_length("symbols", symbols.len(), n)?;
+            let markers: Vec<_> = (0..n)
+                .map(|i| Marker {
+                    center: centers[i], size: sizes[i], face_color: face_colors[i],
+                    edge_color: edge_colors[i], edge_width: edge_widths[i], symbol: symbols[i],
+                })
+                .collect();
+            self.with_visual(|v| v.set_data(&markers))
+        }
+
+        /// Keep diameters on screen between `min` and `max` pixels.
+        #[wasm_bindgen(js_name = setSizeLimits)]
+        pub fn set_size_limits(&self, min: f32, max: f32) -> Result<(), JsValue> {
+            self.with_visual(|v| v.set_size_limits(min, max))
+        }
+
+        /// Width of antialiased edges in pixels (default 1); 0 for sharp ones.
+        #[wasm_bindgen(js_name = setAntialias)]
+        pub fn set_antialias(&self, pixels: f32) -> Result<(), JsValue> {
+            self.with_visual(|v| v.set_antialias(pixels))
+        }
+
+        /// Light markers as if they were spheres, and let them intersect as such.
+        #[wasm_bindgen(js_name = setSpherical)]
+        pub fn set_spherical(&self, enabled: bool) -> Result<(), JsValue> {
+            self.with_visual(|v| v.set_spherical(enabled))
+        }
+    }
+);
+
+js_geometry_visual!(
+    /// Line segments with a width in pixels and round caps.
+    JsSegments, "Segments", Segments, extra: {
+        /// Replace all segments. Per segment, the ends have 3 values and their
+        /// colors 4. Colors are interpolated between the ends.
+        #[wasm_bindgen(js_name = setData)]
+        pub fn set_data(
+            &self, starts: &[f32], ends: &[f32], start_colors: &[f32], end_colors: &[f32],
+        ) -> Result<(), JsValue> {
+            let starts = rows::<3, _>("starts", starts)?;
+            let ends = rows::<3, _>("ends", ends)?;
+            let start_colors = rows::<4, _>("start_colors", start_colors)?;
+            let end_colors = rows::<4, _>("end_colors", end_colors)?;
+            let n = starts.len();
+            check_length("ends", ends.len(), n)?;
+            check_length("start_colors", start_colors.len(), n)?;
+            check_length("end_colors", end_colors.len(), n)?;
+            let segments: Vec<_> = (0..n)
+                .map(|i| Segment {
+                    start: starts[i], end: ends[i], start_color: start_colors[i], end_color: end_colors[i],
+                })
+                .collect();
+            self.with_visual(|v| v.set_data(&segments))
+        }
+
+        /// Width of the lines in pixels (default 1).
+        #[wasm_bindgen(js_name = setWidth)]
+        pub fn set_width(&self, pixels: f32) -> Result<(), JsValue> {
+            self.with_visual(|v| v.set_width(pixels))
+        }
+    }
+);
+
+/// Check a `(height, width)` RGBA8 texture.
+fn check_texture(rgba: &[u8], width: u32, height: u32) -> Result<(), JsValue> {
+    if width == 0 || height == 0 || rgba.len() != width as usize * height as usize * 4 {
+        return Err(js_error("texture must hold 4 * width * height bytes"));
+    }
+    Ok(())
+}
+
+js_geometry_visual!(
+    /// A triangle mesh, seen from both sides.
+    JsMesh, "Mesh", Mesh, extra: {
+        /// Replace the mesh. Per vertex: 3 values in `vertices`, 4 in `colors`
+        /// (multiplied with the texture), 3 in `normals` (only used with a light)
+        /// and 2 in `uvs`. `faces` has 3 vertex indices per triangle.
+        #[wasm_bindgen(js_name = setData)]
+        pub fn set_data(
+            &self, vertices: &[f32], faces: &[u32], colors: &[f32],
+            normals: Option<Vec<f32>>, uvs: Option<Vec<f32>>,
+        ) -> Result<(), JsValue> {
+            let positions = rows::<3, _>("vertices", vertices)?;
+            let colors = rows::<4, _>("colors", colors)?;
+            let n = positions.len();
+            let normals = normals.unwrap_or_else(|| vec![0.0; 3 * n]);
+            let normals = rows::<3, _>("normals", &normals)?;
+            let uvs = uvs.unwrap_or_else(|| vec![0.0; 2 * n]);
+            let uvs = rows::<2, _>("uvs", &uvs)?;
+            rows::<3, _>("faces", faces)?;
+            check_length("colors", colors.len(), n)?;
+            check_length("normals", normals.len(), n)?;
+            check_length("uvs", uvs.len(), n)?;
+            if faces.iter().any(|&i| i as usize >= n) {
+                return Err(js_error(format!("faces refer to vertices past the last of {n}")));
+            }
+            let vertices: Vec<_> = (0..n)
+                .map(|i| MeshVertex {
+                    position: positions[i], normal: normals[i], color: colors[i], uv: uvs[i],
+                })
+                .collect();
+            self.with_visual(|v| v.set_data(&vertices, faces))
+        }
+
+        /// Direction `[x, y, z]` towards a light in world space, or nothing for
+        /// flat colors.
+        #[wasm_bindgen(js_name = setLight)]
+        pub fn set_light(&self, direction: Option<Vec<f32>>) -> Result<(), JsValue> {
+            let direction = direction.map(|d| fixed::<3>("direction", &d)).transpose()?;
+            self.with_visual(|v| v.set_light(direction))
+        }
+
+        /// Set an RGBA8 texture, or nothing for plain vertex colors.
+        #[wasm_bindgen(js_name = setTexture)]
+        pub fn set_texture(&self, rgba: Option<Vec<u8>>, width: u32, height: u32) -> Result<(), JsValue> {
+            if let Some(rgba) = &rgba {
+                check_texture(rgba, width, height)?;
+            }
+            self.with_visual(|v| v.set_texture(rgba.as_deref().map(|rgba| (width, height, rgba))))
+        }
+    }
+);
+
+js_geometry_visual!(
+    /// Pieces of a texture that keep their size on screen, like labels.
+    JsSprites, "Sprites", Sprites, extra: {
+        /// Replace all sprites. Per sprite: `anchors` has 3 values, `rects` (left,
+        /// top, width, height in pixels relative to the anchor, y down), `uvs`
+        /// (the same in texture coordinates) and `colors` 4, and `rotations` one
+        /// angle, clockwise in radians.
+        #[wasm_bindgen(js_name = setData)]
+        pub fn set_data(
+            &self, anchors: &[f32], rects: &[f32], uvs: &[f32], colors: &[f32], rotations: &[f32],
+        ) -> Result<(), JsValue> {
+            let anchors = rows::<3, _>("anchors", anchors)?;
+            let rects = rows::<4, _>("rects", rects)?;
+            let uvs = rows::<4, _>("uvs", uvs)?;
+            let colors = rows::<4, _>("colors", colors)?;
+            let n = anchors.len();
+            check_length("rects", rects.len(), n)?;
+            check_length("uvs", uvs.len(), n)?;
+            check_length("colors", colors.len(), n)?;
+            check_length("rotations", rotations.len(), n)?;
+            let sprites: Vec<_> = (0..n)
+                .map(|i| Sprite {
+                    anchor: anchors[i], rect: rects[i], uv: uvs[i], color: colors[i], rotation: rotations[i],
+                })
+                .collect();
+            self.with_visual(|v| v.set_data(&sprites))
+        }
+
+        /// Set an RGBA8 texture with premultiplied alpha, or nothing for white.
+        #[wasm_bindgen(js_name = setTexture)]
+        pub fn set_texture(&self, rgba: Option<Vec<u8>>, width: u32, height: u32) -> Result<(), JsValue> {
+            if let Some(rgba) = &rgba {
+                check_texture(rgba, width, height)?;
+            }
+            self.with_visual(|v| v.set_texture(rgba.as_deref().map(|rgba| (width, height, rgba))))
+        }
+    }
+);
