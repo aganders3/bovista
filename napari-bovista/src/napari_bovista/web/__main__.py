@@ -40,7 +40,7 @@ def main() -> None:
     )
     parser.add_argument(
         '--share', choices=['network', 'tailscale'],
-        help='also let other computers open the page: those in the local network, or in your tailnet. Whoever has the link controls the viewer',
+        help='also let other computers open the page: those in the local network, or in your tailnet. It prints a link to only watch, and one to control the viewer',
     )
     parser.add_argument('--no-browser', action='store_true', help="don't open the page")
     args = parser.parse_args()
@@ -78,7 +78,8 @@ def main() -> None:
             print(f"Couldn't share it: {e}", flush=True)
         else:
             who = 'run anything on this computer' if args.console else 'see and change the viewer'
-            print(f'Others can open {url}\nWhoever has that link can {who}.', flush=True)
+            print(f'Others can watch at {server.shared_view_url}', flush=True)
+            print(f'To control it from elsewhere, open {url}\nWhoever has that second link can {who}.', flush=True)
             if args.share == 'network':
                 print('Browsers warn about its certificate the first time.', flush=True)
     if command := tunnel_command(server.port):

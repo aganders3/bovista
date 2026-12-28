@@ -39,6 +39,10 @@ export interface ViewerState {
   sliders: DimSlider[];
   layers: Layer[];
   active: ActiveLayer | null;
+  /** How many pages only look. This one knows if it has control. */
+  spectators?: number;
+  /** Whether the camera is that of the one who has control. Only if this page may just look. */
+  following?: boolean;
 }
 
 export interface Shortcut { layer: string | null; keys: string[][] }
@@ -58,6 +62,8 @@ export interface ConsoleState {
 export type Render = 'browser' | 'server';
 
 export interface Store {
+  /** That this page has its own camera and can't change anything else. Python refuses the rest too. */
+  isViewOnly: boolean;
   render: Render | null;
   /** All that are possible here, including the current one. */
   renders: Render[];
@@ -75,6 +81,7 @@ export interface Store {
 }
 
 let store: Store = {
+  isViewOnly: false,
   render: null,
   renders: [],
   console: null,

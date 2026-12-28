@@ -114,6 +114,18 @@ won't do. There are three ways. The first two are in the panel of napari's windo
 Sharing is handing over the controls: whoever has the link can change the viewer, or run
 anything on this computer if there's a console. A new page takes over from the last.
 
+### For others to only watch
+
+There's a second link for that: `server.view_url`, or *Copy view-only link* in the panel. When
+sharing, `--share` prints it too. Up to 20 pages can use it at once. Each follows your view until
+it's moved there, and then has a camera of its own; *Follow the presenter* brings yours back.
+Sliders, 2D or 3D, layers and colors are always yours, as napari loads one slice for everyone.
+The server refuses anything else those pages ask for, whatever they send.
+
+Pages that draw get the image data, which someone could keep. With `--render server`, those
+that only watch just get video. Each page loads its own chunks of multiscale layers, so with
+data that's far away, more of them means more to download here.
+
 ### Python in the page
 
 With `--console` (or `serve(viewer, console=True)`), the page also has a Python console, with

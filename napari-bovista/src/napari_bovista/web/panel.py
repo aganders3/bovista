@@ -42,6 +42,9 @@ class BrowserPanel(QtWidgets.QWidget):
         self._copy_button = QtWidgets.QPushButton('Copy link')
         self._copy_button.setToolTip('Whoever has the link can see and change this viewer')
         self._copy_button.clicked.connect(self._copy)
+        self._copy_view_button = QtWidgets.QPushButton('Copy view-only link')
+        self._copy_view_button.setToolTip('Whoever has this link can look around, but not change anything')
+        self._copy_view_button.clicked.connect(self._copy_view)
         self._stop_button = QtWidgets.QPushButton('Stop')
         self._stop_button.clicked.connect(self._stop)
         self._status = QtWidgets.QLabel()
@@ -49,11 +52,12 @@ class BrowserPanel(QtWidgets.QWidget):
 
         buttons = QtWidgets.QHBoxLayout()
         buttons.addWidget(self._copy_button)
-        buttons.addWidget(self._stop_button)
+        buttons.addWidget(self._copy_view_button)
         layout = QtWidgets.QVBoxLayout(self)
         layout.addWidget(self._open_button)
         layout.addWidget(self._share_box)
         layout.addLayout(buttons)
+        layout.addWidget(self._stop_button)
         layout.addWidget(self._status)
         layout.addStretch()
         self._show_state()
@@ -68,13 +72,17 @@ class BrowserPanel(QtWidgets.QWidget):
         self._share_box.setEnabled(is_running)
         self._share_box.setCurrentIndex(self._share_box.findData(shared))
         self._copy_button.setEnabled(is_running)
+        self._copy_view_button.setEnabled(is_running)
         self._stop_button.setEnabled(is_running)
         if not is_running:
             status = 'Shows this viewer in a web page. The window keeps working.'
         elif shared is None:
             status = 'Running, for one page at a time. It goes on if you close this panel.'
         else:
-            status = 'Whoever has the link controls this viewer. One page at a time: a new one takes over.'
+            status = (
+                'Whoever has the link controls this viewer. One page at a time: a new one takes over. '
+                'Several can use the view-only link at once.'
+            )
             if shared == 'network':
                 status += ' Browsers warn about its certificate the first time.'
         self._status.setText(status)
@@ -99,6 +107,9 @@ class BrowserPanel(QtWidgets.QWidget):
 
     def _copy(self) -> None:
         QtWidgets.QApplication.clipboard().setText(self._server.shared_url or self._server.url)
+
+    def _copy_view(self) -> None:
+        QtWidgets.QApplication.clipboard().setText(self._server.shared_view_url or self._server.view_url)
 
     def _stop(self) -> None:
         _stop(id(self._viewer))

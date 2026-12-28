@@ -14,7 +14,7 @@ import numpy as np
 from napari.settings import get_settings
 from napari.utils.action_manager import action_manager
 from napari.utils.key_bindings import KeymapHandler
-from napari.utils.notifications import notification_manager
+from napari.utils.notifications import notification_manager, show_error
 from qtpy import QtCore, QtGui
 
 from napari_bovista.canvas import BovistaCanvas
@@ -126,47 +126,22 @@ def _axis_name(dims: Any, axis: int) -> str:
     return f'Axis {axis}' if re.fullmatch(r'-?\d+', label) else label
 
 
-class Session:
-    """Connects a viewer to a browser. ``send`` takes bytes (frames) or a dict (state).
+class PageSession:
+    """What all pages have: a canvas, and what's in the viewer. ``send`` takes bytes (frames) or a dict (state).
 
-    ``render`` is where frames are drawn: in the 'browser', or here, on the 'server'.
-
-    A viewer only has one canvas size, which its zoom and mouse positions depend on. If it
-    also has a window, that decides the size, and the page scales the canvas to fit.
+    Each ``_receive_...`` handles a kind of message. As pages that may only look use this
+    class too, none here can change the viewer.
     """
 
-    def __init__(
-        self, viewer: ViewerModel, send: Callable[[Any], None], size: dict[str, Any], render: str = 'browser'
-    ) -> None:
+    canvas: BovistaCanvas
+
+    def __init__(self, viewer: ViewerModel, send: Callable[[Any], None]) -> None:
         self.viewer = viewer
         self._send = send
         self._sent_state: dict[str, Any] = {}
-        self._has_window = has_window(viewer)
-        self._page_size = size  # the room there is for the canvas
-        if not self._has_window:
-            _bind_shortcuts()
-        self._keys = KeymapHandler()
-        self.canvas = BovistaCanvas(
-            viewer,
-            self._keys,
-            size=tuple(viewer.canvas.size) if self._has_window else (size['height'], size['width']),
-            widget_class=functools.partial(
-                {'browser': RemoteWidget, 'server': VideoWidget}[render], send=self._send_frame, ratio=self._pixel_ratio()
-            ),
-        )
-        if self._has_window:
-            viewer.canvas.events.size.connect(self._on_window_resize)
-        else:
-            self.canvas._on_widget_resize()
-        self.commands = commands.Commands(viewer)
         self._thumbnails: dict[str, bytes] = {}
-        self._playing: int | None = None  # the axis
-        self._status_seconds = 0.0
         self._timers: list[QtCore.QTimer] = []
         self._state_timer = self._make_timer(self._send_state)
-        self._status_timer = self._make_timer(self._send_status)
-        self._play_timer = self._make_timer(self._play_next, repeats=True)
-
         self._emitters = [
             viewer.dims.events, viewer.scene.camera.events, viewer.canvas.grid.events, viewer.layers.events,
             viewer.layers.selection.events,
@@ -174,15 +149,27 @@ class Session:
         for name in commands.VIEWER_OVERLAYS:
             if (overlay := commands.overlay(viewer, name)) is not None:
                 self._emitters.append(overlay.events)
-        self._send_catalog()
-        viewer.layers.events.inserted.connect(self._on_layer_inserted)
-        viewer.layers.selection.events.active.connect(self._on_active_layer)
+
+    def _make_canvas(
+        self, canvas_class: type[BovistaCanvas], keys: KeymapHandler, size: tuple[int, int], ratio: float, render: str,
+        report: Callable[[str], None] = show_error,
+    ) -> None:
+        """``render`` is where frames are drawn: in the 'browser', or here, on the 'server'.
+
+        ``report`` tells the user what goes wrong with that.
+        """
+        widget = functools.partial(
+            {'browser': RemoteWidget, 'server': VideoWidget}[render], send=self._send_frame, ratio=ratio, report=report
+        )
+        self.canvas = canvas_class(self.viewer, keys, size=size, widget_class=widget)
+
+    def _start(self) -> None:
+        """Show the viewer, and keep up with it."""
+        self.viewer.layers.events.inserted.connect(self._on_layer_inserted)
         for emitter in self._emitters:
             emitter.connect(self._on_model_change)
-        notification_manager.notification_ready.connect(self._on_notification)
-        for layer in viewer.layers:
+        for layer in self.viewer.layers:
             self.canvas.add_visual_for_layer(layer)
-        self._on_active_layer()
         self.canvas.update()
 
     def _make_timer(self, callback: Callable[[], None], repeats: bool = False) -> QtCore.QTimer:
@@ -202,34 +189,13 @@ class Session:
     def close(self) -> None:
         for timer in self._timers:
             timer.stop()
-        notification_manager.notification_ready.disconnect(self._on_notification)
         for emitter in self._emitters:
             emitter.disconnect(self._on_model_change)
-        if self._has_window:
-            self.viewer.canvas.events.size.disconnect(self._on_window_resize)
         self.viewer.layers.events.inserted.disconnect(self._on_layer_inserted)
-        self.viewer.layers.selection.events.active.disconnect(self._on_active_layer)
         self.canvas.delete()
 
     def _on_layer_inserted(self, event: Any) -> None:
         self.canvas.add_visual_for_layer(event.value)
-        self.canvas.update()
-
-    def _on_active_layer(self, event: Any = None) -> None:
-        active = self.viewer.layers.selection.active
-        self._keys.keymap_providers = [self.viewer] if active is None else [active, self.viewer]
-        self.canvas.update()
-
-    def _pixel_ratio(self) -> float:
-        """The page's pixels for each of the canvas."""
-        page = self._page_size
-        if not self._has_window:
-            return page['ratio']
-        height, width = self.viewer.canvas.size
-        return page['ratio'] * min(page['width'] / max(width, 1), page['height'] / max(height, 1))
-
-    def _on_window_resize(self, event: Any = None) -> None:
-        self.canvas.native._ratio = self._pixel_ratio()
         self.canvas.update()
 
     def _on_model_change(self, event: Any = None) -> None:
@@ -261,6 +227,139 @@ class Session:
                 self._send({'type': 'thumbnail', 'layer': key, 'url': _png_url(pixels)})
         self._thumbnails = current
 
+    def _state(self) -> dict[str, Any]:
+        viewer = self.viewer
+        dims, layers = viewer.dims, viewer.layers
+        return {
+            'size': None,
+            'ndisplay': dims.ndisplay,
+            'grid': viewer.canvas.grid.enabled,
+            'zoom': float(viewer.scene.camera.zoom),
+            'overlays': {
+                name: bool(overlay.visible) for name in commands.VIEWER_OVERLAYS
+                if (overlay := commands.overlay(viewer, name)) is not None
+            },
+            'cursor': 'grab',
+            'playing': None,
+            'sliders': [
+                {
+                    'axis': axis, 'label': _axis_name(dims, axis), 'step': int(dims.current_step[axis]),
+                    'steps': int(dims.nsteps[axis]), 'point': float(dims.point[axis]),
+                    'unit': f'{dims.units[axis]:~P}' if dims.units else '',
+                }
+                for axis in dims.not_displayed
+                if dims.nsteps[axis] > 1
+            ],
+            'layers': [
+                {
+                    'id': str(id(layer)), 'name': layer.name, 'type': type(layer).__name__,
+                    'visible': bool(layer.visible), 'selected': layer in layers.selection,
+                    'active': layer is layers.selection.active, 'loaded': bool(layer.loaded),
+                }
+                for layer in reversed(layers)
+            ],
+            'active': None,
+        }
+
+    # -- from the browser ----------------------------------------------------------------
+    def receive(self, message: dict[str, Any]) -> None:
+        getattr(self, f'_receive_{message["type"]}')(message)
+
+    def _receive_drawn(self, message: dict) -> None:
+        self.canvas.native.on_drawn(message)
+
+    def _receive_error(self, message: dict) -> None:
+        logger.error('In the browser: %s', str(message['message'])[:4000])
+
+    def _dispatch_mouse(self, message: dict) -> None:
+        """Give the canvas the event that Qt would."""
+        position = QtCore.QPointF(message['x'], message['y'])
+        buttons = _combine(
+            [button for bit, button in _BUTTON_BITS.items() if message['buttons'] & bit], _Qt.MouseButton.NoButton
+        )
+        widget = self.canvas.native
+        if message['event'] == 'wheel':
+            widget.wheelEvent(QtGui.QWheelEvent(
+                position, position, QtCore.QPoint(), QtCore.QPoint(round(message['dx']), round(message['dy'])),
+                buttons, _modifiers(message), _Qt.ScrollPhase.NoScrollPhase, False,
+            ))
+            return
+        event_type, method = _MOUSE_EVENTS[message['event']]
+        button = _Qt.MouseButton.NoButton if message['button'] < 0 else _BUTTONS[message['button']]
+        getattr(widget, method)(
+            QtGui.QMouseEvent(event_type, position, position, button, buttons, _modifiers(message))
+        )
+
+    def _receive_pinch(self, message: dict) -> None:
+        scale = min(max(float(message['scale']), 0.1), 10)
+        self.canvas.pinch((message['x'], message['y']), (message['dx'], message['dy']), scale)
+
+
+class Session(PageSession):
+    """Connects a viewer to the page that controls it.
+
+    A viewer only has one canvas size, which its zoom and mouse positions depend on. If it
+    also has a window, that decides the size, and the page scales the canvas to fit.
+    """
+
+    def __init__(
+        self, viewer: ViewerModel, send: Callable[[Any], None], size: dict[str, Any], render: str = 'browser'
+    ) -> None:
+        super().__init__(viewer, send)
+        self._has_window = has_window(viewer)
+        self._page_size = size  # the room there is for the canvas
+        if not self._has_window:
+            _bind_shortcuts()
+        self._keys = KeymapHandler()
+        shape = tuple(viewer.canvas.size) if self._has_window else (size['height'], size['width'])
+        self._make_canvas(BovistaCanvas, self._keys, shape, self._pixel_ratio(), render)
+        if self._has_window:
+            viewer.canvas.events.size.connect(self._on_window_resize)
+        else:
+            self.canvas._on_widget_resize()
+        self.commands = commands.Commands(viewer)
+        self._spectators = 0
+        self._playing: int | None = None  # the axis
+        self._status_seconds = 0.0
+        self._status_timer = self._make_timer(self._send_status)
+        self._play_timer = self._make_timer(self._play_next, repeats=True)
+
+        self._send_catalog()
+        viewer.layers.selection.events.active.connect(self._on_active_layer)
+        notification_manager.notification_ready.connect(self._on_notification)
+        self._start()
+        self._on_active_layer()
+
+    def close(self) -> None:
+        notification_manager.notification_ready.disconnect(self._on_notification)
+        if self._has_window:
+            self.viewer.canvas.events.size.disconnect(self._on_window_resize)
+        self.viewer.layers.selection.events.active.disconnect(self._on_active_layer)
+        super().close()
+
+    def set_spectators(self, count: int) -> None:
+        """How many others are looking."""
+        self._spectators = count
+        self._on_model_change()
+
+    def _on_active_layer(self, event: Any = None) -> None:
+        active = self.viewer.layers.selection.active
+        self._keys.keymap_providers = [self.viewer] if active is None else [active, self.viewer]
+        self.canvas.update()
+
+    def _pixel_ratio(self) -> float:
+        """The page's pixels for each of the canvas."""
+        page = self._page_size
+        if not self._has_window:
+            return page['ratio']
+        height, width = self.viewer.canvas.size
+        return page['ratio'] * min(page['width'] / max(width, 1), page['height'] / max(height, 1))
+
+    def _on_window_resize(self, event: Any = None) -> None:
+        self.canvas.native._ratio = self._pixel_ratio()
+        self.canvas.update()
+
+    # -- to the browser ----------------------------------------------------------------
     def _send_catalog(self) -> None:
         """What doesn't change."""
         from napari.utils.colormaps import AVAILABLE_COLORMAPS
@@ -296,38 +395,13 @@ class Session:
         })
 
     def _state(self) -> dict[str, Any]:
-        viewer = self.viewer
-        dims, layers = viewer.dims, viewer.layers
-        active = layers.selection.active
-        return {
-            'size': [int(s) for s in viewer.canvas.size] if self._has_window else None,
-            'ndisplay': dims.ndisplay,
-            'grid': viewer.canvas.grid.enabled,
-            'zoom': float(viewer.scene.camera.zoom),
-            'overlays': {
-                name: bool(overlay.visible) for name in commands.VIEWER_OVERLAYS
-                if (overlay := commands.overlay(viewer, name)) is not None
-            },
+        active = self.viewer.layers.selection.active
+        return super()._state() | {
+            'size': [int(s) for s in self.viewer.canvas.size] if self._has_window else None,
             'cursor': _CURSORS.get(self.canvas.cursor.shape(), 'crosshair'),
             'playing': self._playing,
-            'sliders': [
-                {
-                    'axis': axis, 'label': _axis_name(dims, axis), 'step': int(dims.current_step[axis]),
-                    'steps': int(dims.nsteps[axis]), 'point': float(dims.point[axis]),
-                    'unit': f'{dims.units[axis]:~P}' if dims.units else '',
-                }
-                for axis in dims.not_displayed
-                if dims.nsteps[axis] > 1
-            ],
-            'layers': [
-                {
-                    'id': str(id(layer)), 'name': layer.name, 'type': type(layer).__name__,
-                    'visible': bool(layer.visible), 'selected': layer in layers.selection, 'active': layer is active,
-                    'loaded': bool(layer.loaded),
-                }
-                for layer in reversed(layers)
-            ],
             'active': None if active is None else self._active_state(active),
+            'spectators': self._spectators,
         }
 
     def _active_state(self, layer: Any) -> dict[str, Any]:
@@ -362,15 +436,6 @@ class Session:
             dims.set_current_step(axis, (dims.current_step[axis] + 1) % dims.nsteps[axis])
 
     # -- from the browser ----------------------------------------------------------------
-    def receive(self, message: dict[str, Any]) -> None:
-        getattr(self, f'_receive_{message["type"]}')(message)
-
-    def _receive_drawn(self, message: dict) -> None:
-        self.canvas.native.on_drawn(message)
-
-    def _receive_error(self, message: dict) -> None:
-        logger.error('In the browser: %s', message['message'])
-
     def _receive_resize(self, message: dict) -> None:
         self._page_size = message
         self.canvas.native._ratio = self._pixel_ratio()
@@ -380,32 +445,15 @@ class Session:
             self.canvas.size = message['height'], message['width']
 
     def _receive_mouse(self, message: dict) -> None:
-        position = QtCore.QPointF(message['x'], message['y'])
-        buttons = _combine(
-            [button for bit, button in _BUTTON_BITS.items() if message['buttons'] & bit], _Qt.MouseButton.NoButton
-        )
-        widget = self.canvas.native
+        self._dispatch_mouse(message)
         if message['event'] == 'wheel':
-            widget.wheelEvent(QtGui.QWheelEvent(
-                position, position, QtCore.QPoint(), QtCore.QPoint(round(message['dx']), round(message['dy'])),
-                buttons, _modifiers(message), _Qt.ScrollPhase.NoScrollPhase, False,
-            ))
             return
-        event_type, method = _MOUSE_EVENTS[message['event']]
-        button = _Qt.MouseButton.NoButton if message['button'] < 0 else _BUTTONS[message['button']]
-        getattr(widget, method)(
-            QtGui.QMouseEvent(event_type, position, position, button, buttons, _modifiers(message))
-        )
         self.viewer.mouse_over_canvas = True
         if message['event'] == 'move' and not self._status_timer.isActive():
             # finding a value can be slow, so don't spend all time on that
             self._status_timer.start(max(40, round(4000 * self._status_seconds)))
         if message['event'] in {'press', 'release'}:
             self.canvas.update()  # these can change what the controls show
-
-    def _receive_pinch(self, message: dict) -> None:
-        scale = min(max(float(message['scale']), 0.1), 10)
-        self.canvas.pinch((message['x'], message['y']), (message['dx'], message['dy']), scale)
 
     def _receive_key(self, message: dict) -> None:
         name = message['key']

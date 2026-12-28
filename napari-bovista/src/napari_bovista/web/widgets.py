@@ -6,7 +6,6 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from napari.utils.notifications import show_error
 from qtpy import QtCore, QtGui
 
 from napari_bovista.web.remote import RemoteViewer
@@ -31,9 +30,12 @@ class PageWidget(CanvasWidget):
     max_unanswered = 1
     """How many messages can be on their way before the page has answered."""
 
-    def __init__(self, *args: Any, send: Callable[[bytes | None], None], ratio: float) -> None:
+    def __init__(
+        self, *args: Any, send: Callable[[bytes | None], None], ratio: float, report: Callable[[str], None]
+    ) -> None:
         self._send = send
         self._ratio = ratio
+        self._report = report
         self._needs_frame = False
         self._unanswered = 0
         self._error = ''
@@ -67,7 +69,7 @@ class PageWidget(CanvasWidget):
             logger.exception('Could not draw a frame')
             if str(e) != self._error:  # most would come with every frame
                 self._error = str(e)
-                show_error(f"Couldn't draw the picture: {e}")
+                self._report(f"Couldn't draw the picture: {e}")
             message = None  # the controls still work, and can have the browser draw instead
         if message is not None:
             self._unanswered += 1
