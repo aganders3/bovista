@@ -215,7 +215,7 @@ impl PyViewer {
         let (raw_window_handle, raw_display_handle) = {
             use raw_window_handle::{Win32WindowHandle, WindowsDisplayHandle};
 
-            let window_handle = Win32WindowHandle::new(std::ptr::NonNull::new(handle as *mut _)
+            let window_handle = Win32WindowHandle::new(std::num::NonZeroIsize::new(handle as isize)
                 .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("Invalid window handle"))?);
             let display_handle = WindowsDisplayHandle::new();
 
