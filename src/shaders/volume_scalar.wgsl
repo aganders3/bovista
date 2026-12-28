@@ -31,10 +31,10 @@ fn projected_color(voxel: Voxel) -> vec4f {
     return vec4f(color.rgb * color.a, color.a);
 }
 
-// Color of a surface through `voxel`, premultiplied: white unless asked to tint the
-// surface by its value, which is at least the threshold.
+// Color of a surface through `voxel`, premultiplied: a solid one, or that of its
+// value in the colormap, which is at least the threshold.
 fn surface_color(voxel: Voxel) -> vec4f {
-    if vol.iso_colormap == 0u { return vec4f(1.0); }
+    if vol.iso_colormap == 0u { return vol.iso_color; }
     return projected_color(voxel);
 }
 

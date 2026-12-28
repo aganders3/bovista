@@ -280,7 +280,7 @@ fn a_volume_draws_in_every_rendering() {
         VolumeRendering::Minip { colormap_alpha: true },
         VolumeRendering::Average { colormap_alpha: false },
         VolumeRendering::Average { colormap_alpha: true },
-        VolumeRendering::Iso { threshold: 0.5, color: SurfaceColor::White },
+        VolumeRendering::Iso { threshold: 0.5, color: SurfaceColor::Solid([1.0, 0.5, 0.0]) },
         VolumeRendering::Iso { threshold: 0.5, color: SurfaceColor::Colormap },
         VolumeRendering::Iso { threshold: 0.5, color: SurfaceColor::ColormapAlpha },
     ] {

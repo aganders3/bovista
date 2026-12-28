@@ -142,7 +142,7 @@ volume.setRendering({ type: 'translucent', densityScale, earlyExitAlpha, debug }
 volume.setRendering({ type: 'mip', attenuation, colormapAlpha });       // the default; > 0 = attenuated MIP
 volume.setRendering({ type: 'minip', colormapAlpha });
 volume.setRendering({ type: 'average', colormapAlpha });
-volume.setRendering({ type: 'iso', threshold, color });  // color: 'white', 'colormap' or 'colormapAlpha'
+volume.setRendering({ type: 'iso', threshold, color });  // color: [red, green, blue], 'colormap' or 'colormapAlpha'
 ```
 
 Tiles stay loaded when the rendering changes. It's set as a whole, and a setting that its `type` doesn't have is an error. In TypeScript, it's the `VolumeRendering` type. The [Python page](./12-python.md#volume) says what each setting does.

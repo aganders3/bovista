@@ -529,10 +529,12 @@ pub struct VolumeUniforms {
     pub orthographic: u32,
     /// View direction in volume-local space (unit length).
     pub view_dir: [f32; 3],
-    /// Isosurface color: 0 = white, 1 = colormap at the surface's value.
+    /// Isosurface color: 0 = `iso_color`, 1 = colormap at the surface's value.
     pub iso_colormap: u32,
     /// Volume-local → world transform.
     pub model: [[f32; 4]; 4],
+    /// Opaque.
+    pub iso_color: [f32; 4],
 }
 
 /// Shared uniforms for tile rendering

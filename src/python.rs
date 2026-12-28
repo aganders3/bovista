@@ -1333,8 +1333,8 @@ pub enum PyVolumeRendering {
     #[pyo3(constructor = (colormap_alpha=false))]
     Average { colormap_alpha: bool },
     /// The first surface that rays hit, at `threshold`: from 0 to 1 within the contrast
-    /// limits, by default 0.5. `color` is a `SurfaceColor`, by default white.
-    #[pyo3(constructor = (threshold=VolumeRendering::DEFAULT_ISO_THRESHOLD, color=PySurfaceColor::White))]
+    /// limits, by default 0.5. `color` is a `SurfaceColor`, by default solid white.
+    #[pyo3(constructor = (threshold=VolumeRendering::DEFAULT_ISO_THRESHOLD, color=PySurfaceColor::Solid { red: 1.0, green: 1.0, blue: 1.0 }))]
     Iso { threshold: f32, color: PySurfaceColor },
 }
 
@@ -1352,7 +1352,7 @@ impl PyVolumeRendering {
             }
             Self::Minip { colormap_alpha } => format!("Minip(colormap_alpha={})", python_bool(colormap_alpha)),
             Self::Average { colormap_alpha } => format!("Average(colormap_alpha={})", python_bool(colormap_alpha)),
-            Self::Iso { threshold, color } => format!("Iso(threshold={threshold}, color=SurfaceColor.{color:?})"),
+            Self::Iso { threshold, color } => format!("Iso(threshold={threshold}, color={})", color.__repr__()),
         }
     }
 }
@@ -1371,23 +1371,37 @@ impl From<PyVolumeRendering> for VolumeRendering {
     }
 }
 
-/// The color of an `Iso` surface.
-#[pyclass(name = "SurfaceColor", eq, eq_int, frozen, hash)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// The color of an `Iso` surface: `SurfaceColor.Solid(red, green, blue)`,
+/// `SurfaceColor.Colormap()` or `SurfaceColor.ColormapAlpha()`.
+#[pyclass(name = "SurfaceColor", eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum PySurfaceColor {
-    White,
+    /// The same everywhere. Red, green and blue are from 0 to 1, and taken like those of a
+    /// colormap: as linear light, unless `set_display_colors` is on.
+    Solid { red: f32, green: f32, blue: f32 },
     /// That of its value in the colormap, but opaque.
-    Colormap,
+    Colormap {},
     /// The same, as opaque as the colormap says.
-    ColormapAlpha,
+    ColormapAlpha {},
+}
+
+#[pymethods]
+impl PySurfaceColor {
+    fn __repr__(&self) -> String {
+        match self {
+            Self::Solid { red, green, blue } => format!("SurfaceColor.Solid(red={red}, green={green}, blue={blue})"),
+            Self::Colormap {} => "SurfaceColor.Colormap()".to_owned(),
+            Self::ColormapAlpha {} => "SurfaceColor.ColormapAlpha()".to_owned(),
+        }
+    }
 }
 
 impl From<PySurfaceColor> for SurfaceColor {
     fn from(color: PySurfaceColor) -> Self {
         match color {
-            PySurfaceColor::White => Self::White,
-            PySurfaceColor::Colormap => Self::Colormap,
-            PySurfaceColor::ColormapAlpha => Self::ColormapAlpha,
+            PySurfaceColor::Solid { red, green, blue } => Self::Solid([red, green, blue]),
+            PySurfaceColor::Colormap {} => Self::Colormap,
+            PySurfaceColor::ColormapAlpha {} => Self::ColormapAlpha,
         }
     }
 }

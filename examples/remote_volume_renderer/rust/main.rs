@@ -247,7 +247,7 @@ fn main() {
         VolumeMode::Mip => VolumeRendering::Mip { attenuation: mip_attenuation, colormap_alpha: false },
         VolumeMode::Minip => VolumeRendering::Minip { colormap_alpha: false },
         VolumeMode::Average => VolumeRendering::Average { colormap_alpha: false },
-        VolumeMode::Iso => VolumeRendering::Iso { threshold: iso_threshold, color: SurfaceColor::White },
+        VolumeMode::Iso => VolumeRendering::Iso { threshold: iso_threshold, color: SurfaceColor::WHITE },
     };
     println!(
         "[orbit] render mode: {:?} (--attenuation={} --iso-threshold={})",

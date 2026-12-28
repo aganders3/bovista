@@ -172,12 +172,15 @@ What it looks like is one of these, each with only the settings it uses:
 | `bv.Mip` | Maximum intensity projection (the default) | `attenuation` (`> 0`: napari-style attenuated MIP), `colormap_alpha` |
 | `bv.Minip` | Minimum intensity projection | `colormap_alpha` |
 | `bv.Average` | Mean intensity along the ray | `colormap_alpha` |
-| `bv.Iso` | First-hit isosurface with Phong shading | `threshold` (0–1 within the contrast limits), `color`: `bv.SurfaceColor.White`, `.Colormap` (by value) or `.ColormapAlpha` (the same, with the colormap's alpha) |
+| `bv.Iso` | First-hit isosurface with Phong shading | `threshold` (0–1 within the contrast limits), `color`: `bv.SurfaceColor.Solid(red, green, blue)` (default white), `.Colormap()` (by value) or `.ColormapAlpha()` (the same, with the colormap's alpha) |
 
 ```python
 volume.set_rendering(bv.Translucent(density_scale=0.05))
 volume.set_rendering(bv.Mip(attenuation=0.5))
+volume.set_rendering(bv.Iso(threshold=0.3, color=bv.SurfaceColor.Solid(1.0, 0.5, 0.0)))
 ```
+
+A solid color is taken like those of a colormap: as linear light, unless `set_display_colors` is on.
 
 Tiles stay loaded when it changes. A rendering is set as a whole: to change one setting, pass all of them again.
 

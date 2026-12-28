@@ -54,13 +54,22 @@ def _rendering(rendering: Any) -> dict[str, Any]:
         case bv.Average(colormap_alpha=alpha):
             return {'type': 'average', 'colormapAlpha': alpha}
         case bv.Iso(threshold=threshold, color=color):
-            names = {
-                bv.SurfaceColor.White: 'white',
-                bv.SurfaceColor.Colormap: 'colormap',
-                bv.SurfaceColor.ColormapAlpha: 'colormapAlpha',
-            }
-            return {'type': 'iso', 'threshold': threshold, 'color': names[color]}
+            return {'type': 'iso', 'threshold': threshold, 'color': _surface_color(color)}
     raise TypeError(f"can't send {rendering!r}")
+
+
+def _surface_color(color: Any) -> list[float] | str:
+    """An isosurface's color as bovista takes it in JavaScript."""
+    import bovista as bv
+
+    match color:
+        case bv.SurfaceColor.Solid(red=red, green=green, blue=blue):
+            return [red, green, blue]
+        case bv.SurfaceColor.Colormap():
+            return 'colormap'
+        case bv.SurfaceColor.ColormapAlpha():
+            return 'colormapAlpha'
+    raise TypeError(f"can't send {color!r}")
 
 
 def _fingerprint(args: list[Any]) -> tuple:

@@ -53,14 +53,23 @@ pub enum VolumeRendering {
 }
 
 /// The color of an isosurface. Volumes that hold colors use those instead.
-#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq)]
 pub enum SurfaceColor {
-    #[default]
-    White,
+    /// The same everywhere: red, green and blue from 0 to 1, taken like those of a
+    /// colormap (see [`crate::Image::set_display_colors`]).
+    Solid([f32; 3]),
     /// That of its value in the colormap, but opaque.
     Colormap,
     /// The same, as opaque as the colormap says.
     ColormapAlpha,
+}
+
+impl SurfaceColor {
+    pub const WHITE: Self = Self::Solid([1.0; 3]);
+}
+
+impl Default for SurfaceColor {
+    fn default() -> Self { Self::WHITE }
 }
 
 /// What a translucent volume shows instead, to see how it's drawn.
@@ -573,6 +582,7 @@ impl VolumeCore {
             orthographic: (camera_info.projection_mode == crate::ProjectionMode::Orthographic) as u32,
             view_dir: (camera_info.target - camera_info.position).normalize_or_zero().into(),
             iso_colormap: 0,
+            iso_color: [0.0; 4],
             model: self.transform.matrix.to_cols_array_2d(),
         };
         // The shader for a mode only reads the settings of that one.
@@ -587,7 +597,13 @@ impl VolumeCore {
             }
             RayMode::Image(VolumeRendering::Iso { threshold, color }) => {
                 vol_uniforms.iso_threshold = threshold.clamp(0.0, 1.0);
-                vol_uniforms.iso_colormap = (color != SurfaceColor::White) as u32;
+                match color {
+                    SurfaceColor::Solid(rgb) => {
+                        let [red, green, blue] = rgb.map(|channel| channel.clamp(0.0, 1.0));
+                        vol_uniforms.iso_color = [red, green, blue, 1.0];
+                    }
+                    SurfaceColor::Colormap | SurfaceColor::ColormapAlpha => vol_uniforms.iso_colormap = 1,
+                }
             }
             RayMode::Image(VolumeRendering::Minip { .. } | VolumeRendering::Average { .. }) | RayMode::Labels => {}
         }

@@ -1041,10 +1041,11 @@ export type VolumeRendering =
         /** From 0 to 1 within the contrast limits. By default 0.5. */
         threshold?: number,
         /**
-         * White, the default, or that of its value in the colormap: opaque with 'colormap',
-         * as opaque as the colormap says with 'colormapAlpha'.
+         * Red, green and blue from 0 to 1, by default white, which are taken like those of
+         * a colormap. Or that of its value in the colormap: opaque with 'colormap', as
+         * opaque as the colormap says with 'colormapAlpha'.
          */
-        color?: 'white' | 'colormap' | 'colormapAlpha',
+        color?: readonly [number, number, number] | 'colormap' | 'colormapAlpha',
     };
 "#;
 
@@ -1093,9 +1094,12 @@ impl Settings {
     }
 
     fn surface_color(&mut self) -> Result<SurfaceColor, JsValue> {
-        let color = self.take("color", "'white', 'colormap' or 'colormapAlpha'", |value| {
+        let color = self.take("color", "[red, green, blue], 'colormap' or 'colormapAlpha'", |value| {
+            if let Some(rgb) = value.dyn_ref::<js_sys::Array>() {
+                let rgb: Vec<f32> = rgb.iter().map(|v| v.as_f64().map(|v| v as f32)).collect::<Option<_>>()?;
+                return Some(SurfaceColor::Solid(rgb.try_into().ok()?));
+            }
             match value.as_string()?.as_str() {
-                "white" => Some(SurfaceColor::White),
                 "colormap" => Some(SurfaceColor::Colormap),
                 "colormapAlpha" => Some(SurfaceColor::ColormapAlpha),
                 _ => None,

@@ -134,7 +134,7 @@ class BovistaImageLayer(BovistaScalarFieldLayer):
             colors = bovista.SurfaceColor
             return bovista.Iso(
                 threshold=(float(layer.iso_threshold) - low) / (high - low),
-                color=colors.ColormapAlpha if has_alpha else colors.Colormap,
+                color=colors.ColormapAlpha() if has_alpha else colors.Colormap(),
             )
         if str(layer.rendering) != 'attenuated_mip':
             return bovista.Mip(colormap_alpha=has_alpha)

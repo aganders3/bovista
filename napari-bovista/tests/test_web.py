@@ -953,8 +953,13 @@ def test_renderings_are_sent_as_javascript_takes_them():
         [{'type': 'minip', 'colormapAlpha': False}], [{'type': 'average', 'colormapAlpha': True}]
     ]
     colors = bv.SurfaceColor
-    for color, name in ((colors.White, 'white'), (colors.Colormap, 'colormap'), (colors.ColormapAlpha, 'colormapAlpha')):
-        assert sent(bv.Iso(0.25, color)) == [[{'type': 'iso', 'threshold': 0.25, 'color': name}]]
+    for color, value in (
+        (colors.Solid(1, 0.5, 0), [1.0, 0.5, 0.0]),
+        (colors.Colormap(), 'colormap'),
+        (colors.ColormapAlpha(), 'colormapAlpha'),
+    ):
+        assert sent(bv.Iso(0.25, color)) == [[{'type': 'iso', 'threshold': 0.25, 'color': value}]]
+    assert sent(bv.Iso()) == [[{'type': 'iso', 'threshold': 0.5, 'color': [1.0, 1.0, 1.0]}]]
     assert sent(bv.Translucent(density_scale=2, early_exit_alpha=0.5)) == [
         [{'type': 'translucent', 'densityScale': 2.0, 'earlyExitAlpha': 0.5}]
     ]
