@@ -26,6 +26,7 @@ dependencies = [
     "napari>=0.10",
     "numpy",
     "pint",
+    "platformdirs",
     "qtpy",
     "scipy",
     "tornado>=6.1",

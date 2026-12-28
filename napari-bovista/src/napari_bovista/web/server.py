@@ -59,8 +59,8 @@ class _Access:
 
     @property
     def is_shared(self) -> bool:
-        """Whether it came through what :meth:`WebServer.share` opened, itself or Tailscale's proxy."""
-        return self.request.protocol == 'https' or 'X-Forwarded-For' in self.request.headers
+        """Whether it came through what :meth:`WebServer.share` opened."""
+        return self.request.protocol == 'https'
 
     def _is_allowed(self) -> bool:
         """Whether the request has a token, in the address or as the cookie it was swapped for."""
@@ -155,7 +155,8 @@ class _Files(_Access, tornado.web.StaticFileHandler):
         if (token := self.get_query_argument('token', None)) and self._is_allowed():
             # keeps it out of the address bar and history
             path = '/view/' if self.is_view else '/'
-            self.set_cookie(self._cookie, token, path=path, httponly=True, samesite='Strict', secure=self.is_shared)
+            is_secure = self.is_shared or self.request.headers.get('X-Forwarded-Proto') == 'https'  # or by a tunnel
+            self.set_cookie(self._cookie, token, path=path, httponly=True, samesite='Strict', secure=is_secure)
             self.redirect('./')
 
     def set_extra_headers(self, path: str) -> None:
@@ -201,12 +202,10 @@ class WebServer(QtCore.QObject):
         self._open_sockets: set[_Socket] = set()  # all that are open, for the server's thread
         self.spectators: dict[_Socket, SpectatorSession] = {}
         self._was_shown = False
-        self.shared: str | None = None
-        """How others can open it, see :meth:`share`."""
         self.shared_url: str | None = None
+        """For other computers, while it's shared with :meth:`share`."""
         self.shared_view_url: str | None = None
         self._shared_server: tornado.httpserver.HTTPServer | None = None
-        self._tailscale: share.Tailscale | None = None
         self.console: Console | None = None
         if console:
             from napari_bovista.web.console import Console
@@ -237,27 +236,19 @@ class WebServer(QtCore.QObject):
         self._thread.join(5)
         self._close_console()
 
-    def share(self, way: str) -> str:
-        """Let other computers open the page too, and return the link for them.
+    def share(self) -> str:
+        """Let other computers in the local network open the page too, and return the link for them.
 
-        ``way`` is 'network', for the local one, with a certificate that browsers warn about the
-        first time, or 'tailscale', for your tailnet. Whoever has the link controls the viewer. The one for those
-        who may only look is the ``shared_view_url``. Both are new each time, and work until
-        :meth:`stop_sharing`.
+        Browsers warn about its certificate the first time. Whoever has the link controls the viewer.
+        The one for those who may only look is the ``shared_view_url``. Both are new each time, and
+        work until :meth:`stop_sharing`.
         """
-        if way not in share.WAYS:
-            raise ValueError(f"way must be 'network' or 'tailscale', not {way!r}")
         self.stop_sharing()
-        if way == 'tailscale':
-            self._tailscale = share.Tailscale(self.port)
-            origin = self._tailscale.origin
-        else:
-            address = share.network_address()
-            certificate = share.certificate_for(address)
-            port = asyncio.run_coroutine_threadsafe(self._listen(address, certificate), self._loop).result(10)
-            origin = f'https://{address}:{port}'
+        address = share.network_address()
+        certificate = share.certificate_for(address)
+        port = asyncio.run_coroutine_threadsafe(self._listen(address, certificate), self._loop).result(10)
+        origin = f'https://{address}:{port}'
         self._shared_tokens = secrets.token_urlsafe(18), secrets.token_urlsafe(18)
-        self.shared = way
         self.shared_url, self.shared_view_url = _links(origin, self._shared_tokens)
         return self.shared_url
 
@@ -271,17 +262,14 @@ class WebServer(QtCore.QObject):
         return next(iter(server._sockets.values())).getsockname()[1]
 
     def stop_sharing(self) -> None:
-        """Only this computer can open the page again. Pages that are open elsewhere stop.
+        """End :meth:`share`. Pages that were opened with its links stop.
 
         The links that were shared don't work again, also if it's shared again.
         """
-        was_shared = self.shared is not None
+        was_shared = self.shared_url is not None
         self._shared_tokens = None
         if was_shared:
             self._disconnect_shared()
-        if self._tailscale is not None:
-            self._tailscale.close()
-            self._tailscale = None
         if (server := self._shared_server) is not None:
             self._shared_server = None
 
@@ -292,7 +280,7 @@ class WebServer(QtCore.QObject):
             asyncio.run_coroutine_threadsafe(stop(), self._loop).result(10)
         if was_shared:
             self._disconnect_shared()  # those that came while it stopped
-        self.shared = self.shared_url = self.shared_view_url = None
+        self.shared_url = self.shared_view_url = None
 
     def _disconnect_shared(self) -> None:
         """Also those that don't show anything, as they could ask to at any time."""

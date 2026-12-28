@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 
 from qtpy import QtWidgets
 
-from napari_bovista.web import share
 from napari_bovista.web.server import WebServer, serve
 
 if TYPE_CHECKING:
@@ -33,10 +32,8 @@ class BrowserPanel(QtWidgets.QWidget):
         self._open_button = QtWidgets.QPushButton('Open in browser')
         self._open_button.clicked.connect(self._open)
         self._share_box = QtWidgets.QComboBox()
-        self._share_box.addItem('This computer only', None)
-        self._share_box.addItem('Local network', 'network')
-        if share.tailscale_command() is not None:
-            self._share_box.addItem('Tailscale', 'tailscale')
+        self._share_box.addItem('This computer only', False)
+        self._share_box.addItem('Local network', True)
         self._share_box.setToolTip('Who can open the link')
         self._share_box.activated.connect(self._share)
         self._copy_button = QtWidgets.QPushButton('Copy link')
@@ -68,23 +65,22 @@ class BrowserPanel(QtWidgets.QWidget):
 
     def _show_state(self) -> None:
         is_running = self._server is not None
-        shared = self._server.shared if is_running else None
+        is_shared = is_running and self._server.shared_url is not None
         self._share_box.setEnabled(is_running)
-        self._share_box.setCurrentIndex(self._share_box.findData(shared))
+        self._share_box.setCurrentIndex(self._share_box.findData(is_shared))
         self._copy_button.setEnabled(is_running)
         self._copy_view_button.setEnabled(is_running)
         self._stop_button.setEnabled(is_running)
         if not is_running:
             status = 'Shows this viewer in a web page. The window keeps working.'
-        elif shared is None:
+        elif not is_shared:
             status = 'Running, for one page at a time. It goes on if you close this panel.'
         else:
             status = (
                 'Whoever has the link controls this viewer. One page at a time: a new one takes over. '
-                'Several can use the view-only link at once.'
+                'Several can use the view-only link at once. '
+                'Browsers warn about its certificate the first time.'
             )
-            if shared == 'network':
-                status += ' Browsers warn about its certificate the first time.'
         self._status.setText(status)
 
     def _open(self) -> None:
@@ -96,12 +92,11 @@ class BrowserPanel(QtWidgets.QWidget):
         webbrowser.open(self._server.url)
 
     def _share(self) -> None:
-        way = self._share_box.currentData()
         try:
-            if way is None:
+            if not self._share_box.currentData():
                 self._server.stop_sharing()
-            elif way != self._server.shared:
-                self._server.share(way)
+            elif self._server.shared_url is None:
+                self._server.share()
         finally:  # napari shows what went wrong
             self._show_state()
 

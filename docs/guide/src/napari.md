@@ -32,7 +32,7 @@ uvx --python 3.12 --from 'napari-bovista[web]' python -m napari_bovista.web [fil
 | `--port` | 8765 if not given. If that's in use, choose another, or 0 for any |
 | `--render` | What draws: `browser` (the default) or `server`. See [below](#drawing-on-the-server) |
 | `--console` | Have a [Python console](#python-in-the-page) in the page |
-| `--share` | Let others open it: `network` or `tailscale`. See [Sharing](./napari-sharing.md) |
+| `--share` | Let others in the local network open it. See [Sharing](./napari-sharing.md) |
 | `--no-browser` | Only print the address |
 
 ### Run a script
@@ -63,7 +63,7 @@ server = serve(viewer)  # open server.url
 | `token=None` | For the address; a new one each time if not given |
 | `console=False` | See [below](#python-in-the-page) |
 
-`server.view_url` is the address for others to only watch. `server.share('network')` or `server.share('tailscale')` returns one for [other computers](./napari-sharing.md), with `server.shared_view_url` to only watch, until `server.stop_sharing()`.
+`server.view_url` is the address for others to only watch. `server.share()` returns one for [other computers](./napari-sharing.md), with `server.shared_view_url` to only watch, until `server.stop_sharing()`.
 
 ## What's in the page
 

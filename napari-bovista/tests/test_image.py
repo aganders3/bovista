@@ -203,9 +203,9 @@ def test_failed_chunks_are_tried_again_later(qtbot, viewer):
     layer = viewer.add_image([fine, da.zeros((2, 50, 50), dtype='f4')], multiscale=True, contrast_limits=(0, 1))
     viewer.dims.set_point(0, 0)
     viewer.scene.camera.zoom = 4
-    shoot(viewer)
     adapter = canvas_of(viewer).layer_to_visual[layer]
     with pytest.warns(UserWarning, match='timeout'):
+        shoot(viewer)
         qtbot.waitUntil(lambda: bool(adapter._failed) and all(f.done() for f in adapter._loading.values()))
     fails[0] = False
     for z in (1, 0):

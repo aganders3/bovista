@@ -3,10 +3,7 @@
 from __future__ import annotations
 
 import json
-import os
-import signal
 import ssl
-import subprocess
 import sys
 
 import numpy as np
@@ -47,13 +44,21 @@ def test_certificate_is_kept(tmp_path):
     assert path.read_bytes().startswith(b'-----BEGIN')
 
 
+def test_certificate_has_a_folder(monkeypatch, tmp_path):
+    import platformdirs
+
+    monkeypatch.setattr(platformdirs, 'user_config_path', lambda name, **_: tmp_path / name)
+    share.certificate_for('192.168.1.2')
+    assert (tmp_path / 'napari-bovista' / '192.168.1.2.pem').exists()
+
+
 def test_share_in_the_network(server, qtbot, tmp_path):
     import asyncio
 
     from tornado.httpclient import HTTPRequest
     from tornado.websocket import websocket_connect
 
-    url = server.share('network')
+    url = server.share()
     assert url.startswith('https://127.0.0.1:')
     token = url.split('token=')[1]
     assert server.token not in url  # that one is for this computer
@@ -101,7 +106,7 @@ def test_shared_links_only_work_until_sharing_stops(server, is_view):
     def settings(page, token):
         return get(f'{page}settings.json?token={token}').code
 
-    server.share('network')
+    server.share()
     own_page, own = (server.view_url if is_view else server.url).split('?token=')
     page, old = link().split('?token=')
     cookie = {'Cookie': get(link()).headers['Set-Cookie'].split(';')[0]}
@@ -111,7 +116,7 @@ def test_shared_links_only_work_until_sharing_stops(server, is_view):
 
     server.stop_sharing()
     assert settings(own_page, old) == 403
-    server.share('network')
+    server.share()
     page, new = link().split('?token=')
     assert settings(page, old) == get(f'{page}settings.json', headers=cookie).code == 403
     assert settings(page, new) == 200
@@ -152,7 +157,7 @@ def test_only_the_page_in_control_stays_connected(server, qtbot):
         qtbot.waitUntil(lambda: server._socket is not before)
         return server._socket
 
-    server.share('network')
+    server.share()
     first, idle = wait_for(connect(server.shared_url)), wait_for(connect(server.shared_url))
     replaced = take_over(first)
     in_control = take_over(wait_for(connect(server.url)))
@@ -166,100 +171,26 @@ def test_only_the_page_in_control_stays_connected(server, qtbot):
     assert server.session is not None
 
 
-FAKE = """#!{python}
-import json, os, sys, time
-if sys.argv[1] == 'status':
-    print(json.dumps({status}))
-else:
-    if os.fork():  # as on a Mac, where a script starts the real one
-        os.wait()
-    print({says!r}, os.getpid(), flush=True)
-    time.sleep(60 if {stays} else 0)
-"""
-STATUS = {'BackendState': 'Running', 'CertDomains': ['me.tail.ts.net'], 'Self': {'DNSName': 'me.tail.ts.net.'}}
+def test_links_work_through_a_tunnel(server):
+    """Such as Tailscale's, which passes on the host name and says that it's https."""
+    import asyncio
 
+    from tornado.httpclient import AsyncHTTPClient, HTTPRequest
+    from tornado.websocket import websocket_connect
 
-@pytest.fixture
-def tailscale(monkeypatch, tmp_path):
-    if sys.platform == 'win32':
-        pytest.skip('needs a script that can be run')
+    host = 'me.tail.ts.net'
+    headers = {'Host': host, 'X-Forwarded-For': '100.64.0.1', 'X-Forwarded-Proto': 'https'}
 
-    def make(status=STATUS, says='Available within your tailnet:', stays=True):
-        path = tmp_path / 'tailscale'
-        path.write_text(FAKE.format(python=sys.executable, status=status, says=says, stays=stays))
-        os.chmod(path, 0o755)
-        monkeypatch.setattr(share, 'tailscale_command', lambda: str(path))
+    async def open_page(url):
+        request = HTTPRequest(url, headers=headers, follow_redirects=False)
+        cookie = (await AsyncHTTPClient().fetch(request, raise_error=False)).headers['Set-Cookie']
+        address = url.replace('http', 'ws', 1).split('?')[0] + 'socket'
+        page_headers = headers | {'Origin': f'https://{host}', 'Cookie': cookie.split(';')[0]}
+        (await websocket_connect(HTTPRequest(address, headers=page_headers))).close()
+        return cookie
 
-    return make
-
-
-def is_group_alive(pid):
-    try:
-        os.killpg(pid, 0)
-    except (ProcessLookupError, PermissionError):  # the latter for zombies on a Mac
-        return False
-    return True
-
-
-def test_share_with_tailscale(server, tailscale, qtbot):
-    tailscale()
-    assert server.share('tailscale').startswith(f'https://me.tail.ts.net:{server.port}/?token=')
-    process = server._tailscale._process
-    assert process.args[1:] == ['serve', f'--https={server.port}', f'http://127.0.0.1:{server.port}']
-    server.stop_sharing()
-    assert process.poll() is not None
-    qtbot.waitUntil(lambda: not is_group_alive(process.pid))
-
-
-@pytest.mark.skipif(sys.platform == 'win32', reason='has no such signal')
-def test_nothing_is_shared_once_the_terminal_closes(tailscale, qtbot, tmp_path):
-    tailscale()
-    ids = tmp_path / 'pids'
-    script = tmp_path / 'show.py'
-    (tmp_path / 'pkg').mkdir()
-    (tmp_path / 'pkg' / 'bovista.js').touch()
-    (tmp_path / 'index.html').write_text('the page')
-    script.write_text(f"""
-import sys
-from pathlib import Path
-from napari_bovista.web import __main__, server, share
-from napari_bovista.web.server import WebServer
-
-server.STATIC = Path({str(tmp_path)!r})
-share.tailscale_command = lambda: {str(tmp_path / 'tailscale')!r}
-original = WebServer.share
-def share_and_tell(self, way):
-    url = original(self, way)
-    open({str(ids)!r}, 'w').write(str(self._tailscale._process.pid))
-    return url
-WebServer.share = share_and_tell
-sys.argv = ['x', '--share', 'tailscale', '--no-browser', '--port', '0']
-__main__.main()
-""")
-    output = tmp_path / 'output'
-    with open(output, 'w') as file:
-        program = subprocess.Popen([sys.executable, str(script)], stdout=file, stderr=file, start_new_session=True)
-    try:
-        qtbot.waitUntil(lambda: 'control it from elsewhere' in output.read_text(), timeout=60_000)
-        program.send_signal(signal.SIGHUP)
-        program.wait(20)
-        group = int(ids.read_text())
-        qtbot.waitUntil(lambda: not is_group_alive(group))
-    finally:
-        if program.poll() is None:
-            program.kill()
-
-
-@pytest.mark.parametrize(('options', 'message'), [
-    ({'status': STATUS | {'BackendState': 'Stopped'}}, "isn't connected"),
-    ({'status': STATUS | {'CertDomains': None}}, 'no HTTPS certificates'),
-    ({'says': 'port in use', 'stays': False}, 'port in use'),
-])
-def test_tailscale_says_why_not(server, tailscale, options, message):
-    tailscale(**options)
-    with pytest.raises(RuntimeError, match=message):
-        server.share('tailscale')
-    assert server.shared is None
+    for url in (server.url, server.view_url):
+        assert 'secure' in asyncio.run_coroutine_threadsafe(open_page(url), server._loop).result(5).lower()
 
 
 def test_tunnel_command(monkeypatch):
@@ -286,18 +217,18 @@ def test_panel_shares(make_viewer, monkeypatch, tmp_path, server):
     box = browser_panel._share_box
     assert not box.isEnabled()
     browser_panel._open()
-    assert box.currentData() is None
-    box.setCurrentIndex(box.findData('network'))
+    assert box.currentData() is False
+    with monkeypatch.context() as m:
+        m.setattr(browser_panel._server, 'share', lambda: 1 / 0)
+        box.setCurrentIndex(box.findData(True))
+        with pytest.raises(ZeroDivisionError):
+            browser_panel._share()
+    assert box.currentData() is False
+    box.setCurrentIndex(box.findData(True))
     browser_panel._share()
     browser_panel._copy()
     assert QApplication.clipboard().text() == browser_panel._server.shared_url
-    assert box.currentData() == 'network'
-    monkeypatch.setattr(browser_panel._server, 'share', lambda way: 1 / 0)
-    box.addItem('fails', 'fails')
-    box.setCurrentIndex(box.findData('fails'))
-    with pytest.raises(ZeroDivisionError):
-        browser_panel._share()
-    assert box.currentData() == 'network'
+    assert box.currentData() is True
     box.setCurrentIndex(0)
     browser_panel._share()
     browser_panel._copy()

@@ -1,32 +1,20 @@
 """Ways to open the page on another computer.
 
 Browsers only draw with WebGPU and decode video on ``https`` pages or ``localhost``. So the
-page needs a certificate (``network``), Tailscale's (``tailscale``), or an SSH tunnel.
+page needs a certificate, or a tunnel: SSH, or one that has a certificate, such as Tailscale's.
 """
 
 from __future__ import annotations
 
-import atexit
 import datetime
 import getpass
 import ipaddress
-import json
 import os
-import queue
-import shutil
-import signal
 import socket
 import ssl
-import subprocess
-import threading
 from pathlib import Path
-from typing import Any
-
-WAYS = ('network', 'tailscale')
 
 _CERTIFICATE_DAYS = 365  # Apple's browsers refuse those over 825
-_TAILSCALE_APP = '/Applications/Tailscale.app/Contents/MacOS/Tailscale'
-_TAILSCALE_SECONDS = 15
 
 
 # -- the local network ---------------------------------------------------------------
@@ -85,93 +73,15 @@ def _is_current(path: Path) -> bool:
 def certificate_for(address: str, folder: Path | None = None) -> ssl.SSLContext:
     """A certificate, the same as last time, so that a browser only has to be told to trust it once."""
     if folder is None:
-        from napari.utils._appdirs import user_config_dir
+        from platformdirs import user_config_path
 
-        folder = Path(user_config_dir()) / 'napari-bovista'
+        folder = user_config_path('napari-bovista', appauthor=False)
     path = folder / f'{address}.pem'
     if not _is_current(path):
         _make_certificate(path, address)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(path)
     return context
-
-
-# -- Tailscale -----------------------------------------------------------------------
-def tailscale_command() -> str | None:
-    return shutil.which('tailscale') or (_TAILSCALE_APP if os.path.exists(_TAILSCALE_APP) else None)
-
-
-class Tailscale:
-    """Shares a port of this computer in its tailnet, until ``close()``.
-
-    That's what ``tailscale serve`` does, which has a certificate that browsers trust.
-    """
-
-    def __init__(self, port: int) -> None:
-        command = tailscale_command()
-        if command is None:
-            raise RuntimeError("Tailscale isn't installed")
-        status = subprocess.run(
-            [command, 'status', '--json'], capture_output=True, text=True, timeout=_TAILSCALE_SECONDS, check=False
-        )
-        try:
-            state = json.loads(status.stdout)
-        except ValueError:
-            raise RuntimeError(f"Tailscale doesn't answer: {status.stderr.strip()}") from None
-        if state.get('BackendState') != 'Running':
-            raise RuntimeError("Tailscale isn't connected")
-        if not state.get('CertDomains'):
-            raise RuntimeError("Your tailnet has no HTTPS certificates. They're turned on in Tailscale's DNS settings.")
-        # the same port, as others may be in use for something else
-        self.origin = f'https://{state["Self"]["DNSName"].rstrip(".")}:{port}'
-        self._process = subprocess.Popen(
-            [command, 'serve', f'--https={port}', f'http://127.0.0.1:{port}'],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            start_new_session=True,  # see close
-        )
-        atexit.register(self.close)  # it wouldn't end by itself
-        try:
-            self._wait()
-        except BaseException:
-            self.close()
-            raise
-
-    def _wait(self) -> None:
-        """Until it says that it serves."""
-        lines: Any = queue.Queue()
-
-        def read() -> None:
-            for line in self._process.stdout:
-                lines.put(line)
-            lines.put(None)
-
-        threading.Thread(target=read, name='napari-bovista-tailscale', daemon=True).start()
-        said = ''
-        while True:
-            try:
-                line = lines.get(timeout=_TAILSCALE_SECONDS)
-            except queue.Empty:  # such as when it waits for someone to allow it
-                line = None
-            if line is None:
-                raise RuntimeError(f"Tailscale couldn't share the page: {said.strip() or 'it said nothing'}")
-            said += line
-            if 'Available within your tailnet' in said:
-                return
-
-    def close(self) -> None:
-        atexit.unregister(self.close)
-        if self._process.poll() is None:
-            self._signal('SIGTERM')
-            try:
-                self._process.wait(5)
-            except subprocess.TimeoutExpired:
-                self._signal('SIGKILL')
-
-    def _signal(self, name: str) -> None:
-        if os.name == 'nt':
-            self._process.kill()
-        else:  # on a Mac, the command is a shell script that starts the real one
-            os.killpg(self._process.pid, getattr(signal, name))
 
 
 # -- SSH -----------------------------------------------------------------------------
