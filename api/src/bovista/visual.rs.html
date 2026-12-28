@@ -216,9 +216,9 @@
 <a href=#216 id=216 data-nosnippet>216</a>/// transparent background, and any other ID is hashed to a stable colormap
 <a href=#217 id=217 data-nosnippet>217</a>/// coordinate. `LabelTable` uses the raw value as an index into the colormap,
 <a href=#218 id=218 data-nosnippet>218</a>/// so the host owns the exact ID → color mapping; entries with alpha 0 are
-<a href=#219 id=219 data-nosnippet>219</a>/// treated as background. `Rgba` is for atlases that hold
-<a href=#220 id=220 data-nosnippet>220</a>/// colors, and what those start with: the contrast limits apply to each channel, which
-<a href=#221 id=221 data-nosnippet>221</a>/// then goes through that channel of the colormap.
+<a href=#219 id=219 data-nosnippet>219</a>/// treated as background. `Rgba` tiles hold colors, packed by
+<a href=#220 id=220 data-nosnippet>220</a>/// [`pack_rgba8`](crate::bindings_common::pack_rgba8). Contrast limits and the
+<a href=#221 id=221 data-nosnippet>221</a>/// colormap only apply to `Intensity`, the colormap also to the label modes.
 <a href=#222 id=222 data-nosnippet>222</a></span><span class="attr">#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
 <a href=#223 id=223 data-nosnippet>223</a></span><span class="kw">pub enum </span>ColorMode {
 <a href=#224 id=224 data-nosnippet>224</a>    <span class="attr">#[default]

@@ -9,31 +9,17 @@
 <a href=#9 id=9 data-nosnippet>9</a><span class="kw">pub mod </span>page_table;
 <a href=#10 id=10 data-nosnippet>10</a><span class="kw">pub mod </span>points;
 <a href=#11 id=11 data-nosnippet>11</a><span class="kw">pub mod </span>gpu_structs;
-<a href=#12 id=12 data-nosnippet>12</a><span class="kw">mod </span>tile_border;
-<a href=#13 id=13 data-nosnippet>13</a><span class="kw">pub mod </span>virtual_texture;
-<a href=#14 id=14 data-nosnippet>14</a><span class="kw">pub mod </span>volume;
-<a href=#15 id=15 data-nosnippet>15</a>
-<a href=#16 id=16 data-nosnippet>16</a><span class="doccomment">/// Device features that visuals make use of if they're there, mostly to draw volumes
-<a href=#17 id=17 data-nosnippet>17</a>/// faster. Request the ones the adapter has.
-<a href=#18 id=18 data-nosnippet>18</a></span><span class="kw">pub const </span>OPTIONAL_FEATURES: wgpu::Features = {
-<a href=#19 id=19 data-nosnippet>19</a>    <span class="kw">let </span>features =
-<a href=#20 id=20 data-nosnippet>20</a>        wgpu::Features::FLOAT32_FILTERABLE.union(wgpu::Features::TEXTURE_FORMAT_16BIT_NORM);
-<a href=#21 id=21 data-nosnippet>21</a>    <span class="kw">if </span><span class="macro">cfg!</span>(target_vendor = <span class="string">"apple"</span>) {
-<a href=#22 id=22 data-nosnippet>22</a>        <span class="comment">// see `VirtualTextureData::atlas_usage`
-<a href=#23 id=23 data-nosnippet>23</a>        </span>features.union(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
-<a href=#24 id=24 data-nosnippet>24</a>    } <span class="kw">else </span>{
-<a href=#25 id=25 data-nosnippet>25</a>        features
-<a href=#26 id=26 data-nosnippet>26</a>    }
-<a href=#27 id=27 data-nosnippet>27</a>};
-<a href=#28 id=28 data-nosnippet>28</a>
-<a href=#29 id=29 data-nosnippet>29</a><span class="kw">pub use </span>custom::Custom;
-<a href=#30 id=30 data-nosnippet>30</a><span class="kw">pub use </span>geometry::{Markers, Mesh, Segments, Sprites};
-<a href=#31 id=31 data-nosnippet>31</a><span class="kw">pub use </span>image::{Image, SliceOrientation, SlicePlane};
-<a href=#32 id=32 data-nosnippet>32</a><span class="kw">pub use </span>labels::Labels;
-<a href=#33 id=33 data-nosnippet>33</a><span class="kw">pub use </span>lines::Lines;
-<a href=#34 id=34 data-nosnippet>34</a><span class="kw">pub use </span>points::Points;
-<a href=#35 id=35 data-nosnippet>35</a><span class="kw">pub use </span>virtual_texture::LodLevelConfig;
-<a href=#36 id=36 data-nosnippet>36</a><span class="kw">pub use </span>volume::{
-<a href=#37 id=37 data-nosnippet>37</a>    AverageVolume, DirectVolume, IsosurfaceVolume, LabelVolume, MinipVolume, MipVolume,
-<a href=#38 id=38 data-nosnippet>38</a>};
+<a href=#12 id=12 data-nosnippet>12</a><span class="kw">pub mod </span>virtual_texture;
+<a href=#13 id=13 data-nosnippet>13</a><span class="kw">pub mod </span>volume;
+<a href=#14 id=14 data-nosnippet>14</a>
+<a href=#15 id=15 data-nosnippet>15</a><span class="kw">pub use </span>custom::Custom;
+<a href=#16 id=16 data-nosnippet>16</a><span class="kw">pub use </span>geometry::{Markers, Mesh, Segments, Sprites};
+<a href=#17 id=17 data-nosnippet>17</a><span class="kw">pub use </span>image::{Image, SliceOrientation, SlicePlane};
+<a href=#18 id=18 data-nosnippet>18</a><span class="kw">pub use </span>labels::Labels;
+<a href=#19 id=19 data-nosnippet>19</a><span class="kw">pub use </span>lines::Lines;
+<a href=#20 id=20 data-nosnippet>20</a><span class="kw">pub use </span>points::Points;
+<a href=#21 id=21 data-nosnippet>21</a><span class="kw">pub use </span>virtual_texture::LodLevelConfig;
+<a href=#22 id=22 data-nosnippet>22</a><span class="kw">pub use </span>volume::{
+<a href=#23 id=23 data-nosnippet>23</a>    AverageVolume, DirectVolume, IsosurfaceVolume, LabelVolume, MinipVolume, MipVolume,
+<a href=#24 id=24 data-nosnippet>24</a>};
 </code></pre></div></section></main></body></html>
