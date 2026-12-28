@@ -11,7 +11,7 @@
   <a href="napari-bovista/">napari in a browser</a>
 </p>
 
-![The skull of a Pawpawsaurus, from a CT scan, drawn as an isosurface](screenshots/hero.jpg)
+![A CT scan of a Pawpawsaurus skull loads from coarse to fine while it turns, then fades from a surface to a translucent volume](screenshots/hero.webp)
 
 Data loads in tiles, at the resolution that's needed, so it can be much larger than the GPU's memory.
 
