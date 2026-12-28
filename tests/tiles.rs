@@ -1,6 +1,7 @@
 //! Which tiles visuals ask for, and what becomes of those they get.
 //!
-//! These need a GPU, though no window. They pass without testing anything if there's none.
+//! These need a GPU, though no window. They pass without testing anything if there's none,
+//! except in CI, which has a software one.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
@@ -14,7 +15,11 @@ use glam::Vec3;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 fn renderer() -> Option<Renderer> {
-    let adapter = pollster::block_on(wgpu::Instance::default().request_adapter(&Default::default())).ok()?;
+    let adapter = match pollster::block_on(wgpu::Instance::default().request_adapter(&Default::default())) {
+        Ok(adapter) => adapter,
+        Err(error) if std::env::var_os("CI").is_some() => panic!("nothing was tested: {error}"),
+        Err(_) => return None,
+    };
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         required_features: adapter.features() & bovista::visuals::OPTIONAL_FEATURES,
         ..Default::default()
