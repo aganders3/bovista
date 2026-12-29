@@ -182,11 +182,11 @@ def test_failing_chunks_dont_break_the_viewer(qtbot, viewer):
         raise OSError('disk on fire')
 
     fine = da.ones((512, 512), chunks=256, dtype='f4').map_blocks(fail, dtype='f4', meta=np.empty((0, 0), 'f4'))
-    viewer.add_image([fine, da.ones((128, 128), dtype='f4')], multiscale=True, contrast_limits=(0, 1))
-    viewer.scene.camera.zoom = 2
-    shoot(viewer)
-    adapter = next(iter(canvas_of(viewer).layer_to_visual.values()))
-    with pytest.warns(UserWarning, match='disk on fire'):
+    with pytest.warns(UserWarning, match='disk on fire'):  # which can come at once
+        viewer.add_image([fine, da.ones((128, 128), dtype='f4')], multiscale=True, contrast_limits=(0, 1))
+        viewer.scene.camera.zoom = 2
+        shoot(viewer)
+        adapter = next(iter(canvas_of(viewer).layer_to_visual.values()))
         qtbot.waitUntil(lambda: bool(adapter._failed) and all(f.done() for f in adapter._loading.values()))
     assert shoot(viewer)[100, 150].tolist() == [255, 255, 255]  # from the coarse level
 
@@ -200,11 +200,11 @@ def test_failed_chunks_are_tried_again_later(qtbot, viewer):
         return block
 
     fine = da.ones((2, 100, 100), chunks=100, dtype='f4').map_blocks(load, dtype='f4', meta=np.empty((0,) * 3, 'f4'))
-    layer = viewer.add_image([fine, da.zeros((2, 50, 50), dtype='f4')], multiscale=True, contrast_limits=(0, 1))
-    viewer.dims.set_point(0, 0)
-    viewer.scene.camera.zoom = 4
-    adapter = canvas_of(viewer).layer_to_visual[layer]
     with pytest.warns(UserWarning, match='timeout'):
+        layer = viewer.add_image([fine, da.zeros((2, 50, 50), dtype='f4')], multiscale=True, contrast_limits=(0, 1))
+        viewer.dims.set_point(0, 0)
+        viewer.scene.camera.zoom = 4
+        adapter = canvas_of(viewer).layer_to_visual[layer]
         shoot(viewer)
         qtbot.waitUntil(lambda: bool(adapter._failed) and all(f.done() for f in adapter._loading.values()))
     fails[0] = False

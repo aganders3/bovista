@@ -33,7 +33,7 @@ const operations = {
 };
 
 function draw(canvas, fail, { operations: list, scene }) {
-  viewer.clearScene();
+  viewer.clearVisuals();
   for (const [kind, ...args] of list) {
     try {
       operations[kind](...args);

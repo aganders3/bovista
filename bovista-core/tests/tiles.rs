@@ -8,6 +8,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use bovista::visual::CameraInfo;
 use bovista::visuals::gpu_structs::{TileData, TileKey};
+use bovista::visuals::page_table::MAX_TIMEPOINT;
 use bovista::visuals::virtual_texture::{push_tile, wanted_sorted, PendingChunks, Wanted};
 use bovista::prelude::*;
 use bovista::scene::{share, VisualRef};
@@ -222,7 +223,7 @@ fn hidden_and_removed_visuals_ask_for_nothing() {
     let wanted = visual.lock().unwrap().wanted_handle();
     let count = || wanted.lock().unwrap().len();
     let mut scene = Scene::new();
-    let index = scene.add(visual.clone());
+    scene.add(visual.clone());
     let frame = |scene: &mut Scene| scene.prepare(r.device(), r.queue(), &camera);
 
     frame(&mut scene);
@@ -241,9 +242,22 @@ fn hidden_and_removed_visuals_ask_for_nothing() {
     frame(&mut scene);
     assert_eq!(count(), 16);
 
-    scene.remove(index);
+    assert!(scene.remove(&visual));
     frame(&mut scene);
     assert_eq!(count(), 0);
+}
+
+#[test]
+fn prefetching_everything_takes_no_more_than_the_atlas() {
+    let Some(r) = renderer() else { return };
+    let mut image = image(&r, pyramid(64, 1, 16), 40, 8.0); // 16 tiles are in view
+    image.set_prefetch(u32::MAX, u32::MAX);
+    for (shown, times) in [(0, vec![0, 1, 2]), (u32::MAX, vec![MAX_TIMEPOINT])] {
+        image.set_desired_timepoint(shown);
+        image.prepare(r.device(), r.queue(), &view_of(64, 64));
+        let wanted: std::collections::BTreeSet<u32> = keys(&image.wanted_handle()).iter().map(|key| key.t).collect();
+        assert_eq!(wanted.into_iter().collect::<Vec<_>>(), times);
+    }
 }
 
 #[test]

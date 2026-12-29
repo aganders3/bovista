@@ -19,11 +19,10 @@ It's the same API with camelCase names, so the [Python API](./12-python.md) expl
 
 - **Arrays are flat typed arrays.** Methods that need a shape take it as numbers after the data.
 - **`Viewer.new()` is async** and takes the id of a canvas. Python makes a viewer first, and then initializes it.
-- **Adding visuals:** it's the visual that has the method, `visual.addTo(viewer, viewport)`. The viewport is optional.
+- **Adding and removing visuals:** it's the visual that has the methods, `visual.addTo(viewer, viewport)` and `visual.removeFrom(viewer)`. The viewport is optional.
 - **`wantedKeys()`** returns a flat `Uint32Array`, with 6 numbers per tile.
-- **Clearing** the scene is `viewer.clearScene()`, for `clear_visuals()`.
 - **Only for the canvas:** there's no `prepare()`, `render_to_array()` or drawing offscreen.
-- **`Custom`**, for your own shaders, is only in Python and Rust so far.
+- **`Custom.new()`** is async too, as browsers only say later whether a shader is right.
 - **One thread:** use visuals from the thread that made them.
 - **Memory:** call `free()` on what you don't need anymore, as WebAssembly memory isn't always garbage collected.
 
@@ -52,7 +51,8 @@ viewer.setCamera(position, target, up, near, far, orthoHeight, fovY, mirrored, a
 image.addTo(viewer);
 image.addTo(viewer, viewport); // in all of the canvas, or in a Uint32Array [x, y, width, height] in pixels
 viewer.visualCount();
-viewer.clearScene();
+image.removeFrom(viewer);      // from all of its viewports; whether it was there
+viewer.clearVisuals();
 
 // Drawing
 viewer.setBackgroundColor(r, g, b);  // 0–1
@@ -105,6 +105,7 @@ image.setTransform(matrix);           // Float32Array of 16, row-major
 image.setClipPlanes(planes);          // Float32Array, 6 per plane: a position and a normal
 image.setLodBias(bias);               // higher for finer levels
 image.setDesiredTimepoint(t);
+image.setPrefetch(lookahead, tCount); // also load the next timepoints, of so many in all
 image.setMaxTilesPerFrame(n);         // uploads; 16 if not set
 image.getStats();                     // [loaded, visible] tiles
 image.pendingCount();                 // tiles to upload; if not 0, draw another frame
@@ -201,6 +202,17 @@ mesh.setTexture(rgba, width, height);                     // Uint8Array
 const sprites = new Sprites(viewer);                      // such as text, from a texture
 sprites.setTexture(rgba, width, height);                  // premultiplied alpha
 sprites.setData(anchors, rects, uvs, colors, rotations);
+```
+
+## Your own shaders
+
+`Custom` draws vertices with a WGSL shader, which [has to have the same](./12-python.md#custom) as in Python. The promise fails if it doesn't compile, or doesn't match the layout.
+
+```javascript
+const layout = new VertexBufferLayout(12, [[0, 'Float32x3', 0]]);  // bytes per vertex; location, format and offset of each input
+const vertices = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+const custom = await Custom.new(viewer, shader, new Uint8Array(vertices.buffer), layout, 'triangle_list');
+custom.addTo(viewer);
 ```
 
 ## Browsers

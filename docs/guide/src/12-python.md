@@ -34,17 +34,20 @@ viewer.set_camera_clip_planes(near, far)
 viewer.set_camera_projection_mode(bv.ProjectionMode.Perspective)
 viewer.set_camera_projection_mode(bv.ProjectionMode.Orthographic)
 viewer.set_camera_ortho_height(height)
-viewer.get_camera_ortho_height() -> float
-viewer.get_camera_distance() -> float
-viewer.get_camera_projection_mode() -> bv.ProjectionMode
+height = viewer.get_camera_ortho_height()
+distance = viewer.get_camera_distance()     # to the target
+mode = viewer.get_camera_projection_mode()
 
 # face a slice plane head-on, from this far along its normal
 viewer.align_camera_to_slice(cx, cy, cz, nx, ny, nz, distance)
 
 # or everything at once, for applications with their own camera model
-viewer.set_camera(position, target, up, near, far, ortho_height=h)  # or fov_y=degrees
-viewer.set_camera(..., mirrored=True)       # flip horizontally (left-handed axes)
-viewer.set_camera(..., aspect_ratio=w / h)  # of the viewports, if visuals are added in those
+viewer.set_camera(
+    position, target, up, near, far,
+    ortho_height=height,   # or fov_y=degrees
+    mirrored=False,        # True flips horizontally (left-handed axes)
+    aspect_ratio=w / h,    # optional: that of the viewports, if visuals are added in those
+)
 ```
 
 A new camera is at `(0, 0, 5)` and looks at the origin, with +Y up. It has a field of view of 45°, an ortho height of 2, and clip planes at 0.1 and 100. **What's beyond the far one isn't drawn**, so set them to suit your data. For something `extent` large, the examples use:
@@ -61,8 +64,9 @@ Scene management:
 ```python
 viewer.add(visual)                # add any visual
 viewer.add(visual, viewport=(x, y, w, h))  # draw it in part of the canvas, in pixels from the top left
+viewer.remove(visual)             # from all of its viewports; whether it was there
 viewer.clear_visuals()            # remove all
-viewer.visual_count() -> int
+count = viewer.visual_count()
 ```
 
 Render loop (embedded mode):
@@ -71,12 +75,16 @@ Render loop (embedded mode):
 viewer.render_frame()   # render one frame to the attached window surface
 viewer.resize(w, h)     # call when the window is resized
 viewer.set_background_color(r, g, b)
+```
 
+Offscreen:
+
+```python
 rgba = viewer.render_to_array()  # draw offscreen -> numpy (height, width, 4) uint8
 viewer.prepare()                 # update wanted_keys() without drawing
 ```
 
-To hide or remove one visual, clear them all and add the others again. They keep their tiles, so nothing is loaded twice.
+To hide a visual, remove it and add it again later. It keeps its tiles, so nothing is loaded twice. Visuals are drawn in the order they were added: to put one back in its place, clear them all and add them again.
 
 There is one camera, and its image fills every viewport. So a grid of views needs viewports of the same size, and `aspect_ratio` set to match. Viewports have to fit in the canvas, or nothing is drawn in them.
 
@@ -162,7 +170,7 @@ A slice of a label image. It's an `Image` in every other way, but each ID has it
 labels = bv.Labels(viewer, levels, max_tiles=500)
 labels.set_chunk_data_u16(lod, t, z, y, x, array)  # or set_chunk_data_u8; the IDs themselves
 labels.set_label_seed(0.5)                         # shuffle the colors
-labels.set_label_table(rgba_bytes)                 # or choose them: 4 bytes per ID, from 0; alpha 0 hides one
+labels.set_label_table(rgba_bytes)                 # or choose them: `bytes`, 4 per ID, from 0; alpha 0 hides one
 ```
 
 IDs are exact up to 2048 in the default atlas format. For higher ones, use `atlas_format="r32float"`, which is exact up to 16,777,216. It takes `set_chunk_data_u16`, or `set_chunk_data_f32` for IDs that don't fit in that. Label visuals make `r16float` of `r8unorm`, and `r32float` of `r16unorm`.
@@ -180,7 +188,7 @@ volume.set_lod_bias(bias)
 viewer.add(volume)
 ```
 
-What it looks like is one of these, each with only the settings it uses:
+What it looks like is a `bv.VolumeRendering`. That's one of these, each with only the settings it uses:
 
 | Rendering | What it shows | Settings (all optional) |
 |-----------|---------------|-------------------------|
@@ -200,7 +208,7 @@ Tiles stay loaded when it changes. A rendering is set as a whole: to change one 
 
 `density_scale` is the opacity per world unit, so what suits depends on the size of voxels. The examples use `0.5 / voxel_size`.
 
-Projections are opaque, unless `colormap_alpha` makes the colormap's alpha count. A MIP is then drawn around what's inside the volume.
+Projections are opaque, unless `colormap_alpha` makes the colormap's alpha count. A MIP is then drawn around what's inside the volume. Rays that find nothing above the lower contrast limit (`Mip`), or nothing below the upper one (`Minip`), show what's behind the volume.
 
 A solid color is taken like those of a colormap: as linear light, unless `set_display_colors` is on.
 
@@ -212,7 +220,7 @@ Opacity, blending, transforms, clip planes, interpolation, statistics and tile l
 
 ## `Points`, `Lines`
 
-A point cloud, and wireframes. Both are one pixel wide and opaque, and can't be changed once they're made. In Python, `Lines` only has these two shapes: use `Segments` for your own.
+A point cloud, and wireframes. Both are one pixel wide and opaque, and can't be changed once they're made. For more than that, there are `Markers` and `Segments`.
 
 ```python
 points = bv.Points.from_numpy(viewer, positions, colors)
@@ -221,6 +229,7 @@ points = bv.Points.from_numpy(viewer, positions, colors)
 viewer.add(points)
 viewer.add(bv.Points.test_cube(viewer, size=10))       # quick test shape
 
+viewer.add(bv.Lines.from_numpy(viewer, positions, colors))  # a line between each pair of points
 viewer.add(bv.Lines.axis_helper(viewer, length=1.0))   # RGB axis gizmo
 viewer.add(bv.Lines.test_cube(viewer))
 ```
@@ -294,15 +303,16 @@ custom = bv.Custom.new(viewer, shader, vertices.tobytes(), layout, "triangle_lis
 viewer.add(custom)
 ```
 
-Formats are `Float32`, `Float32x2`, `Float32x3` and `Float32x4`. The last argument is `point_list`, `line_list`, `line_strip`, `triangle_list` or `triangle_strip`. A shader that doesn't compile, or doesn't match the layout, is a `ValueError`. Custom visuals write depth, and have no transform, opacity or blend mode.
+Formats are `Float32`, `Float32x2`, `Float32x3` and `Float32x4`, and the same with `Uint32`. The last argument is `point_list`, `line_list`, `line_strip`, `triangle_list` or `triangle_strip`. A shader that doesn't compile, or doesn't match the layout, is a `ValueError`. Custom visuals write depth, and have no transform, opacity or blend mode.
 
 ## Tile loading
 
 Bovista uses a **pull** model: each frame it publishes the tiles it wants, sorted by priority, and the application polls that set and pushes data back. There is no loader callback and no hot-path FFI; cancellation is implicit, since keys that leave the wanted set are never re-fetched.
 
-- `image.wanted_keys()` (the same on every tiled visual) returns a list of `(lod, t, z, y, x, priority)` tuples the most urgent first: those of coarse levels, to have something to show soon. `t` is the timepoint. (`priority` is always 0 from Python and JavaScript. It's for loading timepoints ahead, which only Rust can do so far.)
+- `image.wanted_keys()` (the same on every tiled visual) returns a list of `(lod, t, z, y, x, priority)` tuples the most urgent first: those of coarse levels, to have something to show soon. `t` is the timepoint. `priority` is how many timepoints ahead it is.
 - `image.set_chunk_data_u16(lod, t, z, y, x, array)` pushes a tile back. There's one for each kind of data; see below. Pushing one that's loaded replaces it, such as after an edit. One that's larger than its level's `chunk_size` is dropped.
 - `image.set_desired_timepoint(t)` chooses the timepoint to show, from 0. Tiles of others stay cached. Until all of its own are there, coarser ones stand in.
+- `image.set_prefetch(lookahead, t_count)` also asks for the next `lookahead` timepoints, of `t_count` in all, for smooth playback. They come after those of the timepoint that's shown, and only as far as the atlas has room.
 - At most 16 tiles are uploaded per frame (`image.set_max_tiles_per_frame(n)`). If `image.pending_count()` is nonzero after a frame, draw another.
 
 ### Atlas formats

@@ -36,6 +36,16 @@ uv run python examples/slice_renderer/python/remote_ome_zarr.py
 python -m http.server 8000 --directory examples   # then open http://localhost:8000
 ```
 
+The tests of the Python and JavaScript packages need those built first, the latter also Chrome with WebGPU:
+
+```bash
+pytest bovista-py/tests                           # also runs the Python code in this guide
+./build_wasm.sh bovista-wasm/pkg
+node bovista-wasm/tests/run.mjs                   # --software to do without a GPU, as CI does
+```
+
+Rust, Python and JavaScript should be able to do the same. `bovista-py/tests/test_same_api.py` compares them, and checks that the guide mentions everything. If you add something to only one of them, that test fails until you add it to the others, or to its lists of what's different on purpose.
+
 `uv sync` builds the extension again when Rust code or shaders have changed. To put it in another environment, activate that and run `maturin develop --release` in the root.
 
 ### napari-bovista

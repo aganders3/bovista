@@ -336,3 +336,139 @@ fn normalize_plane(plane: Vec4) -> Vec4 {
         plane
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cameras() -> [Camera; 2] {
+        let mut perspective = Camera::new(1.5);
+        perspective.position = Vec3::new(3.0, 2.0, 6.0);
+        perspective.target = Vec3::new(1.0, -1.0, 0.5);
+        let mut orthographic = perspective.clone();
+        orthographic.set_projection_mode(ProjectionMode::Orthographic);
+        orthographic.set_ortho_height(4.0);
+        [perspective, orthographic]
+    }
+
+    /// Where a point is on screen, from -1 to 1, with y up.
+    fn on_screen(camera: &Camera, point: Vec3) -> Vec3 {
+        camera.view_projection_matrix().project_point3(point)
+    }
+
+    fn assert_near(a: Vec3, b: Vec3) {
+        assert!(a.abs_diff_eq(b, 1e-3), "{a} is not {b}");
+    }
+
+    #[test]
+    fn the_target_stays_in_the_center() {
+        for mut camera in cameras() {
+            let changes: [fn(&mut Camera); 4] =
+                [|c| c.orbit(0.7, -0.4), |c| c.zoom(500.0), |c| c.pan(2.0, -3.0), |c| c.mirrored = true];
+            for change in changes {
+                change(&mut camera);
+                assert_near(on_screen(&camera, camera.target).with_z(0.0), Vec3::ZERO);
+            }
+        }
+    }
+
+    #[test]
+    fn x_is_right_and_y_is_up_unless_mirrored() {
+        for mode in [ProjectionMode::Perspective, ProjectionMode::Orthographic] {
+            let mut camera = Camera::new(1.0);
+            camera.set_projection_mode(mode);
+            let point = on_screen(&camera, Vec3::new(0.5, 0.25, 0.0));
+            assert!(point.x > 0.0 && point.y > 0.0);
+            camera.mirrored = true;
+            assert_near(on_screen(&camera, Vec3::new(0.5, 0.25, 0.0)), point * Vec3::new(-1.0, 1.0, 1.0));
+        }
+    }
+
+    #[test]
+    fn an_orthographic_view_is_as_high_as_it_says() {
+        let mut camera = Camera::new(2.0);
+        camera.set_projection_mode(ProjectionMode::Orthographic);
+        camera.set_ortho_height(6.0);
+        assert_near(on_screen(&camera, Vec3::new(6.0, 3.0, 0.0)).with_z(0.0), Vec3::new(1.0, 1.0, 0.0));
+    }
+
+    #[test]
+    fn orbiting_keeps_the_distance_and_stops_at_the_poles() {
+        let [mut camera, _] = cameras();
+        let (target, distance) = (camera.target, camera.position.distance(camera.target));
+        for delta_y in [100.0, -100.0, 0.3] {
+            camera.orbit(1.0, delta_y);
+            assert_eq!(camera.target, target);
+            assert!((camera.position.distance(target) - distance).abs() < 1e-3);
+            assert!(camera.view_matrix().is_finite());
+        }
+    }
+
+    #[test]
+    fn panning_moves_the_view_by_world_units() {
+        let [_, mut camera] = cameras();
+        for mirrored in [false, true] {
+            camera.mirrored = mirrored;
+            let before = on_screen(&camera, Vec3::ZERO);
+            camera.pan(1.5, -1.0); // what's shown goes the other way: half of 4 high, and of 6 wide
+            assert_near(on_screen(&camera, Vec3::ZERO), before + Vec3::new(-0.5, 0.5, 0.0));
+        }
+    }
+
+    #[test]
+    fn zooming_back_undoes_it() {
+        let [perspective, orthographic] = cameras();
+        let mut camera = perspective.clone();
+        camera.zoom(300.0);
+        assert!(camera.position.distance(camera.target) > perspective.position.distance(perspective.target));
+        camera.zoom(-300.0);
+        assert_near(camera.position, perspective.position);
+
+        let mut camera = orthographic.clone();
+        camera.zoom(300.0);
+        assert!(camera.ortho_height > 4.0);
+        assert_eq!(camera.position, orthographic.position);
+        camera.zoom(-1e6);
+        assert!(camera.ortho_height > 0.0);
+    }
+
+    #[test]
+    fn slices_can_be_faced_from_any_side() {
+        for normal in [Vec3::X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::new(1.0, 9.0, 0.5)] {
+            let mut camera = Camera::new(1.0);
+            camera.look_along(Vec3::ONE, normal, 3.0);
+            assert_near(camera.position, Vec3::ONE + normal.normalize() * 3.0);
+            assert!(camera.up.is_normalized() && camera.up.dot(normal).abs() < 1e-3);
+        }
+        let mut camera = Camera::new(1.0);
+        camera.look_along(Vec3::ONE, Vec3::ZERO, 3.0); // no direction, so it stays
+        assert_eq!(camera.target, Vec3::ZERO);
+    }
+
+    #[test]
+    fn views_are_either_perspective_or_orthographic() {
+        let mut camera = Camera::new(1.0);
+        let mut set = |height, fov| camera.set_view([0.0, 0.0, 9.0], [0.0; 3], [0.0, 1.0, 0.0], 1.0, 20.0, height, fov, false, 1.0);
+        assert!(set(None, None).is_err());
+        assert!(set(Some(1.0), Some(45.0)).is_err());
+        assert!(set(None, Some(90.0)).is_ok());
+        assert_eq!(camera.projection_mode(), ProjectionMode::Perspective);
+        // at 90 degrees, what's as high as it's far away is at the edge
+        assert_near(on_screen(&camera, Vec3::new(9.0, -9.0, 0.0)).with_z(0.0), Vec3::new(1.0, -1.0, 0.0));
+    }
+
+    #[test]
+    fn the_frustum_has_what_is_on_screen() {
+        for camera in cameras() {
+            let frustum = camera.frustum_planes();
+            let has = |center: Vec3| frustum.contains_aabb_xy(center - 0.1, center + 0.1);
+            assert!(has(camera.target));
+            let forward = (camera.target - camera.position).normalize();
+            let right = forward.cross(camera.up).normalize();
+            for direction in [right, right.cross(forward)] {
+                assert!(!has(camera.target + direction * 20.0));
+                assert!(!has(camera.target - direction * 20.0));
+            }
+        }
+    }
+}

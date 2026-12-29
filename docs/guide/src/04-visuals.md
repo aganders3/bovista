@@ -61,10 +61,10 @@ Visuals are drawn in the order they were added, with one exception. Translucent 
 | `Labels` | Slice of a label image, with a color for each ID; the same as `Image` otherwise |
 | `Volume` | Ray marching through a volume; same streaming back-end as `Image` |
 | `LabelVolume` | The surfaces of a label image in 3D, with a color for each ID |
-| `Custom` | User-supplied WGSL shader; Bovista provides the camera bind group and depth buffer. In Rust and Python |
+| `Custom` | User-supplied WGSL shader; Bovista provides the camera bind group and depth buffer |
 
 What a `Volume` looks like is a `VolumeRendering`: `Translucent`, `Mip`, `Minip`, `Average` or `Iso`. Each has only the settings that apply to it, and `Volume::set_rendering` switches between them without loading tiles again. The camera can be inside a volume. `Image`, `Labels` and the volume visuals share the virtual texture system; see [Virtual Textures](./virtual-textures.md).
 
 ## Adding a New Visual Type
 
-For a single shader, `Custom` may be enough, from Rust or Python. Otherwise, implement the `Visual` trait in Rust, with a `Base` in your struct. Implement `Styled` too, with a `Style`, if it has a transform, opacity or blend mode. A scene takes shared visuals: `scene.add(share(visual))`, with `share` from `bovista::scene`. A `Renderer` has the device, surface format and camera bind group layout to make its pipeline with. `bovista-core/src/visuals/primitives.rs`, which `Points`, `Lines` and `Custom` share, is the simplest example; `bovista-core/src/visuals/image.rs` shows per-frame GPU updates. All visuals share the camera bind group (`@group(0)`), which `Renderer` sets once per frame before iterating the scene.
+For a single shader, `Custom` may be enough. Otherwise, implement the `Visual` trait in Rust, with a `Base` in your struct. Implement `Styled` too, with a `Style`, if it has a transform, opacity or blend mode. A scene takes shared visuals: `scene.add(share(visual))`, with `share` from `bovista::scene`. A `Renderer` has the device, surface format and camera bind group layout to make its pipeline with. `bovista-core/src/visuals/primitives.rs`, which `Points`, `Lines` and `Custom` share, is the simplest example; `bovista-core/src/visuals/image.rs` shows per-frame GPU updates. All visuals share the camera bind group (`@group(0)`), which `Renderer` sets once per frame before iterating the scene.
