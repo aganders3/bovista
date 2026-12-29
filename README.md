@@ -33,7 +33,7 @@ The idea is simple: **write the core visualization once in Rust, run it anywhere
 | `bovista` (npm) | Web apps | [`bovista-wasm/`](bovista-wasm/) |
 | `bovista` (crates.io) | Rust apps | [`bovista-core/`](bovista-core/) |
 
-None of these are published yet: the first alpha is on its way. Until then, [build it yourself](https://aganders3.github.io/bovista/development.html). The wheels under Releases are older previews, with another API.
+These are alpha releases: expect the API to change. [Getting Started](https://aganders3.github.io/bovista/getting-started.html) shows how to install each.
 
 ## What it can do
 

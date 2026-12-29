@@ -1,6 +1,6 @@
 # Getting Started
 
-> **Not released yet.** The first alpha isn't on PyPI, npm or crates.io so far, so the install commands below don't work until then. Meanwhile, [build it yourself](./development.md). The wheels under Releases on GitHub are older previews, which these pages don't describe.
+These are alpha releases: expect the API to change. This guide describes the `main` branch, which can be ahead of them. To use that, [build it yourself](./development.md).
 
 ## napari in a browser
 
