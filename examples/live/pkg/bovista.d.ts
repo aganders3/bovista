@@ -106,8 +106,10 @@ export class Image {
      * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
      * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
      * apply to each channel. Labels can't be colors.
+     *
+     * This takes the `LevelMetadata` objects: make new ones for another visual.
      */
-    constructor(viewer: Viewer, levels: LevelMetadata[], max_chunks: number, atlas_count?: number | null, atlas_format?: string | null);
+    constructor(viewer: Viewer, levels: LevelMetadata[], max_tiles: number, atlas_count?: number | null, atlas_format?: string | null);
     /**
      * Number of tiles that were pushed but not uploaded yet. If this is
      * nonzero after a frame, draw another one to show more of them.
@@ -156,6 +158,7 @@ export class Image {
     /**
      * Set a colormap LUT (Uint8Array of 1024 bytes: 256 RGBA entries, values 0-255).
      * Pass a zero-length array to reset to grayscale, or to many colors for labels.
+     * Any other length is an error.
      */
     setColormap(rgba: Uint8Array): void;
     /**
@@ -167,7 +170,7 @@ export class Image {
      */
     setDebugMode(enabled: boolean): void;
     /**
-     * Show timepoint `t` (0..=8191), the `t` of `wantedKeys()` and
+     * Show timepoint `t`, the `t` of `wantedKeys()` and
      * `setChunkData*`. Tiles of other timepoints stay cached.
      */
     setDesiredTimepoint(t: number): void;
@@ -203,8 +206,17 @@ export class Image {
      * Set an arbitrary slice plane from a point and normal.
      */
     setSlicePlane(px: number, py: number, pz: number, nx: number, ny: number, nz: number): void;
+    /**
+     * Show the slice at this X.
+     */
     setSliceX(x: number): void;
+    /**
+     * Show the slice at this Y.
+     */
     setSliceY(y: number): void;
+    /**
+     * Show the slice at this Z, in the space of the data (see `voxel_size`).
+     */
     setSliceZ(z: number): void;
     /**
      * Place the visual in the world: a row-major 4x4 matrix taking (x, y, z, 1) in
@@ -246,8 +258,10 @@ export class LabelVolume {
      * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
      * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
      * apply to each channel. Labels can't be colors.
+     *
+     * This takes the `LevelMetadata` objects: make new ones for another visual.
      */
-    constructor(viewer: Viewer, levels: LevelMetadata[], max_chunks: number, atlas_count?: number | null, atlas_format?: string | null);
+    constructor(viewer: Viewer, levels: LevelMetadata[], max_tiles: number, atlas_count?: number | null, atlas_format?: string | null);
     /**
      * Number of tiles that were pushed but not uploaded yet. If this is
      * nonzero after a frame, draw another one to show more of them.
@@ -296,6 +310,7 @@ export class LabelVolume {
     /**
      * Set a colormap LUT (Uint8Array of 1024 bytes: 256 RGBA entries, values 0-255).
      * Pass a zero-length array to reset to grayscale, or to many colors for labels.
+     * Any other length is an error.
      */
     setColormap(rgba: Uint8Array): void;
     /**
@@ -303,7 +318,7 @@ export class LabelVolume {
      */
     setContrast(min: number, max: number): void;
     /**
-     * Show timepoint `t` (0..=8191), the `t` of `wantedKeys()` and
+     * Show timepoint `t`, the `t` of `wantedKeys()` and
      * `setChunkData*`. Tiles of other timepoints stay cached.
      */
     setDesiredTimepoint(t: number): void;
@@ -383,8 +398,10 @@ export class Labels {
      * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
      * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
      * apply to each channel. Labels can't be colors.
+     *
+     * This takes the `LevelMetadata` objects: make new ones for another visual.
      */
-    constructor(viewer: Viewer, levels: LevelMetadata[], max_chunks: number, atlas_count?: number | null, atlas_format?: string | null);
+    constructor(viewer: Viewer, levels: LevelMetadata[], max_tiles: number, atlas_count?: number | null, atlas_format?: string | null);
     /**
      * Number of tiles that were pushed but not uploaded yet. If this is
      * nonzero after a frame, draw another one to show more of them.
@@ -433,6 +450,7 @@ export class Labels {
     /**
      * Set a colormap LUT (Uint8Array of 1024 bytes: 256 RGBA entries, values 0-255).
      * Pass a zero-length array to reset to grayscale, or to many colors for labels.
+     * Any other length is an error.
      */
     setColormap(rgba: Uint8Array): void;
     /**
@@ -444,7 +462,7 @@ export class Labels {
      */
     setDebugMode(enabled: boolean): void;
     /**
-     * Show timepoint `t` (0..=8191), the `t` of `wantedKeys()` and
+     * Show timepoint `t`, the `t` of `wantedKeys()` and
      * `setChunkData*`. Tiles of other timepoints stay cached.
      */
     setDesiredTimepoint(t: number): void;
@@ -489,8 +507,17 @@ export class Labels {
      * Set an arbitrary slice plane from a point and normal.
      */
     setSlicePlane(px: number, py: number, pz: number, nx: number, ny: number, nz: number): void;
+    /**
+     * Show the slice at this X.
+     */
     setSliceX(x: number): void;
+    /**
+     * Show the slice at this Y.
+     */
     setSliceY(y: number): void;
+    /**
+     * Show the slice at this Z, in the space of the data (see `voxel_size`).
+     */
     setSliceZ(z: number): void;
     /**
      * Place the visual in the world: a row-major 4x4 matrix taking (x, y, z, 1) in
@@ -518,23 +545,27 @@ export class LevelMetadata {
      *
      * ```js
      * new LevelMetadata(
-     *   [1024, 1024, 1024],   // volume_shape: voxel counts along z, y, x
-     *   [64, 64, 64],         // chunk_shape:  tile voxel counts
+     *   [1024, 1024, 1024],   // volume_size:  voxel counts along z, y, x
+     *   [64, 64, 64],         // chunk_size:   tile voxel counts
      *   [1.0, 1.0, 1.0],      // voxel_size:   world-space units per voxel
      *   1.0,                  // scale_factor: relative to LOD 0
      *   [0.0, 0.0, 0.0],      // translation:  world-space origin offset
      * );
      * ```
      */
-    constructor(volume_shape: Uint32Array, chunk_shape: Uint32Array, voxel_size: Float32Array, scale_factor: number, translation: Float32Array);
+    constructor(volume_size: Uint32Array, chunk_size: Uint32Array, voxel_size: Float32Array, scale_factor: number, translation: Float32Array);
     /**
      * Chunk shape as `[z, y, x]` voxel counts.
      */
     readonly chunk_size: Uint32Array;
     /**
-     * Get scale factor
+     * How much larger its voxels are than those of the finest level.
      */
     readonly scale_factor: number;
+    /**
+     * Where the first voxel starts, as `[z, y, x]` in world-space units.
+     */
+    readonly translation: Float32Array;
     /**
      * Volume shape as `[z, y, x]` voxel counts.
      */
@@ -837,9 +868,21 @@ export class Viewer {
      * away from `(cx, cy, cz)` along the slice normal `(nx, ny, nz)`.
      */
     alignCameraToSlice(cx: number, cy: number, cz: number, nx: number, ny: number, nz: number, distance: number): void;
+    /**
+     * Remove all visuals. They keep the tiles they have, and can be added again.
+     */
     clearScene(): void;
+    /**
+     * From the camera to its target.
+     */
     getCameraDistance(): number;
+    /**
+     * How much of the world an orthographic view shows from top to bottom.
+     */
     getCameraOrthoHeight(): number;
+    /**
+     * Perspective or orthographic.
+     */
     getCameraProjectionMode(): ProjectionMode;
     /**
      * Create a new viewer from a canvas element ID
@@ -847,14 +890,20 @@ export class Viewer {
      * This will initialize WebGPU and set up the render context
      */
     static new(canvas_id: string): Promise<Viewer>;
+    /**
+     * Turn around the target: `delta_x` about the world's Y axis, and `delta_y` up or down, in radians.
+     */
     orbitCamera(delta_x: number, delta_y: number): void;
+    /**
+     * Move the camera and its target sideways, in world units.
+     */
     panCamera(delta_x: number, delta_y: number): void;
     /**
      * Render a single frame
      */
     renderFrame(): void;
     /**
-     * Resize the viewer when canvas dimensions change
+     * Resize the viewer when canvas dimensions change. Does nothing if either is 0.
      */
     resize(width: number, height: number): void;
     /**
@@ -871,13 +920,38 @@ export class Viewer {
      * height, by default that of the canvas.
      */
     setCamera(position: Float32Array, target: Float32Array, up: Float32Array, near: number, far: number, ortho_height: number | null | undefined, fov_y: number | null | undefined, mirrored: boolean, aspect_ratio?: number | null): void;
+    /**
+     * Only what's between these distances from the camera is drawn. They start as 0.1 and 100.
+     */
     setCameraClipPlanes(near: number, far: number): void;
+    /**
+     * How much of the world an orthographic view shows from top to bottom.
+     */
     setCameraOrthoHeight(height: number): void;
+    /**
+     * Where the camera is. It starts at (0, 0, 5).
+     */
     setCameraPosition(x: number, y: number, z: number): void;
+    /**
+     * Perspective, which it starts with, or orthographic, which has a size of its own: the ortho height.
+     */
     setCameraProjectionMode(mode: ProjectionMode): void;
+    /**
+     * The point that the camera looks at, and turns around. It starts at the origin.
+     */
     setCameraTarget(x: number, y: number, z: number): void;
+    /**
+     * The direction that's up in the picture. It starts as +Y.
+     */
     setCameraUp(x: number, y: number, z: number): void;
+    /**
+     * How many visuals there are, counting each viewport of one.
+     */
     visualCount(): number;
+    /**
+     * Zoom in if `delta` is negative, or out: the distance to the target, or the ortho height,
+     * becomes 1.001 to the power of `delta` times what it was.
+     */
     zoomCamera(delta: number): void;
 }
 
@@ -908,8 +982,10 @@ export class Volume {
      * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
      * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
      * apply to each channel. Labels can't be colors.
+     *
+     * This takes the `LevelMetadata` objects: make new ones for another visual.
      */
-    constructor(viewer: Viewer, levels: LevelMetadata[], max_chunks: number, atlas_count?: number | null, atlas_format?: string | null);
+    constructor(viewer: Viewer, levels: LevelMetadata[], max_tiles: number, atlas_count?: number | null, atlas_format?: string | null);
     /**
      * Number of tiles that were pushed but not uploaded yet. If this is
      * nonzero after a frame, draw another one to show more of them.
@@ -958,6 +1034,7 @@ export class Volume {
     /**
      * Set a colormap LUT (Uint8Array of 1024 bytes: 256 RGBA entries, values 0-255).
      * Pass a zero-length array to reset to grayscale, or to many colors for labels.
+     * Any other length is an error.
      */
     setColormap(rgba: Uint8Array): void;
     /**
@@ -965,7 +1042,7 @@ export class Volume {
      */
     setContrast(min: number, max: number): void;
     /**
-     * Show timepoint `t` (0..=8191), the `t` of `wantedKeys()` and
+     * Show timepoint `t`, the `t` of `wantedKeys()` and
      * `setChunkData*`. Tiles of other timepoints stay cached.
      */
     setDesiredTimepoint(t: number): void;
@@ -1112,6 +1189,7 @@ export interface InitOutput {
     readonly jslevelmetadata_chunk_size: (a: number) => [number, number];
     readonly jslevelmetadata_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];
     readonly jslevelmetadata_scale_factor: (a: number) => number;
+    readonly jslevelmetadata_translation: (a: number) => [number, number];
     readonly jslevelmetadata_volume_size: (a: number) => [number, number];
     readonly jslevelmetadata_voxel_size: (a: number) => [number, number];
     readonly jslines_addTo: (a: number, b: number, c: number, d: number) => [number, number, number];

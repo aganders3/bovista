@@ -96,6 +96,7 @@ export const jslabelvolume_wantedKeys: (a: number) => [number, number];
 export const jslevelmetadata_chunk_size: (a: number) => [number, number];
 export const jslevelmetadata_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];
 export const jslevelmetadata_scale_factor: (a: number) => number;
+export const jslevelmetadata_translation: (a: number) => [number, number];
 export const jslevelmetadata_volume_size: (a: number) => [number, number];
 export const jslevelmetadata_voxel_size: (a: number) => [number, number];
 export const jslines_addTo: (a: number, b: number, c: number, d: number) => [number, number, number];

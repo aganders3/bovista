@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-4d4f41fe.js";
+            window.path_to_searchindex_js = "searchindex-0976201f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -179,32 +179,44 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="sharing-and-remote-computers"><a class="header" href="#sharing-and-remote-computers">Sharing and Remote Computers</a></h1>
-<p><a href="./napari.html">The page</a> normally only opens on the computer that napari runs on. There are ways to open it elsewhere, and a link for others to only watch.</p>
-<p>Browsers only draw on pages from <code>https</code> or <code>localhost</code>. That’s why <code>http://</code> and your computer’s address won’t do.</p>
+<p><a href="./napari.html">The page</a> only opens on the computer that napari runs on. To open it elsewhere, use a tunnel. There’s also a link for others to only watch.</p>
 <div class="table-wrapper">
 <table>
 <thead>
 <tr><th>To open it</th><th>Use</th><th>Needs</th></tr>
 </thead>
 <tbody>
-<tr><td>In the same network</td><td><code>--share network</code></td><td>Accepting a warning, once per browser</td></tr>
-<tr><td>On your own devices anywhere, or your team’s</td><td><code>--share tailscale</code></td><td><a href="https://tailscale.com">Tailscale</a> on both</td></tr>
-<tr><td>From a server or cluster</td><td>an SSH tunnel</td><td>SSH access</td></tr>
-<tr><td>Anywhere</td><td>a tunnel of your own</td><td>An account with a service, mostly</td></tr>
+<tr><td>From a server or cluster</td><td><a href="#from-a-server-or-a-cluster">an SSH tunnel</a></td><td>SSH access</td></tr>
+<tr><td>On your own devices, or your team’s</td><td><a href="#with-tailscale"><code>tailscale serve</code></a></td><td><a href="https://tailscale.com">Tailscale</a> on both</td></tr>
+<tr><td>Anywhere</td><td><a href="#on-the-internet">a public tunnel</a></td><td>An account with a service, mostly</td></tr>
 </tbody>
 </table>
 </div>
-<p>In napari’s window, the first two are in the plugin’s panel, where <em>Copy link</em> copies the link for others. From Python, use <code>server.share('network')</code> or <code>server.share('tailscale')</code>.</p>
-<p><strong>Sharing hands over the controls.</strong> Whoever has the link can change the viewer, and with a console, run anything on your computer. To only show something, give out the view-only link. The links are new each time, and stop working when you stop sharing.</p>
+<p>Tunnels run on napari’s computer and connect to <code>localhost</code> there, so napari needs no other settings. Your computer’s own address, such as <code>http://192.168.1.2:8765</code>, won’t do: browsers only draw on pages from <code>https</code> or <code>localhost</code>.</p>
+<p><strong>The link hands over the controls.</strong> Whoever has it can change the viewer, and with a console, run anything on your computer. To only show something, give out the view-only link. The links are new each time napari’s page starts, unless you give <code>serve</code> a <code>token</code>, and work until it stops. To cut others off before that, end the tunnel.</p>
 <h2 id="for-others-to-only-watch"><a class="header" href="#for-others-to-only-watch">For others to only watch</a></h2>
-<p>Use <em>Copy view-only link</em> in the panel, <code>server.view_url</code>, or the link that <code>--share</code> prints for it. Up to 20 pages can watch at once.</p>
+<p>Use <em>Copy view-only link</em> in the panel, <code>server.view_url</code>, or the link that <code>python -m napari_bovista.web</code> prints for it. Up to 20 pages can watch at once.</p>
 <img src="./images/napari-phone.jpg" alt="A phone that follows the presenter" width="260">
-<p>Each follows your view until someone moves it there. Then that page has a camera of its own, which doesn’t affect yours. <em>Follow the presenter</em> brings yours back. Sliders, 2D or 3D, layers and colors are always yours, because napari loads one slice for everyone. The server refuses anything else from those pages.</p>
+<p>Each follows your view until someone moves it there. Then that page has a camera of its own, which doesn’t affect yours. <em>Follow the presenter</em> brings yours back, and so does switching between 2D and 3D, turning on the grid, or changing the order of axes. Sliders, 2D or 3D, layers and colors are always yours, because napari loads one slice for everyone. The server refuses anything else from those pages.</p>
 <p>Each page that draws loads its own chunks of multiscale layers. If the data is far away, more people watching means more to download.</p>
-<h2 id="in-the-local-network"><a class="header" href="#in-the-local-network">In the local network</a></h2>
-<p><code>--share network</code> opens an <code>https</code> address. Its certificate is made on your computer, so each browser warns about it the first time.</p>
 <h2 id="with-tailscale"><a class="header" href="#with-tailscale">With Tailscale</a></h2>
-<p><code>--share tailscale</code> runs <a href="https://tailscale.com/kb/1312/serve"><code>tailscale serve</code></a>, which opens the page to your tailnet with a certificate that browsers trust. Tailscale has to be installed and connected, with HTTPS certificates turned on for the tailnet. The first time a computer shares this way can take a minute, or need a reload, as its certificate is made then.</p>
+<p>Tailscale can open the page to your tailnet, with a certificate that browsers trust. While napari runs, run this with the port that’s in its link:</p>
+<pre><code class="language-bash">tailscale serve 8765
+</code></pre>
+<p>It prints an address like <code>https://&lt;computer&gt;.&lt;tailnet&gt;.ts.net</code>. Put that in place of <code>http://127.0.0.1:8765</code> in napari’s link:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th></th></tr>
+</thead>
+<tbody>
+<tr><td>To control the viewer</td><td><code>https://&lt;computer&gt;.&lt;tailnet&gt;.ts.net/?token=...</code></td></tr>
+<tr><td>To only watch</td><td><code>https://&lt;computer&gt;.&lt;tailnet&gt;.ts.net/view/?token=...</code></td></tr>
+</tbody>
+</table>
+</div>
+<p><code>python -m napari_bovista.web</code> prints both links. From Python, they’re <code>server.url</code> and <code>server.view_url</code>, and the panel has a button to copy each. The panel’s port is another each time.</p>
+<p>Press Ctrl+C to end <code>tailscale serve</code>; it doesn’t end with napari. The tailnet needs <a href="https://tailscale.com/kb/1153/enabling-https">HTTPS certificates</a> turned on. The first time can take a minute, as the certificate is made then. See <a href="https://tailscale.com/kb/1312/serve">Tailscale’s docs</a> for more.</p>
 <h2 id="from-a-server-or-a-cluster"><a class="header" href="#from-a-server-or-a-cluster">From a server or a cluster</a></h2>
 <p>If the data is on a computer with a GPU, such as a cluster node, run napari there and let it draw:</p>
 <pre><code class="language-bash">python -m napari_bovista.web --render server --no-browser [files...]     # there
@@ -212,12 +224,12 @@ ssh -N -L 8765:localhost:8765 -J &lt;login node&gt; &lt;compute node&gt;        
 </code></pre>
 <p>Then open the address that the first command printed. Started over SSH, or in a job of Slurm, LSF or PBS, it also prints the <code>ssh</code> command to use.</p>
 <h2 id="on-the-internet"><a class="header" href="#on-the-internet">On the internet</a></h2>
-<p>napari doesn’t do this itself, but a tunnel of your own can. For example, one of these, with the port that was printed:</p>
+<p>A public tunnel opens the page to anyone with a link. Use one of these, for example, with the port that was printed:</p>
 <pre><code class="language-bash">tailscale funnel 8765
 ngrok http 8765
 cloudflared tunnel --url http://localhost:8765
 </code></pre>
-<p>Then give out the view-only link, with <code>http://127.0.0.1:8765</code> replaced by the tunnel’s address: <code>https://&lt;address&gt;/view/?token=...</code>. The tunnel has to pass on the public host name (the <code>Host</code> header), or the page loads but can’t connect.</p>
+<p>Then give out the view-only link with the tunnel’s address, <a href="#with-tailscale">as with Tailscale</a>. The tunnel has to pass on the public host name (the <code>Host</code> header), or the page loads but can’t connect.</p>
 <p>The page with the controls is then on the internet too, with only its token to protect it. So keep that link to yourself, and don’t use <code>--console</code>. Check that you’re allowed to share the data, and to open a tunnel from the computer it’s on.</p>
 
                     </main>

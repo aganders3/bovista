@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-4d4f41fe.js";
+            window.path_to_searchindex_js = "searchindex-0976201f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -226,7 +226,7 @@
 <p>The renderer never calls your code. Nothing has to be cancelled either: tiles that aren’t needed anymore are no longer in the list. It works the same in JavaScript, with <code>wantedKeys()</code> and <code>setChunkDataU16()</code>.</p>
 <p>Tiles have a time point (<code>t</code>) and three spatial axes. Each visual shows one channel, or RGB(A) colors. For more channels, add a visual for each and blend them with <code>Additive</code>.</p>
 <h3 id="only-whats-visible-is-on-the-gpu"><a class="header" href="#only-whats-visible-is-on-the-gpu">Only what’s visible is on the GPU</a></h3>
-<p>Tiles go in a fixed-size texture, the <strong>atlas</strong>. A small <strong>page table</strong> says where each one is, or which coarser tile to use instead. So a volume is one draw call, and can have trillions of voxels, if the data has a proper multiscale pyramid. See <a href="#limits">Virtual Textures</a>.</p>
+<p>Tiles go in a fixed-size texture, the <strong>atlas</strong>. A small <strong>page table</strong> says where each one is, or which coarser tile to use instead. So a volume is one or two draw calls, however many tiles it has, and can have trillions of voxels, if the data has a proper multiscale pyramid. See <a href="#limits">Virtual Textures</a>.</p>
 <h2 id="status"><a class="header" href="#status">Status</a></h2>
 <p>Bovista is an early, experimental project. Expect the APIs to change. It was built largely with AI coding tools, which the <a href="https://github.com/aganders3/bovista#a-note-on-project-goals-and-ai-usage">README</a> says more about.</p>
 <div style="break-before: page; page-break-before: always;"></div>
@@ -306,6 +306,12 @@ viewer.renderFrame();
 
 </div>
 
+<h2 id="more"><a class="header" href="#more">More</a></h2>
+<ul>
+<li><a href="https://github.com/aganders3/bovista/tree/main/examples/labels_viewer"><code>labels_viewer</code></a>, in Python: label images as slices and as surfaces</li>
+<li><a href="https://github.com/aganders3/bovista/tree/main/examples/remote_volume_renderer"><code>remote_volume_renderer</code></a>, in Rust: draws without a window, and streams the frames to a browser as video</li>
+</ul>
+<p>The <a href="https://github.com/aganders3/bovista/tree/main/examples">examples’ README</a> has how to run all of them, their options, and the datasets.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="napari-in-a-browser-1"><a class="header" href="#napari-in-a-browser-1">napari in a Browser</a></h1>
 <p><code>napari-bovista</code> shows <a href="https://napari.org">napari</a> in a web page. napari runs in Python as always: it holds the layers and loads the data. The page has its controls, and draws with bovista.</p>
@@ -330,10 +336,9 @@ viewer.renderFrame();
 </thead>
 <tbody>
 <tr><td><code>files</code></td><td>What to open: anything that napari and its plugins read. Without any, a sample</td></tr>
-<tr><td><code>--port</code></td><td>8765 if not given</td></tr>
+<tr><td><code>--port</code></td><td>8765 if not given. If that’s in use, choose another, or 0 for any</td></tr>
 <tr><td><code>--render</code></td><td>What draws: <code>browser</code> (the default) or <code>server</code>. See <a href="#drawing-on-the-server">below</a></td></tr>
 <tr><td><code>--console</code></td><td>Have a <a href="#python-in-the-page">Python console</a> in the page</td></tr>
-<tr><td><code>--share</code></td><td>Let others open it: <code>network</code> or <code>tailscale</code>. See <a href="#sharing-and-remote-computers">Sharing</a></td></tr>
 <tr><td><code>--no-browser</code></td><td>Only print the address</td></tr>
 </tbody>
 </table>
@@ -342,21 +347,36 @@ viewer.renderFrame();
 <p>A script that makes a <code>napari.Viewer</code> works too, from a file or a URL. This is <a href="https://github.com/napari/napari/blob/main/examples/everything.py">everything.py</a> from napari’s gallery:</p>
 <pre><code class="language-bash">python -m napari_bovista.web https://github.com/napari/napari/blob/main/examples/everything.py
 </code></pre>
-<p>It runs on your computer, as you, so only use scripts you trust. There’s no window, so scripts that add widgets to it fail.</p>
+<p>It runs on your computer, as you, so only use scripts you trust. It has to be the only file, and its name has to end in <code>.py</code>. If it makes several viewers, the first is shown. There’s no window, so scripts that add widgets to it fail.</p>
 <h2 id="from-python"><a class="header" href="#from-python">From Python</a></h2>
 <pre><code class="language-python">from napari_bovista.web import serve
 
 server = serve(viewer)  # open server.url
 </code></pre>
 <p><code>viewer</code> can be a <code>napari.Viewer</code>, which keeps its window, or a <code>napari.components.ViewerModel</code>, which has none. The program has to run Qt’s event loop, for which <code>QT_QPA_PLATFORM=offscreen</code> will do. <code>server.close()</code> stops it.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th><code>serve(viewer, ...)</code></th><th></th></tr>
+</thead>
+<tbody>
+<tr><td><code>port=8765</code></td><td>0 for any that’s free</td></tr>
+<tr><td><code>address='127.0.0.1'</code></td><td>Where to listen. <a href="#sharing-and-remote-computers">Tunnels</a> work with that one. Another, such as <code>'0.0.0.0'</code> in a container, needs something with <code>https</code> in front of it</td></tr>
+<tr><td><code>render='browser'</code></td><td>or <code>'server'</code></td></tr>
+<tr><td><code>token=None</code></td><td>For the address; a new one each time if not given</td></tr>
+<tr><td><code>console=False</code></td><td>See <a href="#python-in-the-page">below</a></td></tr>
+</tbody>
+</table>
+</div>
+<p><code>server.view_url</code> is the address for others to only watch. To open either on <a href="#sharing-and-remote-computers">other computers</a>, use a tunnel.</p>
 <h2 id="whats-in-the-page"><a class="header" href="#whats-in-the-page">What’s in the page</a></h2>
 <p>The page has the layer list, the tools and settings of every layer type, sliders with playback, grid mode, overlays, and napari’s shortcuts. On a phone, the settings are below the picture, and the button at the top left hides them.</p>
-<p>It leaves out opening and saving files, processing layers, and anything from other plugins: do those in Python, or in napari’s window. Browsers keep some shortcuts for themselves, such as Cmd+T.</p>
+<p>It leaves out opening and saving files, processing layers, and anything from other plugins: do those in Python, or in napari’s window. Browsers keep some shortcuts for themselves, such as Cmd+T. Playback makes 10 steps a second and starts again at the end, whatever napari’s settings.</p>
 <p>One page at a time has the controls. If you open the link again, that page takes over. Others can <a href="#for-others-to-only-watch">watch</a>.</p>
 <h2 id="python-in-the-page"><a class="header" href="#python-in-the-page">Python in the page</a></h2>
 <p>With <code>--console</code>, or <code>serve(viewer, console=True)</code>, the page has a Python console with <code>viewer</code> in it. It’s IPython, so completion, <code>?</code>, <code>%</code> commands and plots work. The page also gets a box for the URL of a script, whose viewer then replaces the one shown.</p>
 <p>It’s off by default, because <strong>whoever has the address can then run anything on your computer, as you</strong>.</p>
-<p>Code runs in the viewer’s thread. Nothing else happens until it’s done, but you can stop it, from the page or with Ctrl+C in the terminal. Without a window, <code>viewer</code> is a <code>ViewerModel</code>, so it has no <code>window</code> or <code>screenshot</code>. A program that already runs in IPython or Jupyter can’t have the console in the page too.</p>
+<p>Code runs in the viewer’s thread. Nothing else happens until it’s done, but you can stop it, from the page or with Ctrl+C in the terminal. Without a window, <code>viewer</code> is a <code>ViewerModel</code>, so it has no <code>window</code> or <code>screenshot</code>. <code>input()</code> doesn’t work, and each cell keeps about a million characters of output. A program that already runs in IPython or Jupyter can’t have the console in the page too.</p>
 <h2 id="drawing-on-the-server"><a class="header" href="#drawing-on-the-server">Drawing on the server</a></h2>
 <p>Either the browser draws, or the computer that napari runs on does, and sends video:</p>
 <div class="table-wrapper">
@@ -367,7 +387,7 @@ server = serve(viewer)  # open server.url
 <tbody>
 <tr><td>Draws with</td><td>the browser’s GPU</td><td>the GPU where napari runs</td></tr>
 <tr><td>Sends</td><td>the chunks in view, once</td><td>video, whenever the picture changes</td></tr>
-<tr><td>Browser needs</td><td>WebGPU</td><td>WebCodecs</td></tr>
+<tr><td>Browser needs</td><td>WebGPU</td><td>WebCodecs. Both need <code>https</code> or <code>localhost</code></td></tr>
 <tr><td>Suits</td><td>small data</td><td>large data, slow connections, weak laptops</td></tr>
 </tbody>
 </table>
@@ -377,39 +397,51 @@ server = serve(viewer)  # open server.url
 <h2 id="security"><a class="header" href="#security">Security</a></h2>
 <ul>
 <li>The address has a random token, like Jupyter’s, and nothing works without it. Treat the link like a password.</li>
-<li>The server only listens to your own computer, unless you share it.</li>
+<li>The server only listens to your own computer, unless you give <code>serve</code> another <code>address</code>. A tunnel opens it to whoever can reach that.</li>
 <li>Whoever has the link can change the viewer. With <code>--console</code>, they can run any code.</li>
 <li>The view-only link is a different one, and can’t do either.</li>
 <li>If the browser draws, it gets the image data, which someone could keep. With <code>--render server</code>, those who only watch just get video.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="sharing-and-remote-computers"><a class="header" href="#sharing-and-remote-computers">Sharing and Remote Computers</a></h1>
-<p><a href="#napari-in-a-browser-1">The page</a> normally only opens on the computer that napari runs on. There are ways to open it elsewhere, and a link for others to only watch.</p>
-<p>Browsers only draw on pages from <code>https</code> or <code>localhost</code>. That’s why <code>http://</code> and your computer’s address won’t do.</p>
+<p><a href="#napari-in-a-browser-1">The page</a> only opens on the computer that napari runs on. To open it elsewhere, use a tunnel. There’s also a link for others to only watch.</p>
 <div class="table-wrapper">
 <table>
 <thead>
 <tr><th>To open it</th><th>Use</th><th>Needs</th></tr>
 </thead>
 <tbody>
-<tr><td>In the same network</td><td><code>--share network</code></td><td>Accepting a warning, once per browser</td></tr>
-<tr><td>On your own devices anywhere, or your team’s</td><td><code>--share tailscale</code></td><td><a href="https://tailscale.com">Tailscale</a> on both</td></tr>
-<tr><td>From a server or cluster</td><td>an SSH tunnel</td><td>SSH access</td></tr>
-<tr><td>Anywhere</td><td>a tunnel of your own</td><td>An account with a service, mostly</td></tr>
+<tr><td>From a server or cluster</td><td><a href="#from-a-server-or-a-cluster">an SSH tunnel</a></td><td>SSH access</td></tr>
+<tr><td>On your own devices, or your team’s</td><td><a href="#with-tailscale"><code>tailscale serve</code></a></td><td><a href="https://tailscale.com">Tailscale</a> on both</td></tr>
+<tr><td>Anywhere</td><td><a href="#on-the-internet">a public tunnel</a></td><td>An account with a service, mostly</td></tr>
 </tbody>
 </table>
 </div>
-<p>In napari’s window, the first two are in the plugin’s panel, where <em>Copy link</em> copies the link for others. From Python, use <code>server.share('network')</code> or <code>server.share('tailscale')</code>.</p>
-<p><strong>Sharing hands over the controls.</strong> Whoever has the link can change the viewer, and with a console, run anything on your computer. To only show something, give out the view-only link. The links are new each time, and stop working when you stop sharing.</p>
+<p>Tunnels run on napari’s computer and connect to <code>localhost</code> there, so napari needs no other settings. Your computer’s own address, such as <code>http://192.168.1.2:8765</code>, won’t do: browsers only draw on pages from <code>https</code> or <code>localhost</code>.</p>
+<p><strong>The link hands over the controls.</strong> Whoever has it can change the viewer, and with a console, run anything on your computer. To only show something, give out the view-only link. The links are new each time napari’s page starts, unless you give <code>serve</code> a <code>token</code>, and work until it stops. To cut others off before that, end the tunnel.</p>
 <h2 id="for-others-to-only-watch"><a class="header" href="#for-others-to-only-watch">For others to only watch</a></h2>
-<p>Use <em>Copy view-only link</em> in the panel, <code>server.view_url</code>, or the link that <code>--share</code> prints for it. Up to 20 pages can watch at once.</p>
+<p>Use <em>Copy view-only link</em> in the panel, <code>server.view_url</code>, or the link that <code>python -m napari_bovista.web</code> prints for it. Up to 20 pages can watch at once.</p>
 <img src="images/napari-phone.jpg" alt="A phone that follows the presenter" width="260">
-<p>Each follows your view until someone moves it there. Then that page has a camera of its own, which doesn’t affect yours. <em>Follow the presenter</em> brings yours back. Sliders, 2D or 3D, layers and colors are always yours, because napari loads one slice for everyone. The server refuses anything else from those pages.</p>
+<p>Each follows your view until someone moves it there. Then that page has a camera of its own, which doesn’t affect yours. <em>Follow the presenter</em> brings yours back, and so does switching between 2D and 3D, turning on the grid, or changing the order of axes. Sliders, 2D or 3D, layers and colors are always yours, because napari loads one slice for everyone. The server refuses anything else from those pages.</p>
 <p>Each page that draws loads its own chunks of multiscale layers. If the data is far away, more people watching means more to download.</p>
-<h2 id="in-the-local-network"><a class="header" href="#in-the-local-network">In the local network</a></h2>
-<p><code>--share network</code> opens an <code>https</code> address. Its certificate is made on your computer, so each browser warns about it the first time.</p>
 <h2 id="with-tailscale"><a class="header" href="#with-tailscale">With Tailscale</a></h2>
-<p><code>--share tailscale</code> runs <a href="https://tailscale.com/kb/1312/serve"><code>tailscale serve</code></a>, which opens the page to your tailnet with a certificate that browsers trust. Tailscale has to be installed and connected, with HTTPS certificates turned on for the tailnet. The first time a computer shares this way can take a minute, or need a reload, as its certificate is made then.</p>
+<p>Tailscale can open the page to your tailnet, with a certificate that browsers trust. While napari runs, run this with the port that’s in its link:</p>
+<pre><code class="language-bash">tailscale serve 8765
+</code></pre>
+<p>It prints an address like <code>https://&lt;computer&gt;.&lt;tailnet&gt;.ts.net</code>. Put that in place of <code>http://127.0.0.1:8765</code> in napari’s link:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th></th></tr>
+</thead>
+<tbody>
+<tr><td>To control the viewer</td><td><code>https://&lt;computer&gt;.&lt;tailnet&gt;.ts.net/?token=...</code></td></tr>
+<tr><td>To only watch</td><td><code>https://&lt;computer&gt;.&lt;tailnet&gt;.ts.net/view/?token=...</code></td></tr>
+</tbody>
+</table>
+</div>
+<p><code>python -m napari_bovista.web</code> prints both links. From Python, they’re <code>server.url</code> and <code>server.view_url</code>, and the panel has a button to copy each. The panel’s port is another each time.</p>
+<p>Press Ctrl+C to end <code>tailscale serve</code>; it doesn’t end with napari. The tailnet needs <a href="https://tailscale.com/kb/1153/enabling-https">HTTPS certificates</a> turned on. The first time can take a minute, as the certificate is made then. See <a href="https://tailscale.com/kb/1312/serve">Tailscale’s docs</a> for more.</p>
 <h2 id="from-a-server-or-a-cluster"><a class="header" href="#from-a-server-or-a-cluster">From a server or a cluster</a></h2>
 <p>If the data is on a computer with a GPU, such as a cluster node, run napari there and let it draw:</p>
 <pre><code class="language-bash">python -m napari_bovista.web --render server --no-browser [files...]     # there
@@ -417,12 +449,12 @@ ssh -N -L 8765:localhost:8765 -J &lt;login node&gt; &lt;compute node&gt;        
 </code></pre>
 <p>Then open the address that the first command printed. Started over SSH, or in a job of Slurm, LSF or PBS, it also prints the <code>ssh</code> command to use.</p>
 <h2 id="on-the-internet"><a class="header" href="#on-the-internet">On the internet</a></h2>
-<p>napari doesn’t do this itself, but a tunnel of your own can. For example, one of these, with the port that was printed:</p>
+<p>A public tunnel opens the page to anyone with a link. Use one of these, for example, with the port that was printed:</p>
 <pre><code class="language-bash">tailscale funnel 8765
 ngrok http 8765
 cloudflared tunnel --url http://localhost:8765
 </code></pre>
-<p>Then give out the view-only link, with <code>http://127.0.0.1:8765</code> replaced by the tunnel’s address: <code>https://&lt;address&gt;/view/?token=...</code>. The tunnel has to pass on the public host name (the <code>Host</code> header), or the page loads but can’t connect.</p>
+<p>Then give out the view-only link with the tunnel’s address, <a href="#with-tailscale">as with Tailscale</a>. The tunnel has to pass on the public host name (the <code>Host</code> header), or the page loads but can’t connect.</p>
 <p>The page with the controls is then on the internet too, with only its token to protect it. So keep that link to yourself, and don’t use <code>--console</code>. Check that you’re allowed to share the data, and to open a tunnel from the computer it’s on.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="as-naparis-renderer"><a class="header" href="#as-naparis-renderer">As napari’s Renderer</a></h1>
@@ -435,7 +467,7 @@ cloudflared tunnel --url http://localhost:8765
 napari_bovista.install()
 viewer = napari.Viewer()
 </code></pre>
-<p>It works with napari 0.10.0 and later. napari has no setting for this yet, so <code>install()</code> replaces its canvas while it runs, without changing any files. Once napari has one, this will use it.</p>
+<p>It works with napari 0.10.0 and later. napari has no setting for this yet, so <code>install()</code> replaces its canvas while it runs, without changing any files. <code>uninstall()</code> puts vispy back, for viewers made after it. Once napari has one, this will use it.</p>
 <h2 id="what-it-supports"><a class="header" href="#what-it-supports">What it supports</a></h2>
 <div class="table-wrapper">
 <table>
@@ -470,6 +502,9 @@ layer.blending = 'translucent'
 <li>Those two and <code>average</code> show what’s inside the volume at its depth, if the layer’s blending is <code>translucent</code>. So does a <code>mip</code> or <code>attenuated_mip</code> with a see-through colormap. Images start out as <code>translucent_no_depth</code>, which draws layers strictly in order.</li>
 <li>Only the depth of the nearest object counts. What’s seen through a see-through one isn’t covered by the volume between the two.</li>
 <li>Attenuated MIP is approximate.</li>
+<li>Plane depiction shows a single slice, whatever the plane’s thickness.</li>
+<li>Labels have one rendering in 3D.</li>
+<li>Each image or labels layer uses up to 1 GiB of GPU memory. What needs more is drawn at a coarser level.</li>
 <li>The handles of selected shapes are square, and the coordinate grid only has lines at the labels.</li>
 <li><code>viewer.screenshot(canvas_only=False)</code> leaves the canvas blank on macOS and Windows, unless <code>NAPARI_BOVISTA_PRESENT=bitmap</code> is set.</li>
 </ul>
@@ -480,11 +515,12 @@ it’s missing for the current view, and the layer’s adapter supplies them:</p
 <ul>
 <li><strong>Single-scale layers</strong>: napari loads the slice as always (also
 asynchronously), and the adapter cuts it into chunks.</li>
-<li><strong>Multiscale layers</strong>: chunks are read one at a time through napari’s own
-slicing code, in worker threads. Each part of the view gets the level it
+<li><strong>Multiscale layers</strong>: chunks are read through napari’s own slicing code, in
+up to 8 worker threads. Each part of the view gets the level it
 needs, in 2D and 3D, with coarser data showing until finer data arrives.
 Recently viewed slices stay on the GPU. If what’s stored are larger pieces than
-bovista’s chunks, each is read once for all the chunks in it.</li>
+bovista’s chunks, each is read once for all the chunks in it. A chunk that
+fails to load gives a warning, and is tried again once you come back to its slice.</li>
 </ul>
 <div class="table-wrapper">
 <table>
@@ -496,9 +532,11 @@ bovista’s chunks, each is read once for all the chunks in it.</li>
 <tr><td><code>layers/</code></td><td>Adapters from layer models to bovista visuals</td></tr>
 <tr><td><code>overlays/</code></td><td>Adapters from overlay models to bovista visuals</td></tr>
 <tr><td><code>visuals.py</code>, <code>text.py</code></td><td>Lines, markers, triangles and text for both kinds of adapters</td></tr>
-<tr><td><code>canvas.py</code></td><td>What napari’s Qt code expects from a canvas</td></tr>
+<tr><td><code>colormaps.py</code></td><td><code>see_through()</code></td></tr>
+<tr><td><code>canvas.py</code>, <code>viewbox.py</code></td><td>What napari’s Qt code expects from a canvas, and the parts of it in grid mode</td></tr>
 <tr><td><code>widget.py</code></td><td>The Qt widget and the <code>bovista.Viewer</code> in it</td></tr>
-<tr><td><code>camera.py</code>, <code>events.py</code></td><td>Camera and input, shared with napari-pygfx</td></tr>
+<tr><td><code>camera.py</code>, <code>events.py</code></td><td>Camera and input, much the same as in napari-pygfx</td></tr>
+<tr><td><code>_install.py</code></td><td>Puts all this in the place of napari’s canvas</td></tr>
 <tr><td><code>web/</code></td><td>The same canvas in a web page</td></tr>
 </tbody>
 </table>
@@ -512,27 +550,39 @@ as textures.</p>
 <p>Frames drawn by the server are H.264, made by x264 through PyAV, which takes a few milliseconds of CPU time each.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="visual-system"><a class="header" href="#visual-system">Visual System</a></h1>
-<p>Bovista renders all 3D content through one interface: the <code>Visual</code> trait, which defines the rendering lifecycle plus common handling of transforms, visibility, and naming.</p>
+<p>Everything that Bovista draws is a visual. What visuals have in common is in a few traits, and the <code>Visual</code> trait is what a scene needs to draw them.</p>
 <h2 id="the-visual-trait"><a class="header" href="#the-visual-trait">The Visual Trait</a></h2>
-<pre><code class="language-rust ignore">pub trait Visual: Any {  // and Send + Sync, except in browsers
+<pre><code class="language-rust ignore">pub trait Visual: MaybeSendSync {  // Send + Sync, except in browsers
+    fn base(&amp;self) -&gt; &amp;Base;  // whether it's visible, and its name
+    fn base_mut(&amp;mut self) -&gt; &amp;mut Base;
     fn prepare(&amp;mut self, device: &amp;wgpu::Device, queue: &amp;wgpu::Queue, camera_info: &amp;CameraInfo);
     fn render(&amp;self, render_pass: &amp;mut RenderPass);
 
-    fn set_transform(&amp;mut self, transform: Transform);
-    fn transform(&amp;self) -&gt; &amp;Transform;
+    // these have defaults
+    fn stop_loading(&amp;mut self);  // when hidden or removed
+    fn depth_use(&amp;self) -&gt; DepthUse;
     fn is_visible(&amp;self) -&gt; bool;
     fn set_visible(&amp;mut self, visible: bool);
-
-    // these have defaults
     fn name(&amp;self) -&gt; &amp;str;
-    fn stop_loading(&amp;mut self);  // when hidden or removed
-    fn set_blend_mode(&amp;mut self, mode: BlendMode);
-    fn blend_mode(&amp;self) -&gt; BlendMode;
-    fn depth_use(&amp;self) -&gt; DepthUse;
-    fn set_opacity(&amp;mut self, opacity: f32);
-    fn opacity(&amp;self) -&gt; f32;
+    fn set_name(&amp;mut self, name: String);
 }</code></pre>
 <p><code>prepare</code> runs before each frame. It updates buffers and textures, and for tiled visuals, chooses resolutions and publishes the tiles they want. <code>render</code> then adds draw calls to the render pass.</p>
+<p>The others are for what only some visuals have:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Trait</th><th>Methods for</th><th>Visuals</th></tr>
+</thead>
+<tbody>
+<tr><td><code>Styled</code></td><td>Transform, opacity, blend mode, clip planes</td><td>All but <code>Points</code>, <code>Lines</code> and <code>Custom</code></td></tr>
+<tr><td><code>Tiled</code></td><td>Loading tiles, contrast, colormap, level of detail, timepoints</td><td><code>Image</code>, <code>Labels</code>, <code>Volume</code>, <code>LabelVolume</code></td></tr>
+<tr><td><code>Sliced</code></td><td>The slice plane</td><td><code>Image</code>, <code>Labels</code></td></tr>
+<tr><td><code>LabelColors</code></td><td>The colors of IDs</td><td><code>Labels</code>, <code>LabelVolume</code></td></tr>
+<tr><td><code>Geometry</code></td><td>Positions in pixels</td><td><code>Markers</code>, <code>Segments</code>, <code>Mesh</code>, <code>Sprites</code></td></tr>
+</tbody>
+</table>
+</div>
+<p><code>bovista::prelude</code> has all of them.</p>
 <h2 id="order-blending-and-depth"><a class="header" href="#order-blending-and-depth">Order, blending and depth</a></h2>
 <div class="table-wrapper">
 <table>
@@ -566,13 +616,13 @@ as textures.</p>
 <tr><td><code>Labels</code></td><td>Slice of a label image, with a color for each ID; the same as <code>Image</code> otherwise</td></tr>
 <tr><td><code>Volume</code></td><td>Ray marching through a volume; same streaming back-end as <code>Image</code></td></tr>
 <tr><td><code>LabelVolume</code></td><td>The surfaces of a label image in 3D, with a color for each ID</td></tr>
-<tr><td><code>Custom</code></td><td>User-supplied WGSL shader; Bovista provides the camera bind group and depth buffer</td></tr>
+<tr><td><code>Custom</code></td><td>User-supplied WGSL shader; Bovista provides the camera bind group and depth buffer. In Rust and Python</td></tr>
 </tbody>
 </table>
 </div>
-<p>What a <code>Volume</code> looks like is a <code>VolumeRendering</code>: <code>Translucent</code>, <code>Mip</code>, <code>Minip</code>, <code>Average</code> or <code>Iso</code>. Each has only the settings that apply to it, and <code>Volume::set_rendering</code> switches between them without loading tiles again. <code>Image</code>, <code>Labels</code> and the volume visuals share the virtual texture system; see <a href="#virtual-textures">Virtual Textures</a>.</p>
+<p>What a <code>Volume</code> looks like is a <code>VolumeRendering</code>: <code>Translucent</code>, <code>Mip</code>, <code>Minip</code>, <code>Average</code> or <code>Iso</code>. Each has only the settings that apply to it, and <code>Volume::set_rendering</code> switches between them without loading tiles again. The camera can be inside a volume. <code>Image</code>, <code>Labels</code> and the volume visuals share the virtual texture system; see <a href="#virtual-textures">Virtual Textures</a>.</p>
 <h2 id="adding-a-new-visual-type"><a class="header" href="#adding-a-new-visual-type">Adding a New Visual Type</a></h2>
-<p>For a single shader, <code>Custom</code> may be enough, from Rust or Python. Otherwise, implement the <code>Visual</code> trait in Rust. A <code>Renderer</code> has the device, surface format and camera bind group layout to make its pipeline with. <code>bovista-core/src/visuals/primitives.rs</code>, which <code>Points</code>, <code>Lines</code> and <code>Custom</code> share, is the simplest example; <code>bovista-core/src/visuals/image.rs</code> shows per-frame GPU updates. All visuals share the camera bind group (<code>@group(0)</code>), which <code>Renderer</code> sets once per frame before iterating the scene.</p>
+<p>For a single shader, <code>Custom</code> may be enough, from Rust or Python. Otherwise, implement the <code>Visual</code> trait in Rust, with a <code>Base</code> in your struct. Implement <code>Styled</code> too, with a <code>Style</code>, if it has a transform, opacity or blend mode. A scene takes shared visuals: <code>scene.add(share(visual))</code>, with <code>share</code> from <code>bovista::scene</code>. A <code>Renderer</code> has the device, surface format and camera bind group layout to make its pipeline with. <code>bovista-core/src/visuals/primitives.rs</code>, which <code>Points</code>, <code>Lines</code> and <code>Custom</code> share, is the simplest example; <code>bovista-core/src/visuals/image.rs</code> shows per-frame GPU updates. All visuals share the camera bind group (<code>@group(0)</code>), which <code>Renderer</code> sets once per frame before iterating the scene.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="virtual-textures"><a class="header" href="#virtual-textures">Virtual Textures</a></h1>
 <p>Volumetric datasets routinely dwarf VRAM — light-sheet and whole-brain imaging reach tens of terabytes, and 4D time-series go further. Bovista renders them by streaming through a <strong>virtual texture</strong>: the volume is divided into tiles at multiple LOD levels, and only the visible ones — typically hundreds out of millions — ever reach the GPU. The atlas has a fixed size, whatever that of the dataset, and evicts what was used the longest ago, so terabyte-scale data renders interactively straight from remote storage (S3 / Zarr / HTTP).</p>
@@ -581,8 +631,8 @@ as textures.</p>
 <h2 id="atlas-and-page-table"><a class="header" href="#atlas-and-page-table">Atlas and Page Table</a></h2>
 <p>The full volume is logically a grid of uniform tiles at each LOD, but only resident tiles live on the GPU. Two textures implement the indirection:</p>
 <ul>
-<li><strong>Atlas</strong> (<code>AtlasAllocator</code> + 3D <code>wgpu::Texture</code>) — a fixed-size 3D texture holding all resident tiles in a uniform grid of slots, sized at creation from <code>max_tiles</code> and the finest LOD’s tile size. When it fills, the least-recently-used slot is evicted.</li>
-<li><strong>Page table</strong> (<code>PageTable</code> + 2D-array <code>wgpu::Texture</code>; <code>bovista-core/src/visuals/page_table.rs</code>) — an integer texture with one layer per LOD, and a texel for each tile. That says whether the tile is resident, in which atlas slot, for which timepoint, and what its lowest and highest values are. The shader reads it at runtime to locate a tile, or to learn that it’s absent and fall back to a coarser LOD. Ray marching also skips tiles whose values are all outside the contrast limits, where that can’t change the picture.</li>
+<li><strong>Atlas</strong> (<code>AtlasAllocator</code> + 3D <code>wgpu::Texture</code>) — a fixed-size 3D texture holding all resident tiles in a uniform grid of slots, sized at creation from <code>max_tiles</code> and the largest tile size of any level. When it fills, the least-recently-used slot is evicted.</li>
+<li><strong>Page table</strong> (<code>PageTable</code> + 2D-array <code>wgpu::Texture</code>; <code>bovista-core/src/visuals/page_table.rs</code>) — an integer texture with one layer per LOD, and a texel of four 32-bit numbers for each tile. That says whether the tile is resident, in which atlas slot, for which timepoint, and what its lowest and highest values are. The shader reads it at runtime to locate a tile, or to learn that it’s absent and fall back to a coarser LOD. Ray marching also skips tiles whose values are all outside the contrast limits, where that can’t change the picture.</li>
 </ul>
 <pre><code>Virtual address:  (lod, z_tile, y_tile, x_tile)
            ↓
@@ -590,18 +640,19 @@ as textures.</p>
            ↓
 Atlas slot index → 3D atlas sample
 </code></pre>
-<p>Because the indirection is resolved in the shader, both <code>Image</code> and the volume visuals issue a <strong>single draw call per frame</strong> regardless of resident tile count — no per-tile state changes.</p>
+<p>Because the indirection is resolved in the shader, both <code>Image</code> and the volume visuals need a <strong>single draw call</strong> regardless of resident tile count — no per-tile state changes. A volume takes a second one if there are both visuals inside it and see-through ones that write depth.</p>
 <h2 id="per-frame-streaming-loop"><a class="header" href="#per-frame-streaming-loop">Per-Frame Streaming Loop</a></h2>
 <p>This happens in every frame, in <code>VirtualTextureData</code>:</p>
 <ol>
 <li><strong>LOD selection</strong> — the size of a voxel on screen selects the ideal LOD (biased by <code>lod_bias</code>): one for a whole slice, and one for each part of a volume.</li>
 <li><strong>Tile visibility</strong> — finds which tiles of those LODs are in view, and on the slice plane for slices. The coarsest tiles in view are always included, as a fallback. If all of them don’t fit in the atlas, coarser LODs are used.</li>
-<li><strong>Upload arrived tiles</strong> — moves tiles from <code>PendingChunks</code>, where they’re pushed, into atlas slots, and updates the page table. That’s 16 per frame, unless you change it.</li>
-<li><strong>Publish wanted tiles</strong> — lists the key <code>(lod, t, z, y, x)</code> of each tile that’s missing, with a priority (lower = more urgent).</li>
+<li><strong>Upload arrived tiles</strong> — moves tiles from <code>PendingChunks</code>, where they’re pushed, into atlas slots, and updates the page table. That’s 16 per frame, unless you change it. Tiles in another format, or larger than their level’s tile size, are left out with a warning in the log, and not asked for again.</li>
+<li><strong>Publish wanted tiles</strong> — lists the key <code>(lod, t, z, y, x)</code> of each tile that’s missing, with a priority (lower = more urgent). There are at most 512 at a time, counting those that wait for step 3.</li>
 </ol>
 <p>Loading is <strong>pull-based</strong>: the engine only publishes what it wants; the app polls that set and pushes tiles back, with no engine callback on the hot path and implicit cancellation (a tile that leaves the view simply drops out of the set). The poll-loop API — <code>wanted_keys()</code> / <code>wantedKeys()</code> and <code>set_chunk_data_u16()</code> / <code>setChunkDataU16()</code> — is covered in the <a href="#tile-loading">Python API</a> and <a href="#tile-loading-1">JavaScript API</a>.</p>
 <h2 id="lod-selection-and-fallback"><a class="header" href="#lod-selection-and-fallback">LOD Selection and Fallback</a></h2>
 <p>A volume is described as an array of <code>LevelMetadata</code> (one per resolution level, level 0 finest; see the API pages for the constructor). Bovista picks the finest level whose voxels are at least a pixel large on screen, or the coarsest if none are.</p>
+<p>Levels needn’t differ by a factor of two, and each can have its own tile size. Slots in the atlas have the size of the largest, so similar ones waste the least memory.</p>
 <p>When a tile is absent at the ideal LOD, the shader looks for the nearest coarser one that’s there:</p>
 <pre><code class="language-wgsl">// simplified from sample_vvt in virtual_tile.wgsl
 for (var lod = ideal_lod; lod &lt;= max_lod; lod++) {
@@ -610,7 +661,7 @@ for (var lod = ideal_lod; lod &lt;= max_lod; lod++) {
 }
 // then the same for finer levels
 </code></pre>
-<p>Coarse tiles fill in immediately while finer ones stream, giving smooth progressive refinement.</p>
+<p>Coarse tiles fill in immediately while finer ones stream, giving smooth progressive refinement. The same happens with a new timepoint: tiles of the last one aren’t shown anymore, and until any of the new one are there, nothing is.</p>
 <h2 id="memory-budget"><a class="header" href="#memory-budget">Memory Budget</a></h2>
 <p><code>max_tiles</code> at construction sets the atlas size, and therefore VRAM use. Each tile takes <code>tile_d × tile_h × tile_w</code> times the bytes per voxel of the atlas’s format. With the default, <code>r16float</code>, a 64³ tile is 524 KB, so ~2000 tiles ≈ 1 GB:</p>
 <pre><code class="language-python">image = bv.Image(viewer, levels, max_tiles=2000)
@@ -664,9 +715,9 @@ for (var lod = ideal_lod; lod &lt;= max_lod; lod++) {
 </thead>
 <tbody>
 <tr><td>Voxels per axis</td><td>2³² ≈ 4.3 billion</td><td><code>volume_size</code> is <code>u32</code> per axis</td></tr>
-<tr><td>Tiles in the finest LOD</td><td><code>max_texture_dimension_2d²</code>: 8192² ≈ 67 million in Python, and up to 16384² in browsers, depending on the GPU</td><td>they share a layer of the page table; with more, making the visual fails</td></tr>
-<tr><td>Resident tiles</td><td>4 atlases × 65,536 = 262,144</td><td>a page-table texel has 16 bits for the slot and 2 for the atlas. The size of a 3D texture usually limits it sooner</td></tr>
-<tr><td>Timepoints (4D)</td><td>8,192</td><td>13-bit <code>t</code> field in the page-table texel</td></tr>
+<tr><td>Tiles in a LOD</td><td><code>max_texture_dimension_2d²</code>: 8192² ≈ 67 million in Python, and up to 16384² in browsers, depending on the GPU</td><td>they share a layer of the page table; with more, making the visual is an error</td></tr>
+<tr><td>Resident tiles</td><td>4 atlases × 65,536 = 262,144</td><td>a page-table texel has 8, 8 and 16 bits for the slot’s position, and 2 for the atlas. The size of a 3D texture usually limits it sooner</td></tr>
+<tr><td>Timepoints (4D)</td><td>2²⁹ ≈ 537 million</td><td>29-bit <code>t</code> field in the page-table texel</td></tr>
 <tr><td>LOD levels</td><td>16</td><td><code>VT_MAX_LODS</code></td></tr>
 </tbody>
 </table>
@@ -696,7 +747,7 @@ for (var lod = ideal_lod; lod &lt;= max_lod; lod++) {
 <p>The <code>bovista</code> package on PyPI is a thin wrapper around the Rust renderer. <a href="#python">Getting Started</a> has a first example.</p>
 <pre><code class="language-python">import bovista as bv
 </code></pre>
-<p>Arrays are NumPy arrays. Sizes and tile indices are in <code>(z, y, x)</code> order, like the arrays. Positions, planes and matrices are in <code>(x, y, z)</code> order.</p>
+<p>Arrays are NumPy arrays, of the types that this page says: they aren’t converted. Any memory layout will do. Sizes and tile indices are in <code>(z, y, x)</code> order, like the arrays. Positions, planes and matrices are in <code>(x, y, z)</code> order.</p>
 <h2 id="viewer"><a class="header" href="#viewer"><code>Viewer</code></a></h2>
 <p>The top-level object owns the GPU device, renderer, camera, and scene.</p>
 <pre><code class="language-python">viewer = bv.Viewer(width=800, height=600)
@@ -710,9 +761,9 @@ for (var lod = ideal_lod; lod &lt;= max_lod; lod++) {
 <pre><code class="language-python">viewer.set_camera_position(x, y, z)
 viewer.set_camera_target(x, y, z)
 viewer.set_camera_up(x, y, z)
-viewer.orbit_camera(delta_x, delta_y)       # drag-to-orbit
-viewer.pan_camera(delta_x, delta_y)         # drag-to-pan
-viewer.zoom_camera(delta)                    # scroll zoom
+viewer.orbit_camera(delta_x, delta_y)       # radians; delta_x turns about the world's Y axis
+viewer.pan_camera(delta_x, delta_y)         # world units
+viewer.zoom_camera(delta)                   # 0.1% per unit; positive zooms out
 viewer.set_camera_clip_planes(near, far)
 viewer.set_camera_projection_mode(bv.ProjectionMode.Perspective)
 viewer.set_camera_projection_mode(bv.ProjectionMode.Orthographic)
@@ -729,8 +780,14 @@ viewer.set_camera(position, target, up, near, far, ortho_height=h)  # or fov_y=d
 viewer.set_camera(..., mirrored=True)       # flip horizontally (left-handed axes)
 viewer.set_camera(..., aspect_ratio=w / h)  # of the viewports, if visuals are added in those
 </code></pre>
+<p>A new camera is at <code>(0, 0, 5)</code> and looks at the origin, with +Y up. It has a field of view of 45°, an ortho height of 2, and clip planes at 0.1 and 100. <strong>What’s beyond the far one isn’t drawn</strong>, so set them to suit your data. For something <code>extent</code> large, the examples use:</p>
+<pre><code class="language-python">viewer.set_camera_clip_planes(extent * 0.001, extent * 100)
+viewer.set_camera_target(*center)
+viewer.set_camera_position(center[0], center[1], center[2] + extent * 1.5)
+viewer.set_camera_ortho_height(extent * 1.1)
+</code></pre>
 <p>Scene management:</p>
-<pre><code class="language-python">idx = viewer.add(visual)          # add any visual; returns index
+<pre><code class="language-python">viewer.add(visual)                # add any visual
 viewer.add(visual, viewport=(x, y, w, h))  # draw it in part of the canvas, in pixels from the top left
 viewer.clear_visuals()            # remove all
 viewer.visual_count() -&gt; int
@@ -743,18 +800,20 @@ viewer.set_background_color(r, g, b)
 rgba = viewer.render_to_array()  # draw offscreen -&gt; numpy (height, width, 4) uint8
 viewer.prepare()                 # update wanted_keys() without drawing
 </code></pre>
-<p>There is one camera, and its image fills every viewport. So a grid of views needs viewports of the same size, and <code>aspect_ratio</code> set to match.</p>
+<p>To hide or remove one visual, clear them all and add the others again. They keep their tiles, so nothing is loaded twice.</p>
+<p>There is one camera, and its image fills every viewport. So a grid of views needs viewports of the same size, and <code>aspect_ratio</code> set to match. Viewports have to fit in the canvas, or nothing is drawn in them.</p>
 <p>What visuals have in common is in base classes, for <code>isinstance</code>: <code>Visual</code>, then <code>StyledVisual</code> for all but <code>Points</code>, <code>Lines</code> and <code>Custom</code>, and of those <code>TiledVisual</code> (<code>Image</code>, <code>Labels</code>, <code>Volume</code> and <code>LabelVolume</code>; the first two are a <code>SliceVisual</code> too) and <code>GeometryVisual</code> (<code>Markers</code>, <code>Segments</code>, <code>Mesh</code> and <code>Sprites</code>).</p>
 <h2 id="levelmetadata"><a class="header" href="#levelmetadata"><code>LevelMetadata</code></a></h2>
 <p>Describes one resolution level in a multi-resolution pyramid.</p>
 <pre><code class="language-python">level = bv.LevelMetadata(
     volume_size=(depth, height, width),   # voxels at this LOD
-    chunk_size=(cd, ch, cw),              # tile size at this LOD
+    chunk_size=(cd, ch, cw),              # tile size at this LOD; tiles at the end may be smaller
     voxel_size=(vz, vy, vx),             # physical size per voxel (e.g. µm)
     scale_factor=1.0,                     # relative to level 0 (finest)
     translation=(tz, ty, tx),            # optional origin offset
 )
 </code></pre>
+<p>Levels can have different chunk sizes. The atlas has slots of the largest, so they had better be similar. Making a visual raises a <code>ValueError</code> if a size is 0, or if chunks are too large or too many for the GPU: see <a href="#limits">Limits</a>.</p>
 <p>All sizes use <code>(depth/z, height/y, width/x)</code> ordering to match OME-Zarr / NumPy convention.</p>
 <p><code>scale_factor</code> is a scalar the LOD selector uses to estimate how many screen pixels a voxel covers at this level. For isotropic 2× downsampling use <code>2.0</code>, <code>4.0</code>, etc. For anisotropic downsampling (e.g. 2× in XY but not Z), use <code>max(vz_i/vz_0, vy_i/vy_0, vx_i/vx_0)</code> — the largest factor across any axis. This biases toward finer LODs, which is correct for a freely-rotating viewer. A future improvement would make LOD selection view-direction-aware.</p>
 <h2 id="image"><a class="header" href="#image"><code>Image</code></a></h2>
@@ -763,23 +822,24 @@ viewer.prepare()                 # update wanted_keys() without drawing
     viewer,           # must be initialized first
     levels,           # list[LevelMetadata], finest first
     max_tiles=500,    # VRAM budget in tiles
-    atlas_count=1,    # optional; number of atlas pages
+    atlas_count=1,    # optional; textures to spread them over, up to 4
     atlas_format="r16float",  # what the GPU keeps; see Atlas formats below
 )
 viewer.add(image)
 </code></pre>
+<p>It starts with the slice in the middle of Z. Positions are in the units of <code>voxel_size</code>, with the <code>translation</code> but before the transform.</p>
 <p>Slice control:</p>
 <pre><code class="language-python">image.set_slice_z(z)                              # axis-aligned Z slice
 image.set_slice_y(y)
 image.set_slice_x(x)
 image.set_slice_plane(px, py, pz, nx, ny, nz)     # arbitrary plane
 
-# or from two angles and an offset about a center; returns the plane's normal
+# or from two angles in radians (about X, then Y) and an offset about a center; returns the plane's normal
 nx, ny, nz = image.set_slice_from_angles(cx, cy, cz, angle_x, angle_y, offset)
 </code></pre>
 <p>Appearance:</p>
 <pre><code class="language-python">image.set_contrast(min_val, max_val)              # 0–1, or the data's units; see Atlas formats
-image.set_colormap(rgba_array)                    # numpy (256, 4) uint8; None = grayscale
+image.set_colormap(rgba_array)                    # numpy (256, 4) uint8, no other size; None = grayscale
 image.set_lod_bias(bias)                          # positive = finer LOD
 image.set_opacity(opacity)
 image.set_blend_mode(bv.BlendMode.Additive)       # see Visual System for all of them
@@ -800,13 +860,13 @@ labels.set_chunk_data_u16(lod, t, z, y, x, array)  # or set_chunk_data_u8; the I
 labels.set_label_seed(0.5)                         # shuffle the colors
 labels.set_label_table(rgba_bytes)                 # or choose them: 4 bytes per ID, from 0; alpha 0 hides one
 </code></pre>
-<p>IDs are exact up to 2048 in the default atlas format. For higher ones, use <code>atlas_format="r32float"</code> and push them with <code>set_chunk_data_f32</code>.</p>
+<p>IDs are exact up to 2048 in the default atlas format. For higher ones, use <code>atlas_format="r32float"</code>, which is exact up to 16,777,216. It takes <code>set_chunk_data_u16</code>, or <code>set_chunk_data_f32</code> for IDs that don’t fit in that. Label visuals make <code>r16float</code> of <code>r8unorm</code>, and <code>r32float</code> of <code>r16unorm</code>.</p>
 <h2 id="volume"><a class="header" href="#volume"><code>Volume</code></a></h2>
 <p>Volumes are ray marched, with the same constructor and tile streaming as <code>Image</code>.</p>
 <pre><code class="language-python">volume = bv.Volume(viewer, levels, max_tiles=2000)
 volume.set_contrast(min_val, max_val)
 volume.set_colormap(rgba_array)
-volume.set_relative_step_size(step)      # 1.0 = Nyquist; larger = faster, coarser
+volume.set_relative_step_size(step)      # 1.0 = Nyquist; larger = faster, coarser; at least 0.05
 volume.set_lod_bias(bias)
 viewer.add(volume)
 </code></pre>
@@ -817,11 +877,11 @@ viewer.add(volume)
 <tr><th>Rendering</th><th>What it shows</th><th>Settings (all optional)</th></tr>
 </thead>
 <tbody>
-<tr><td><code>bv.Translucent</code></td><td>Front-to-back alpha compositing</td><td><code>density_scale</code>, <code>early_exit_alpha</code> (opacity at which rays stop), <code>debug</code></td></tr>
+<tr><td><code>bv.Translucent</code></td><td>Front-to-back alpha compositing</td><td><code>density_scale</code> (0.01), <code>early_exit_alpha</code> (opacity at which rays stop, 0.9), <code>debug</code></td></tr>
 <tr><td><code>bv.Mip</code></td><td>Maximum intensity projection (the default)</td><td><code>attenuation</code> (<code>&gt; 0</code>: napari-style attenuated MIP), <code>colormap_alpha</code></td></tr>
 <tr><td><code>bv.Minip</code></td><td>Minimum intensity projection</td><td><code>colormap_alpha</code></td></tr>
 <tr><td><code>bv.Average</code></td><td>Mean intensity along the ray</td><td><code>colormap_alpha</code></td></tr>
-<tr><td><code>bv.Iso</code></td><td>First-hit isosurface with Phong shading</td><td><code>threshold</code> (0–1 within the contrast limits), <code>color</code>: <code>bv.SurfaceColor.Solid(red, green, blue)</code> (default white), <code>.Colormap()</code> (by value) or <code>.ColormapAlpha()</code> (the same, with the colormap’s alpha)</td></tr>
+<tr><td><code>bv.Iso</code></td><td>First-hit isosurface with Phong shading</td><td><code>threshold</code> (0–1 within the contrast limits, 0.5), <code>color</code>: <code>bv.SurfaceColor.Solid(red, green, blue)</code> (default white), <code>.Colormap()</code> (by value) or <code>.ColormapAlpha()</code> (the same, with the colormap’s alpha)</td></tr>
 </tbody>
 </table>
 </div>
@@ -830,13 +890,14 @@ volume.set_rendering(bv.Mip(attenuation=0.5))
 volume.set_rendering(bv.Iso(threshold=0.3, color=bv.SurfaceColor.Solid(1.0, 0.5, 0.0)))
 </code></pre>
 <p>Tiles stay loaded when it changes. A rendering is set as a whole: to change one setting, pass all of them again.</p>
+<p><code>density_scale</code> is the opacity per world unit, so what suits depends on the size of voxels. The examples use <code>0.5 / voxel_size</code>.</p>
 <p>Projections are opaque, unless <code>colormap_alpha</code> makes the colormap’s alpha count. A MIP is then drawn around what’s inside the volume.</p>
 <p>A solid color is taken like those of a colormap: as linear light, unless <code>set_display_colors</code> is on.</p>
 <p><code>debug</code> shows how a translucent volume is drawn: <code>bv.VolumeDebug.LodTint</code>, <code>.Atlas</code> (the raw atlas) or <code>.Steps</code> (a heatmap of steps per ray).</p>
 <p>For the surfaces of labels, there’s <code>bv.LabelVolume</code>. It has no renderings, but the methods for IDs and colors that <code>Labels</code> has.</p>
 <p>Opacity, blending, transforms, clip planes, interpolation, statistics and tile loading are the same as for <code>Image</code>.</p>
 <h2 id="points-lines"><a class="header" href="#points-lines"><code>Points</code>, <code>Lines</code></a></h2>
-<p><code>Points</code> renders a point cloud; <code>Lines</code> renders segments (each vertex pair is one segment). Both are static geometry — no streaming.</p>
+<p>A point cloud, and wireframes. Both are one pixel wide and opaque, and can’t be changed once they’re made. In Python, <code>Lines</code> only has these two shapes: use <code>Segments</code> for your own.</p>
 <pre><code class="language-python">points = bv.Points.from_numpy(viewer, positions, colors)
 # positions: numpy (N, 1, 3) float32
 # colors:    numpy (N, 1, 3) float32  (RGB 0-1)
@@ -865,7 +926,7 @@ segments.set_data(starts, ends, start_colors, end_colors)
 segments.set_width(3)             # pixels
 
 mesh = bv.Mesh(viewer)
-mesh.set_data(vertices, faces, vertex_colors, normals=None, uvs=None)  # faces: (m, 3) uint32
+mesh.set_data(vertices, faces, colors, normals=None, uvs=None)  # faces: (m, 3) uint32
 mesh.set_light((0, 0, 1))         # direction towards the light; None = unlit
 mesh.set_texture(rgba)            # (h, w, 4) uint8, multiplied with the colors
 
@@ -879,6 +940,8 @@ sprites.set_data(
     rotations,       # (n,) radians, clockwise
 )
 </code></pre>
+<p>The symbols are <code>disc</code>, <code>arrow</code>, <code>ring</code>, <code>clobber</code>, <code>square</code>, <code>diamond</code>, <code>vbar</code>, <code>hbar</code>, <code>cross</code>, <code>tailed_arrow</code>, <code>x</code>, <code>triangle_up</code>, <code>triangle_down</code> and <code>star</code>.</p>
+<p>Transforms move markers, but don’t change their size. Clip planes cut segments and meshes, but show or hide markers and sprites as a whole, by their position.</p>
 <p>Consecutive segments that share a point are joined without overlapping, so translucent paths have an even opacity. All of these have <code>set_transform</code>, <code>set_opacity</code>, <code>set_blend_mode</code>, <code>set_clip_planes</code>, and <code>set_screen_space(True)</code>, which takes positions as pixels from the top left corner of the viewport instead of world coordinates.</p>
 <h2 id="custom"><a class="header" href="#custom"><code>Custom</code></a></h2>
 <p><code>Custom</code> runs a user-defined WGSL shader. It must expose <code>vs_main</code> / <code>fs_main</code> entry points and declare the camera uniforms at <code>@group(0) @binding(0)</code>.</p>
@@ -895,19 +958,20 @@ fn fs_main() -&gt; @location(0) vec4&lt;f32&gt; { return vec4&lt;f32&gt;(1.0, 0.
 """
 
 layout = bv.VertexBufferLayout(
-    12,                          # stride in bytes
-    [(0, "Float32x3", 0)]       # (location, format, byte_offset)
+    12,                          # stride: bytes from one vertex to the next
+    [(0, "Float32x3", 0)]       # (location, format, offset in bytes) of each input
 )
 
 custom = bv.Custom.new(viewer, shader, vertices.tobytes(), layout, "triangle_list")
 viewer.add(custom)
 </code></pre>
+<p>Formats are <code>Float32</code>, <code>Float32x2</code>, <code>Float32x3</code> and <code>Float32x4</code>. The last argument is <code>point_list</code>, <code>line_list</code>, <code>line_strip</code>, <code>triangle_list</code> or <code>triangle_strip</code>. A shader that doesn’t compile, or doesn’t match the layout, is a <code>ValueError</code>. Custom visuals write depth, and have no transform, opacity or blend mode.</p>
 <h2 id="tile-loading"><a class="header" href="#tile-loading">Tile loading</a></h2>
 <p>Bovista uses a <strong>pull</strong> model: each frame it publishes the tiles it wants, sorted by priority, and the application polls that set and pushes data back. There is no loader callback and no hot-path FFI; cancellation is implicit, since keys that leave the wanted set are never re-fetched.</p>
 <ul>
-<li><code>image.wanted_keys()</code> (the same on every tiled visual) returns a list of <code>(lod, t, z, y, x, priority)</code> tuples sorted by priority (lower = more urgent; <code>0</code> = currently viewed). <code>t</code> is the timepoint.</li>
-<li><code>image.set_chunk_data_u16(lod, t, z, y, x, array)</code> pushes a tile back. There’s one for each kind of data; see below.</li>
-<li><code>image.set_desired_timepoint(t)</code> chooses the timepoint to show. Tiles of others stay cached.</li>
+<li><code>image.wanted_keys()</code> (the same on every tiled visual) returns a list of <code>(lod, t, z, y, x, priority)</code> tuples the most urgent first: those of coarse levels, to have something to show soon. <code>t</code> is the timepoint. (<code>priority</code> is always 0 from Python and JavaScript. It’s for loading timepoints ahead, which only Rust can do so far.)</li>
+<li><code>image.set_chunk_data_u16(lod, t, z, y, x, array)</code> pushes a tile back. There’s one for each kind of data; see below. Pushing one that’s loaded replaces it, such as after an edit. One that’s larger than its level’s <code>chunk_size</code> is dropped.</li>
+<li><code>image.set_desired_timepoint(t)</code> chooses the timepoint to show, from 0. Tiles of others stay cached. Until all of its own are there, coarser ones stand in.</li>
 <li>At most 16 tiles are uploaded per frame (<code>image.set_max_tiles_per_frame(n)</code>). If <code>image.pending_count()</code> is nonzero after a frame, draw another.</li>
 </ul>
 <h3 id="atlas-formats"><a class="header" href="#atlas-formats">Atlas formats</a></h3>
@@ -920,15 +984,15 @@ viewer.add(custom)
 <tbody>
 <tr><td><code>"r16float"</code> (default)</td><td><code>set_chunk_data_u16</code>, <code>set_chunk_data_u8</code></td><td>0–1 for the whole range of the type</td></tr>
 <tr><td></td><td><code>set_chunk_data_f32</code>, rounded to half floats</td><td>the data’s units</td></tr>
-<tr><td><code>"r8unorm"</code></td><td><code>set_chunk_data_u8</code>; exact, at half the memory</td><td>the data’s units</td></tr>
-<tr><td><code>"r16unorm"</code></td><td><code>set_chunk_data_u16</code>; exact</td><td>the data’s units</td></tr>
+<tr><td><code>"r8unorm"</code></td><td><code>set_chunk_data_u8</code>; exact, at half the memory. Others are rounded</td><td>the data’s units</td></tr>
+<tr><td><code>"r16unorm"</code></td><td><code>set_chunk_data_u16</code>; exact. <code>set_chunk_data_f32</code> is rounded</td><td>the data’s units</td></tr>
 <tr><td><code>"r32float"</code></td><td><code>set_chunk_data_f32</code>, <code>set_chunk_data_u16</code>; exact, at twice the memory</td><td>the data’s units</td></tr>
 <tr><td><code>"rgba8unorm"</code></td><td><code>set_chunk_data_rgba8</code>: <code>uint8</code>, <code>(z, y, x, 3 or 4)</code></td><td>0–1, for each channel</td></tr>
 <tr><td><code>"rgba16float"</code></td><td><code>set_chunk_data_rgba_f32</code>: <code>float32</code>, <code>(z, y, x, 3 or 4)</code></td><td>the data’s units, for each channel</td></tr>
 </tbody>
 </table>
 </div>
-<p>Colors have straight alpha, and the colormap applies to each channel. Color arrays have to be C-contiguous. On GPUs without 16-bit normalized textures, <code>"r16unorm"</code> becomes <code>"r32float"</code>.</p>
+<p>Colors have straight alpha, and the colormap applies to each channel. On GPUs without 16-bit normalized textures, <code>"r16unorm"</code> becomes <code>"r32float"</code>.</p>
 <h3 id="tiles-in-memory"><a class="header" href="#tiles-in-memory">Tiles in memory</a></h3>
 <p>When tiles are already in memory, a frame can be completed before it’s drawn: call <code>viewer.prepare()</code>, push what <code>wanted_keys()</code> returns, and repeat until it’s empty. <a href="https://github.com/aganders3/bovista/tree/main/napari-bovista"><code>napari-bovista</code></a> works this way.</p>
 <pre><code class="language-python">import numpy as np
@@ -941,47 +1005,49 @@ def poll_tiles():
         image.set_chunk_data_u16(lod, t, z, y, x, np.asarray(data, dtype=np.uint16))
 </code></pre>
 <h3 id="loading-in-the-background"><a class="header" href="#loading-in-the-background">Loading in the background</a></h3>
-<p>A background thread polls <code>wanted_keys()</code> and dispatches fetches via a thread pool; results are pushed back through <code>set_chunk_data_u16</code>. The loop tracks what is in flight to avoid double-fetching; keys that leave the wanted set are never re-submitted.</p>
-<pre><code class="language-python">from concurrent.futures import ThreadPoolExecutor
-import threading
+<p>Reading takes a while, so do it in other threads. One looks at <code>wanted_keys()</code> now and then, and has a pool load what’s new in it. It remembers what’s on its way, so nothing is loaded twice, and waits before it tries a tile that failed again.</p>
+<pre><code class="language-python">import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
-executor = ThreadPoolExecutor(max_workers=8)
+class TileLoader:
+    """Loads the tiles that `visual` wants with `read_tile(lod, t, z, y, x)`, until `stop()`."""
 
-def start_loader(volume):
-    in_flight = set()
-    lock = threading.Lock()
-    stop = threading.Event()
+    def __init__(self, visual, read_tile, workers=8):
+        self.visual, self.read_tile, self.workers = visual, read_tile, workers
+        self.loading = set()
+        self.retry_at = {}
+        self.stopped = threading.Event()
+        threading.Thread(target=self.poll, daemon=True).start()
 
-    def load(lod, t, z, y, x):
-        level = zarr_levels[lod]
-        cd, ch, cw = level.chunks
-        return np.asarray(
-            level[z*cd:(z+1)*cd, y*ch:(y+1)*ch, x*cw:(x+1)*cw],
-            dtype=np.uint16,
-        )
+    def stop(self):
+        self.stopped.set()
 
-    def on_loaded(key, future):
-        with lock:
-            in_flight.discard(key)
-        data = future.result()
-        if data is not None:
-            volume.set_chunk_data_u16(*key, data)
+    def poll(self):
+        with ThreadPoolExecutor(self.workers) as pool:
+            while not self.stopped.wait(0.02):
+                for *key, _priority in self.visual.wanted_keys():
+                    key = tuple(key)
+                    if len(self.loading) &gt;= self.workers:
+                        break
+                    if key not in self.loading and time.monotonic() &gt;= self.retry_at.get(key, 0):
+                        self.loading.add(key)
+                        pool.submit(self.load, key)
 
-    def poll():
-        while not stop.is_set():
-            for lod, t, z, y, x, _priority in volume.wanted_keys():
-                key = (lod, t, z, y, x)
-                with lock:
-                    if key in in_flight or len(in_flight) &gt;= 8:
-                        continue
-                    in_flight.add(key)
-                future = executor.submit(load, *key)
-                future.add_done_callback(lambda f, k=key: on_loaded(k, f))
-            stop.wait(0.02)
+    def load(self, key):
+        try:
+            data = np.asarray(self.read_tile(*key), dtype=np.uint16)
+            self.visual.set_chunk_data_u16(*key, data)
+        except Exception as error:
+            print(f"Tile {key} failed: {error}")
+            self.retry_at[key] = time.monotonic() + 5
+        finally:
+            self.loading.discard(key)  # only now, so that it isn't asked for again
 
-    threading.Thread(target=poll, daemon=True).start()
+loader = TileLoader(image, read_tile)
 </code></pre>
+<p>The <a href="https://github.com/aganders3/bovista/blob/main/examples/common/python/tile_loader.py">examples’ loader</a> is much the same.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="javascript-api"><a class="header" href="#javascript-api">JavaScript API</a></h1>
 <p>The <code>bovista</code> package on npm is the Rust renderer, compiled to WebAssembly, with JavaScript and TypeScript types to use it. It needs no server. <a href="#javascript">Getting Started</a> has a first example.</p>
@@ -999,6 +1065,9 @@ const viewer = await Viewer.new('canvas');  // the id of a &lt;canvas&gt;
 <li><strong><code>Viewer.new()</code> is async</strong> and takes the id of a canvas. Python makes a viewer first, and then initializes it.</li>
 <li><strong>Adding visuals:</strong> it’s the visual that has the method, <code>visual.addTo(viewer, viewport)</code>. The viewport is optional.</li>
 <li><strong><code>wantedKeys()</code></strong> returns a flat <code>Uint32Array</code>, with 6 numbers per tile.</li>
+<li><strong>Clearing</strong> the scene is <code>viewer.clearScene()</code>, for <code>clear_visuals()</code>.</li>
+<li><strong>Only for the canvas:</strong> there’s no <code>prepare()</code>, <code>render_to_array()</code> or drawing offscreen.</li>
+<li><strong><code>Custom</code></strong>, for your own shaders, is only in Python and Rust so far.</li>
 <li><strong>One thread:</strong> use visuals from the thread that made them.</li>
 <li><strong>Memory:</strong> call <code>free()</code> on what you don’t need anymore, as WebAssembly memory isn’t always garbage collected.</li>
 </ul>
@@ -1007,10 +1076,10 @@ const viewer = await Viewer.new('canvas');  // the id of a &lt;canvas&gt;
 viewer.setCameraPosition(x, y, z);
 viewer.setCameraTarget(x, y, z);
 viewer.setCameraUp(x, y, z);
-viewer.orbitCamera(dx, dy);
-viewer.panCamera(dx, dy);
-viewer.zoomCamera(delta);
-viewer.setCameraClipPlanes(near, far);
+viewer.orbitCamera(dx, dy);                // radians
+viewer.panCamera(dx, dy);                  // world units
+viewer.zoomCamera(delta);                  // 0.1% per unit; positive zooms out
+viewer.setCameraClipPlanes(near, far);     // 0.1 and 100 if not set: nothing further away is drawn
 viewer.setCameraProjectionMode(ProjectionMode.Orthographic);  // or Perspective
 viewer.setCameraOrthoHeight(height);
 viewer.alignCameraToSlice(cx, cy, cz, nx, ny, nz, distance);
@@ -1040,8 +1109,9 @@ viewer.resize(width, height);        // when the canvas changes size
     scaleFactor,                          // relative to level 0, the finest
     [translateD, translateH, translateW]  // offset
 );
-level.volume_size;  // and chunk_size, voxel_size, scale_factor
+level.volume_size;  // and chunk_size, voxel_size, scale_factor, translation
 </code></pre>
+<p>A visual uses up the levels it’s made with, so make new ones for the next.</p>
 <p>If levels aren’t scaled the same in each direction, use the largest factor of the three.</p>
 <h2 id="images-labels-and-volumes"><a class="header" href="#images-labels-and-volumes">Images, labels and volumes</a></h2>
 <p>These load in tiles, and have the same constructor:</p>
@@ -1062,7 +1132,7 @@ level.volume_size;  // and chunk_size, voxel_size, scale_factor
 </div>
 <p>All of them have:</p>
 <pre><code class="language-javascript">image.setContrast(min, max);          // 0–1 or the data's units, depending on the atlas format
-image.setColormap(rgba);              // Uint8Array of 1024 (256 colors); an empty one for grayscale
+image.setColormap(rgba);              // Uint8Array of 1024 (256 colors); an empty one for grayscale; no other size
 image.setDisplayColors(true);         // the colormap has display (sRGB) values, not linear light
 image.setInterpolation(true);         // blend neighboring voxels; labels never do
 image.setOpacity(opacity);
@@ -1075,7 +1145,7 @@ image.setMaxTilesPerFrame(n);         // uploads; 16 if not set
 image.getStats();                     // [loaded, visible] tiles
 image.pendingCount();                 // tiles to upload; if not 0, draw another frame
 </code></pre>
-<p>Volumes also have <code>setRelativeStepSize(step)</code>, where larger is faster and coarser. <code>Image</code> and <code>Labels</code> have <code>setDebugMode(true)</code>, which tints tiles by level.</p>
+<p>Volumes also have <code>setRelativeStepSize(step)</code>, where larger is faster and coarser, from 0.05. <code>Image</code> and <code>Labels</code> have <code>setDebugMode(true)</code>, which tints tiles by level.</p>
 <h3 id="what-a-volume-looks-like"><a class="header" href="#what-a-volume-looks-like">What a volume looks like</a></h3>
 <p>It’s one of these. All but <code>type</code> is optional, and the <a href="#volume">Python page</a> says what each setting does.</p>
 <pre><code class="language-javascript">volume.setRendering({ type: 'translucent', densityScale, earlyExitAlpha, debug });  // debug: 'lodTint', 'atlas' or 'steps'
@@ -1098,6 +1168,10 @@ function loadTiles() {
         loading.add(key);
         fetchTile(lod, t, z, y, x)  // yours
             .then(({ data, shape: [d, h, w] }) =&gt; image.setChunkDataU16(lod, t, z, y, x, data, d, h, w))
+            .catch((error) =&gt; {
+                console.error(`Tile ${key} failed:`, error);
+                return new Promise((resolve) =&gt; setTimeout(resolve, 5000));  // before it's tried again
+            })
             .finally(() =&gt; loading.delete(key));
     }
 }
@@ -1117,7 +1191,7 @@ requestAnimationFrame(frame);
 </thead>
 <tbody>
 <tr><td><code>setChunkDataU8</code></td><td><code>Uint8Array</code></td><td><code>r16float</code>, <code>r8unorm</code></td></tr>
-<tr><td><code>setChunkDataU16</code></td><td><code>Uint16Array</code></td><td><code>r16float</code>, <code>r16unorm</code>, <code>r32float</code></td></tr>
+<tr><td><code>setChunkDataU16</code></td><td><code>Uint16Array</code></td><td><code>r16float</code>, <code>r16unorm</code>, <code>r32float</code>, and <code>r8unorm</code>, rounded</td></tr>
 <tr><td><code>setChunkDataF32</code></td><td><code>Float32Array</code></td><td><code>r16float</code>, <code>r32float</code>, and the others, rounded</td></tr>
 <tr><td><code>setChunkDataRgba8</code></td><td><code>Uint8Array</code>; the number of channels (3 or 4) comes after the shape</td><td><code>rgba8unorm</code></td></tr>
 <tr><td><code>setChunkDataRgbaF32</code></td><td><code>Float32Array</code>; the same</td><td><code>rgba16float</code></td></tr>
@@ -1128,7 +1202,11 @@ requestAnimationFrame(frame);
 <h2 id="geometry"><a class="header" href="#geometry">Geometry</a></h2>
 <p>Colors are 0–1. All but <code>Points</code> and <code>Lines</code> have an alpha, and <code>setTransform</code>, <code>setOpacity</code>, <code>setBlendMode</code>, <code>setClipPlanes</code> and <code>setScreenSpace(true)</code>, which takes positions as pixels from the top left. Their data can be replaced at any time with <code>setData</code>. The arrays are <code>Float32Array</code>, except as noted.</p>
 <pre><code class="language-javascript">const points = new Points(viewer, positions, colors);     // 3 numbers per point in both
-const axes = Lines.axisHelper(viewer, length);
+Points.testCube(viewer, size);
+
+const lines = new Lines(viewer, positions, colors);       // the same, with 2 points per line
+Lines.axisHelper(viewer, length);
+Lines.testCube(viewer);
 
 const markers = new Markers(viewer);
 markers.setData(centers, sizes, faceColors, edgeColors, edgeWidths, symbols);  // Uint32Array of symbols
@@ -1150,7 +1228,6 @@ const sprites = new Sprites(viewer);                      // such as text, from 
 sprites.setTexture(rgba, width, height);                  // premultiplied alpha
 sprites.setData(anchors, rects, uvs, colors, rotations);
 </code></pre>
-<p><code>Custom</code>, for your own shaders, is only in Python and Rust so far.</p>
 <h2 id="browsers"><a class="header" href="#browsers">Browsers</a></h2>
 <p>The page has to come from <code>https</code> or <code>localhost</code>, and the browser needs WebGPU:</p>
 <ul>

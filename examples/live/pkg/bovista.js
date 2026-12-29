@@ -90,19 +90,21 @@ export class Image {
      * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
      * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
      * apply to each channel. Labels can't be colors.
+     *
+     * This takes the `LevelMetadata` objects: make new ones for another visual.
      * @param {Viewer} viewer
      * @param {LevelMetadata[]} levels
-     * @param {number} max_chunks
+     * @param {number} max_tiles
      * @param {number | null} [atlas_count]
      * @param {string | null} [atlas_format]
      */
-    constructor(viewer, levels, max_chunks, atlas_count, atlas_format) {
+    constructor(viewer, levels, max_tiles, atlas_count, atlas_format) {
         _assertClass(viewer, Viewer);
         const ptr0 = passArrayJsValueToWasm0(levels, wasm.__wbindgen_malloc);
         const len0 = WASM_VECTOR_LEN;
         var ptr1 = isLikeNone(atlas_format) ? 0 : passStringToWasm0(atlas_format, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         var len1 = WASM_VECTOR_LEN;
-        const ret = wasm.jsimage_new(viewer.__wbg_ptr, ptr0, len0, max_chunks, isLikeNone(atlas_count) ? Number.MAX_SAFE_INTEGER : (atlas_count) >>> 0, ptr1, len1);
+        const ret = wasm.jsimage_new(viewer.__wbg_ptr, ptr0, len0, max_tiles, isLikeNone(atlas_count) ? Number.MAX_SAFE_INTEGER : (atlas_count) >>> 0, ptr1, len1);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -258,6 +260,7 @@ export class Image {
     /**
      * Set a colormap LUT (Uint8Array of 1024 bytes: 256 RGBA entries, values 0-255).
      * Pass a zero-length array to reset to grayscale, or to many colors for labels.
+     * Any other length is an error.
      * @param {Uint8Array} rgba
      */
     setColormap(rgba) {
@@ -290,7 +293,7 @@ export class Image {
         }
     }
     /**
-     * Show timepoint `t` (0..=8191), the `t` of `wantedKeys()` and
+     * Show timepoint `t`, the `t` of `wantedKeys()` and
      * `setChunkData*`. Tiles of other timepoints stay cached.
      * @param {number} t
      */
@@ -389,6 +392,7 @@ export class Image {
         }
     }
     /**
+     * Show the slice at this X.
      * @param {number} x
      */
     setSliceX(x) {
@@ -398,6 +402,7 @@ export class Image {
         }
     }
     /**
+     * Show the slice at this Y.
      * @param {number} y
      */
     setSliceY(y) {
@@ -407,6 +412,7 @@ export class Image {
         }
     }
     /**
+     * Show the slice at this Z, in the space of the data (see `voxel_size`).
      * @param {number} z
      */
     setSliceZ(z) {
@@ -499,19 +505,21 @@ export class LabelVolume {
      * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
      * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
      * apply to each channel. Labels can't be colors.
+     *
+     * This takes the `LevelMetadata` objects: make new ones for another visual.
      * @param {Viewer} viewer
      * @param {LevelMetadata[]} levels
-     * @param {number} max_chunks
+     * @param {number} max_tiles
      * @param {number | null} [atlas_count]
      * @param {string | null} [atlas_format]
      */
-    constructor(viewer, levels, max_chunks, atlas_count, atlas_format) {
+    constructor(viewer, levels, max_tiles, atlas_count, atlas_format) {
         _assertClass(viewer, Viewer);
         const ptr0 = passArrayJsValueToWasm0(levels, wasm.__wbindgen_malloc);
         const len0 = WASM_VECTOR_LEN;
         var ptr1 = isLikeNone(atlas_format) ? 0 : passStringToWasm0(atlas_format, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         var len1 = WASM_VECTOR_LEN;
-        const ret = wasm.jslabelvolume_new(viewer.__wbg_ptr, ptr0, len0, max_chunks, isLikeNone(atlas_count) ? Number.MAX_SAFE_INTEGER : (atlas_count) >>> 0, ptr1, len1);
+        const ret = wasm.jslabelvolume_new(viewer.__wbg_ptr, ptr0, len0, max_tiles, isLikeNone(atlas_count) ? Number.MAX_SAFE_INTEGER : (atlas_count) >>> 0, ptr1, len1);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -667,6 +675,7 @@ export class LabelVolume {
     /**
      * Set a colormap LUT (Uint8Array of 1024 bytes: 256 RGBA entries, values 0-255).
      * Pass a zero-length array to reset to grayscale, or to many colors for labels.
+     * Any other length is an error.
      * @param {Uint8Array} rgba
      */
     setColormap(rgba) {
@@ -689,7 +698,7 @@ export class LabelVolume {
         }
     }
     /**
-     * Show timepoint `t` (0..=8191), the `t` of `wantedKeys()` and
+     * Show timepoint `t`, the `t` of `wantedKeys()` and
      * `setChunkData*`. Tiles of other timepoints stay cached.
      * @param {number} t
      */
@@ -869,19 +878,21 @@ export class Labels {
      * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
      * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
      * apply to each channel. Labels can't be colors.
+     *
+     * This takes the `LevelMetadata` objects: make new ones for another visual.
      * @param {Viewer} viewer
      * @param {LevelMetadata[]} levels
-     * @param {number} max_chunks
+     * @param {number} max_tiles
      * @param {number | null} [atlas_count]
      * @param {string | null} [atlas_format]
      */
-    constructor(viewer, levels, max_chunks, atlas_count, atlas_format) {
+    constructor(viewer, levels, max_tiles, atlas_count, atlas_format) {
         _assertClass(viewer, Viewer);
         const ptr0 = passArrayJsValueToWasm0(levels, wasm.__wbindgen_malloc);
         const len0 = WASM_VECTOR_LEN;
         var ptr1 = isLikeNone(atlas_format) ? 0 : passStringToWasm0(atlas_format, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         var len1 = WASM_VECTOR_LEN;
-        const ret = wasm.jslabels_new(viewer.__wbg_ptr, ptr0, len0, max_chunks, isLikeNone(atlas_count) ? Number.MAX_SAFE_INTEGER : (atlas_count) >>> 0, ptr1, len1);
+        const ret = wasm.jslabels_new(viewer.__wbg_ptr, ptr0, len0, max_tiles, isLikeNone(atlas_count) ? Number.MAX_SAFE_INTEGER : (atlas_count) >>> 0, ptr1, len1);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -1037,6 +1048,7 @@ export class Labels {
     /**
      * Set a colormap LUT (Uint8Array of 1024 bytes: 256 RGBA entries, values 0-255).
      * Pass a zero-length array to reset to grayscale, or to many colors for labels.
+     * Any other length is an error.
      * @param {Uint8Array} rgba
      */
     setColormap(rgba) {
@@ -1069,7 +1081,7 @@ export class Labels {
         }
     }
     /**
-     * Show timepoint `t` (0..=8191), the `t` of `wantedKeys()` and
+     * Show timepoint `t`, the `t` of `wantedKeys()` and
      * `setChunkData*`. Tiles of other timepoints stay cached.
      * @param {number} t
      */
@@ -1191,6 +1203,7 @@ export class Labels {
         }
     }
     /**
+     * Show the slice at this X.
      * @param {number} x
      */
     setSliceX(x) {
@@ -1200,6 +1213,7 @@ export class Labels {
         }
     }
     /**
+     * Show the slice at this Y.
      * @param {number} y
      */
     setSliceY(y) {
@@ -1209,6 +1223,7 @@ export class Labels {
         }
     }
     /**
+     * Show the slice at this Z, in the space of the data (see `voxel_size`).
      * @param {number} z
      */
     setSliceZ(z) {
@@ -1282,23 +1297,23 @@ export class LevelMetadata {
      *
      * ```js
      * new LevelMetadata(
-     *   [1024, 1024, 1024],   // volume_shape: voxel counts along z, y, x
-     *   [64, 64, 64],         // chunk_shape:  tile voxel counts
+     *   [1024, 1024, 1024],   // volume_size:  voxel counts along z, y, x
+     *   [64, 64, 64],         // chunk_size:   tile voxel counts
      *   [1.0, 1.0, 1.0],      // voxel_size:   world-space units per voxel
      *   1.0,                  // scale_factor: relative to LOD 0
      *   [0.0, 0.0, 0.0],      // translation:  world-space origin offset
      * );
      * ```
-     * @param {Uint32Array} volume_shape
-     * @param {Uint32Array} chunk_shape
+     * @param {Uint32Array} volume_size
+     * @param {Uint32Array} chunk_size
      * @param {Float32Array} voxel_size
      * @param {number} scale_factor
      * @param {Float32Array} translation
      */
-    constructor(volume_shape, chunk_shape, voxel_size, scale_factor, translation) {
-        const ptr0 = passArray32ToWasm0(volume_shape, wasm.__wbindgen_malloc);
+    constructor(volume_size, chunk_size, voxel_size, scale_factor, translation) {
+        const ptr0 = passArray32ToWasm0(volume_size, wasm.__wbindgen_malloc);
         const len0 = WASM_VECTOR_LEN;
-        const ptr1 = passArray32ToWasm0(chunk_shape, wasm.__wbindgen_malloc);
+        const ptr1 = passArray32ToWasm0(chunk_size, wasm.__wbindgen_malloc);
         const len1 = WASM_VECTOR_LEN;
         const ptr2 = passArrayF32ToWasm0(voxel_size, wasm.__wbindgen_malloc);
         const len2 = WASM_VECTOR_LEN;
@@ -1313,12 +1328,22 @@ export class LevelMetadata {
         return this;
     }
     /**
-     * Get scale factor
+     * How much larger its voxels are than those of the finest level.
      * @returns {number}
      */
     get scale_factor() {
         const ret = wasm.jslevelmetadata_scale_factor(this.__wbg_ptr);
         return ret;
+    }
+    /**
+     * Where the first voxel starts, as `[z, y, x]` in world-space units.
+     * @returns {Float32Array}
+     */
+    get translation() {
+        const ret = wasm.jslevelmetadata_translation(this.__wbg_ptr);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
     }
     /**
      * Volume shape as `[z, y, x]` voxel counts.
@@ -2159,10 +2184,14 @@ export class Viewer {
     alignCameraToSlice(cx, cy, cz, nx, ny, nz, distance) {
         wasm.jsviewer_alignCameraToSlice(this.__wbg_ptr, cx, cy, cz, nx, ny, nz, distance);
     }
+    /**
+     * Remove all visuals. They keep the tiles they have, and can be added again.
+     */
     clearScene() {
         wasm.jsviewer_clearScene(this.__wbg_ptr);
     }
     /**
+     * From the camera to its target.
      * @returns {number}
      */
     getCameraDistance() {
@@ -2170,6 +2199,7 @@ export class Viewer {
         return ret;
     }
     /**
+     * How much of the world an orthographic view shows from top to bottom.
      * @returns {number}
      */
     getCameraOrthoHeight() {
@@ -2177,6 +2207,7 @@ export class Viewer {
         return ret;
     }
     /**
+     * Perspective or orthographic.
      * @returns {ProjectionMode}
      */
     getCameraProjectionMode() {
@@ -2197,6 +2228,7 @@ export class Viewer {
         return ret;
     }
     /**
+     * Turn around the target: `delta_x` about the world's Y axis, and `delta_y` up or down, in radians.
      * @param {number} delta_x
      * @param {number} delta_y
      */
@@ -2204,6 +2236,7 @@ export class Viewer {
         wasm.jsviewer_orbitCamera(this.__wbg_ptr, delta_x, delta_y);
     }
     /**
+     * Move the camera and its target sideways, in world units.
      * @param {number} delta_x
      * @param {number} delta_y
      */
@@ -2220,7 +2253,7 @@ export class Viewer {
         }
     }
     /**
-     * Resize the viewer when canvas dimensions change
+     * Resize the viewer when canvas dimensions change. Does nothing if either is 0.
      * @param {number} width
      * @param {number} height
      */
@@ -2267,6 +2300,7 @@ export class Viewer {
         }
     }
     /**
+     * Only what's between these distances from the camera is drawn. They start as 0.1 and 100.
      * @param {number} near
      * @param {number} far
      */
@@ -2274,12 +2308,14 @@ export class Viewer {
         wasm.jsviewer_setCameraClipPlanes(this.__wbg_ptr, near, far);
     }
     /**
+     * How much of the world an orthographic view shows from top to bottom.
      * @param {number} height
      */
     setCameraOrthoHeight(height) {
         wasm.jsviewer_setCameraOrthoHeight(this.__wbg_ptr, height);
     }
     /**
+     * Where the camera is. It starts at (0, 0, 5).
      * @param {number} x
      * @param {number} y
      * @param {number} z
@@ -2288,12 +2324,14 @@ export class Viewer {
         wasm.jsviewer_setCameraPosition(this.__wbg_ptr, x, y, z);
     }
     /**
+     * Perspective, which it starts with, or orthographic, which has a size of its own: the ortho height.
      * @param {ProjectionMode} mode
      */
     setCameraProjectionMode(mode) {
         wasm.jsviewer_setCameraProjectionMode(this.__wbg_ptr, mode);
     }
     /**
+     * The point that the camera looks at, and turns around. It starts at the origin.
      * @param {number} x
      * @param {number} y
      * @param {number} z
@@ -2302,6 +2340,7 @@ export class Viewer {
         wasm.jsviewer_setCameraTarget(this.__wbg_ptr, x, y, z);
     }
     /**
+     * The direction that's up in the picture. It starts as +Y.
      * @param {number} x
      * @param {number} y
      * @param {number} z
@@ -2310,6 +2349,7 @@ export class Viewer {
         wasm.jsviewer_setCameraUp(this.__wbg_ptr, x, y, z);
     }
     /**
+     * How many visuals there are, counting each viewport of one.
      * @returns {number}
      */
     visualCount() {
@@ -2317,6 +2357,8 @@ export class Viewer {
         return ret >>> 0;
     }
     /**
+     * Zoom in if `delta` is negative, or out: the distance to the target, or the ortho height,
+     * becomes 1.001 to the power of `delta` times what it was.
      * @param {number} delta
      */
     zoomCamera(delta) {
@@ -2381,19 +2423,21 @@ export class Volume {
      * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
      * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
      * apply to each channel. Labels can't be colors.
+     *
+     * This takes the `LevelMetadata` objects: make new ones for another visual.
      * @param {Viewer} viewer
      * @param {LevelMetadata[]} levels
-     * @param {number} max_chunks
+     * @param {number} max_tiles
      * @param {number | null} [atlas_count]
      * @param {string | null} [atlas_format]
      */
-    constructor(viewer, levels, max_chunks, atlas_count, atlas_format) {
+    constructor(viewer, levels, max_tiles, atlas_count, atlas_format) {
         _assertClass(viewer, Viewer);
         const ptr0 = passArrayJsValueToWasm0(levels, wasm.__wbindgen_malloc);
         const len0 = WASM_VECTOR_LEN;
         var ptr1 = isLikeNone(atlas_format) ? 0 : passStringToWasm0(atlas_format, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         var len1 = WASM_VECTOR_LEN;
-        const ret = wasm.jsvolume_new(viewer.__wbg_ptr, ptr0, len0, max_chunks, isLikeNone(atlas_count) ? Number.MAX_SAFE_INTEGER : (atlas_count) >>> 0, ptr1, len1);
+        const ret = wasm.jsvolume_new(viewer.__wbg_ptr, ptr0, len0, max_tiles, isLikeNone(atlas_count) ? Number.MAX_SAFE_INTEGER : (atlas_count) >>> 0, ptr1, len1);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -2549,6 +2593,7 @@ export class Volume {
     /**
      * Set a colormap LUT (Uint8Array of 1024 bytes: 256 RGBA entries, values 0-255).
      * Pass a zero-length array to reset to grayscale, or to many colors for labels.
+     * Any other length is an error.
      * @param {Uint8Array} rgba
      */
     setColormap(rgba) {
@@ -2571,7 +2616,7 @@ export class Volume {
         }
     }
     /**
-     * Show timepoint `t` (0..=8191), the `t` of `wantedKeys()` and
+     * Show timepoint `t`, the `t` of `wantedKeys()` and
      * `setChunkData*`. Tiles of other timepoints stay cached.
      * @param {number} t
      */
@@ -3744,7 +3789,7 @@ function __wbg_get_imports() {
             arg0.writeTexture(arg1, arg2, arg3, arg4);
         }, arguments); },
         __wbindgen_cast_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 153, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 159, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue__core_37adf5fa73ae8b92___result__Result_____wasm_bindgen_a0c3c95190c59f21___JsError___true_);
             return ret;
         },

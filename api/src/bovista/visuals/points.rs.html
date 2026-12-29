@@ -145,7 +145,7 @@
 <a href=#145 id=145 data-nosnippet>145</a>    /// - `size = 100`: 1,000,000 points (~24 MB)
 <a href=#146 id=146 data-nosnippet>146</a>    </span><span class="kw">pub fn </span>test_cube(renderer: <span class="kw-2">&amp;</span>Renderer, size: u32) -&gt; <span class="self">Self </span>{
 <a href=#147 id=147 data-nosnippet>147</a>        <span class="kw">let </span><span class="kw-2">mut </span>vertices = Vec::new();
-<a href=#148 id=148 data-nosnippet>148</a>        <span class="kw">let </span>step = <span class="number">2.0 </span>/ size <span class="kw">as </span>f32;
+<a href=#148 id=148 data-nosnippet>148</a>        <span class="kw">let </span>step = <span class="number">2.0 </span>/ size.saturating_sub(<span class="number">1</span>).max(<span class="number">1</span>) <span class="kw">as </span>f32;
 <a href=#149 id=149 data-nosnippet>149</a>
 <a href=#150 id=150 data-nosnippet>150</a>        <span class="kw">for </span>i <span class="kw">in </span><span class="number">0</span>..size {
 <a href=#151 id=151 data-nosnippet>151</a>            <span class="kw">for </span>j <span class="kw">in </span><span class="number">0</span>..size {

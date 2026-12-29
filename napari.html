@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-4d4f41fe.js";
+            window.path_to_searchindex_js = "searchindex-0976201f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -201,10 +201,9 @@
 </thead>
 <tbody>
 <tr><td><code>files</code></td><td>What to open: anything that napari and its plugins read. Without any, a sample</td></tr>
-<tr><td><code>--port</code></td><td>8765 if not given</td></tr>
+<tr><td><code>--port</code></td><td>8765 if not given. If that’s in use, choose another, or 0 for any</td></tr>
 <tr><td><code>--render</code></td><td>What draws: <code>browser</code> (the default) or <code>server</code>. See <a href="#drawing-on-the-server">below</a></td></tr>
 <tr><td><code>--console</code></td><td>Have a <a href="#python-in-the-page">Python console</a> in the page</td></tr>
-<tr><td><code>--share</code></td><td>Let others open it: <code>network</code> or <code>tailscale</code>. See <a href="./napari-sharing.html">Sharing</a></td></tr>
 <tr><td><code>--no-browser</code></td><td>Only print the address</td></tr>
 </tbody>
 </table>
@@ -213,21 +212,36 @@
 <p>A script that makes a <code>napari.Viewer</code> works too, from a file or a URL. This is <a href="https://github.com/napari/napari/blob/main/examples/everything.py">everything.py</a> from napari’s gallery:</p>
 <pre><code class="language-bash">python -m napari_bovista.web https://github.com/napari/napari/blob/main/examples/everything.py
 </code></pre>
-<p>It runs on your computer, as you, so only use scripts you trust. There’s no window, so scripts that add widgets to it fail.</p>
+<p>It runs on your computer, as you, so only use scripts you trust. It has to be the only file, and its name has to end in <code>.py</code>. If it makes several viewers, the first is shown. There’s no window, so scripts that add widgets to it fail.</p>
 <h2 id="from-python"><a class="header" href="#from-python">From Python</a></h2>
 <pre><code class="language-python">from napari_bovista.web import serve
 
 server = serve(viewer)  # open server.url
 </code></pre>
 <p><code>viewer</code> can be a <code>napari.Viewer</code>, which keeps its window, or a <code>napari.components.ViewerModel</code>, which has none. The program has to run Qt’s event loop, for which <code>QT_QPA_PLATFORM=offscreen</code> will do. <code>server.close()</code> stops it.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th><code>serve(viewer, ...)</code></th><th></th></tr>
+</thead>
+<tbody>
+<tr><td><code>port=8765</code></td><td>0 for any that’s free</td></tr>
+<tr><td><code>address='127.0.0.1'</code></td><td>Where to listen. <a href="./napari-sharing.html">Tunnels</a> work with that one. Another, such as <code>'0.0.0.0'</code> in a container, needs something with <code>https</code> in front of it</td></tr>
+<tr><td><code>render='browser'</code></td><td>or <code>'server'</code></td></tr>
+<tr><td><code>token=None</code></td><td>For the address; a new one each time if not given</td></tr>
+<tr><td><code>console=False</code></td><td>See <a href="#python-in-the-page">below</a></td></tr>
+</tbody>
+</table>
+</div>
+<p><code>server.view_url</code> is the address for others to only watch. To open either on <a href="./napari-sharing.html">other computers</a>, use a tunnel.</p>
 <h2 id="whats-in-the-page"><a class="header" href="#whats-in-the-page">What’s in the page</a></h2>
 <p>The page has the layer list, the tools and settings of every layer type, sliders with playback, grid mode, overlays, and napari’s shortcuts. On a phone, the settings are below the picture, and the button at the top left hides them.</p>
-<p>It leaves out opening and saving files, processing layers, and anything from other plugins: do those in Python, or in napari’s window. Browsers keep some shortcuts for themselves, such as Cmd+T.</p>
+<p>It leaves out opening and saving files, processing layers, and anything from other plugins: do those in Python, or in napari’s window. Browsers keep some shortcuts for themselves, such as Cmd+T. Playback makes 10 steps a second and starts again at the end, whatever napari’s settings.</p>
 <p>One page at a time has the controls. If you open the link again, that page takes over. Others can <a href="./napari-sharing.html#for-others-to-only-watch">watch</a>.</p>
 <h2 id="python-in-the-page"><a class="header" href="#python-in-the-page">Python in the page</a></h2>
 <p>With <code>--console</code>, or <code>serve(viewer, console=True)</code>, the page has a Python console with <code>viewer</code> in it. It’s IPython, so completion, <code>?</code>, <code>%</code> commands and plots work. The page also gets a box for the URL of a script, whose viewer then replaces the one shown.</p>
 <p>It’s off by default, because <strong>whoever has the address can then run anything on your computer, as you</strong>.</p>
-<p>Code runs in the viewer’s thread. Nothing else happens until it’s done, but you can stop it, from the page or with Ctrl+C in the terminal. Without a window, <code>viewer</code> is a <code>ViewerModel</code>, so it has no <code>window</code> or <code>screenshot</code>. A program that already runs in IPython or Jupyter can’t have the console in the page too.</p>
+<p>Code runs in the viewer’s thread. Nothing else happens until it’s done, but you can stop it, from the page or with Ctrl+C in the terminal. Without a window, <code>viewer</code> is a <code>ViewerModel</code>, so it has no <code>window</code> or <code>screenshot</code>. <code>input()</code> doesn’t work, and each cell keeps about a million characters of output. A program that already runs in IPython or Jupyter can’t have the console in the page too.</p>
 <h2 id="drawing-on-the-server"><a class="header" href="#drawing-on-the-server">Drawing on the server</a></h2>
 <p>Either the browser draws, or the computer that napari runs on does, and sends video:</p>
 <div class="table-wrapper">
@@ -238,7 +252,7 @@ server = serve(viewer)  # open server.url
 <tbody>
 <tr><td>Draws with</td><td>the browser’s GPU</td><td>the GPU where napari runs</td></tr>
 <tr><td>Sends</td><td>the chunks in view, once</td><td>video, whenever the picture changes</td></tr>
-<tr><td>Browser needs</td><td>WebGPU</td><td>WebCodecs</td></tr>
+<tr><td>Browser needs</td><td>WebGPU</td><td>WebCodecs. Both need <code>https</code> or <code>localhost</code></td></tr>
 <tr><td>Suits</td><td>small data</td><td>large data, slow connections, weak laptops</td></tr>
 </tbody>
 </table>
@@ -248,7 +262,7 @@ server = serve(viewer)  # open server.url
 <h2 id="security"><a class="header" href="#security">Security</a></h2>
 <ul>
 <li>The address has a random token, like Jupyter’s, and nothing works without it. Treat the link like a password.</li>
-<li>The server only listens to your own computer, unless you share it.</li>
+<li>The server only listens to your own computer, unless you give <code>serve</code> another <code>address</code>. A tunnel opens it to whoever can reach that.</li>
 <li>Whoever has the link can change the viewer. With <code>--console</code>, they can run any code.</li>
 <li>The view-only link is a different one, and can’t do either.</li>
 <li>If the browser draws, it gets the image data, which someone could keep. With <code>--render server</code>, those who only watch just get video.</li>

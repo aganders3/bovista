@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-4d4f41fe.js";
+            window.path_to_searchindex_js = "searchindex-0976201f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -194,6 +194,9 @@ const viewer = await Viewer.new('canvas');  // the id of a &lt;canvas&gt;
 <li><strong><code>Viewer.new()</code> is async</strong> and takes the id of a canvas. Python makes a viewer first, and then initializes it.</li>
 <li><strong>Adding visuals:</strong> it’s the visual that has the method, <code>visual.addTo(viewer, viewport)</code>. The viewport is optional.</li>
 <li><strong><code>wantedKeys()</code></strong> returns a flat <code>Uint32Array</code>, with 6 numbers per tile.</li>
+<li><strong>Clearing</strong> the scene is <code>viewer.clearScene()</code>, for <code>clear_visuals()</code>.</li>
+<li><strong>Only for the canvas:</strong> there’s no <code>prepare()</code>, <code>render_to_array()</code> or drawing offscreen.</li>
+<li><strong><code>Custom</code></strong>, for your own shaders, is only in Python and Rust so far.</li>
 <li><strong>One thread:</strong> use visuals from the thread that made them.</li>
 <li><strong>Memory:</strong> call <code>free()</code> on what you don’t need anymore, as WebAssembly memory isn’t always garbage collected.</li>
 </ul>
@@ -202,10 +205,10 @@ const viewer = await Viewer.new('canvas');  // the id of a &lt;canvas&gt;
 viewer.setCameraPosition(x, y, z);
 viewer.setCameraTarget(x, y, z);
 viewer.setCameraUp(x, y, z);
-viewer.orbitCamera(dx, dy);
-viewer.panCamera(dx, dy);
-viewer.zoomCamera(delta);
-viewer.setCameraClipPlanes(near, far);
+viewer.orbitCamera(dx, dy);                // radians
+viewer.panCamera(dx, dy);                  // world units
+viewer.zoomCamera(delta);                  // 0.1% per unit; positive zooms out
+viewer.setCameraClipPlanes(near, far);     // 0.1 and 100 if not set: nothing further away is drawn
 viewer.setCameraProjectionMode(ProjectionMode.Orthographic);  // or Perspective
 viewer.setCameraOrthoHeight(height);
 viewer.alignCameraToSlice(cx, cy, cz, nx, ny, nz, distance);
@@ -235,8 +238,9 @@ viewer.resize(width, height);        // when the canvas changes size
     scaleFactor,                          // relative to level 0, the finest
     [translateD, translateH, translateW]  // offset
 );
-level.volume_size;  // and chunk_size, voxel_size, scale_factor
+level.volume_size;  // and chunk_size, voxel_size, scale_factor, translation
 </code></pre>
+<p>A visual uses up the levels it’s made with, so make new ones for the next.</p>
 <p>If levels aren’t scaled the same in each direction, use the largest factor of the three.</p>
 <h2 id="images-labels-and-volumes"><a class="header" href="#images-labels-and-volumes">Images, labels and volumes</a></h2>
 <p>These load in tiles, and have the same constructor:</p>
@@ -257,7 +261,7 @@ level.volume_size;  // and chunk_size, voxel_size, scale_factor
 </div>
 <p>All of them have:</p>
 <pre><code class="language-javascript">image.setContrast(min, max);          // 0–1 or the data's units, depending on the atlas format
-image.setColormap(rgba);              // Uint8Array of 1024 (256 colors); an empty one for grayscale
+image.setColormap(rgba);              // Uint8Array of 1024 (256 colors); an empty one for grayscale; no other size
 image.setDisplayColors(true);         // the colormap has display (sRGB) values, not linear light
 image.setInterpolation(true);         // blend neighboring voxels; labels never do
 image.setOpacity(opacity);
@@ -270,7 +274,7 @@ image.setMaxTilesPerFrame(n);         // uploads; 16 if not set
 image.getStats();                     // [loaded, visible] tiles
 image.pendingCount();                 // tiles to upload; if not 0, draw another frame
 </code></pre>
-<p>Volumes also have <code>setRelativeStepSize(step)</code>, where larger is faster and coarser. <code>Image</code> and <code>Labels</code> have <code>setDebugMode(true)</code>, which tints tiles by level.</p>
+<p>Volumes also have <code>setRelativeStepSize(step)</code>, where larger is faster and coarser, from 0.05. <code>Image</code> and <code>Labels</code> have <code>setDebugMode(true)</code>, which tints tiles by level.</p>
 <h3 id="what-a-volume-looks-like"><a class="header" href="#what-a-volume-looks-like">What a volume looks like</a></h3>
 <p>It’s one of these. All but <code>type</code> is optional, and the <a href="./12-python.html#volume">Python page</a> says what each setting does.</p>
 <pre><code class="language-javascript">volume.setRendering({ type: 'translucent', densityScale, earlyExitAlpha, debug });  // debug: 'lodTint', 'atlas' or 'steps'
@@ -293,6 +297,10 @@ function loadTiles() {
         loading.add(key);
         fetchTile(lod, t, z, y, x)  // yours
             .then(({ data, shape: [d, h, w] }) =&gt; image.setChunkDataU16(lod, t, z, y, x, data, d, h, w))
+            .catch((error) =&gt; {
+                console.error(`Tile ${key} failed:`, error);
+                return new Promise((resolve) =&gt; setTimeout(resolve, 5000));  // before it's tried again
+            })
             .finally(() =&gt; loading.delete(key));
     }
 }
@@ -312,7 +320,7 @@ requestAnimationFrame(frame);
 </thead>
 <tbody>
 <tr><td><code>setChunkDataU8</code></td><td><code>Uint8Array</code></td><td><code>r16float</code>, <code>r8unorm</code></td></tr>
-<tr><td><code>setChunkDataU16</code></td><td><code>Uint16Array</code></td><td><code>r16float</code>, <code>r16unorm</code>, <code>r32float</code></td></tr>
+<tr><td><code>setChunkDataU16</code></td><td><code>Uint16Array</code></td><td><code>r16float</code>, <code>r16unorm</code>, <code>r32float</code>, and <code>r8unorm</code>, rounded</td></tr>
 <tr><td><code>setChunkDataF32</code></td><td><code>Float32Array</code></td><td><code>r16float</code>, <code>r32float</code>, and the others, rounded</td></tr>
 <tr><td><code>setChunkDataRgba8</code></td><td><code>Uint8Array</code>; the number of channels (3 or 4) comes after the shape</td><td><code>rgba8unorm</code></td></tr>
 <tr><td><code>setChunkDataRgbaF32</code></td><td><code>Float32Array</code>; the same</td><td><code>rgba16float</code></td></tr>
@@ -323,7 +331,11 @@ requestAnimationFrame(frame);
 <h2 id="geometry"><a class="header" href="#geometry">Geometry</a></h2>
 <p>Colors are 0–1. All but <code>Points</code> and <code>Lines</code> have an alpha, and <code>setTransform</code>, <code>setOpacity</code>, <code>setBlendMode</code>, <code>setClipPlanes</code> and <code>setScreenSpace(true)</code>, which takes positions as pixels from the top left. Their data can be replaced at any time with <code>setData</code>. The arrays are <code>Float32Array</code>, except as noted.</p>
 <pre><code class="language-javascript">const points = new Points(viewer, positions, colors);     // 3 numbers per point in both
-const axes = Lines.axisHelper(viewer, length);
+Points.testCube(viewer, size);
+
+const lines = new Lines(viewer, positions, colors);       // the same, with 2 points per line
+Lines.axisHelper(viewer, length);
+Lines.testCube(viewer);
 
 const markers = new Markers(viewer);
 markers.setData(centers, sizes, faceColors, edgeColors, edgeWidths, symbols);  // Uint32Array of symbols
@@ -345,7 +357,6 @@ const sprites = new Sprites(viewer);                      // such as text, from 
 sprites.setTexture(rgba, width, height);                  // premultiplied alpha
 sprites.setData(anchors, rects, uvs, colors, rotations);
 </code></pre>
-<p><code>Custom</code>, for your own shaders, is only in Python and Rust so far.</p>
 <h2 id="browsers"><a class="header" href="#browsers">Browsers</a></h2>
 <p>The page has to come from <code>https</code> or <code>localhost</code>, and the browser needs WebGPU:</p>
 <ul>

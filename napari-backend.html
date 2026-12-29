@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-4d4f41fe.js";
+            window.path_to_searchindex_js = "searchindex-0976201f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -188,7 +188,7 @@
 napari_bovista.install()
 viewer = napari.Viewer()
 </code></pre>
-<p>It works with napari 0.10.0 and later. napari has no setting for this yet, so <code>install()</code> replaces its canvas while it runs, without changing any files. Once napari has one, this will use it.</p>
+<p>It works with napari 0.10.0 and later. napari has no setting for this yet, so <code>install()</code> replaces its canvas while it runs, without changing any files. <code>uninstall()</code> puts vispy back, for viewers made after it. Once napari has one, this will use it.</p>
 <h2 id="what-it-supports"><a class="header" href="#what-it-supports">What it supports</a></h2>
 <div class="table-wrapper">
 <table>
@@ -223,6 +223,9 @@ layer.blending = 'translucent'
 <li>Those two and <code>average</code> show what’s inside the volume at its depth, if the layer’s blending is <code>translucent</code>. So does a <code>mip</code> or <code>attenuated_mip</code> with a see-through colormap. Images start out as <code>translucent_no_depth</code>, which draws layers strictly in order.</li>
 <li>Only the depth of the nearest object counts. What’s seen through a see-through one isn’t covered by the volume between the two.</li>
 <li>Attenuated MIP is approximate.</li>
+<li>Plane depiction shows a single slice, whatever the plane’s thickness.</li>
+<li>Labels have one rendering in 3D.</li>
+<li>Each image or labels layer uses up to 1 GiB of GPU memory. What needs more is drawn at a coarser level.</li>
 <li>The handles of selected shapes are square, and the coordinate grid only has lines at the labels.</li>
 <li><code>viewer.screenshot(canvas_only=False)</code> leaves the canvas blank on macOS and Windows, unless <code>NAPARI_BOVISTA_PRESENT=bitmap</code> is set.</li>
 </ul>
@@ -233,11 +236,12 @@ it’s missing for the current view, and the layer’s adapter supplies them:</p
 <ul>
 <li><strong>Single-scale layers</strong>: napari loads the slice as always (also
 asynchronously), and the adapter cuts it into chunks.</li>
-<li><strong>Multiscale layers</strong>: chunks are read one at a time through napari’s own
-slicing code, in worker threads. Each part of the view gets the level it
+<li><strong>Multiscale layers</strong>: chunks are read through napari’s own slicing code, in
+up to 8 worker threads. Each part of the view gets the level it
 needs, in 2D and 3D, with coarser data showing until finer data arrives.
 Recently viewed slices stay on the GPU. If what’s stored are larger pieces than
-bovista’s chunks, each is read once for all the chunks in it.</li>
+bovista’s chunks, each is read once for all the chunks in it. A chunk that
+fails to load gives a warning, and is tried again once you come back to its slice.</li>
 </ul>
 <div class="table-wrapper">
 <table>
@@ -249,9 +253,11 @@ bovista’s chunks, each is read once for all the chunks in it.</li>
 <tr><td><code>layers/</code></td><td>Adapters from layer models to bovista visuals</td></tr>
 <tr><td><code>overlays/</code></td><td>Adapters from overlay models to bovista visuals</td></tr>
 <tr><td><code>visuals.py</code>, <code>text.py</code></td><td>Lines, markers, triangles and text for both kinds of adapters</td></tr>
-<tr><td><code>canvas.py</code></td><td>What napari’s Qt code expects from a canvas</td></tr>
+<tr><td><code>colormaps.py</code></td><td><code>see_through()</code></td></tr>
+<tr><td><code>canvas.py</code>, <code>viewbox.py</code></td><td>What napari’s Qt code expects from a canvas, and the parts of it in grid mode</td></tr>
 <tr><td><code>widget.py</code></td><td>The Qt widget and the <code>bovista.Viewer</code> in it</td></tr>
-<tr><td><code>camera.py</code>, <code>events.py</code></td><td>Camera and input, shared with napari-pygfx</td></tr>
+<tr><td><code>camera.py</code>, <code>events.py</code></td><td>Camera and input, much the same as in napari-pygfx</td></tr>
+<tr><td><code>_install.py</code></td><td>Puts all this in the place of napari’s canvas</td></tr>
 <tr><td><code>web/</code></td><td>The same canvas in a web page</td></tr>
 </tbody>
 </table>
