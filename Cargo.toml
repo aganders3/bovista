@@ -6,7 +6,7 @@ resolver = "2"
 
 [workspace.package]
 # also the version of the Python package `bovista`; bovista-wasm/package.json has its own copy
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/aganders3/bovista"

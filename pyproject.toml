@@ -8,6 +8,7 @@ dynamic = ["version"]  # from Cargo.toml
 description = "A WebGPU renderer for large volumes, images and annotations"
 readme = "bovista-py/README.md"
 requires-python = ">=3.11"
+authors = [{ name = "Ashley Anderson" }]
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 classifiers = [

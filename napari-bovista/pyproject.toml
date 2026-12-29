@@ -8,6 +8,7 @@ dynamic = ["version"]
 description = "Experimental bovista (WebGPU) rendering backend for napari"
 readme = "README.md"
 requires-python = ">=3.11"
+authors = [{ name = "Ashley Anderson" }]
 license = "Apache-2.0"
 classifiers = [
     "Development Status :: 3 - Alpha",
