@@ -1,6 +1,6 @@
 {
   "name": "bovista",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "description": "A WebGPU renderer for large volumes, images and annotations",
   "license": "Apache-2.0",
   "repository": {
