@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+# no `documentation`: crates.io then links to docs.rs, which has the API of each version
+homepage = "https://aganders3.github.io/bovista/"
 description = "A WebGPU renderer for large volumes, images and annotations, for native apps and browsers"
 readme = "README.md"
 keywords = ["visualization", "volume-rendering", "webgpu", "microscopy", "imaging"]

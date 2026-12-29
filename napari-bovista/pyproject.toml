@@ -38,6 +38,7 @@ napari-bovista = "napari_bovista:napari.yaml"
 
 [project.urls]
 Repository = "https://github.com/aganders3/bovista"
+Documentation = "https://aganders3.github.io/bovista/napari.html"
 
 [project.scripts]
 napari-bovista = "napari_bovista.__main__:main"
