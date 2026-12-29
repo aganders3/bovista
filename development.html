@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-1668f82e.js";
+            window.path_to_searchindex_js = "searchindex-60abeef1.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -241,13 +241,39 @@ python -m napari_bovista.web
 <tbody>
 <tr><td>Crate</td><td><code>cargo package -p bovista</code></td><td><code>Cargo.toml</code></td></tr>
 <tr><td><code>bovista</code> wheel</td><td><code>maturin build --release</code></td><td>the same</td></tr>
-<tr><td>npm package</td><td><code>npm run build &amp;&amp; npm pack</code> in <code>bovista-wasm/</code></td><td><code>bovista-wasm/package.json</code>, which has to match</td></tr>
+<tr><td>npm package</td><td><code>npm run build &amp;&amp; npm pack</code> in <code>bovista-wasm/</code></td><td><code>bovista-wasm/package.json</code></td></tr>
 <tr><td><code>napari-bovista</code> wheel</td><td><code>uv build --wheel napari-bovista</code>, after building the page</td><td><code>napari_bovista/__init__.py</code></td></tr>
 </tbody>
 </table>
 </div>
-<p>Only the core goes to crates.io.</p>
-<p><code>.github/workflows/packages.yml</code> runs the tests and builds all of them for each pull request, and tries the wheels on macOS, Windows and Linux. For a tag that starts with <code>v</code>, it also makes a GitHub release with the wheels.</p>
+<p>The versions have to match, which CI checks. Python writes <code>0.1.0-alpha.1</code> as <code>0.1.0a1</code>. Only the core goes to crates.io.</p>
+<p><code>.github/workflows/packages.yml</code> runs the tests and builds all of them for each pull request, and tries the wheels on macOS, Windows and Linux. For a tag that starts with <code>v</code>, it also publishes them.</p>
+<h3 id="releases"><a class="header" href="#releases">Releases</a></h3>
+<ol>
+<li>Set the new version in the three files above, and run <code>cargo update --workspace</code> for <code>Cargo.lock</code>. If <code>napari-bovista</code> needs the new <code>bovista</code>, raise that in its <code>pyproject.toml</code> too. Update the version of <code>cargo add</code> in Getting Started.</li>
+<li>Merge that, and push a tag of the merged commit with the same version: <code>git tag v0.1.0-alpha.2 &amp;&amp; git push origin v0.1.0-alpha.2</code>.</li>
+<li>When all the tests have passed, CI publishes to crates.io, npm and PyPI, then makes the GitHub release.</li>
+</ol>
+<p>A version can’t be replaced once it’s published, only yanked or deprecated. If publishing to one registry fails, choose <em>Re-run failed jobs</em>, which leaves the others alone. On npm, a version like <code>0.1.0-alpha.2</code> gets the tag <code>alpha</code>, and one without a suffix gets <code>latest</code>.</p>
+<p>CI has no passwords for the registries. They trust the workflow <code>packages.yml</code> of this repository, in an environment of its own for each package:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Package</th><th>Environment</th></tr>
+</thead>
+<tbody>
+<tr><td><code>bovista</code> on crates.io</td><td><code>crates-io</code></td></tr>
+<tr><td><code>bovista</code> on npm, which has to allow <code>npm publish</code></td><td><code>npm</code></td></tr>
+<tr><td><code>bovista</code> on PyPI</td><td><code>pypi-bovista</code></td></tr>
+<tr><td><code>napari-bovista</code> on PyPI</td><td><code>pypi-napari-bovista</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>PyPI can trust a workflow with a project that doesn’t exist yet. The others can’t, so they need something first:</p>
+<ul>
+<li><strong>npm:</strong> publish an empty package as version <code>0.0.0</code> by hand, then trust the workflow with <code>npm trust github bovista --repo aganders3/bovista --file packages.yml --env npm --allow-publish</code>, which needs npm 11.15 or later. That expires if CI doesn’t publish within two days.</li>
+<li><strong>crates.io:</strong> the first version uses a token with the scope <code>publish-new</code>, as the secret <code>CARGO_REGISTRY_TOKEN</code> of the environment <code>crates-io</code>. Afterwards, add the workflow as a trusted publisher in the crate’s settings, and delete the secret and the token.</li>
+</ul>
 <h3 id="the-patched-wgpu-hal"><a class="header" href="#the-patched-wgpu-hal">The patched <code>wgpu-hal</code></a></h3>
 <p>The root <code>Cargo.toml</code> replaces <code>wgpu-hal</code> with a fork, for drawing with OpenGL on NVIDIA GPUs in Linux. There, wgpu gets an OpenGL 3.3 context in which some visuals draw wrongly. Of what’s here, only the <code>remote_volume_renderer</code> example uses OpenGL. The Python package doesn’t: without Vulkan, it finds no GPU on Linux. Those who depend on the crate don’t get the patch, as Cargo ignores patches of dependencies, and can copy it to their own <code>Cargo.toml</code>.</p>
 
