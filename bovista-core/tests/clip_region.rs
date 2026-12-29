@@ -2,48 +2,28 @@
 //!
 //! These need a GPU, like those in tiles.rs.
 
-use std::sync::{Arc, LazyLock, Mutex};
+mod common;
+
+use std::sync::{Arc, Mutex};
 
 use bovista::prelude::*;
 use bovista::scene::share;
 use bovista::visual::CameraInfo;
 use bovista::visuals::geometry::{Marker, MeshVertex, Segment, Sprite, Symbol};
-use bovista::visuals::gpu_structs::{TileData, TileKey};
-use bovista::visuals::virtual_texture::{push_tile, wanted_sorted};
+use bovista::visuals::gpu_structs::TileKey;
 use bovista::{
     AtlasOptions, Camera, ClipRegion, ClipSpace, Image, LodLevelConfig, Markers, Mesh, ProjectionMode, Renderer, Scene,
     Segments, SlicePlane, Sprites, Transform, Viewport, Volume, VolumeRendering,
 };
+use common::*;
 use glam::{Mat4, Quat, Vec3};
 
-const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const PIXELS: u32 = 128;
 /// Voxels along each side of the volume, which are 1 in size.
 const SIZE: f32 = 64.0;
 
-fn renderer() -> Option<Renderer> {
-    static INSTANCE: LazyLock<wgpu::Instance> = LazyLock::new(Default::default);
-    let adapter = match pollster::block_on(INSTANCE.request_adapter(&Default::default())) {
-        Ok(adapter) => adapter,
-        Err(error) if std::env::var_os("CI").is_some() => panic!("nothing was tested: {error}"),
-        Err(_) => return None,
-    };
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_features: adapter.features() & bovista::visuals::OPTIONAL_FEATURES,
-        ..Default::default()
-    }))
-    .unwrap();
-    Some(pollster::block_on(Renderer::new(device, queue, FORMAT)))
-}
-
 fn levels() -> Vec<LodLevelConfig> {
-    vec![LodLevelConfig {
-        volume_size: (64, 64, 64),
-        tile_size: (16, 16, 16),
-        voxel_size: (1.0, 1.0, 1.0),
-        scale_factor: 1.0,
-        translation: (0.0, 0.0, 0.0),
-    }]
+    pyramid(64, 1, 16)
 }
 
 fn camera(position: Vec3, mode: ProjectionMode, mirrored: bool) -> Camera {
@@ -64,12 +44,7 @@ fn picture<T: Tiled + 'static>(r: &Renderer, visual: &Arc<Mutex<T>>, camera: &Ca
         (visual.pending_chunks(), visual.wanted_handle())
     };
     let picture = drawn(r, visual, camera, viewport, || {
-        for (lod_level, t, z, y, x, _) in wanted_sorted(&wanted) {
-            let row = (0..16).flat_map(|i| half::f16::from_f32(0.2 + (x * 16 + i) as f32 / 80.0).to_le_bytes());
-            let data = row.collect::<Vec<u8>>().repeat(256);
-            let tile = TileData { data, z_shape: 16, y_shape: 16, x_shape: 16, format: wgpu::TextureFormat::R16Float };
-            push_tile(&pending, &wanted, TileKey { lod_level, t, z, y, x }, tile);
-        }
+        push_wanted(&pending, &wanted, &levels(), |x, _| 0.2 + x as f32 / 80.0);
     });
     let (loaded, visible) = visual.lock().unwrap().current_t_load_status();
     assert_eq!(loaded, visible);
@@ -80,16 +55,7 @@ fn picture<T: Tiled + 'static>(r: &Renderer, visual: &Arc<Mutex<T>>, camera: &Ca
 fn drawn<T: Visual + 'static>(
     r: &Renderer, visual: &Arc<Mutex<T>>, camera: &Camera, viewport: Option<Viewport>, load: impl Fn(),
 ) -> Vec<[u8; 4]> {
-    let texture = r.device().create_texture(&wgpu::TextureDescriptor {
-        label: None,
-        size: wgpu::Extent3d { width: PIXELS, height: PIXELS, depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
+    let (texture, color, depth) = canvas(r, PIXELS);
     let mut scene = Scene::new();
     match viewport {
         Some(viewport) => scene.add_in_viewport(visual.clone(), viewport),
@@ -100,29 +66,8 @@ fn drawn<T: Visual + 'static>(
         scene.prepare(r.device(), r.queue(), &CameraInfo::new(camera, PIXELS, PIXELS));
         load();
     }
-    let depth = r.create_depth_texture(PIXELS, PIXELS);
-    r.render(&scene, &texture.create_view(&Default::default()), &depth, wgpu::Color::TRANSPARENT);
-
-    let buffer = r.device().create_buffer(&wgpu::BufferDescriptor {
-        label: None,
-        size: (PIXELS * PIXELS * 4) as u64,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = r.device().create_command_encoder(&Default::default());
-    encoder.copy_texture_to_buffer(
-        texture.as_image_copy(),
-        wgpu::TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(PIXELS * 4), rows_per_image: None },
-        },
-        texture.size(),
-    );
-    r.queue().submit([encoder.finish()]);
-    buffer.slice(..).map_async(wgpu::MapMode::Read, |result| result.unwrap());
-    r.device().poll(wgpu::PollType::Wait).unwrap();
-    let bytes = buffer.slice(..).get_mapped_range();
-    bytes.as_chunks::<4>().0.to_vec()
+    r.render(&scene, &color, &depth, wgpu::Color::TRANSPARENT);
+    pixels(r, &texture)
 }
 
 fn shown(picture: &[[u8; 4]]) -> usize {
@@ -317,10 +262,7 @@ fn tiles_outside_of_the_region_are_not_loaded() {
     image.set_slice_z(8.0);
     for (visual, all) in [(&mut volume as &mut dyn Tiled, 64), (&mut image, 16)] {
         let mut count = |region: Option<&ClipRegion>| {
-            match region {
-                Some(region) => visual.set_clip_region(region.clone(), ClipSpace::World),
-                None => visual.clear_clip_region(),
-            }
+            set_region(visual, region.cloned());
             visual.prepare(r.device(), r.queue(), &info);
             let count = visual.wanted_handle().lock().unwrap().len();
             count
@@ -345,11 +287,15 @@ fn tiles_outside_of_the_region_are_not_loaded() {
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
 
 /// Two crossing triangles through the middle of the volume, which aren't along the axes.
-fn mesh(r: &Renderer) -> Mesh {
+fn triangles(r: &Renderer) -> Mesh {
     let corners = [[0.0, 0.0, 10.0], [64.0, 5.0, 50.0], [20.0, 64.0, 30.0], [0.0, 40.0, 60.0], [64.0, 60.0, 5.0], [40.0, 0.0, 40.0]];
-    let vertices = corners.map(|position| MeshVertex { position, normal: [0.0; 3], color: RED, uv: [0.0; 2] });
+    mesh(r, &corners, &[[0, 1, 2], [3, 4, 5]])
+}
+
+fn mesh(r: &Renderer, corners: &[[f32; 3]], faces: &[[u32; 3]]) -> Mesh {
+    let vertex = |&position: &[f32; 3]| MeshVertex { position, normal: [0.0; 3], color: RED, uv: [0.0; 2] };
     let mut mesh = Mesh::new(r);
-    mesh.set_data(&vertices, &[[0, 1, 2], [3, 4, 5]]).unwrap();
+    mesh.set_data(&corners.iter().map(vertex).collect::<Vec<_>>(), faces).unwrap();
     mesh
 }
 
@@ -401,7 +347,7 @@ fn regions_cut_geometry_the_same_in_every_way() {
     let Some(r) = renderer() else { return };
     let transform = placed();
     let shapes: [(&str, Make); 4] = [
-        ("mesh", |r, _| drawing(r, mesh(r))),
+        ("mesh", |r, _| drawing(r, triangles(r))),
         ("segments", |r, _| drawing(r, segments(r, 2.0))),
         ("markers", |r, places| drawing(r, markers(r, places, 3.0))),
         ("sprites", |r, places| drawing(r, sprites(r, places))),
@@ -500,9 +446,7 @@ fn surfaces_and_lines_in_a_face_of_the_region_have_no_holes() {
         let camera = camera(Vec3::new(60.0, 50.0, 150.0), mode, false);
         for z in [10.3, 30.7] {
             let corners = [[0.0, 0.0, z], [64.0, 0.0, z], [10.0, 64.0, z]];
-            let mut mesh = Mesh::new(&r);
-            let vertices = corners.map(|position| MeshVertex { position, normal: [0.0; 3], color: RED, uv: [0.0; 2] });
-            mesh.set_data(&vertices, &[[0, 1, 2]]).unwrap();
+            let mesh = mesh(&r, &corners, &[[0, 1, 2]]);
             let mut segments = Segments::new(&r);
             let sides = [[0, 1], [1, 2], [2, 0]].map(|[a, b]| Segment {
                 start: corners[a], end: corners[b], start_color: RED, end_color: RED,
@@ -528,9 +472,7 @@ fn surfaces_and_lines_in_a_face_of_the_region_have_no_holes() {
 fn only_regions_in_the_data_cut_what_is_in_screen_space() {
     let Some(r) = renderer() else { return };
     let front = camera(Vec3::new(32.0, 32.0, 200.0), ProjectionMode::Orthographic, false);
-    let mut mesh = Mesh::new(&r);
-    let corners = [[0.0, 0.0, 0.0], [40.0, 0.0, 0.0], [0.0, 40.0, 0.0]];
-    mesh.set_data(&corners.map(|position| MeshVertex { position, normal: [0.0; 3], color: RED, uv: [0.0; 2] }), &[[0, 1, 2]]).unwrap();
+    let mut mesh = mesh(&r, &[[0.0, 0.0, 0.0], [40.0, 0.0, 0.0], [0.0, 40.0, 0.0]], &[[0, 1, 2]]);
     mesh.set_transform(Transform { matrix: Mat4::from_scale(Vec3::new(2.0, 2.0, 1.0)) });
     mesh.set_screen_space(true);
     let mesh = share(mesh);

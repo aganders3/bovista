@@ -4,9 +4,9 @@
 
 use crate::packing::TileLoader;
 use crate::visual::{CameraInfo, ColorMode, Style, Styled};
-use crate::visuals::clip_region::{planes_in_uv, ClipSpace, ClipSpans};
+use crate::visuals::clip_region::{planes_in_uv, ClipSpans};
 use crate::visuals::colormap::ColormapLut;
-use crate::visuals::gpu_structs::{TileKey, VTUniforms};
+use crate::visuals::gpu_structs::{ClipUniforms, TileKey, VTUniforms};
 use crate::visuals::label_colors::categorical_colormap;
 use crate::visuals::virtual_texture::{
     LodLevelConfig, PendingChunks, PrepareStats, VirtualTextureData, Wanted, MAX_ATLAS_COUNT,
@@ -94,18 +94,16 @@ impl TiledState {
     pub(crate) fn prepare_clip_region(
         &mut self, device: &wgpu::Device, queue: &wgpu::Queue, camera: &CameraInfo, style: &Style,
     ) -> bool {
-        self.vt.clip_bounds = style.clip_bounds();
-        let to_clip_space = match style.clip_region {
-            Some((_, ClipSpace::Data)) => camera.view_proj * style.transform.matrix,
-            _ => camera.view_proj,
-        };
-        let region = style.clip_region.as_ref().map(|(region, _)| region);
-        self.clip_spans.prepare(device, queue, region, to_clip_space, [camera.viewport_width, camera.viewport_height])
+        let clip = style.clip_region.as_ref();
+        self.vt.clip_bounds = clip.map(|(region, space)| region.bounds(*space, &style.transform)).unwrap_or_default();
+        let size = [camera.viewport_width, camera.viewport_height];
+        self.clip_spans.prepare(device, queue, clip, &style.transform, camera.view_proj, size)
     }
 
     /// After [`Self::prepare_clip_region`].
     pub(crate) fn uniforms(&self, style: &Style) -> VTUniforms {
-        let clip_planes = if style.has_clip_texture() { &[] } else { &self.vt.clip_bounds[..] };
+        let has_texture = self.clip_spans.is_needed();
+        let planes = if has_texture { vec![] } else { planes_in_uv(&self.vt.clip_bounds, &self.vt.volume_aabb()) };
         VTUniforms {
             contrast_min: self.contrast_limits.0 / self.vt.value_scale(),
             contrast_max: self.contrast_limits.1 / self.vt.value_scale(),
@@ -114,9 +112,7 @@ impl TiledState {
             label_seed: self.label_seed,
             display_colors: self.display_colors as u32,
             interpolate: self.interpolate as u32,
-            clip_count: clip_planes.len() as u32,
-            has_clip_region: style.has_clip_texture() as u32,
-            clip_planes: planes_in_uv(clip_planes, &self.vt.volume_aabb()),
+            clip: ClipUniforms::new(&planes, has_texture),
             ..self.vt.uniforms()
         }
     }

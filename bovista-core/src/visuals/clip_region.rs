@@ -1,11 +1,12 @@
 //! Convex shapes to keep visuals inside of.
 
 use crate::visual::Transform;
-use crate::visuals::gpu_structs::AABB;
+use crate::visuals::gpu_structs::{AABB, MAX_PLANES};
 use crate::visuals::tiled::{uniform_buffer, UNIFORM_BINDING};
-use glam::{DMat4, DVec3, DVec4, Mat4, Vec3};
+use crate::visuals::volume::{BOX_INDICES, BOX_VERTICES};
+use glam::{DMat4, DVec3, DVec4, Mat4, Quat, Vec3};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// A convex shape, which can be open to infinity. [`Styled::set_clip_region`] hides what's
 /// outside of it: planes cut something off, a box crops, a slab is a thick slice at any angle,
@@ -53,13 +54,9 @@ struct Shape {
 #[derive(Clone, Debug)]
 struct Surface {
     positions: Vec<[f32; 3]>,
-    /// Counterclockwise from outside.
+    /// All the same way around, seen from outside.
     triangles: Vec<[u32; 3]>,
 }
-
-/// Shaders test this many planes one by one. The surface of a region with more faces is drawn
-/// to a texture instead, see [`ClipSpans`]. The shaders have this too.
-pub(crate) const MAX_PLANES: usize = 32;
 
 impl ClipRegion {
     /// What's in front of all of these planes, each a position and a normal. The side that the
@@ -126,13 +123,14 @@ impl ClipRegion {
             }
             surface.triangles.push(if is_inward { [a, c, b] } else { [a, b, c] });
 
-            // A flat face can have many triangles. There's no need to look for those once
-            // there are too many planes for a shader anyway.
+            // A flat face can have many triangles. Once there are too many planes for a shader
+            // anyway, it's enough to find those that come one after the other.
             let is_on = |plane: &DVec4| {
                 plane.truncate().dot(outward) < 0.0
                     && corners.iter().all(|c| plane.dot(c.extend(1.0)).abs() < 1e-7 * size + 2e-7 * farthest)
             };
-            if planes.len() > MAX_PLANES || !planes.iter().any(is_on) {
+            let others = if planes.len() > MAX_PLANES { planes.len() - 1 } else { 0 };
+            if !planes[others..].iter().any(is_on) {
                 planes.push((-outward).extend(reach));
             }
         }
@@ -144,16 +142,12 @@ impl ClipRegion {
 
     /// A box along the axes, between two opposite corners.
     pub fn cuboid(min: [f32; 3], max: [f32; 3]) -> Result<Self, String> {
-        const TRIANGLES: [[u32; 3]; 12] = [
-            [0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4],
-            [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5],
-        ];
-        let sides = [min, max];
         if !Vec3::from(min).cmplt(max.into()).all() {
             return Err(format!("min must be less than max along each axis, not {min:?} and {max:?}"));
         }
-        let corners = (0..8usize).map(|i| [sides[i & 1][0], sides[i >> 1 & 1][1], sides[i >> 2][2]]);
-        Self::mesh(corners.collect(), TRIANGLES.to_vec())
+        let corners = BOX_VERTICES.iter().map(|corner| [0, 1, 2].map(|i| if corner[i] == 0.0 { min[i] } else { max[i] }));
+        let triangles = BOX_INDICES.as_chunks().0.iter().map(|triangle| triangle.map(u32::from));
+        Self::mesh(corners.collect(), triangles.collect())
     }
 
     /// What's within half of `thickness` from a plane.
@@ -168,11 +162,25 @@ impl ClipRegion {
 
     /// A sphere, made of enough triangles to look like one.
     pub fn sphere(center: [f32; 3], radius: f32) -> Result<Self, String> {
-        const AROUND: u32 = 64;
-        const RINGS: u32 = AROUND / 2;
-        if radius.is_nan() || radius <= 0.0 {
+        // To check its faces takes a while, so that's only done once.
+        static UNIT_SPHERE: OnceLock<ClipRegion> = OnceLock::new();
+        if !(radius > 0.0 && radius.is_finite()) {
             return Err(format!("the radius must be more than 0, not {radius}"));
         }
+        let center = Vec3::from(center);
+        if !(center.abs() + radius).is_finite() {
+            return Err("a sphere must be somewhere finite".into());
+        }
+        if (center + radius).cmpeq(center).any() {
+            return Err(format!("a radius of {radius} is too small to be at {center}"));
+        }
+        let matrix = Mat4::from_scale_rotation_translation(Vec3::splat(radius), Quat::IDENTITY, center);
+        UNIT_SPHERE.get_or_init(Self::unit_sphere).transformed(&Transform { matrix })
+    }
+
+    fn unit_sphere() -> Self {
+        const AROUND: u32 = 64;
+        const RINGS: u32 = AROUND / 2;
         // The poles, and the rings between them.
         let mut directions = vec![Vec3::Y, Vec3::NEG_Y];
         for ring in 1..RINGS {
@@ -192,8 +200,7 @@ impl ClipRegion {
                 triangles.push([at(ring, k + 1), at(ring + 1, k), at(ring + 1, k + 1)]);
             }
         }
-        let center = Vec3::from(center);
-        Self::mesh(directions.into_iter().map(|d| (center + radius * d).into()).collect(), triangles)
+        Self::mesh(directions.into_iter().map(Into::into).collect(), triangles).expect("it's convex")
     }
 
     /// What's in both. It's an error if that has more than 32 planes and neither is closed.
@@ -223,10 +230,9 @@ impl ClipRegion {
         if !inverse.is_finite() {
             return Err("the transform of a clip region must have an inverse".into());
         }
-        let is_mirrored = transform.matrix.as_dmat4().determinant() < 0.0;
         let surface = self.0.surface.as_ref().map(|surface| Surface {
             positions: surface.positions.iter().map(|&p| transform.matrix.transform_point3(p.into()).into()).collect(),
-            triangles: surface.triangles.iter().map(|&[a, b, c]| if is_mirrored { [a, c, b] } else { [a, b, c] }).collect(),
+            triangles: surface.triangles.clone(),
         });
         Ok(Self::new(self.0.planes.iter().map(|&plane| plane_before(plane, inverse)).collect(), surface))
     }
@@ -274,24 +280,17 @@ fn plane_before(plane: DVec4, matrix: DMat4) -> DVec4 {
     if length > 0.0 { plane / length } else { plane }
 }
 
-/// Planes as an array for a shader, for coordinates that go from 0 to 1 across `aabb`. They're
-/// slightly further out than they were: rounding would make holes in what's in a face.
-pub(crate) fn planes_in_uv(planes: &[DVec4], aabb: &AABB) -> [[f32; 4]; MAX_PLANES] {
+/// Planes for coordinates that go from 0 to 1 across `aabb`. They're slightly further out than
+/// they were: rounding would make holes in what's in a face.
+pub(crate) fn planes_in_uv(planes: &[DVec4], aabb: &AABB) -> Vec<DVec4> {
     let (min, max) = (aabb.min.as_dvec3(), aabb.max.as_dvec3());
     let farthest = min.abs().max(max.abs());
-    to_array(planes, |plane| {
+    let place = |plane: &DVec4| {
         let normal = plane.truncate();
         let margin = 1e-6 * (normal.abs().dot(farthest) + plane.w.abs());
         (normal * (max - min)).extend(plane.w + normal.dot(min) + margin)
-    })
-}
-
-pub(crate) fn to_array(planes: &[DVec4], place: impl Fn(DVec4) -> DVec4) -> [[f32; 4]; MAX_PLANES] {
-    let mut array = [[0.0; 4]; MAX_PLANES];
-    for (entry, &plane) in array.iter_mut().zip(planes) {
-        *entry = place(plane).as_vec4().into();
-    }
-    array
+    };
+    planes.iter().map(place).collect()
 }
 
 impl Surface {
@@ -308,11 +307,17 @@ impl Surface {
         // Vertices are rounded, so ones that are this close to a plane are in it.
         let farthest = points.iter().map(|p| p.abs().max_element()).fold(0.0, f64::max);
         let rounding = 2e-7 * farthest;
+        // Points that were cut off are still there, but no face has them.
+        let mut left: Vec<u32> = (0..points.len() as u32).collect();
+        let mut distances = vec![];
         for plane in planes {
-            // Points that were cut off earlier are still there, but no face has them.
-            let distances: Vec<f64> = points.iter().map(|p| plane.dot(p.extend(1.0))).collect();
+            distances.resize(points.len(), 0.0);
+            for &i in &left {
+                distances[i as usize] = plane.dot(points[i as usize].extend(1.0));
+            }
             let is_outside = |i: u32| distances[i as usize] < -rounding;
-            if !(0..points.len() as u32).any(is_outside) { continue; }
+            if !left.iter().any(|&i| is_outside(i)) { continue; }
+            let count = points.len() as u32;
 
             // Where the plane cuts an edge, both faces at the edge get the same new vertex.
             // That's what keeps the surface closed.
@@ -333,25 +338,25 @@ impl Surface {
                 if !face.iter().any(|&i| is_outside(i)) { return true; }
                 let Some(start) = face.iter().position(|&i| !is_outside(i)) else { return false };
                 face.rotate_left(start);
-                let mut left = Vec::with_capacity(face.len() + 1);
+                let mut kept = Vec::with_capacity(face.len() + 1);
                 let mut leaves_at = 0;
                 for (k, &corner) in face.iter().enumerate() {
                     let next = face[(k + 1) % face.len()];
-                    if !is_outside(corner) { left.push(corner); }
+                    if !is_outside(corner) { kept.push(corner); }
                     match (is_outside(corner), is_outside(next)) {
                         (false, true) => {
                             leaves_at = cut_between(corner, next);
-                            left.push(leaves_at);
+                            kept.push(leaves_at);
                         }
                         (true, false) => {
                             let enters_at = cut_between(corner, next);
-                            left.push(enters_at);
+                            kept.push(enters_at);
                             rim.insert(enters_at, leaves_at);
                         }
                         _ => {}
                     }
                 }
-                *face = left;
+                *face = kept;
                 true
             });
             while let Some(&first) = rim.keys().next() {
@@ -362,6 +367,8 @@ impl Surface {
                 }
                 faces.push(face);
             }
+            left.retain(|&i| !is_outside(i));
+            left.extend(count..points.len() as u32);
             // If nothing is left, or only a face in this plane, there's no inside.
             if faces.iter().flatten().all(|&i| plane.dot(points[i as usize].extend(1.0)) <= rounding) { return None; }
         }
@@ -383,24 +390,28 @@ impl Surface {
 /// has many faces. How many makes next to no difference to how long this takes. Each visual
 /// has its own, since the size of viewports can differ.
 pub(crate) struct ClipSpans {
-    /// The one that `gpu` and the texture are for.
-    region: Option<ClipRegion>,
     /// A single texel without such a region.
     view: wgpu::TextureView,
-    gpu: Option<Gpu>,
-    /// What the texture was drawn for.
-    drawn: Option<(Mat4, [u32; 2])>,
+    /// None without such a region.
+    drawn: Option<Drawn>,
+    /// Made for the first such region.
+    painter: Option<Painter>,
 }
 
-/// To draw a region. Only exists while there's one.
-struct Gpu {
+/// The surface of a region with many faces.
+struct Drawn {
+    region: ClipRegion,
     vertices: wgpu::Buffer,
-    /// All triangles, and then all again the other way around, for when the camera mirrors.
     indices: wgpu::Buffer,
-    index_count: u32,
+    /// From the space of the region to clip space, when it was last drawn to the texture.
+    to_clip_space: Option<Mat4>,
+}
+
+/// What draws any region.
+struct Painter {
     uniforms: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
-    /// For the faces where rays enter, and for those where they leave.
+    /// For the faces that are one way around, and for the others.
     pipelines: [wgpu::RenderPipeline; 2],
 }
 
@@ -411,51 +422,50 @@ const NOTHING: f64 = -1e30;
 
 impl ClipSpans {
     pub fn new(device: &wgpu::Device) -> Self {
-        Self { region: None, view: create_view(device, [1, 1]), gpu: None, drawn: None }
+        Self { view: create_view(device, [1, 1]), drawn: None, painter: None }
     }
 
     pub fn view(&self) -> &wgpu::TextureView {
         &self.view
     }
 
-    /// Draw the region if it has many faces, unless the texture has it already. `to_clip_space`
-    /// is from the space of the region, and `size` that of the viewport in pixels. Returns
-    /// whether `view` is another one than before.
+    /// Whether shaders need the texture, as the [`ClipRegion::bounds`] aren't all of the region.
+    pub fn is_needed(&self) -> bool {
+        self.drawn.is_some()
+    }
+
+    /// Draw the region of a visual with this transform, if it has many faces and the texture
+    /// doesn't have it already. `size` is that of the viewport in pixels. Returns whether `view`
+    /// is another one than before.
     pub fn prepare(
-        &mut self, device: &wgpu::Device, queue: &wgpu::Queue, region: Option<&ClipRegion>, to_clip_space: Mat4,
-        size: [u32; 2],
+        &mut self, device: &wgpu::Device, queue: &wgpu::Queue, clip: Option<&(ClipRegion, ClipSpace)>,
+        transform: &Transform, view_proj: Mat4, size: [u32; 2],
     ) -> bool {
-        let region = region.filter(|region| region.has_many_faces());
-        let is_same = match (&self.region, region) {
-            (Some(old), Some(new)) => Arc::ptr_eq(&old.0, &new.0),
-            (old, new) => old.is_none() && new.is_none(),
-        };
-        if !is_same {
-            self.region = region.cloned();
-            self.gpu = None;
-            self.drawn = None;
-        }
-        let size = match region {
-            Some(_) => size.map(|pixels| pixels.max(1)),
-            None => [1, 1],
-        };
+        let clip = clip.filter(|(region, _)| region.has_many_faces());
+        let size = if clip.is_some() { size.map(|pixels| pixels.max(1)) } else { [1, 1] };
         let texture = self.view.texture();
         let is_new = [texture.width(), texture.height()] != size;
         if is_new {
             self.view = create_view(device, size);
-            self.drawn = None;
-        }
-        let Some(surface) = region.and_then(|region| region.0.surface.as_ref()) else { return is_new };
-        if self.drawn == Some((to_clip_space, size)) {
-            return is_new;
         }
 
-        let gpu = self.gpu.get_or_insert_with(|| Gpu::new(device, surface));
-        queue.write_buffer(&gpu.uniforms, 0, bytemuck::cast_slice(&to_clip_space.to_cols_array()));
-        // As for the box of a volume, see `VolumeCore::prepare`.
-        let mirrored = to_clip_space.as_dmat4().determinant() > 0.0;
-        gpu.draw(device, queue, &self.view, mirrored);
-        self.drawn = Some((to_clip_space, size));
+        let Some((region, space)) = clip else {
+            self.drawn = None;
+            return is_new;
+        };
+        let to_clip_space = match space {
+            ClipSpace::World => view_proj,
+            ClipSpace::Data => view_proj * transform.matrix,
+        };
+        let drawn = match self.drawn.take() {
+            Some(drawn) if Arc::ptr_eq(&drawn.region.0, &region.0) => drawn,
+            _ => Drawn::new(device, region),
+        };
+        let drawn = self.drawn.insert(drawn);
+        if is_new || drawn.to_clip_space != Some(to_clip_space) {
+            drawn.to_clip_space = Some(to_clip_space);
+            self.painter.get_or_insert_with(|| Painter::new(device)).draw(device, queue, drawn, to_clip_space, &self.view);
+        }
         is_new
     }
 }
@@ -474,22 +484,26 @@ fn create_view(device: &wgpu::Device, [width, height]: [u32; 2]) -> wgpu::Textur
     texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
-impl Gpu {
-    fn new(device: &wgpu::Device, surface: &Surface) -> Self {
+impl Drawn {
+    fn new(device: &wgpu::Device, region: &ClipRegion) -> Self {
         use wgpu::util::DeviceExt;
+        let surface = region.0.surface.as_ref().expect("open regions have few faces");
         let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Clip Region Vertex Buffer"),
             contents: bytemuck::cast_slice(&surface.positions),
             usage: wgpu::BufferUsages::VERTEX,
         });
-        let mirrored = surface.triangles.iter().map(|&[a, b, c]| [a, c, b]);
-        let triangles: Vec<[u32; 3]> = surface.triangles.iter().copied().chain(mirrored).collect();
         let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Clip Region Index Buffer"),
-            contents: bytemuck::cast_slice(&triangles),
+            contents: bytemuck::cast_slice(&surface.triangles),
             usage: wgpu::BufferUsages::INDEX,
         });
+        Self { region: region.clone(), vertices, indices, to_clip_space: None }
+    }
+}
 
+impl Painter {
+    fn new(device: &wgpu::Device) -> Self {
         let uniforms = uniform_buffer::<Mat4>(device, "Clip Region Uniform Buffer");
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Clip Region Bind Group Layout"),
@@ -516,6 +530,7 @@ impl Gpu {
             push_constant_ranges: &[],
         });
         // The shape is convex, so a ray enters and leaves it once: no need for a depth buffer.
+        // Which of these is which depends on the camera and the region, but not within a picture.
         let pipelines = [
             (wgpu::Face::Back, wgpu::ColorWrites::RED),
             (wgpu::Face::Front, wgpu::ColorWrites::GREEN),
@@ -546,10 +561,13 @@ impl Gpu {
                 cache: None,
             })
         });
-        Self { vertices, indices, index_count: 3 * surface.triangles.len() as u32, uniforms, bind_group, pipelines }
+        Self { uniforms, bind_group, pipelines }
     }
 
-    fn draw(&self, device: &wgpu::Device, queue: &wgpu::Queue, view: &wgpu::TextureView, mirrored: bool) {
+    fn draw(
+        &self, device: &wgpu::Device, queue: &wgpu::Queue, region: &Drawn, to_clip_space: Mat4, view: &wgpu::TextureView,
+    ) {
+        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&to_clip_space.to_cols_array()));
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Clip Region Encoder"),
         });
@@ -568,13 +586,12 @@ impl Gpu {
             timestamp_writes: None,
             occlusion_query_set: None,
         });
-        let first = if mirrored { self.index_count } else { 0 };
         render_pass.set_bind_group(0, &self.bind_group, &[]);
-        render_pass.set_vertex_buffer(0, self.vertices.slice(..));
-        render_pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        render_pass.set_vertex_buffer(0, region.vertices.slice(..));
+        render_pass.set_index_buffer(region.indices.slice(..), wgpu::IndexFormat::Uint32);
         for pipeline in &self.pipelines {
             render_pass.set_pipeline(pipeline);
-            render_pass.draw_indexed(first..first + self.index_count, 0, 0..1);
+            render_pass.draw_indexed(0..(region.indices.size() / 4) as u32, 0, 0..1);
         }
         drop(render_pass);
         queue.submit([encoder.finish()]);
@@ -584,15 +601,16 @@ impl Gpu {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::{Quat, Vec4};
 
     const CORNERS: [[f32; 3]; 4] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     const TETRAHEDRON: [[u32; 3]; 4] = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
 
-    /// All triangles face away from `center`, and each edge is in two of them, both ways.
+    /// All triangles face away from `center`, or all towards it, and each edge is in two of them,
+    /// both ways.
     fn assert_is_closed_around(region: &ClipRegion, center: Vec3) {
         let surface = region.0.surface.as_ref().unwrap();
         let mut edges: HashMap<[u32; 2], i32> = HashMap::new();
+        let mut facing = vec![];
         for &[a, b, c] in &surface.triangles {
             for [from, to] in [[a, b], [b, c], [c, a]] {
                 *edges.entry([from, to]).or_default() += 1;
@@ -600,8 +618,9 @@ mod tests {
             }
             let [a, b, c] = [a, b, c].map(|i| Vec3::from(surface.positions[i as usize]));
             let normal = (b - a).cross(c - a);
-            assert!(normal.dot(a - center) > 0.0 || normal.length() < 1e-4, "{normal}");
+            if normal.length() >= 1e-4 { facing.push(normal.dot(a - center) > 0.0); }
         }
+        assert!(!facing.is_empty() && facing.iter().all(|&is_away| is_away == facing[0]));
         assert!(edges.values().all(|&count| count == 0));
     }
 
@@ -691,6 +710,9 @@ mod tests {
             assert!(ClipRegion::sphere([0.0; 3], size).is_err());
             assert!(ClipRegion::cuboid([0.0; 3], [1.0, size, 1.0]).is_err());
             assert!(ClipRegion::slab([0.0; 3], [0.0, 0.0, 1.0], size).is_err());
+        }
+        for center in [f32::NAN, f32::INFINITY, 1e9] {
+            assert!(ClipRegion::sphere([0.0, center, 0.0], 1.0).is_err());
         }
         assert!(ClipRegion::slab([0.0; 3], [0.0; 3], 1.0).is_err());
         assert!(ClipRegion::planes(&[[[0.0; 3], [0.0; 3]]]).is_err());
@@ -793,7 +815,7 @@ mod tests {
     fn planes_are_the_same_in_uv() {
         let plane = ClipRegion::planes(&[[[1.0, 2.0, 3.0], [2.0, -1.0, 0.5]]]).unwrap().0.planes[0];
         let aabb = AABB::new(Vec3::new(-1.0, 0.0, 2.0), Vec3::new(4.0, 8.0, 5.0));
-        let uv = Vec4::from(planes_in_uv(&[plane], &aabb)[0]);
+        let uv = planes_in_uv(&[plane], &aabb)[0].as_vec4();
         for point in [Vec3::new(1.0, 2.0, 3.0), Vec3::new(3.0, 1.0, 4.0), Vec3::new(0.0, 7.0, 2.5)] {
             let distance = plane.dot(point.as_dvec3().extend(1.0)) as f32;
             let in_uv = (point - aabb.min) / (aabb.max - aabb.min);

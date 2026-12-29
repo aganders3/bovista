@@ -150,10 +150,10 @@ fn sample_linear(vol_uv: vec3f, lod: i32, fallback: vec4f) -> vec4f {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    for (var i = 0u; i < vt.clip_count; i++) {
-        if dot(vt.clip_planes[i].xyz, input.vol_uv) + vt.clip_planes[i].w < 0.0 { discard; }
+    for (var i = 0u; i < vt.clip.count; i++) {
+        if dot(vt.clip.planes[i].xyz, input.vol_uv) + vt.clip.planes[i].w < 0.0 { discard; }
     }
-    if vt.has_clip_region != 0u && is_outside_region(input.in_clip_space, camera.view_proj) { discard; }
+    if vt.clip.has_texture != 0u && is_outside_region(input.in_clip_space, camera.view_proj) { discard; }
 
     let result  = sample_vvt(input.vol_uv);
     let raw     = result.texel.r;

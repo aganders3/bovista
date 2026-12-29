@@ -7,8 +7,8 @@
 
 use crate::renderer::Renderer;
 use crate::visual::{Base, BlendMode, CameraInfo, DepthUse, Style, Styled, Visual};
-use crate::visuals::clip_region::{to_array, ClipSpace, ClipSpans, MAX_PLANES};
-use crate::visuals::gpu_structs::{blend_state, depth_state};
+use crate::visuals::clip_region::{ClipSpace, ClipSpans};
+use crate::visuals::gpu_structs::{blend_state, depth_state, ClipUniforms};
 use crate::visuals::tiled::{uniform_buffer, UNIFORM_BINDING};
 use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
@@ -27,10 +27,7 @@ struct GeometryUniforms {
     size_limits: [f32; 2],
     antialias: f32,
     matte: u32,
-    clip_count: u32,
-    has_clip_region: u32,
-    _pad: [u32; 2],
-    clip_planes: [[f32; 4]; MAX_PLANES],
+    clip: ClipUniforms,
 }
 
 /// Makes a `Vec` of a struct from slices with the values of each field, if all of them are
@@ -375,18 +372,13 @@ impl GeometryCore {
             camera.view_proj
         };
 
-        let (region, to_clip_space) = match &self.style.clip_region {
-            // What's in screen space isn't anywhere in the world.
-            Some((_, ClipSpace::World)) if self.screen_space => (None, view_proj),
-            Some((region, ClipSpace::World)) => (Some(region), view_proj),
-            Some((region, ClipSpace::Data)) => (Some(region), view_proj * self.style.transform.matrix),
-            None => (None, view_proj),
-        };
-        let is_cut = region.is_some();
-        let has_new_spans = self.clip_spans.prepare(
-            device, queue, region, to_clip_space, [camera.viewport_width, camera.viewport_height],
-        );
-        let clip_planes = if is_cut { self.style.clip_bounds() } else { vec![] };
+        // What's in screen space isn't anywhere in the world.
+        let is_somewhere = |space| !self.screen_space || space == ClipSpace::Data;
+        let clip = self.style.clip_region.as_ref().filter(|(_, space)| is_somewhere(*space));
+        let transform = &self.style.transform;
+        let clip_planes = clip.map(|(region, space)| region.bounds(*space, transform)).unwrap_or_default();
+        let size = [camera.viewport_width, camera.viewport_height];
+        let has_new_spans = self.clip_spans.prepare(device, queue, clip, transform, view_proj, size);
         if self.upload_texture(device, queue) || has_new_spans {
             self.create_bind_group(device);
         }
@@ -426,10 +418,7 @@ impl GeometryCore {
                 | BlendMode::Additive
                 | BlendMode::AdditiveNoDepth => 0,
             },
-            clip_count: clip_planes.len() as u32,
-            has_clip_region: (is_cut && self.style.has_clip_texture()) as u32,
-            _pad: [0; 2],
-            clip_planes: to_array(&clip_planes, |plane| plane),
+            clip: ClipUniforms::new(&clip_planes, self.clip_spans.is_needed()),
         };
         queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
     }

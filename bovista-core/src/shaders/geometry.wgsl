@@ -23,12 +23,8 @@ struct Geometry {
     // 0: premultiplied output. 1: over white, the identity of the minimum and
     // multiplicative blend modes. 2: opaque.
     matte: u32,
-    clip_count: u32,
-    // 0: the planes are all of the clip region's faces. 1: it's within them, but smaller, and
-    // clip_region has its surface.
-    has_clip_region: u32,
-    // In the space of the data. The visible side is where dot(xyz, p) + w >= 0.
-    clip_planes: array<vec4<f32>, 32>,
+    // In the space of the data.
+    clip: ClipUniforms,
 }
 @group(1) @binding(0) var<uniform> geometry: Geometry;
 @group(1) @binding(1) var mesh_texture: texture_2d<f32>;
@@ -46,13 +42,13 @@ fn shade(color: vec4f) -> vec4f {
 // How far inside one of the planes a point in the space of the data is; negative if it's
 // outside. What's in a face counts as inside, whichever way that's rounded.
 fn inside_plane(i: u32, position: vec3f) -> f32 {
-    let plane = geometry.clip_planes[i];
+    let plane = geometry.clip.planes[i];
     let margin = 1e-6 * (dot(abs(plane.xyz), abs(position)) + abs(plane.w));
     return dot(plane.xyz, position) + plane.w + margin;
 }
 
 fn is_outside_planes(position: vec3f) -> bool {
-    for (var i = 0u; i < geometry.clip_count; i++) {
+    for (var i = 0u; i < geometry.clip.count; i++) {
         if inside_plane(i, position) < 0.0 { return true; }
     }
     return false;
@@ -65,7 +61,7 @@ fn is_outside_planes(position: vec3f) -> bool {
 fn is_anchor_clipped(position: vec3f, clip: vec4f) -> bool {
     if is_outside_planes(position) { return true; }
     let is_on_screen = all(abs(clip.xy) <= vec2f(clip.w));
-    return geometry.has_clip_region != 0u && is_on_screen && is_outside_region(clip, geometry.view_proj);
+    return geometry.clip.has_texture != 0u && is_on_screen && is_outside_region(clip, geometry.view_proj);
 }
 
 // Two triangles covering [-1, 1]².
@@ -328,7 +324,7 @@ fn vs_segment(in: SegmentInput) -> SegmentOutput {
     // Cut at the near plane, as points behind the camera have no screen
     // position, and at the planes of the clip region.
     var kept = cut(vec2f(0.0, 1.0), whole_a.z, whole_b.z);
-    for (var i = 0u; i < geometry.clip_count; i++) {
+    for (var i = 0u; i < geometry.clip.count; i++) {
         kept = cut(kept, inside_plane(i, in.start), inside_plane(i, in.end));
     }
     if kept.x >= kept.y {
@@ -388,7 +384,7 @@ fn fs_segment(in: SegmentOutput) -> @location(0) vec4f {
         discard;
     }
     // Planes have cut it already, but there's more to cut if the region has many faces.
-    if geometry.has_clip_region != 0u {
+    if geometry.clip.has_texture != 0u {
         let depth = mix(in.start_depth, in.end_depth, fraction);
         if is_outside_region(vec4f(in.screen, depth.x, 1.0) / depth.y, geometry.view_proj) { discard; }
     }
@@ -437,7 +433,7 @@ fn vs_mesh(in: MeshInput) -> MeshOutput {
 fn fs_mesh(in: MeshOutput) -> @location(0) vec4f {
     var color = in.color * textureSample(mesh_texture, mesh_sampler, in.uv);
     if color.a <= 0.0 { discard; }
-    if geometry.has_clip_region != 0u {
+    if geometry.clip.has_texture != 0u {
         if is_outside_region(in.in_clip_space, geometry.view_proj) { discard; }
     } else if is_outside_planes(in.position) {
         discard;
@@ -475,8 +471,7 @@ struct SpriteOutput {
 @vertex
 fn vs_sprite(in: SpriteInput) -> SpriteOutput {
     var out: SpriteOutput;
-    let world = geometry.model * vec4f(in.anchor, 1.0);
-    let clip = geometry.view_proj * world;
+    let clip = geometry.view_proj * (geometry.model * vec4f(in.anchor, 1.0));
     if clip.z < 0.0 || is_anchor_clipped(in.anchor, clip) {
         out.clip_position = NOWHERE;
         return out;

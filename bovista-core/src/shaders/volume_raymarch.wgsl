@@ -295,8 +295,8 @@ fn setup_ray(exit_pos: vec3f) -> RaySetup {
     // Clip planes cut the ray shorter. They're in volume UV.
     let origin_uv = (s.ray_origin - vol.vol_min) / (vol.vol_max - vol.vol_min);
     let dir_uv = s.ray_dir / (vol.vol_max - vol.vol_min);
-    for (var i = 0u; i < vt.clip_count; i++) {
-        let plane = vt.clip_planes[i];
+    for (var i = 0u; i < vt.clip.count; i++) {
+        let plane = vt.clip.planes[i];
         let distance = dot(plane.xyz, origin_uv) + plane.w;
         let speed = dot(plane.xyz, dir_uv);
         if abs(speed) < 1e-6 {
@@ -308,7 +308,7 @@ fn setup_ray(exit_pos: vec3f) -> RaySetup {
         }
     }
 
-    if vt.has_clip_region != 0u {
+    if vt.clip.has_texture != 0u {
         let span = clip_span(camera.view_proj * (vol.model * vec4f(exit_pos, 1.0)));
         if span.y == NOTHING { return s; }
         // z in clip space changes linearly along the ray, and goes up.

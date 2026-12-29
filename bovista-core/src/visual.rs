@@ -4,7 +4,7 @@
 //! along with utilities for defining custom vertex layouts.
 
 use crate::visuals::clip_region::{ClipRegion, ClipSpace};
-use glam::{DVec4, Mat4};
+use glam::Mat4;
 use wgpu::RenderPass;
 
 /// Describes the format of a single vertex attribute.
@@ -374,20 +374,6 @@ pub struct Style {
     pub(crate) blend_mode: BlendMode,
     pub(crate) opacity: f32,
     pub(crate) clip_region: Option<(ClipRegion, ClipSpace)>,
-}
-
-impl Style {
-    /// See [`ClipRegion::bounds`].
-    pub(crate) fn clip_bounds(&self) -> Vec<DVec4> {
-        self.clip_region.as_ref().map(|(region, space)| region.bounds(*space, &self.transform)).unwrap_or_default()
-    }
-
-    /// Whether there's a region that shaders need the texture of [`ClipSpans`] for.
-    ///
-    /// [`ClipSpans`]: crate::visuals::clip_region::ClipSpans
-    pub(crate) fn has_clip_texture(&self) -> bool {
-        self.clip_region.as_ref().is_some_and(|(region, _)| region.has_many_faces())
-    }
 }
 
 impl Default for Style {

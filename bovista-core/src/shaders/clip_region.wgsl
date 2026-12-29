@@ -1,6 +1,6 @@
 // Draws the surface of a clip region (see clip_region.rs): where each pixel's ray enters it
-// goes in the red channel, by the pipeline for the faces that look at the camera, and where
-// it leaves in the green one, by that for the others.
+// goes in one channel, by the pipeline for the faces that are one way around, and where it
+// leaves in the other, by that for the others.
 //
 // Both are z in clip space, before the division by w. Unlike depth, that changes linearly
 // along a ray with either projection, so it's as precise far away as it's nearby.

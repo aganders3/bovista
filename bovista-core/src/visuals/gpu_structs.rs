@@ -1,10 +1,9 @@
 //! Types that are shared with the GPU or by several visuals, and geometry of slices.
 
 use crate::visual::BlendMode;
-use crate::visuals::clip_region::MAX_PLANES;
 use crate::visuals::image::SlicePlane;
 use bytemuck::{Pod, Zeroable};
-use glam::Vec3;
+use glam::{DVec4, Vec3};
 
 /// Additive blend (`src + dst` on both color and alpha). Correct only on
 /// premultiplied-alpha output (which both the image and volume shaders now
@@ -276,18 +275,13 @@ pub struct VTUniforms {
     pub display_colors: u32,
     /// 1 = blend neighboring voxels linearly instead of showing the nearest.
     pub interpolate: u32,
-    pub clip_count: u32,
-    /// Voxels of the next tiles that each atlas slot holds after its own, per axis.
-    pub apron: u32,
-    /// 1 = only show what's in the texture of `clip_region::ClipSpans`, and there are no planes.
-    pub has_clip_region: u32,
-    pub _pad: u32,
     /// Size of an atlas slot (x, y, z) in voxels, including the apron.
     pub slot_dims: [u32; 3],
-    pub _pad2: u32,
+    /// Voxels of the next tiles that each atlas slot holds after its own, per axis.
+    pub apron: u32,
     pub lods: [VTLodInfo; VT_MAX_LODS],
-    /// Those of the clip region; see `clip_region::planes_in_uv`.
-    pub clip_planes: [[f32; 4]; MAX_PLANES],
+    /// In volume UV; see `clip_region::planes_in_uv`.
+    pub clip: ClipUniforms,
 }
 
 impl Default for VTUniforms {
@@ -305,15 +299,36 @@ impl Default for VTUniforms {
             label_seed: 0.0,
             display_colors: 0,
             interpolate: 0,
-            clip_count: 0,
-            apron: 0,
-            has_clip_region: 0,
-            _pad: 0,
             slot_dims: [1; 3],
-            _pad2: 0,
+            apron: 0,
             lods: [VTLodInfo::default(); VT_MAX_LODS],
-            clip_planes: [[0.0; 4]; MAX_PLANES],
+            clip: ClipUniforms::zeroed(),
         }
+    }
+}
+
+/// Shaders test this many planes one by one. The surface of a region with more faces is drawn
+/// to a texture instead, see `clip_region::ClipSpans`. The shaders have this too.
+pub(crate) const MAX_PLANES: usize = 32;
+
+/// A clip region, as part of the uniforms of a visual.
+/// Layout must match `ClipUniforms` in `clip_span.wgsl`.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+pub struct ClipUniforms {
+    planes: [[f32; 4]; MAX_PLANES],
+    count: u32,
+    has_texture: u32,
+    _pad: [u32; 2],
+}
+
+impl ClipUniforms {
+    pub(crate) fn new(planes: &[DVec4], has_texture: bool) -> Self {
+        let mut uniforms = Self { count: planes.len() as u32, has_texture: has_texture as u32, ..Self::zeroed() };
+        for (entry, plane) in uniforms.planes.iter_mut().zip(planes) {
+            *entry = plane.as_vec4().into();
+        }
+        uniforms
     }
 }
 
