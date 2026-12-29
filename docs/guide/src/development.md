@@ -96,7 +96,10 @@ CI has no passwords for the registries. They trust the workflow `packages.yml` o
 | `bovista` on PyPI | `pypi-bovista` |
 | `napari-bovista` on PyPI | `pypi-napari-bovista` |
 
-PyPI can trust a workflow with a project that doesn't exist yet. crates.io and npm can't, so the first version needs a token: `CARGO_REGISTRY_TOKEN` and `NPM_TOKEN`, as secrets of those environments. Afterwards, add the workflow as a trusted publisher in the settings of both packages, and delete the secrets and the tokens.
+PyPI can trust a workflow with a project that doesn't exist yet. The others can't, so they need something first:
+
+- **npm:** publish an empty package as version `0.0.0` by hand, then trust the workflow with `npm trust github bovista --repo aganders3/bovista --file packages.yml --env npm --allow-publish`, which needs npm 11.15 or later. That expires if CI doesn't publish within two days.
+- **crates.io:** the first version uses a token with the scope `publish-new`, as the secret `CARGO_REGISTRY_TOKEN` of the environment `crates-io`. Afterwards, add the workflow as a trusted publisher in the crate's settings, and delete the secret and the token.
 
 ### The patched `wgpu-hal`
 

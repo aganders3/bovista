@@ -302,17 +302,11 @@ jobs:
           node-version: 24
       - name: Publish
         env:
-          # only for the first version, as for the crate
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
-          if [ -n "$NPM_TOKEN" ]; then
-            # npm fills in the variable when it reads the file
-            echo '//registry.npmjs.org/:_authToken=${NPM_TOKEN}' >> ~/.npmrc
-          fi
           # v0.1.0-alpha.1 is for `npm install bovista@alpha`, and v0.1.0 for `npm install bovista`
           channel=$(sed -n 's/^[^-]*-\([a-z]*\).*/\1/p' <<< "$TAG")
-          npm publish ./dist/*.tgz --provenance --tag "${channel:-latest}"
+          npm publish ./dist/*.tgz --tag "${channel:-latest}"
 
   publish-bovista:
     name: publish bovista to PyPI
