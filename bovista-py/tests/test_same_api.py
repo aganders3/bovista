@@ -35,6 +35,7 @@ ONLY_JAVASCRIPT = {
     'Viewer.new': 'bv.Viewer() and initialize_...()',
     'Lines.constructor': 'bv.Lines.from_numpy()',
     'Points.constructor': 'bv.Points.from_numpy()',
+    'ClipRegion.intersect': 'a & b',
     **{f'{name}.clear_clip_region': 'set_clip_region(None)' for name in TILED + GEOMETRY},
 }
 IN_ALL_JAVASCRIPT = {'free', 'add_to', 'remove_from', 'constructor'}  # memory, viewer.add() and remove(), and classes that Python can call
@@ -45,7 +46,8 @@ OTHER_NAMES = {'lod_level': 'lod'}
 ONLY_RUST = {
     'new': 'the class itself',
     'cuboid': 'box(), which Rust has another meaning for',
-    'bounds_before': 'for the implementation',
+    'intersect': 'a & b',
+    'clear_clip_region': 'set_clip_region(None)',
     'set_contrast_limits': 'set_contrast()',
     'loader': 'set_chunk_data_...() and wanted_keys()',
     'pending_chunks': 'the same, and pending_count()',

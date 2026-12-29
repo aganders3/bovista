@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from conftest import coordinates_under_pixels, shoot
+from conftest import canvas_of, coordinates_under_pixels, shoot
 
 # keeps x >= 5 and y >= 3, in data coordinates
 PLANES = [{'position': (0, 0, 5), 'normal': (0, 0, 1)}, {'position': (0, 3, 0), 'normal': (0, 2, 0)}]
@@ -98,13 +98,43 @@ def test_lines(viewer):
     assert_clipped(viewer, vectors, margin=0.3)
 
 
+def test_many_planes(viewer):
+    """More than eight, which used to be the limit."""
+    layer = viewer.add_image(np.ones((10, 10, 10), 'f4'), contrast_limits=(0, 1), rendering='mip')
+    angles = np.linspace(0, 2 * np.pi, 20, endpoint=False)
+    outward = np.stack([0 * angles, np.sin(angles), np.cos(angles)], axis=1)
+    layer.experimental_clipping_planes = [{'position': (0, 5, 5) + 3 * n, 'normal': -n} for n in outward]
+    shown = shoot(viewer).max(axis=-1) > 30
+    points = coordinates_under_pixels(viewer, layer)
+    distance = np.hypot(points[..., 1] - 5, points[..., 2] - 5)
+    assert shown[distance < 2.9].all()
+    assert not shown[distance > 3.2].any()
+
+
+def test_hidden_chunks_are_not_loaded(viewer):
+    layer = viewer.add_image(np.ones((256, 256, 256), 'f4'), contrast_limits=(0, 1), rendering='mip')
+    shoot(viewer)
+    visual = canvas_of(viewer).layer_to_visual[layer]._visual
+    everything = visual.get_stats()[1]
+    layer.experimental_clipping_planes = [{'position': (0, 0, 250), 'normal': (0, 0, 1)}]
+    shoot(viewer)
+    assert 0 < visual.get_stats()[1] < everything
+
+
+def test_planes_without_a_direction_are_ignored(viewer):
+    layer = viewer.add_image(np.ones((10, 10, 10), 'f4'), contrast_limits=(0, 1))
+    layer.experimental_clipping_planes = [PLANES[0]]
+    layer.experimental_clipping_planes[0].normal = (0, 0, 0)
+    assert shoot(viewer)[100, 150, 0] == 255
+
+
 def test_too_many_planes(viewer, monkeypatch):
     import napari_bovista.layers.base as base
 
     warnings = []
     monkeypatch.setattr(base, 'show_warning', warnings.append)
     layer = viewer.add_points(np.zeros((1, 3)))
-    layer.experimental_clipping_planes = [PLANES[0]] * 9
+    layer.experimental_clipping_planes = [PLANES[0]] * 33
     shoot(viewer)
     shoot(viewer)
     assert len(warnings) == 1

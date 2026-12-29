@@ -118,9 +118,11 @@ for (const Class of [Image, Volume]) {
     fillWith(visual, 255);
     for (const [region, shown, hidden] of [
       [ClipRegion.box([0, 0, 0], [12, 32, 32]), [26, 32], [44, 32]],
-      [ClipRegion.slab([8, 16, 16], [1, 0, 0], 8, 100), [24, 32], [44, 32]],
+      [ClipRegion.slab([8, 16, 16], [1, 0, 0], 8), [24, 32], [44, 32]],
       [ClipRegion.sphere([16, 16, 16], 8), [32, 32], [44, 32]],
       [ClipRegion.mesh(TETRAHEDRON, FACES), [20, 44], [44, 20]],
+      [ClipRegion.planes([12, 0, 0, -2, 0, 0]), [26, 32], [44, 32]],
+      [ClipRegion.sphere([16, 16, 16], 8).intersect(ClipRegion.planes([16, 0, 0, -1, 0, 0])), [28, 32], [36, 32]],
     ]) {
       visual.setClipRegion(region);
       equal(await colorAt(shown), WHITE, 'the inside');
@@ -131,6 +133,23 @@ for (const Class of [Image, Volume]) {
   };
 }
 
+tests['clip regions can move with the data'] = async () => {
+  const visual = new Volume(viewer, makeLevels(), 50);
+  visual.addTo(viewer);
+  fillWith(visual, 255);
+  const region = ClipRegion.planes([16, 0, 0, 1, 0, 0]);
+  const moved = [1, 0, 0, 8, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  visual.setTransform(moved);
+  for (const [args, shown, hidden] of [
+    [[region], 34, 30], [[region, 'world'], 34, 30], [[region, 'data'], 42, 38], [[region.transformed(moved)], 42, 38],
+  ]) {
+    visual.setClipRegion(...args);
+    equal(await colorAt([shown, 32]), WHITE, 'the inside');
+    equal(await colorAt([hidden, 32]), BLACK, 'the outside');
+  }
+  fails(() => visual.setClipRegion(region, 'elsewhere'), 'an unknown space');
+};
+
 tests['clip regions are convex and closed'] = () => {
   const region = ClipRegion.mesh(TETRAHEDRON, FACES);
   equal([region.contains([1, 1, 1]), region.contains([20, 20, 20])], [true, false], 'what is inside');
@@ -138,6 +157,8 @@ tests['clip regions are convex and closed'] = () => {
   fails(() => ClipRegion.box([0, 0, 0], [1, 0, 1]), 'an empty box');
   fails(() => ClipRegion.box([0, 0], [1, 1, 1]), 'a corner of two values');
   fails(() => region.contains([1]), 'a point of one value');
+  fails(() => ClipRegion.planes([0, 0, 0, 1]), 'a plane of four values');
+  fails(() => ClipRegion.planes([0, 0, 0, 0, 0, 0]), 'a plane without a direction');
 };
 
 for (const Class of [Labels, LabelVolume]) {

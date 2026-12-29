@@ -3,9 +3,8 @@
 //! This module defines the [`Visual`] trait that all renderable objects must implement,
 //! along with utilities for defining custom vertex layouts.
 
-use crate::visuals::clip_region::ClipRegion;
-use crate::visuals::gpu_structs::ClipPlanes;
-use glam::Mat4;
+use crate::visuals::clip_region::{ClipRegion, ClipSpace};
+use glam::{DVec4, Mat4};
 use wgpu::RenderPass;
 
 /// Describes the format of a single vertex attribute.
@@ -374,8 +373,21 @@ pub struct Style {
     pub(crate) transform: Transform,
     pub(crate) blend_mode: BlendMode,
     pub(crate) opacity: f32,
-    pub(crate) clip_planes: ClipPlanes,
-    pub(crate) clip_region: Option<ClipRegion>,
+    pub(crate) clip_region: Option<(ClipRegion, ClipSpace)>,
+}
+
+impl Style {
+    /// See [`ClipRegion::bounds`].
+    pub(crate) fn clip_bounds(&self) -> Vec<DVec4> {
+        self.clip_region.as_ref().map(|(region, space)| region.bounds(*space, &self.transform)).unwrap_or_default()
+    }
+
+    /// Whether there's a region that shaders need the texture of [`ClipSpans`] for.
+    ///
+    /// [`ClipSpans`]: crate::visuals::clip_region::ClipSpans
+    pub(crate) fn has_clip_texture(&self) -> bool {
+        self.clip_region.as_ref().is_some_and(|(region, _)| region.has_many_faces())
+    }
 }
 
 impl Default for Style {
@@ -384,7 +396,6 @@ impl Default for Style {
             transform: Transform::identity(),
             blend_mode: BlendMode::Normal,
             opacity: 1.0,
-            clip_planes: ClipPlanes::default(),
             clip_region: None,
         }
     }
@@ -421,18 +432,16 @@ pub trait Styled: Visual {
         self.style().opacity
     }
 
-    /// Hide what's behind any of these planes, which are in the space of the visual's
-    /// data, before the transform. Images, volumes, lines and surfaces are cut; markers
-    /// and sprites are shown if their position is.
-    fn set_clip_planes(&mut self, planes: ClipPlanes) {
-        self.style_mut().clip_planes = planes;
+    /// Only show what's inside a region, instead of the one before. Tiles outside of it aren't
+    /// loaded. Images, volumes, lines and surfaces are cut; markers and sprites are shown if
+    /// their position is inside. Regions in world space have no effect on geometry in screen
+    /// space.
+    fn set_clip_region(&mut self, region: ClipRegion, space: ClipSpace) {
+        self.style_mut().clip_region = Some((region, space));
     }
 
-    /// Only show what's inside a region, on top of [`Self::set_clip_planes`]. It's in world
-    /// space: the visual can move through it. Tiles outside of it aren't loaded. Images,
-    /// volumes, lines and surfaces are cut; markers and sprites are shown if their position
-    /// is inside. It has no effect on geometry in screen space.
-    fn set_clip_region(&mut self, region: Option<ClipRegion>) {
-        self.style_mut().clip_region = region;
+    /// Show everything again.
+    fn clear_clip_region(&mut self) {
+        self.style_mut().clip_region = None;
     }
 }

@@ -5,7 +5,7 @@ use crate::visuals::image::SlicePlane;
 use crate::visuals::atlas::AtlasAllocator;
 use crate::visuals::page_table::{PageTable, MAX_TIMEPOINT};
 use crate::visuals::tile_border::{padded_tile, value_range, LowFaces, NEIGHBORS};
-use glam::{Vec3, Vec4};
+use glam::{DVec3, DVec4, Vec3};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -276,7 +276,7 @@ pub struct VirtualTextureData {
     /// stored slot_map keys.
     pub visible_tile_keys: HashSet<TileKey>,
     /// Tiles behind any of these planes, in local space, aren't visible.
-    pub(crate) clip_bounds: Vec<Vec4>,
+    pub(crate) clip_bounds: Vec<DVec4>,
     /// Latch so we warn at most once per under→over transition when the
     /// visible working set can't fit in the atlas (guaranteed thrash),
     /// instead of spamming every prepare.
@@ -1186,7 +1186,7 @@ impl VirtualTextureData {
         camera_info.frustum.contains_aabb_xy(min, max)
             && self.clip_bounds.iter().all(|plane| {
                 let normal = plane.truncate();
-                let nearest = Vec3::select(normal.cmpge(Vec3::ZERO), max, min);
+                let nearest = DVec3::select(normal.cmpge(DVec3::ZERO), max.as_dvec3(), min.as_dvec3());
                 normal.dot(nearest) + plane.w >= 0.0
             })
     }

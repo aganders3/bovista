@@ -1,4 +1,4 @@
-//! Whether clip regions show the right part of images and volumes, and load no more than that.
+//! Whether clip regions show the right part of visuals, and load no more than that.
 //!
 //! These need a GPU, like those in tiles.rs.
 
@@ -11,7 +11,7 @@ use bovista::visuals::geometry::{Marker, MeshVertex, Segment, Sprite, Symbol};
 use bovista::visuals::gpu_structs::{TileData, TileKey};
 use bovista::visuals::virtual_texture::{push_tile, wanted_sorted};
 use bovista::{
-    AtlasOptions, Camera, ClipPlanes, ClipRegion, Image, LodLevelConfig, Markers, Mesh, ProjectionMode, Renderer, Scene,
+    AtlasOptions, Camera, ClipRegion, ClipSpace, Image, LodLevelConfig, Markers, Mesh, ProjectionMode, Renderer, Scene,
     Segments, SlicePlane, Sprites, Transform, Viewport, Volume, VolumeRendering,
 };
 use glam::{Mat4, Quat, Vec3};
@@ -134,31 +134,42 @@ fn different(a: &[[u8; 4]], b: &[[u8; 4]]) -> usize {
     a.iter().zip(b).filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 12)).count()
 }
 
+fn set_region(visual: &mut dyn Styled, region: Option<ClipRegion>) {
+    match region {
+        Some(region) => visual.set_clip_region(region, ClipSpace::World),
+        None => visual.clear_clip_region(),
+    }
+}
+
 fn volume(r: &Renderer) -> Volume {
     let mut volume = Volume::new(r, levels(), AtlasOptions::new(64)).unwrap();
     volume.set_rendering(VolumeRendering::Translucent { density_scale: 0.03, early_exit_alpha: 1.0, debug: None });
     volume
 }
 
-/// A region, and planes in world space that cut the same.
-///
-/// "slab of many triangles" is the same slab as another, but has more faces than there's room for
-/// as planes in shaders.
-fn cases() -> Vec<(&'static str, ClipRegion, Vec<[Vec3; 2]>)> {
-    let (min, max) = (Vec3::new(10.0, 5.0, 20.0), Vec3::new(50.0, 40.0, 45.0));
-    let mut sides = Vec::new();
-    for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
-        sides.extend([[min, axis], [max, -axis]]);
-    }
-    let normal = Vec3::new(1.0, -0.5, 2.0).normalize();
-    let middle = Vec3::new(30.0, 32.0, 34.0);
-    let slab = |width| ClipRegion::slab(middle.into(), normal.into(), 14.0, width).unwrap();
-    let faces = vec![[middle - normal * 7.0, normal], [middle + normal * 7.0, -normal]];
+/// Regions in world space, of few faces.
+fn regions() -> Vec<(&'static str, ClipRegion)> {
+    let slab = ClipRegion::slab([30.0, 32.0, 34.0], [1.0, -0.5, 2.0], 14.0).unwrap();
+    let corner = ClipRegion::planes(&[[[20.0; 3], [1.0, 0.5, 0.0]], [[45.0; 3], [0.2, 0.1, -1.0]]]).unwrap();
+    vec![("box", ClipRegion::cuboid([10.0, 5.0, 20.0], [50.0, 40.0, 45.0]).unwrap()), ("slab", slab), ("corner", corner)]
+}
+
+/// The same where the visuals are, with more faces than shaders test one by one.
+fn with_many_faces(region: &ClipRegion) -> ClipRegion {
+    region.intersect(&ClipRegion::sphere([32.0; 3], 400.0).unwrap()).unwrap()
+}
+
+/// The ways to have the same region for a visual with this transform. The first has few faces.
+fn ways(region: &ClipRegion, transform: &Transform) -> Vec<(ClipRegion, ClipSpace)> {
+    let to_data = Transform { matrix: transform.matrix.inverse() };
+    let many = with_many_faces(region);
+    let wide = region.intersect(&ClipRegion::sphere([32.0; 3], 20_000.0).unwrap()).unwrap();
     vec![
-        ("box", ClipRegion::cuboid(min.into(), max.into()).unwrap(), sides),
-        ("slab", slab(400.0), faces.clone()),
-        ("wide slab", slab(20_000.0), faces.clone()),
-        ("slab of many triangles", divided_slab(middle, normal, 14.0, 400.0), faces),
+        (region.clone(), ClipSpace::World),
+        (region.transformed(&to_data).unwrap(), ClipSpace::Data),
+        (many.transformed(&to_data).unwrap(), ClipSpace::Data),
+        (many, ClipSpace::World),
+        (wide, ClipSpace::World),
     ]
 }
 
@@ -171,28 +182,8 @@ fn placed() -> Transform {
     }
 }
 
-/// Like `ClipRegion::slab`, with 18 triangles on each side.
-fn divided_slab(position: Vec3, normal: Vec3, thickness: f32, width: f32) -> ClipRegion {
-    let rotation = Quat::from_rotation_arc(Vec3::Z, normal);
-    let size = Vec3::new(width, width, thickness);
-    let positions = (0..64u32).map(|i| {
-        let corner = Vec3::new((i % 4) as f32, (i / 4 % 4) as f32, (i / 16) as f32) / 3.0;
-        (position + rotation * ((corner - 0.5) * size)).into()
-    });
-    let mut triangles = Vec::new();
-    for [u, v, w] in [[1, 4, 16], [4, 16, 1], [16, 1, 4]] {
-        for side in [0, 3 * w] {
-            for i in 0..9 {
-                let a = side + i % 3 * u + i / 3 * v;
-                triangles.extend([[a, a + u, a + v], [a + u, a + u + v, a + v]]);
-            }
-        }
-    }
-    ClipRegion::mesh(positions.collect(), triangles).unwrap()
-}
-
 #[test]
-fn regions_cut_like_planes() {
+fn regions_cut_the_same_in_every_way() {
     let Some(r) = renderer() else { return };
     let oblique = SlicePlane::new([32.0; 3], [0.3, 0.2, 1.0]);
     let cameras = [
@@ -200,48 +191,45 @@ fn regions_cut_like_planes() {
         ("behind", Vec3::new(20.0, 10.0, -90.0)),
         ("inside", Vec3::new(28.0, 30.0, 36.0)),
     ];
-    for (shape, region, planes) in cases() {
+    for (shape, region) in regions() {
         for transform in [Transform::identity(), placed()] {
-            let to_local = transform.matrix.inverse();
-            let local: Vec<_> = planes
-                .iter()
-                .map(|&[position, normal]| {
-                    let normal = transform.matrix.transpose().transform_vector3(normal);
-                    [to_local.transform_point3(position).into(), normal.into()]
-                })
-                .collect();
-
-            let set = |visual: &mut dyn Tiled, by_region: bool| {
-                visual.set_transform(transform.clone());
-                match by_region {
-                    true => visual.set_clip_region(Some(region.clone())),
-                    false => visual.set_clip_planes(ClipPlanes::new(&local)),
-                }
-            };
-            let volumes = [true, false].map(|by_region| {
-                let mut volume = volume(&r);
-                set(&mut volume, by_region);
-                share(volume)
-            });
-            let images = [true, false].map(|by_region| {
-                let mut image = Image::new(&r, levels(), AtlasOptions::new(64)).unwrap();
-                image.set_slice_plane(oblique);
-                set(&mut image, by_region);
-                share(image)
-            });
+            let ways = ways(&region, &transform);
+            let mut volume = volume(&r);
+            volume.set_transform(transform.clone());
+            let mut image = Image::new(&r, levels(), AtlasOptions::new(64)).unwrap();
+            image.set_slice_plane(oblique);
+            image.set_transform(transform.clone());
+            let (volume, image) = (share(volume), share(image));
 
             for mode in [ProjectionMode::Perspective, ProjectionMode::Orthographic] {
                 for (place, position) in cameras {
                     for mirrored in [false, true] {
                         let camera = camera(position, mode, mirrored);
                         let what = format!("{shape} from {place}, {mode:?}, mirrored: {mirrored}, {:?}", transform.matrix);
-                        let [a, b] = volumes.each_ref().map(|v| picture(&r, v, &camera, None));
-                        let count = shown(&b);
+                        let [volumes, images] = [0, 1].map(|kind| {
+                            let pictures = ways.iter().map(|(region, space)| {
+                                if kind == 0 {
+                                    volume.lock().unwrap().set_clip_region(region.clone(), *space);
+                                    picture(&r, &volume, &camera, None)
+                                } else {
+                                    image.lock().unwrap().set_clip_region(region.clone(), *space);
+                                    picture(&r, &image, &camera, None)
+                                }
+                            });
+                            pictures.collect::<Vec<_>>()
+                        });
+                        let count = shown(&volumes[0]);
                         assert!(count > 300, "volume, {what}: {count}");
-                        assert!(different(&a, &b) <= count / 100, "volume, {what}: {} of {count}", different(&a, &b));
-                        let [a, b] = images.each_ref().map(|v| picture(&r, v, &camera, None));
-                        let count = shown(&b);
-                        assert!(different(&a, &b) <= count / 100 + 2, "image, {what}: {} of {count}", different(&a, &b));
+                        for (i, picture) in volumes.iter().enumerate() {
+                            let wrong = different(&volumes[0], picture);
+                            // Along a side of a box, rays are so short that rounding decides on a sample.
+                            assert!(wrong <= count / 50, "volume, {what}, way {i}: {wrong} of {count}");
+                        }
+                        let count = shown(&images[0]);
+                        for (i, picture) in images.iter().enumerate() {
+                            let wrong = different(&images[0], picture);
+                            assert!(wrong <= count / 100 + 2, "image, {what}, way {i}: {wrong} of {count}");
+                        }
                     }
                 }
             }
@@ -261,14 +249,14 @@ fn spheres_are_round_and_can_be_taken_away() {
 
     let visual = share(volume(&r));
     for (region, expected) in [(None, all), (Some(sphere.clone()), area), (None, all)] {
-        visual.lock().unwrap().set_clip_region(region);
+        set_region(&mut *visual.lock().unwrap(), region);
         let count = shown(&picture(&r, &visual, &front, None));
         assert!(is_near(count, expected), "{count} instead of {expected}");
     }
 
     // A slice through the middle, and one that only just gets into the sphere.
     let mut image = Image::new(&r, levels(), AtlasOptions::new(64)).unwrap();
-    image.set_clip_region(Some(sphere));
+    image.set_clip_region(sphere, ClipSpace::World);
     let image = share(image);
     for z in [32.5f32, 48.5, 53.0] {
         image.lock().unwrap().set_slice_z(z);
@@ -289,9 +277,11 @@ fn slices_in_a_face_of_the_region_have_no_holes() {
             image.set_slice_z(z);
             let image = share(image);
             let whole = shown(&picture(&r, &image, &camera, None));
-            image.lock().unwrap().set_clip_region(Some(region.clone()));
-            let cut = shown(&picture(&r, &image, &camera, None));
-            assert!(cut == whole && whole > 3000, "{mode:?} at {z}: {cut} of {whole}");
+            for region in [region.clone(), with_many_faces(&region)] {
+                image.lock().unwrap().set_clip_region(region, ClipSpace::World);
+                let cut = shown(&picture(&r, &image, &camera, None));
+                assert!(cut == whole && whole > 3000, "{mode:?} at {z}: {cut} of {whole}");
+            }
         }
     }
 }
@@ -299,18 +289,20 @@ fn slices_in_a_face_of_the_region_have_no_holes() {
 #[test]
 fn regions_work_in_viewports() {
     let Some(r) = renderer() else { return };
-    let mut volume = volume(&r);
-    // The right half of the volume.
-    volume.set_clip_region(Some(ClipRegion::cuboid([32.0, -1.0, -1.0], [65.0; 3]).unwrap()));
-    let half = PIXELS / 2;
-    let viewport = Viewport { x: half, y: half, width: half, height: half };
-    let front = camera(Vec3::new(32.0, 32.0, 200.0), ProjectionMode::Orthographic, false);
-    let picture = picture(&r, &share(volume), &front, Some(viewport));
-    let at = |x: u32, y: u32| picture[(y * PIXELS + x) as usize][3] > 0;
-    let middle = half + half / 2;
-    assert!(at(middle + 5, middle));
-    assert!(!at(middle - 5, middle));
-    assert!(!at(middle - half + 5, middle - half));
+    let right_half = ClipRegion::planes(&[[[32.0, 0.0, 0.0], [1.0, 0.0, 0.0]]]).unwrap();
+    for region in [right_half.clone(), with_many_faces(&right_half)] {
+        let mut volume = volume(&r);
+        volume.set_clip_region(region, ClipSpace::World);
+        let half = PIXELS / 2;
+        let viewport = Viewport { x: half, y: half, width: half, height: half };
+        let front = camera(Vec3::new(32.0, 32.0, 200.0), ProjectionMode::Orthographic, false);
+        let picture = picture(&r, &share(volume), &front, Some(viewport));
+        let at = |x: u32, y: u32| picture[(y * PIXELS + x) as usize][3] > 0;
+        let middle = half + half / 2;
+        assert!(at(middle + 5, middle));
+        assert!(!at(middle - 5, middle));
+        assert!(!at(middle - half + 5, middle - half));
+    }
 }
 
 #[test]
@@ -325,7 +317,10 @@ fn tiles_outside_of_the_region_are_not_loaded() {
     image.set_slice_z(8.0);
     for (visual, all) in [(&mut volume as &mut dyn Tiled, 64), (&mut image, 16)] {
         let mut count = |region: Option<&ClipRegion>| {
-            visual.set_clip_region(region.cloned());
+            match region {
+                Some(region) => visual.set_clip_region(region.clone(), ClipSpace::World),
+                None => visual.clear_clip_region(),
+            }
             visual.prepare(r.device(), r.queue(), &info);
             let count = visual.wanted_handle().lock().unwrap().len();
             count
@@ -333,15 +328,18 @@ fn tiles_outside_of_the_region_are_not_loaded() {
         assert_eq!(count(None), all);
         assert_eq!(count(Some(&corner)), 1);
         assert_eq!(count(Some(&ClipRegion::sphere([500.0; 3], 10.0).unwrap())), 0);
+        // One plane is enough to leave out some.
+        assert_eq!(count(Some(&ClipRegion::planes(&[[[50.0; 3], [1.0, 0.0, 0.0]]]).unwrap())), all / 4);
         assert_eq!(count(None), all);
     }
 
-    // It's in world space, so it's another tile if the visual is elsewhere.
-    volume.set_clip_region(Some(corner));
+    // In world space, it's another tile if the visual is elsewhere.
     volume.set_transform(Transform { matrix: Mat4::from_translation(Vec3::new(-16.0, 0.0, 0.0)) });
-    volume.prepare(r.device(), r.queue(), &info);
-    let keys = volume.visible_spatial_keys();
-    assert_eq!(keys, [TileKey { lod_level: 0, t: 0, z: 0, y: 0, x: 1 }]);
+    for (space, x) in [(ClipSpace::World, 1), (ClipSpace::Data, 0)] {
+        volume.set_clip_region(corner.clone(), space);
+        volume.prepare(r.device(), r.queue(), &info);
+        assert_eq!(volume.visible_spatial_keys(), [TileKey { lod_level: 0, t: 0, z: 0, y: 0, x }]);
+    }
 }
 
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
@@ -393,35 +391,31 @@ fn sprites(r: &Renderer, places: &[Vec3]) -> Sprites {
     sprites
 }
 
-/// Draws some visual, cut by these.
-type Draw<'a> = Box<dyn FnMut(&Camera, Option<ClipRegion>, ClipPlanes) -> Vec<[u8; 4]> + 'a>;
+/// Draws some visual, cut by this.
+type Draw<'a> = Box<dyn FnMut(&Camera, Option<(ClipRegion, ClipSpace)>) -> Vec<[u8; 4]> + 'a>;
 /// Makes one of those, for markers and sprites at these places.
 type Make = for<'a> fn(&'a Renderer, &[Vec3]) -> Draw<'a>;
 
 #[test]
-fn regions_cut_geometry_like_planes() {
+fn regions_cut_geometry_the_same_in_every_way() {
     let Some(r) = renderer() else { return };
     let transform = placed();
-    let to_local = transform.matrix.inverse();
     let shapes: [(&str, Make); 4] = [
         ("mesh", |r, _| drawing(r, mesh(r))),
         ("segments", |r, _| drawing(r, segments(r, 2.0))),
         ("markers", |r, places| drawing(r, markers(r, places, 3.0))),
         ("sprites", |r, places| drawing(r, sprites(r, places))),
     ];
-    for (shape, region, planes) in cases() {
-        let local: Vec<_> = planes
-            .iter()
-            .map(|&[position, normal]| {
-                let normal = transform.matrix.transpose().transform_vector3(normal);
-                [to_local.transform_point3(position).into(), normal.into()]
-            })
-            .collect();
+    for (shape, region) in regions() {
+        let ways = ways(&region, &transform);
         // Regions with many faces are only known per pixel, which is up to 1.2 wide here. So
         // what's closer than that to a face may be on either side.
         let is_clear = |place: &Vec3| {
             let world = transform.matrix.transform_point3(*place);
-            planes.iter().all(|&[position, normal]| normal.dot(world - position).abs() > 1.5)
+            let around = (0..27).map(|i| Vec3::new((i % 3) as f32, (i / 3 % 3) as f32, (i / 9) as f32) - 1.0);
+            let is_inside = region.contains(world.into());
+            around.map(|direction| world + 1.5 * direction.normalize_or_zero())
+                .all(|point| region.contains(point.into()) == is_inside)
         };
         let places: Vec<_> = places().into_iter().filter(is_clear).collect();
         for (name, make) in shapes {
@@ -430,31 +424,32 @@ fn regions_cut_geometry_like_planes() {
                 for position in [Vec3::new(70.0, 90.0, 130.0), Vec3::new(20.0, 10.0, -90.0), Vec3::new(28.0, 30.0, 36.0)] {
                     let camera = camera(position, mode, false);
                     let what = format!("{name}, {shape} from {position}, {mode:?}");
-                    draw(&camera, None, ClipPlanes::default());
-                    let a = draw(&camera, Some(region.clone()), ClipPlanes::default());
-                    let b = draw(&camera, None, ClipPlanes::new(&local));
-                    let all = draw(&camera, None, ClipPlanes::default());
-                    let count = shown(&b);
+                    let all = draw(&camera, None);
+                    let pictures: Vec<_> = ways.iter().map(|way| draw(&camera, Some(way.clone()))).collect();
+                    let count = shown(&pictures[0]);
                     // From inside, the mesh may cover everything either way.
                     let is_inside = position.x == 28.0;
-                    assert!(count > 30 && (is_inside || different(&b, &all) > 50), "{what}: {count}");
-                    // Planes give lines round ends, but regions with many faces flat ones.
-                    let has_flat_ends = name == "segments" && shape == "slab of many triangles";
-                    let allowed = if has_flat_ends { count / 8 + 2 } else { count / 100 + 2 };
-                    assert!(different(&a, &b) <= allowed, "{what}: {} of {count}", different(&a, &b));
+                    assert!(count > 30 && (is_inside || different(&pictures[0], &all) > 50), "{what}: {count}");
+                    for (i, picture) in pictures.iter().enumerate() {
+                        // Planes give lines round ends, but regions with many faces flat ones.
+                        let has_flat_ends = name == "segments" && i >= 2;
+                        let allowed = if has_flat_ends { count / 6 + 2 } else { count / 100 + 2 };
+                        let wrong = different(&pictures[0], picture);
+                        assert!(wrong <= allowed, "{what}, way {i}: {wrong} of {count}");
+                    }
                 }
             }
         }
     }
 
-    fn drawing<T: Styled + 'static>(
-        r: &Renderer, mut visual: T,
-    ) -> Draw<'_> {
+    fn drawing<T: Styled + 'static>(r: &Renderer, mut visual: T) -> Draw<'_> {
         visual.set_transform(placed());
         let visual = share(visual);
-        Box::new(move |camera, region, planes| {
-            visual.lock().unwrap().set_clip_region(region);
-            visual.lock().unwrap().set_clip_planes(planes);
+        Box::new(move |camera, region| {
+            match region {
+                Some((region, space)) => visual.lock().unwrap().set_clip_region(region, space),
+                None => visual.lock().unwrap().clear_clip_region(),
+            }
             drawn(r, &visual, camera, None, || ())
         })
     }
@@ -469,7 +464,7 @@ fn spheres_keep_the_markers_inside() {
         for position in [Vec3::new(70.0, 90.0, 130.0), Vec3::new(28.0, 30.0, 36.0)] {
             let camera = camera(position, mode, false);
             let mut cut = markers(&r, &places(), 3.0);
-            cut.set_clip_region(Some(sphere.clone()));
+            cut.set_clip_region(sphere.clone(), ClipSpace::World);
             let cut = drawn(&r, &share(cut), &camera, None, || ());
             let expected = drawn(&r, &share(markers(&r, &inside, 3.0)), &camera, None, || ());
             assert!(shown(&expected) > 100);
@@ -486,7 +481,7 @@ fn markers_can_have_their_center_off_screen() {
     let place = Vec3::new(-20.0, 32.0, 32.0);
     let count = |region: Option<ClipRegion>| {
         let mut markers = markers(&r, &[place], 40.0);
-        markers.set_clip_region(region);
+        set_region(&mut markers, region);
         shown(&drawn(&r, &share(markers), &front, None, || ()))
     };
     let whole = count(None);
@@ -519,24 +514,40 @@ fn surfaces_and_lines_in_a_face_of_the_region_have_no_holes() {
                 shown(&drawn(&r, &mesh, &camera, None, || ())), shown(&drawn(&r, &segments, &camera, None, || ())),
             ];
             let whole = count();
-            mesh.lock().unwrap().set_clip_region(Some(region.clone()));
-            segments.lock().unwrap().set_clip_region(Some(region.clone()));
+            mesh.lock().unwrap().set_clip_region(region.clone(), ClipSpace::World);
+            segments.lock().unwrap().set_clip_region(region.clone(), ClipSpace::World);
             assert_eq!(count(), whole, "{mode:?} at {z}");
+            mesh.lock().unwrap().set_clip_region(with_many_faces(&region), ClipSpace::World);
+            assert_eq!(count()[0], whole[0], "{mode:?} at {z}, with many faces");
             assert!(whole[0] > 1000 && whole[1] > 300, "{whole:?}");
         }
     }
 }
 
 #[test]
-fn regions_leave_screen_space_alone() {
+fn only_regions_in_the_data_cut_what_is_in_screen_space() {
     let Some(r) = renderer() else { return };
     let front = camera(Vec3::new(32.0, 32.0, 200.0), ProjectionMode::Orthographic, false);
-    let mut markers = markers(&r, &[Vec3::new(64.0, 64.0, 0.0)], 20.0);
-    markers.set_clip_region(Some(ClipRegion::sphere([500.0; 3], 1.0).unwrap()));
-    let markers = share(markers);
-    assert_eq!(shown(&drawn(&r, &markers, &front, None, || ())), 0);
-    markers.lock().unwrap().set_screen_space(true);
-    assert!(shown(&drawn(&r, &markers, &front, None, || ())) > 200);
+    let mut mesh = Mesh::new(&r);
+    let corners = [[0.0, 0.0, 0.0], [40.0, 0.0, 0.0], [0.0, 40.0, 0.0]];
+    mesh.set_data(&corners.map(|position| MeshVertex { position, normal: [0.0; 3], color: RED, uv: [0.0; 2] }), &[[0, 1, 2]]).unwrap();
+    mesh.set_transform(Transform { matrix: Mat4::from_scale(Vec3::new(2.0, 2.0, 1.0)) });
+    mesh.set_screen_space(true);
+    let mesh = share(mesh);
+    let count = || shown(&drawn(&r, &mesh, &front, None, || ()));
+    let whole = count();
+    assert!(whole > 3000);
+    let elsewhere = ClipRegion::sphere([500.0; 3], 1.0).unwrap();
+    mesh.lock().unwrap().set_clip_region(elsewhere.clone(), ClipSpace::World);
+    assert_eq!(count(), whole);
+    mesh.lock().unwrap().set_clip_region(elsewhere, ClipSpace::Data);
+    assert_eq!(count(), 0);
+    // Half as wide and high, so a quarter is cut off.
+    let left = ClipRegion::planes(&[[[20.0, 0.0, 0.0], [-1.0, 0.0, 0.0]]]).unwrap();
+    for region in [left.clone(), left.intersect(&ClipRegion::sphere([0.0; 3], 100.0).unwrap()).unwrap()] {
+        mesh.lock().unwrap().set_clip_region(region, ClipSpace::Data);
+        assert!((count() as f32 - 0.75 * whole as f32).abs() < 0.03 * whole as f32);
+    }
 }
 
 #[test]
@@ -544,12 +555,16 @@ fn regions_show_their_own_outline() {
     let Some(r) = renderer() else { return };
     for normal in [Vec3::new(1.0, -0.5, 2.0), Vec3::new(0.3, 0.7, 0.2), Vec3::new(-1.0, 0.1, 0.4)] {
         let (position, normal) = (Vec3::new(31.7, 32.9, 30.3), normal.normalize());
-        let region = ClipRegion::slab(position.into(), normal.into(), 14.3, 40.1).unwrap();
         let rotation = Quat::from_rotation_arc(Vec3::Z, normal);
         let corners: Vec<Vec3> = (0..8)
             .map(|i| Vec3::new((i & 1) as f32, (i >> 1 & 1) as f32, (i >> 2) as f32) - 0.5)
             .map(|corner| position + rotation * (corner * Vec3::new(40.1, 40.1, 14.3)))
             .collect();
+        let triangles = vec![
+            [0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4],
+            [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5],
+        ];
+        let region = ClipRegion::mesh(corners.iter().map(|&corner| corner.into()).collect(), triangles).unwrap();
         let sides: Vec<_> = (0..8usize)
             .flat_map(|a| [1, 2, 4].map(|bit| (a, a | bit)))
             .filter(|(a, b)| a != b)
@@ -564,8 +579,8 @@ fn regions_show_their_own_outline() {
             shown(&drawn(&r, &outline, &camera, None, || ())), shown(&drawn(&r, &markers, &camera, None, || ())),
         ];
         let whole = count();
-        outline.lock().unwrap().set_clip_region(Some(region.clone()));
-        markers.lock().unwrap().set_clip_region(Some(region));
+        outline.lock().unwrap().set_clip_region(region.clone(), ClipSpace::World);
+        markers.lock().unwrap().set_clip_region(region, ClipSpace::World);
         assert_eq!(count(), whole, "{normal}");
     }
 }

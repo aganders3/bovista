@@ -8,7 +8,7 @@ import numpy as np
 
 from napari_bovista.layers.base import BovistaBaseLayer
 from napari_bovista.text import default_font_size, make_font
-from napari_bovista.visuals import VisualSet, blend_mode, zyx_to_xyz
+from napari_bovista.visuals import VisualSet, blend_mode, set_clipping_planes, zyx_to_xyz
 
 
 class BovistaGeometryLayer(BovistaBaseLayer):
@@ -98,7 +98,7 @@ class BovistaGeometryLayer(BovistaBaseLayer):
         visuals = self._drawn + self._drawn_text + self._drawn_highlight
         planes = self._clipping_planes()
         for visual in visuals:
-            visual.set_clip_planes(planes)
+            set_clipping_planes(visual, planes)
         return visuals
 
     def _blend_mode_and_opacity(self) -> tuple[Any, float]:

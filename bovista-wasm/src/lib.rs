@@ -12,7 +12,7 @@ use bovista_core::visuals::geometry::{Marker, MeshVertex, Segment, Sprite, Symbo
 use bovista_core::visuals::gpu_structs::TileKey;
 use bovista_core::visuals::primitives::ColorVertex;
 use bovista_core::{
-    AtlasOptions, BlendMode, Camera, ClipPlanes, ClipRegion, Custom, Image, LabelVolume, Labels, Lines, LodLevelConfig, Markers, Mesh,
+    AtlasOptions, BlendMode, Camera, ClipRegion, ClipSpace, Custom, Image, LabelVolume, Labels, Lines, LodLevelConfig, Markers, Mesh,
     Points, ProjectionMode, Renderer, Scene, Segments, SlicePlane, Sprites, SurfaceColor, Transform,
     VertexBufferLayout, Viewport, Volume, VolumeDebug, VolumeRendering,
 };
@@ -93,12 +93,6 @@ fn fixed<const N: usize, T: Copy>(name: &str, values: &[T]) -> Result<[T; N], Js
 fn transform(matrix: &[f32]) -> Result<Transform, JsValue> {
     let matrix: [f32; 16] = fixed("matrix", matrix)?;
     Ok(Transform::from_rows(&std::array::from_fn(|row| std::array::from_fn(|column| matrix[4 * row + column]))))
-}
-
-/// Six values per plane: a position and a normal, each (x, y, z).
-fn clip_planes(flat: &[f32]) -> Result<ClipPlanes, JsValue> {
-    let planes: Vec<_> = rows("planes", flat)?.iter().map(|&[x, y, z, nx, ny, nz]| [[x, y, z], [nx, ny, nz]]).collect();
-    ClipPlanes::try_new(&planes).map_err(js_error)
 }
 
 /// Draw `visual` in the whole canvas, or in the part of it given by
@@ -478,25 +472,30 @@ impl JsLevelMetadata {
     }
 }
 
-/// A closed convex shape in world space, for `setClipRegion`. Any number of visuals can have
-/// the same one. All coordinates are [x, y, z].
+/// A convex shape for `setClipRegion`, which can be open to infinity. Any number of visuals
+/// can have the same one. All coordinates are [x, y, z].
 #[wasm_bindgen(js_name = "ClipRegion")]
 pub struct JsClipRegion(ClipRegion);
 
 #[wasm_bindgen(js_class = "ClipRegion")]
 impl JsClipRegion {
+    /// What's in front of all planes, up to 32. There are six values for each: a position and
+    /// a normal. The side that the normal points to is inside.
+    pub fn planes(planes: &[f32]) -> Result<Self, JsValue> {
+        let planes: Vec<_> =
+            rows("planes", planes)?.iter().map(|&[x, y, z, nx, ny, nz]| [[x, y, z], [nx, ny, nz]]).collect();
+        ClipRegion::planes(&planes).map(Self).map_err(js_error)
+    }
+
     /// A box along the axes, between two opposite corners.
     #[wasm_bindgen(js_name = "box")]
     pub fn cuboid(min: &[f32], max: &[f32]) -> Result<Self, JsValue> {
         ClipRegion::cuboid(fixed("min", min)?, fixed("max", max)?).map(Self).map_err(js_error)
     }
 
-    /// What's within half of `thickness` from a plane, as far as half of `width` from
-    /// `position` in the directions along it: a few times the size of the data.
-    pub fn slab(position: &[f32], normal: &[f32], thickness: f32, width: f32) -> Result<Self, JsValue> {
-        ClipRegion::slab(fixed("position", position)?, fixed("normal", normal)?, thickness, width)
-            .map(Self)
-            .map_err(js_error)
+    /// What's within half of `thickness` from a plane.
+    pub fn slab(position: &[f32], normal: &[f32], thickness: f32) -> Result<Self, JsValue> {
+        ClipRegion::slab(fixed("position", position)?, fixed("normal", normal)?, thickness).map(Self).map_err(js_error)
     }
 
     pub fn sphere(center: &[f32], radius: f32) -> Result<Self, JsValue> {
@@ -511,7 +510,18 @@ impl JsClipRegion {
             .map_err(js_error)
     }
 
-    /// Whether a point is inside.
+    /// What's in both. It's an error if that has more than 32 planes and neither is closed.
+    pub fn intersect(&self, other: &JsClipRegion) -> Result<Self, JsValue> {
+        self.0.intersect(&other.0).map(Self).map_err(js_error)
+    }
+
+    /// Where a transform takes the region, as for `setTransform`: from the space of a visual's
+    /// data to world space, given that of the visual.
+    pub fn transformed(&self, matrix: &[f32]) -> Result<Self, JsValue> {
+        self.0.transformed(&transform(matrix)?).map(Self).map_err(js_error)
+    }
+
+    /// Whether a point is inside, in the coordinates of the region.
     pub fn contains(&self, point: &[f32]) -> Result<bool, JsValue> {
         Ok(self.0.contains(fixed("point", point)?))
     }
@@ -572,27 +582,24 @@ macro_rules! styled_methods {
                 with(&self.visual, |v| v.set_transform(transform))
             }
 
-            /// Hide what's behind any of these planes (at most 8). `planes` holds
-            /// six values for each: a position and a normal, as (x, y, z) before the
-            /// transform. The side that the normal points to stays visible.
-            #[wasm_bindgen(js_name = setClipPlanes)]
-            pub fn set_clip_planes(&self, planes: &[f32]) -> Result<(), JsValue> {
-                let planes = clip_planes(planes)?;
-                with(&self.visual, |v| v.set_clip_planes(planes))
-            }
-
-            /// Only show what's inside of `region`. It's in world space, unlike clip planes,
-            /// which it adds to. Tiles outside of it aren't loaded. Markers and sprites are
-            /// shown if their position is inside. Not for what's in screen space.
+            /// Only show what's inside of `region`. `space` is 'world', where the region
+            /// stays if the visual has another transform and which it is if not given, or
+            /// 'data', where it's before the transform and moves along. Tiles outside of it
+            /// aren't loaded. Markers and sprites are shown if their position is inside.
+            /// Regions in 'world' do nothing to what's in screen space.
             #[wasm_bindgen(js_name = setClipRegion)]
-            pub fn set_clip_region(&self, region: &JsClipRegion) -> Result<(), JsValue> {
-                with(&self.visual, |v| v.set_clip_region(Some(region.0.clone())))
+            pub fn set_clip_region(
+                &self, region: &JsClipRegion,
+                #[wasm_bindgen(unchecked_param_type = "'world' | 'data'")] space: Option<String>,
+            ) -> Result<(), JsValue> {
+                let space: ClipSpace = space.as_deref().unwrap_or("world").parse().map_err(js_error)?;
+                with(&self.visual, |v| v.set_clip_region(region.0.clone(), space))
             }
 
             /// Show everything again.
             #[wasm_bindgen(js_name = clearClipRegion)]
             pub fn clear_clip_region(&self) -> Result<(), JsValue> {
-                with(&self.visual, |v| v.set_clip_region(None))
+                with(&self.visual, |v| v.clear_clip_region())
             }
         }
     )+};

@@ -4,7 +4,7 @@
 
 use crate::packing::TileLoader;
 use crate::visual::{CameraInfo, ColorMode, Style, Styled};
-use crate::visuals::clip_region::ClipSpans;
+use crate::visuals::clip_region::{planes_in_uv, ClipSpace, ClipSpans};
 use crate::visuals::colormap::ColormapLut;
 use crate::visuals::gpu_structs::{TileKey, VTUniforms};
 use crate::visuals::label_colors::categorical_colormap;
@@ -94,12 +94,18 @@ impl TiledState {
     pub(crate) fn prepare_clip_region(
         &mut self, device: &wgpu::Device, queue: &wgpu::Queue, camera: &CameraInfo, style: &Style,
     ) -> bool {
-        let region = style.clip_region.as_ref();
-        self.vt.clip_bounds = region.map(|region| region.bounds_before(&style.transform)).unwrap_or_default();
-        self.clip_spans.prepare(device, queue, camera, region)
+        self.vt.clip_bounds = style.clip_bounds();
+        let to_clip_space = match style.clip_region {
+            Some((_, ClipSpace::Data)) => camera.view_proj * style.transform.matrix,
+            _ => camera.view_proj,
+        };
+        let region = style.clip_region.as_ref().map(|(region, _)| region);
+        self.clip_spans.prepare(device, queue, region, to_clip_space, [camera.viewport_width, camera.viewport_height])
     }
 
+    /// After [`Self::prepare_clip_region`].
     pub(crate) fn uniforms(&self, style: &Style) -> VTUniforms {
+        let clip_planes = if style.has_clip_texture() { &[] } else { &self.vt.clip_bounds[..] };
         VTUniforms {
             contrast_min: self.contrast_limits.0 / self.vt.value_scale(),
             contrast_max: self.contrast_limits.1 / self.vt.value_scale(),
@@ -108,9 +114,9 @@ impl TiledState {
             label_seed: self.label_seed,
             display_colors: self.display_colors as u32,
             interpolate: self.interpolate as u32,
-            clip_count: style.clip_planes.len() as u32,
-            has_clip_region: style.clip_region.is_some() as u32,
-            clip_planes: style.clip_planes.in_volume_uv(&self.vt.volume_aabb()),
+            clip_count: clip_planes.len() as u32,
+            has_clip_region: style.has_clip_texture() as u32,
+            clip_planes: planes_in_uv(clip_planes, &self.vt.volume_aabb()),
             ..self.vt.uniforms()
         }
     }

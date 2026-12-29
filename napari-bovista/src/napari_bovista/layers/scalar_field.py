@@ -10,7 +10,7 @@ import numpy as np
 
 from napari_bovista.chunks import Geometry, PyramidSource, SliceSource
 from napari_bovista.layers.base import BovistaBaseLayer
-from napari_bovista.visuals import new_visual, voxel_bytes
+from napari_bovista.visuals import new_visual, set_clipping_planes, voxel_bytes
 
 # GPU memory for one layer's chunks. Only what a layer can use is allocated, and
 # bovista drops to a coarser level when the chunks in view wouldn't fit.
@@ -104,7 +104,7 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         visual.set_blend_mode(mode)
         visual.set_opacity(opacity)
         # like the vispy backend, slices aren't clipped
-        visual.set_clip_planes(self._clipping_planes() if layer._slice_input.ndisplay == 3 else [])
+        set_clipping_planes(visual, self._clipping_planes() if layer._slice_input.ndisplay == 3 else [])
         if self._colors_changed:
             self._apply_colors(visual)
             self._colors_changed = False

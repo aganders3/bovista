@@ -29,7 +29,7 @@ It works with napari 0.10.0 and later. napari has no setting for this yet, so `i
 | Text on points and shapes, track IDs | yes |
 | Overlays (scale bar, axes, color bar, bounding box, drawing tools, ...) | yes |
 | Grid mode | yes |
-| Clipping planes | yes, up to 8 per layer |
+| Clipping planes | yes, up to 32 per layer; chunks behind them aren't loaded |
 | Interpolation | nearest and linear; napari's other filters are drawn as linear |
 
 Layers that can't be drawn show a warning and are skipped.

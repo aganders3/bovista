@@ -29,7 +29,7 @@ pub const OPTIONAL_FEATURES: wgpu::Features = {
     }
 };
 
-pub use clip_region::ClipRegion;
+pub use clip_region::{ClipRegion, ClipSpace};
 pub use custom::Custom;
 pub use geometry::{Geometry, Markers, Mesh, Segments, Sprites};
 pub use image::{Image, SlicePlane, Sliced};

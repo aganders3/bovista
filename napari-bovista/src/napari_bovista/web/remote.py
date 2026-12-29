@@ -149,8 +149,8 @@ class RemoteVisual:
     def set_rendering(self, rendering: Any) -> None:
         self.__getattr__('set_rendering')(_rendering(rendering))
 
-    def set_clip_planes(self, planes: Any) -> None:
-        self.__getattr__('set_clip_planes')(np.asarray(planes, np.float32).ravel())
+    def set_clipping_planes(self, planes: Any) -> None:
+        self.__getattr__('set_clipping_planes')(np.asarray(planes, np.float32).ravel())
 
     def set_desired_timepoint(self, timepoint: int) -> None:
         self._timepoint = int(timepoint)

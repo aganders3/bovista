@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from napari_bovista.canvas import BovistaCanvas
 
 
-MAX_CLIPPING_PLANES = 8  # bovista's limit
+MAX_CLIPPING_PLANES = 32  # bovista's limit
 
 
 class BovistaBaseLayer:
@@ -114,6 +114,7 @@ class BovistaBaseLayer:
     def _clipping_planes(self) -> list[Any]:
         """Position and normal of each enabled plane, in data coordinates (xyz)."""
         planes = self.layer.experimental_clipping_planes.as_array()[..., ::-1]
+        planes = planes[np.linalg.norm(planes[:, 1], axis=1) > 0]  # the others have no direction
         if len(planes) > MAX_CLIPPING_PLANES and not self._warned_about_clipping and self._canvas.acts_for_viewer:
             self._warned_about_clipping = True
             show_warning(
