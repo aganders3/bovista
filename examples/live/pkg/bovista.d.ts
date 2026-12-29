@@ -80,7 +80,35 @@ export enum BlendMode {
 }
 
 /**
- * r" A slice of a volume.
+ * Vertices drawn by a shader of your own.
+ */
+export class Custom {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Add this to the scene, in all of the canvas or in the viewport
+     * `[x, y, width, height]` (pixels from the top left).
+     */
+    addTo(viewer: Viewer, viewport?: Uint32Array | null): void;
+    /**
+     * Create a visual with a WGSL shader, which has the entry points `vs_main` and `fs_main`,
+     * and the camera at `@group(0) @binding(0)`. Fails if anything is wrong with it.
+     *
+     * `vertex_data` is the bytes of all vertices, such as `new Uint8Array(floats.buffer)`.
+     * `topology` is "point_list", "line_list", "line_strip", "triangle_list" or
+     * "triangle_strip".
+     */
+    static new(viewer: Viewer, shader_source: string, vertex_data: Uint8Array, vertex_layout: VertexBufferLayout, topology: string): Promise<Custom>;
+    /**
+     * Remove this from the scene, and from all of its viewports, and return whether
+     * it was there. It keeps the tiles it has, and can be added again.
+     */
+    removeFrom(viewer: Viewer): boolean;
+}
+
+/**
+ * A slice of a volume.
  */
 export class Image {
     free(): void;
@@ -89,7 +117,7 @@ export class Image {
      * Add this to the scene, in all of the canvas or in the viewport
      * `[x, y, width, height]` (pixels from the top left).
      */
-    addTo(viewer: Viewer, viewport?: Uint32Array | null): number;
+    addTo(viewer: Viewer, viewport?: Uint32Array | null): void;
     /**
      * Returns [loaded, visible] tile counts.
      */
@@ -115,6 +143,11 @@ export class Image {
      * nonzero after a frame, draw another one to show more of them.
      */
     pendingCount(): number;
+    /**
+     * Remove this from the scene, and from all of its viewports, and return whether
+     * it was there. It keeps the tiles it has, and can be added again.
+     */
+    removeFrom(viewer: Viewer): boolean;
     /**
      * How it's combined with what's behind it. `Additive` doesn't depend on the
      * order, so it's for several channels.
@@ -196,6 +229,13 @@ export class Image {
      * Set per-visual opacity in [0, 1].
      */
     setOpacity(opacity: number): void;
+    /**
+     * Also ask for the tiles of the next `lookahead` timepoints, of `t_count` in
+     * all, once those of the one that's shown are there. None by default.
+     * `wantedKeys()` has them last, with how many timepoints ahead they are as the
+     * priority.
+     */
+    setPrefetch(lookahead: number, t_count: number): void;
     /**
      * Set an oblique slice plane from two angles + an offset about `center`,
      * returning the resulting unit normal `[nx, ny, nz]` — pass it to
@@ -232,7 +272,7 @@ export class Image {
 }
 
 /**
- * r" The surface of a 3D segmentation, with a color for each label.
+ * The surface of a 3D segmentation, with a color for each label.
  */
 export class LabelVolume {
     free(): void;
@@ -241,7 +281,7 @@ export class LabelVolume {
      * Add this to the scene, in all of the canvas or in the viewport
      * `[x, y, width, height]` (pixels from the top left).
      */
-    addTo(viewer: Viewer, viewport?: Uint32Array | null): number;
+    addTo(viewer: Viewer, viewport?: Uint32Array | null): void;
     /**
      * Returns [loaded, visible] tile counts.
      */
@@ -267,6 +307,11 @@ export class LabelVolume {
      * nonzero after a frame, draw another one to show more of them.
      */
     pendingCount(): number;
+    /**
+     * Remove this from the scene, and from all of its viewports, and return whether
+     * it was there. It keeps the tiles it has, and can be added again.
+     */
+    removeFrom(viewer: Viewer): boolean;
     /**
      * How it's combined with what's behind it. `Additive` doesn't depend on the
      * order, so it's for several channels.
@@ -354,6 +399,13 @@ export class LabelVolume {
      */
     setOpacity(opacity: number): void;
     /**
+     * Also ask for the tiles of the next `lookahead` timepoints, of `t_count` in
+     * all, once those of the one that's shown are there. None by default.
+     * `wantedKeys()` has them last, with how many timepoints ahead they are as the
+     * priority.
+     */
+    setPrefetch(lookahead: number, t_count: number): void;
+    /**
      * Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
      */
     setRelativeStepSize(step: number): void;
@@ -371,8 +423,8 @@ export class LabelVolume {
 }
 
 /**
- * r" A slice of a segmentation: voxels are integer IDs, each with a color of its own, and 0
- * r" is transparent.
+ * A slice of a segmentation: voxels are integer IDs, each with a color of its own, and 0
+ * is transparent.
  */
 export class Labels {
     free(): void;
@@ -381,7 +433,7 @@ export class Labels {
      * Add this to the scene, in all of the canvas or in the viewport
      * `[x, y, width, height]` (pixels from the top left).
      */
-    addTo(viewer: Viewer, viewport?: Uint32Array | null): number;
+    addTo(viewer: Viewer, viewport?: Uint32Array | null): void;
     /**
      * Returns [loaded, visible] tile counts.
      */
@@ -407,6 +459,11 @@ export class Labels {
      * nonzero after a frame, draw another one to show more of them.
      */
     pendingCount(): number;
+    /**
+     * Remove this from the scene, and from all of its viewports, and return whether
+     * it was there. It keeps the tiles it has, and can be added again.
+     */
+    removeFrom(viewer: Viewer): boolean;
     /**
      * How it's combined with what's behind it. `Additive` doesn't depend on the
      * order, so it's for several channels.
@@ -497,6 +554,13 @@ export class Labels {
      * Set per-visual opacity in [0, 1].
      */
     setOpacity(opacity: number): void;
+    /**
+     * Also ask for the tiles of the next `lookahead` timepoints, of `t_count` in
+     * all, once those of the one that's shown are there. None by default.
+     * `wantedKeys()` has them last, with how many timepoints ahead they are as the
+     * priority.
+     */
+    setPrefetch(lookahead: number, t_count: number): void;
     /**
      * Set an oblique slice plane from two angles + an offset about `center`,
      * returning the resulting unit normal `[nx, ny, nz]` — pass it to
@@ -586,7 +650,7 @@ export class Lines {
      * Add this to the scene, in all of the canvas or in the viewport
      * `[x, y, width, height]` (pixels from the top left).
      */
-    addTo(viewer: Viewer, viewport?: Uint32Array | null): number;
+    addTo(viewer: Viewer, viewport?: Uint32Array | null): void;
     /**
      * Create a 3-axis helper (X=red, Y=green, Z=blue).
      */
@@ -599,14 +663,19 @@ export class Lines {
      */
     constructor(viewer: Viewer, positions: Float32Array, colors: Float32Array);
     /**
+     * Remove this from the scene, and from all of its viewports, and return whether
+     * it was there. It keeps the tiles it has, and can be added again.
+     */
+    removeFrom(viewer: Viewer): boolean;
+    /**
      * Create a wireframe unit cube.
      */
     static testCube(viewer: Viewer): Lines;
 }
 
 /**
- * r" Symbols at 3D positions, always facing the camera. Colors are RGBA in 0-1
- * r" with straight alpha, in display (sRGB) values. All arrays are flat.
+ * Symbols at 3D positions, always facing the camera. Colors are RGBA in 0-1
+ * with straight alpha, in display (sRGB) values. All arrays are flat.
  */
 export class Markers {
     free(): void;
@@ -615,8 +684,13 @@ export class Markers {
      * Add this to the scene, in all of the canvas or in the viewport
      * `[x, y, width, height]` (pixels from the top left).
      */
-    addTo(viewer: Viewer, viewport?: Uint32Array | null): number;
+    addTo(viewer: Viewer, viewport?: Uint32Array | null): void;
     constructor(viewer: Viewer);
+    /**
+     * Remove this from the scene, and from all of its viewports, and return whether
+     * it was there. It keeps the tiles it has, and can be added again.
+     */
+    removeFrom(viewer: Viewer): boolean;
     /**
      * Width of antialiased edges in pixels (default 1); 0 for sharp ones.
      */
@@ -667,7 +741,7 @@ export class Markers {
 }
 
 /**
- * r" A triangle mesh, seen from both sides.
+ * A triangle mesh, seen from both sides.
  */
 export class Mesh {
     free(): void;
@@ -676,8 +750,13 @@ export class Mesh {
      * Add this to the scene, in all of the canvas or in the viewport
      * `[x, y, width, height]` (pixels from the top left).
      */
-    addTo(viewer: Viewer, viewport?: Uint32Array | null): number;
+    addTo(viewer: Viewer, viewport?: Uint32Array | null): void;
     constructor(viewer: Viewer);
+    /**
+     * Remove this from the scene, and from all of its viewports, and return whether
+     * it was there. It keeps the tiles it has, and can be added again.
+     */
+    removeFrom(viewer: Viewer): boolean;
     /**
      * How it's combined with what's behind it. `Additive` doesn't depend on the
      * order, so it's for several channels.
@@ -730,7 +809,7 @@ export class Points {
      * Add this to the scene, in all of the canvas or in the viewport
      * `[x, y, width, height]` (pixels from the top left).
      */
-    addTo(viewer: Viewer, viewport?: Uint32Array | null): number;
+    addTo(viewer: Viewer, viewport?: Uint32Array | null): void;
     /**
      * Create a point cloud from flat Float32Arrays.
      *
@@ -738,6 +817,11 @@ export class Points {
      * (values 0–1). Both must have length 3 × n_points.
      */
     constructor(viewer: Viewer, positions: Float32Array, colors: Float32Array);
+    /**
+     * Remove this from the scene, and from all of its viewports, and return whether
+     * it was there. It keeps the tiles it has, and can be added again.
+     */
+    removeFrom(viewer: Viewer): boolean;
     /**
      * Create a test cube of points.
      */
@@ -759,7 +843,7 @@ export enum ProjectionMode {
 }
 
 /**
- * r" Line segments with a width in pixels and round caps.
+ * Line segments with a width in pixels and round caps.
  */
 export class Segments {
     free(): void;
@@ -768,8 +852,13 @@ export class Segments {
      * Add this to the scene, in all of the canvas or in the viewport
      * `[x, y, width, height]` (pixels from the top left).
      */
-    addTo(viewer: Viewer, viewport?: Uint32Array | null): number;
+    addTo(viewer: Viewer, viewport?: Uint32Array | null): void;
     constructor(viewer: Viewer);
+    /**
+     * Remove this from the scene, and from all of its viewports, and return whether
+     * it was there. It keeps the tiles it has, and can be added again.
+     */
+    removeFrom(viewer: Viewer): boolean;
     /**
      * How it's combined with what's behind it. `Additive` doesn't depend on the
      * order, so it's for several channels.
@@ -807,7 +896,7 @@ export class Segments {
 }
 
 /**
- * r" Pieces of a texture that keep their size on screen, like labels.
+ * Pieces of a texture that keep their size on screen, like labels.
  */
 export class Sprites {
     free(): void;
@@ -816,8 +905,13 @@ export class Sprites {
      * Add this to the scene, in all of the canvas or in the viewport
      * `[x, y, width, height]` (pixels from the top left).
      */
-    addTo(viewer: Viewer, viewport?: Uint32Array | null): number;
+    addTo(viewer: Viewer, viewport?: Uint32Array | null): void;
     constructor(viewer: Viewer);
+    /**
+     * Remove this from the scene, and from all of its viewports, and return whether
+     * it was there. It keeps the tiles it has, and can be added again.
+     */
+    removeFrom(viewer: Viewer): boolean;
     /**
      * How it's combined with what's behind it. `Additive` doesn't depend on the
      * order, so it's for several channels.
@@ -857,6 +951,21 @@ export class Sprites {
 }
 
 /**
+ * Where a vertex has what, for `Custom`.
+ */
+export class VertexBufferLayout {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * `stride` is the number of bytes from one vertex to the next. `attributes` has a
+     * `[location, format, offset]` for each input of the shader, with the offset in bytes from
+     * the start of a vertex. Formats are "Float32", "Float32x2", "Float32x3" and "Float32x4",
+     * and the same with "Uint32".
+     */
+    constructor(stride: number, attributes: readonly (readonly [location: number, format: string, offset: number])[]);
+}
+
+/**
  * JavaScript viewer for Bovista
  */
 export class Viewer {
@@ -871,7 +980,7 @@ export class Viewer {
     /**
      * Remove all visuals. They keep the tiles they have, and can be added again.
      */
-    clearScene(): void;
+    clearVisuals(): void;
     /**
      * From the camera to its target.
      */
@@ -956,7 +1065,7 @@ export class Viewer {
 }
 
 /**
- * r" Ray marching through a volume.
+ * Ray marching through a volume.
  */
 export class Volume {
     free(): void;
@@ -965,7 +1074,7 @@ export class Volume {
      * Add this to the scene, in all of the canvas or in the viewport
      * `[x, y, width, height]` (pixels from the top left).
      */
-    addTo(viewer: Viewer, viewport?: Uint32Array | null): number;
+    addTo(viewer: Viewer, viewport?: Uint32Array | null): void;
     /**
      * Returns [loaded, visible] tile counts.
      */
@@ -991,6 +1100,11 @@ export class Volume {
      * nonzero after a frame, draw another one to show more of them.
      */
     pendingCount(): number;
+    /**
+     * Remove this from the scene, and from all of its viewports, and return whether
+     * it was there. It keeps the tiles it has, and can be added again.
+     */
+    removeFrom(viewer: Viewer): boolean;
     /**
      * How it's combined with what's behind it. `Additive` doesn't depend on the
      * order, so it's for several channels.
@@ -1069,6 +1183,13 @@ export class Volume {
      */
     setOpacity(opacity: number): void;
     /**
+     * Also ask for the tiles of the next `lookahead` timepoints, of `t_count` in
+     * all, once those of the one that's shown are there. None by default.
+     * `wantedKeys()` has them last, with how many timepoints ahead they are as the
+     * priority.
+     */
+    setPrefetch(lookahead: number, t_count: number): void;
+    /**
      * Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
      */
     setRelativeStepSize(step: number): void;
@@ -1094,6 +1215,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly __wbg_custom_free: (a: number, b: number) => void;
     readonly __wbg_image_free: (a: number, b: number) => void;
     readonly __wbg_labels_free: (a: number, b: number) => void;
     readonly __wbg_labelvolume_free: (a: number, b: number) => void;
@@ -1104,12 +1226,17 @@ export interface InitOutput {
     readonly __wbg_points_free: (a: number, b: number) => void;
     readonly __wbg_segments_free: (a: number, b: number) => void;
     readonly __wbg_sprites_free: (a: number, b: number) => void;
+    readonly __wbg_vertexbufferlayout_free: (a: number, b: number) => void;
     readonly __wbg_viewer_free: (a: number, b: number) => void;
     readonly __wbg_volume_free: (a: number, b: number) => void;
-    readonly jsimage_addTo: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly jscustom_addTo: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly jscustom_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
+    readonly jscustom_removeFrom: (a: number, b: number) => number;
+    readonly jsimage_addTo: (a: number, b: number, c: number, d: number) => [number, number];
     readonly jsimage_getStats: (a: number) => [number, number, number, number];
     readonly jsimage_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
     readonly jsimage_pendingCount: (a: number) => number;
+    readonly jsimage_removeFrom: (a: number, b: number) => number;
     readonly jsimage_setBlendMode: (a: number, b: number) => [number, number];
     readonly jsimage_setChunkDataF32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
     readonly jsimage_setChunkDataRgba8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
@@ -1126,6 +1253,7 @@ export interface InitOutput {
     readonly jsimage_setLodBias: (a: number, b: number) => [number, number];
     readonly jsimage_setMaxTilesPerFrame: (a: number, b: number) => [number, number];
     readonly jsimage_setOpacity: (a: number, b: number) => [number, number];
+    readonly jsimage_setPrefetch: (a: number, b: number, c: number) => [number, number];
     readonly jsimage_setSliceFromAngles: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
     readonly jsimage_setSlicePlane: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly jsimage_setSliceX: (a: number, b: number) => [number, number];
@@ -1133,10 +1261,11 @@ export interface InitOutput {
     readonly jsimage_setSliceZ: (a: number, b: number) => [number, number];
     readonly jsimage_setTransform: (a: number, b: number, c: number) => [number, number];
     readonly jsimage_wantedKeys: (a: number) => [number, number];
-    readonly jslabels_addTo: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly jslabels_addTo: (a: number, b: number, c: number, d: number) => [number, number];
     readonly jslabels_getStats: (a: number) => [number, number, number, number];
     readonly jslabels_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
     readonly jslabels_pendingCount: (a: number) => number;
+    readonly jslabels_removeFrom: (a: number, b: number) => number;
     readonly jslabels_setBlendMode: (a: number, b: number) => [number, number];
     readonly jslabels_setChunkDataF32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
     readonly jslabels_setChunkDataRgba8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
@@ -1155,6 +1284,7 @@ export interface InitOutput {
     readonly jslabels_setLodBias: (a: number, b: number) => [number, number];
     readonly jslabels_setMaxTilesPerFrame: (a: number, b: number) => [number, number];
     readonly jslabels_setOpacity: (a: number, b: number) => [number, number];
+    readonly jslabels_setPrefetch: (a: number, b: number, c: number) => [number, number];
     readonly jslabels_setSliceFromAngles: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
     readonly jslabels_setSlicePlane: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly jslabels_setSliceX: (a: number, b: number) => [number, number];
@@ -1162,10 +1292,11 @@ export interface InitOutput {
     readonly jslabels_setSliceZ: (a: number, b: number) => [number, number];
     readonly jslabels_setTransform: (a: number, b: number, c: number) => [number, number];
     readonly jslabels_wantedKeys: (a: number) => [number, number];
-    readonly jslabelvolume_addTo: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly jslabelvolume_addTo: (a: number, b: number, c: number, d: number) => [number, number];
     readonly jslabelvolume_getStats: (a: number) => [number, number, number, number];
     readonly jslabelvolume_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
     readonly jslabelvolume_pendingCount: (a: number) => number;
+    readonly jslabelvolume_removeFrom: (a: number, b: number) => number;
     readonly jslabelvolume_setBlendMode: (a: number, b: number) => [number, number];
     readonly jslabelvolume_setChunkDataF32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
     readonly jslabelvolume_setChunkDataRgba8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
@@ -1183,6 +1314,7 @@ export interface InitOutput {
     readonly jslabelvolume_setLodBias: (a: number, b: number) => [number, number];
     readonly jslabelvolume_setMaxTilesPerFrame: (a: number, b: number) => [number, number];
     readonly jslabelvolume_setOpacity: (a: number, b: number) => [number, number];
+    readonly jslabelvolume_setPrefetch: (a: number, b: number, c: number) => [number, number];
     readonly jslabelvolume_setRelativeStepSize: (a: number, b: number) => [number, number];
     readonly jslabelvolume_setTransform: (a: number, b: number, c: number) => [number, number];
     readonly jslabelvolume_wantedKeys: (a: number) => [number, number];
@@ -1192,12 +1324,14 @@ export interface InitOutput {
     readonly jslevelmetadata_translation: (a: number) => [number, number];
     readonly jslevelmetadata_volume_size: (a: number) => [number, number];
     readonly jslevelmetadata_voxel_size: (a: number) => [number, number];
-    readonly jslines_addTo: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly jslines_addTo: (a: number, b: number, c: number, d: number) => [number, number];
     readonly jslines_axisHelper: (a: number, b: number) => number;
     readonly jslines_new: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly jslines_removeFrom: (a: number, b: number) => number;
     readonly jslines_testCube: (a: number) => number;
-    readonly jsmarkers_addTo: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly jsmarkers_addTo: (a: number, b: number, c: number, d: number) => [number, number];
     readonly jsmarkers_new: (a: number) => number;
+    readonly jsmarkers_removeFrom: (a: number, b: number) => number;
     readonly jsmarkers_setAntialias: (a: number, b: number) => [number, number];
     readonly jsmarkers_setBlendMode: (a: number, b: number) => [number, number];
     readonly jsmarkers_setClipPlanes: (a: number, b: number, c: number) => [number, number];
@@ -1208,8 +1342,9 @@ export interface InitOutput {
     readonly jsmarkers_setSpherical: (a: number, b: number) => [number, number];
     readonly jsmarkers_setTransform: (a: number, b: number, c: number) => [number, number];
     readonly jsmarkers_symbols: () => [number, number];
-    readonly jsmesh_addTo: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly jsmesh_addTo: (a: number, b: number, c: number, d: number) => [number, number];
     readonly jsmesh_new: (a: number) => number;
+    readonly jsmesh_removeFrom: (a: number, b: number) => number;
     readonly jsmesh_setBlendMode: (a: number, b: number) => [number, number];
     readonly jsmesh_setClipPlanes: (a: number, b: number, c: number) => [number, number];
     readonly jsmesh_setData: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
@@ -1218,11 +1353,13 @@ export interface InitOutput {
     readonly jsmesh_setScreenSpace: (a: number, b: number) => [number, number];
     readonly jsmesh_setTexture: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly jsmesh_setTransform: (a: number, b: number, c: number) => [number, number];
-    readonly jspoints_addTo: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly jspoints_addTo: (a: number, b: number, c: number, d: number) => [number, number];
     readonly jspoints_new: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly jspoints_removeFrom: (a: number, b: number) => number;
     readonly jspoints_testCube: (a: number, b: number) => number;
-    readonly jssegments_addTo: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly jssegments_addTo: (a: number, b: number, c: number, d: number) => [number, number];
     readonly jssegments_new: (a: number) => number;
+    readonly jssegments_removeFrom: (a: number, b: number) => number;
     readonly jssegments_setBlendMode: (a: number, b: number) => [number, number];
     readonly jssegments_setClipPlanes: (a: number, b: number, c: number) => [number, number];
     readonly jssegments_setData: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
@@ -1230,8 +1367,9 @@ export interface InitOutput {
     readonly jssegments_setScreenSpace: (a: number, b: number) => [number, number];
     readonly jssegments_setTransform: (a: number, b: number, c: number) => [number, number];
     readonly jssegments_setWidth: (a: number, b: number) => [number, number];
-    readonly jssprites_addTo: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly jssprites_addTo: (a: number, b: number, c: number, d: number) => [number, number];
     readonly jssprites_new: (a: number) => number;
+    readonly jssprites_removeFrom: (a: number, b: number) => number;
     readonly jssprites_setBlendMode: (a: number, b: number) => [number, number];
     readonly jssprites_setClipPlanes: (a: number, b: number, c: number) => [number, number];
     readonly jssprites_setData: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
@@ -1239,8 +1377,9 @@ export interface InitOutput {
     readonly jssprites_setScreenSpace: (a: number, b: number) => [number, number];
     readonly jssprites_setTexture: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly jssprites_setTransform: (a: number, b: number, c: number) => [number, number];
+    readonly jsvertexbufferlayout_new: (a: number, b: any) => [number, number, number];
     readonly jsviewer_alignCameraToSlice: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
-    readonly jsviewer_clearScene: (a: number) => void;
+    readonly jsviewer_clearVisuals: (a: number) => void;
     readonly jsviewer_getCameraDistance: (a: number) => number;
     readonly jsviewer_getCameraOrthoHeight: (a: number) => number;
     readonly jsviewer_getCameraProjectionMode: (a: number) => number;
@@ -1259,10 +1398,11 @@ export interface InitOutput {
     readonly jsviewer_setCameraUp: (a: number, b: number, c: number, d: number) => void;
     readonly jsviewer_visualCount: (a: number) => number;
     readonly jsviewer_zoomCamera: (a: number, b: number) => void;
-    readonly jsvolume_addTo: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly jsvolume_addTo: (a: number, b: number, c: number, d: number) => [number, number];
     readonly jsvolume_getStats: (a: number) => [number, number, number, number];
     readonly jsvolume_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
     readonly jsvolume_pendingCount: (a: number) => number;
+    readonly jsvolume_removeFrom: (a: number, b: number) => number;
     readonly jsvolume_setBlendMode: (a: number, b: number) => [number, number];
     readonly jsvolume_setChunkDataF32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
     readonly jsvolume_setChunkDataRgba8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
@@ -1278,6 +1418,7 @@ export interface InitOutput {
     readonly jsvolume_setLodBias: (a: number, b: number) => [number, number];
     readonly jsvolume_setMaxTilesPerFrame: (a: number, b: number) => [number, number];
     readonly jsvolume_setOpacity: (a: number, b: number) => [number, number];
+    readonly jsvolume_setPrefetch: (a: number, b: number, c: number) => [number, number];
     readonly jsvolume_setRelativeStepSize: (a: number, b: number) => [number, number];
     readonly jsvolume_setRendering: (a: number, b: any) => [number, number];
     readonly jsvolume_setTransform: (a: number, b: number, c: number) => [number, number];

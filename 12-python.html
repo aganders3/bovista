@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-0976201f.js";
+            window.path_to_searchindex_js = "searchindex-1668f82e.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -203,17 +203,20 @@ viewer.set_camera_clip_planes(near, far)
 viewer.set_camera_projection_mode(bv.ProjectionMode.Perspective)
 viewer.set_camera_projection_mode(bv.ProjectionMode.Orthographic)
 viewer.set_camera_ortho_height(height)
-viewer.get_camera_ortho_height() -&gt; float
-viewer.get_camera_distance() -&gt; float
-viewer.get_camera_projection_mode() -&gt; bv.ProjectionMode
+height = viewer.get_camera_ortho_height()
+distance = viewer.get_camera_distance()     # to the target
+mode = viewer.get_camera_projection_mode()
 
 # face a slice plane head-on, from this far along its normal
 viewer.align_camera_to_slice(cx, cy, cz, nx, ny, nz, distance)
 
 # or everything at once, for applications with their own camera model
-viewer.set_camera(position, target, up, near, far, ortho_height=h)  # or fov_y=degrees
-viewer.set_camera(..., mirrored=True)       # flip horizontally (left-handed axes)
-viewer.set_camera(..., aspect_ratio=w / h)  # of the viewports, if visuals are added in those
+viewer.set_camera(
+    position, target, up, near, far,
+    ortho_height=height,   # or fov_y=degrees
+    mirrored=False,        # True flips horizontally (left-handed axes)
+    aspect_ratio=w / h,    # optional: that of the viewports, if visuals are added in those
+)
 </code></pre>
 <p>A new camera is at <code>(0, 0, 5)</code> and looks at the origin, with +Y up. It has a field of view of 45°, an ortho height of 2, and clip planes at 0.1 and 100. <strong>What’s beyond the far one isn’t drawn</strong>, so set them to suit your data. For something <code>extent</code> large, the examples use:</p>
 <pre><code class="language-python">viewer.set_camera_clip_planes(extent * 0.001, extent * 100)
@@ -224,18 +227,20 @@ viewer.set_camera_ortho_height(extent * 1.1)
 <p>Scene management:</p>
 <pre><code class="language-python">viewer.add(visual)                # add any visual
 viewer.add(visual, viewport=(x, y, w, h))  # draw it in part of the canvas, in pixels from the top left
+viewer.remove(visual)             # from all of its viewports; whether it was there
 viewer.clear_visuals()            # remove all
-viewer.visual_count() -&gt; int
+count = viewer.visual_count()
 </code></pre>
 <p>Render loop (embedded mode):</p>
 <pre><code class="language-python">viewer.render_frame()   # render one frame to the attached window surface
 viewer.resize(w, h)     # call when the window is resized
 viewer.set_background_color(r, g, b)
-
-rgba = viewer.render_to_array()  # draw offscreen -&gt; numpy (height, width, 4) uint8
+</code></pre>
+<p>Offscreen:</p>
+<pre><code class="language-python">rgba = viewer.render_to_array()  # draw offscreen -&gt; numpy (height, width, 4) uint8
 viewer.prepare()                 # update wanted_keys() without drawing
 </code></pre>
-<p>To hide or remove one visual, clear them all and add the others again. They keep their tiles, so nothing is loaded twice.</p>
+<p>To hide a visual, remove it and add it again later. It keeps its tiles, so nothing is loaded twice. Visuals are drawn in the order they were added: to put one back in its place, clear them all and add them again.</p>
 <p>There is one camera, and its image fills every viewport. So a grid of views needs viewports of the same size, and <code>aspect_ratio</code> set to match. Viewports have to fit in the canvas, or nothing is drawn in them.</p>
 <p>What visuals have in common is in base classes, for <code>isinstance</code>: <code>Visual</code>, then <code>StyledVisual</code> for all but <code>Points</code>, <code>Lines</code> and <code>Custom</code>, and of those <code>TiledVisual</code> (<code>Image</code>, <code>Labels</code>, <code>Volume</code> and <code>LabelVolume</code>; the first two are a <code>SliceVisual</code> too) and <code>GeometryVisual</code> (<code>Markers</code>, <code>Segments</code>, <code>Mesh</code> and <code>Sprites</code>).</p>
 <h2 id="levelmetadata"><a class="header" href="#levelmetadata"><code>LevelMetadata</code></a></h2>
@@ -293,7 +298,7 @@ loaded, visible = image.get_stats()               # tile counts
 <pre><code class="language-python">labels = bv.Labels(viewer, levels, max_tiles=500)
 labels.set_chunk_data_u16(lod, t, z, y, x, array)  # or set_chunk_data_u8; the IDs themselves
 labels.set_label_seed(0.5)                         # shuffle the colors
-labels.set_label_table(rgba_bytes)                 # or choose them: 4 bytes per ID, from 0; alpha 0 hides one
+labels.set_label_table(rgba_bytes)                 # or choose them: `bytes`, 4 per ID, from 0; alpha 0 hides one
 </code></pre>
 <p>IDs are exact up to 2048 in the default atlas format. For higher ones, use <code>atlas_format="r32float"</code>, which is exact up to 16,777,216. It takes <code>set_chunk_data_u16</code>, or <code>set_chunk_data_f32</code> for IDs that don’t fit in that. Label visuals make <code>r16float</code> of <code>r8unorm</code>, and <code>r32float</code> of <code>r16unorm</code>.</p>
 <h2 id="volume"><a class="header" href="#volume"><code>Volume</code></a></h2>
@@ -305,7 +310,7 @@ volume.set_relative_step_size(step)      # 1.0 = Nyquist; larger = faster, coars
 volume.set_lod_bias(bias)
 viewer.add(volume)
 </code></pre>
-<p>What it looks like is one of these, each with only the settings it uses:</p>
+<p>What it looks like is a <code>bv.VolumeRendering</code>. That’s one of these, each with only the settings it uses:</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -326,19 +331,20 @@ volume.set_rendering(bv.Iso(threshold=0.3, color=bv.SurfaceColor.Solid(1.0, 0.5,
 </code></pre>
 <p>Tiles stay loaded when it changes. A rendering is set as a whole: to change one setting, pass all of them again.</p>
 <p><code>density_scale</code> is the opacity per world unit, so what suits depends on the size of voxels. The examples use <code>0.5 / voxel_size</code>.</p>
-<p>Projections are opaque, unless <code>colormap_alpha</code> makes the colormap’s alpha count. A MIP is then drawn around what’s inside the volume.</p>
+<p>Projections are opaque, unless <code>colormap_alpha</code> makes the colormap’s alpha count. A MIP is then drawn around what’s inside the volume. Rays that find nothing above the lower contrast limit (<code>Mip</code>), or nothing below the upper one (<code>Minip</code>), show what’s behind the volume.</p>
 <p>A solid color is taken like those of a colormap: as linear light, unless <code>set_display_colors</code> is on.</p>
 <p><code>debug</code> shows how a translucent volume is drawn: <code>bv.VolumeDebug.LodTint</code>, <code>.Atlas</code> (the raw atlas) or <code>.Steps</code> (a heatmap of steps per ray).</p>
 <p>For the surfaces of labels, there’s <code>bv.LabelVolume</code>. It has no renderings, but the methods for IDs and colors that <code>Labels</code> has.</p>
 <p>Opacity, blending, transforms, clip planes, interpolation, statistics and tile loading are the same as for <code>Image</code>.</p>
 <h2 id="points-lines"><a class="header" href="#points-lines"><code>Points</code>, <code>Lines</code></a></h2>
-<p>A point cloud, and wireframes. Both are one pixel wide and opaque, and can’t be changed once they’re made. In Python, <code>Lines</code> only has these two shapes: use <code>Segments</code> for your own.</p>
+<p>A point cloud, and wireframes. Both are one pixel wide and opaque, and can’t be changed once they’re made. For more than that, there are <code>Markers</code> and <code>Segments</code>.</p>
 <pre><code class="language-python">points = bv.Points.from_numpy(viewer, positions, colors)
 # positions: numpy (N, 1, 3) float32
 # colors:    numpy (N, 1, 3) float32  (RGB 0-1)
 viewer.add(points)
 viewer.add(bv.Points.test_cube(viewer, size=10))       # quick test shape
 
+viewer.add(bv.Lines.from_numpy(viewer, positions, colors))  # a line between each pair of points
 viewer.add(bv.Lines.axis_helper(viewer, length=1.0))   # RGB axis gizmo
 viewer.add(bv.Lines.test_cube(viewer))
 </code></pre>
@@ -400,13 +406,14 @@ layout = bv.VertexBufferLayout(
 custom = bv.Custom.new(viewer, shader, vertices.tobytes(), layout, "triangle_list")
 viewer.add(custom)
 </code></pre>
-<p>Formats are <code>Float32</code>, <code>Float32x2</code>, <code>Float32x3</code> and <code>Float32x4</code>. The last argument is <code>point_list</code>, <code>line_list</code>, <code>line_strip</code>, <code>triangle_list</code> or <code>triangle_strip</code>. A shader that doesn’t compile, or doesn’t match the layout, is a <code>ValueError</code>. Custom visuals write depth, and have no transform, opacity or blend mode.</p>
+<p>Formats are <code>Float32</code>, <code>Float32x2</code>, <code>Float32x3</code> and <code>Float32x4</code>, and the same with <code>Uint32</code>. The last argument is <code>point_list</code>, <code>line_list</code>, <code>line_strip</code>, <code>triangle_list</code> or <code>triangle_strip</code>. A shader that doesn’t compile, or doesn’t match the layout, is a <code>ValueError</code>. Custom visuals write depth, and have no transform, opacity or blend mode.</p>
 <h2 id="tile-loading"><a class="header" href="#tile-loading">Tile loading</a></h2>
 <p>Bovista uses a <strong>pull</strong> model: each frame it publishes the tiles it wants, sorted by priority, and the application polls that set and pushes data back. There is no loader callback and no hot-path FFI; cancellation is implicit, since keys that leave the wanted set are never re-fetched.</p>
 <ul>
-<li><code>image.wanted_keys()</code> (the same on every tiled visual) returns a list of <code>(lod, t, z, y, x, priority)</code> tuples the most urgent first: those of coarse levels, to have something to show soon. <code>t</code> is the timepoint. (<code>priority</code> is always 0 from Python and JavaScript. It’s for loading timepoints ahead, which only Rust can do so far.)</li>
+<li><code>image.wanted_keys()</code> (the same on every tiled visual) returns a list of <code>(lod, t, z, y, x, priority)</code> tuples the most urgent first: those of coarse levels, to have something to show soon. <code>t</code> is the timepoint. <code>priority</code> is how many timepoints ahead it is.</li>
 <li><code>image.set_chunk_data_u16(lod, t, z, y, x, array)</code> pushes a tile back. There’s one for each kind of data; see below. Pushing one that’s loaded replaces it, such as after an edit. One that’s larger than its level’s <code>chunk_size</code> is dropped.</li>
 <li><code>image.set_desired_timepoint(t)</code> chooses the timepoint to show, from 0. Tiles of others stay cached. Until all of its own are there, coarser ones stand in.</li>
+<li><code>image.set_prefetch(lookahead, t_count)</code> also asks for the next <code>lookahead</code> timepoints, of <code>t_count</code> in all, for smooth playback. They come after those of the timepoint that’s shown, and only as far as the atlas has room.</li>
 <li>At most 16 tiles are uploaded per frame (<code>image.set_max_tiles_per_frame(n)</code>). If <code>image.pending_count()</code> is nonzero after a frame, draw another.</li>
 </ul>
 <h3 id="atlas-formats"><a class="header" href="#atlas-formats">Atlas formats</a></h3>

@@ -336,4 +336,140 @@
 <a href=#336 id=336 data-nosnippet>336</a>        plane
 <a href=#337 id=337 data-nosnippet>337</a>    }
 <a href=#338 id=338 data-nosnippet>338</a>}
+<a href=#339 id=339 data-nosnippet>339</a>
+<a href=#340 id=340 data-nosnippet>340</a><span class="attr">#[cfg(test)]
+<a href=#341 id=341 data-nosnippet>341</a></span><span class="kw">mod </span>tests {
+<a href=#342 id=342 data-nosnippet>342</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
+<a href=#343 id=343 data-nosnippet>343</a>
+<a href=#344 id=344 data-nosnippet>344</a>    <span class="kw">fn </span>cameras() -&gt; [Camera; <span class="number">2</span>] {
+<a href=#345 id=345 data-nosnippet>345</a>        <span class="kw">let </span><span class="kw-2">mut </span>perspective = Camera::new(<span class="number">1.5</span>);
+<a href=#346 id=346 data-nosnippet>346</a>        perspective.position = Vec3::new(<span class="number">3.0</span>, <span class="number">2.0</span>, <span class="number">6.0</span>);
+<a href=#347 id=347 data-nosnippet>347</a>        perspective.target = Vec3::new(<span class="number">1.0</span>, -<span class="number">1.0</span>, <span class="number">0.5</span>);
+<a href=#348 id=348 data-nosnippet>348</a>        <span class="kw">let </span><span class="kw-2">mut </span>orthographic = perspective.clone();
+<a href=#349 id=349 data-nosnippet>349</a>        orthographic.set_projection_mode(ProjectionMode::Orthographic);
+<a href=#350 id=350 data-nosnippet>350</a>        orthographic.set_ortho_height(<span class="number">4.0</span>);
+<a href=#351 id=351 data-nosnippet>351</a>        [perspective, orthographic]
+<a href=#352 id=352 data-nosnippet>352</a>    }
+<a href=#353 id=353 data-nosnippet>353</a>
+<a href=#354 id=354 data-nosnippet>354</a>    <span class="doccomment">/// Where a point is on screen, from -1 to 1, with y up.
+<a href=#355 id=355 data-nosnippet>355</a>    </span><span class="kw">fn </span>on_screen(camera: <span class="kw-2">&amp;</span>Camera, point: Vec3) -&gt; Vec3 {
+<a href=#356 id=356 data-nosnippet>356</a>        camera.view_projection_matrix().project_point3(point)
+<a href=#357 id=357 data-nosnippet>357</a>    }
+<a href=#358 id=358 data-nosnippet>358</a>
+<a href=#359 id=359 data-nosnippet>359</a>    <span class="kw">fn </span>assert_near(a: Vec3, b: Vec3) {
+<a href=#360 id=360 data-nosnippet>360</a>        <span class="macro">assert!</span>(a.abs_diff_eq(b, <span class="number">1e-3</span>), <span class="string">"{a} is not {b}"</span>);
+<a href=#361 id=361 data-nosnippet>361</a>    }
+<a href=#362 id=362 data-nosnippet>362</a>
+<a href=#363 id=363 data-nosnippet>363</a>    <span class="attr">#[test]
+<a href=#364 id=364 data-nosnippet>364</a>    </span><span class="kw">fn </span>the_target_stays_in_the_center() {
+<a href=#365 id=365 data-nosnippet>365</a>        <span class="kw">for </span><span class="kw-2">mut </span>camera <span class="kw">in </span>cameras() {
+<a href=#366 id=366 data-nosnippet>366</a>            <span class="kw">let </span>changes: [<span class="kw">fn</span>(<span class="kw-2">&amp;mut </span>Camera); <span class="number">4</span>] =
+<a href=#367 id=367 data-nosnippet>367</a>                [|c| c.orbit(<span class="number">0.7</span>, -<span class="number">0.4</span>), |c| c.zoom(<span class="number">500.0</span>), |c| c.pan(<span class="number">2.0</span>, -<span class="number">3.0</span>), |c| c.mirrored = <span class="bool-val">true</span>];
+<a href=#368 id=368 data-nosnippet>368</a>            <span class="kw">for </span>change <span class="kw">in </span>changes {
+<a href=#369 id=369 data-nosnippet>369</a>                change(<span class="kw-2">&amp;mut </span>camera);
+<a href=#370 id=370 data-nosnippet>370</a>                assert_near(on_screen(<span class="kw-2">&amp;</span>camera, camera.target).with_z(<span class="number">0.0</span>), Vec3::ZERO);
+<a href=#371 id=371 data-nosnippet>371</a>            }
+<a href=#372 id=372 data-nosnippet>372</a>        }
+<a href=#373 id=373 data-nosnippet>373</a>    }
+<a href=#374 id=374 data-nosnippet>374</a>
+<a href=#375 id=375 data-nosnippet>375</a>    <span class="attr">#[test]
+<a href=#376 id=376 data-nosnippet>376</a>    </span><span class="kw">fn </span>x_is_right_and_y_is_up_unless_mirrored() {
+<a href=#377 id=377 data-nosnippet>377</a>        <span class="kw">for </span>mode <span class="kw">in </span>[ProjectionMode::Perspective, ProjectionMode::Orthographic] {
+<a href=#378 id=378 data-nosnippet>378</a>            <span class="kw">let </span><span class="kw-2">mut </span>camera = Camera::new(<span class="number">1.0</span>);
+<a href=#379 id=379 data-nosnippet>379</a>            camera.set_projection_mode(mode);
+<a href=#380 id=380 data-nosnippet>380</a>            <span class="kw">let </span>point = on_screen(<span class="kw-2">&amp;</span>camera, Vec3::new(<span class="number">0.5</span>, <span class="number">0.25</span>, <span class="number">0.0</span>));
+<a href=#381 id=381 data-nosnippet>381</a>            <span class="macro">assert!</span>(point.x &gt; <span class="number">0.0 </span>&amp;&amp; point.y &gt; <span class="number">0.0</span>);
+<a href=#382 id=382 data-nosnippet>382</a>            camera.mirrored = <span class="bool-val">true</span>;
+<a href=#383 id=383 data-nosnippet>383</a>            assert_near(on_screen(<span class="kw-2">&amp;</span>camera, Vec3::new(<span class="number">0.5</span>, <span class="number">0.25</span>, <span class="number">0.0</span>)), point * Vec3::new(-<span class="number">1.0</span>, <span class="number">1.0</span>, <span class="number">1.0</span>));
+<a href=#384 id=384 data-nosnippet>384</a>        }
+<a href=#385 id=385 data-nosnippet>385</a>    }
+<a href=#386 id=386 data-nosnippet>386</a>
+<a href=#387 id=387 data-nosnippet>387</a>    <span class="attr">#[test]
+<a href=#388 id=388 data-nosnippet>388</a>    </span><span class="kw">fn </span>an_orthographic_view_is_as_high_as_it_says() {
+<a href=#389 id=389 data-nosnippet>389</a>        <span class="kw">let </span><span class="kw-2">mut </span>camera = Camera::new(<span class="number">2.0</span>);
+<a href=#390 id=390 data-nosnippet>390</a>        camera.set_projection_mode(ProjectionMode::Orthographic);
+<a href=#391 id=391 data-nosnippet>391</a>        camera.set_ortho_height(<span class="number">6.0</span>);
+<a href=#392 id=392 data-nosnippet>392</a>        assert_near(on_screen(<span class="kw-2">&amp;</span>camera, Vec3::new(<span class="number">6.0</span>, <span class="number">3.0</span>, <span class="number">0.0</span>)).with_z(<span class="number">0.0</span>), Vec3::new(<span class="number">1.0</span>, <span class="number">1.0</span>, <span class="number">0.0</span>));
+<a href=#393 id=393 data-nosnippet>393</a>    }
+<a href=#394 id=394 data-nosnippet>394</a>
+<a href=#395 id=395 data-nosnippet>395</a>    <span class="attr">#[test]
+<a href=#396 id=396 data-nosnippet>396</a>    </span><span class="kw">fn </span>orbiting_keeps_the_distance_and_stops_at_the_poles() {
+<a href=#397 id=397 data-nosnippet>397</a>        <span class="kw">let </span>[<span class="kw-2">mut </span>camera, <span class="kw">_</span>] = cameras();
+<a href=#398 id=398 data-nosnippet>398</a>        <span class="kw">let </span>(target, distance) = (camera.target, camera.position.distance(camera.target));
+<a href=#399 id=399 data-nosnippet>399</a>        <span class="kw">for </span>delta_y <span class="kw">in </span>[<span class="number">100.0</span>, -<span class="number">100.0</span>, <span class="number">0.3</span>] {
+<a href=#400 id=400 data-nosnippet>400</a>            camera.orbit(<span class="number">1.0</span>, delta_y);
+<a href=#401 id=401 data-nosnippet>401</a>            <span class="macro">assert_eq!</span>(camera.target, target);
+<a href=#402 id=402 data-nosnippet>402</a>            <span class="macro">assert!</span>((camera.position.distance(target) - distance).abs() &lt; <span class="number">1e-3</span>);
+<a href=#403 id=403 data-nosnippet>403</a>            <span class="macro">assert!</span>(camera.view_matrix().is_finite());
+<a href=#404 id=404 data-nosnippet>404</a>        }
+<a href=#405 id=405 data-nosnippet>405</a>    }
+<a href=#406 id=406 data-nosnippet>406</a>
+<a href=#407 id=407 data-nosnippet>407</a>    <span class="attr">#[test]
+<a href=#408 id=408 data-nosnippet>408</a>    </span><span class="kw">fn </span>panning_moves_the_view_by_world_units() {
+<a href=#409 id=409 data-nosnippet>409</a>        <span class="kw">let </span>[<span class="kw">_</span>, <span class="kw-2">mut </span>camera] = cameras();
+<a href=#410 id=410 data-nosnippet>410</a>        <span class="kw">for </span>mirrored <span class="kw">in </span>[<span class="bool-val">false</span>, <span class="bool-val">true</span>] {
+<a href=#411 id=411 data-nosnippet>411</a>            camera.mirrored = mirrored;
+<a href=#412 id=412 data-nosnippet>412</a>            <span class="kw">let </span>before = on_screen(<span class="kw-2">&amp;</span>camera, Vec3::ZERO);
+<a href=#413 id=413 data-nosnippet>413</a>            camera.pan(<span class="number">1.5</span>, -<span class="number">1.0</span>); <span class="comment">// what's shown goes the other way: half of 4 high, and of 6 wide
+<a href=#414 id=414 data-nosnippet>414</a>            </span>assert_near(on_screen(<span class="kw-2">&amp;</span>camera, Vec3::ZERO), before + Vec3::new(-<span class="number">0.5</span>, <span class="number">0.5</span>, <span class="number">0.0</span>));
+<a href=#415 id=415 data-nosnippet>415</a>        }
+<a href=#416 id=416 data-nosnippet>416</a>    }
+<a href=#417 id=417 data-nosnippet>417</a>
+<a href=#418 id=418 data-nosnippet>418</a>    <span class="attr">#[test]
+<a href=#419 id=419 data-nosnippet>419</a>    </span><span class="kw">fn </span>zooming_back_undoes_it() {
+<a href=#420 id=420 data-nosnippet>420</a>        <span class="kw">let </span>[perspective, orthographic] = cameras();
+<a href=#421 id=421 data-nosnippet>421</a>        <span class="kw">let </span><span class="kw-2">mut </span>camera = perspective.clone();
+<a href=#422 id=422 data-nosnippet>422</a>        camera.zoom(<span class="number">300.0</span>);
+<a href=#423 id=423 data-nosnippet>423</a>        <span class="macro">assert!</span>(camera.position.distance(camera.target) &gt; perspective.position.distance(perspective.target));
+<a href=#424 id=424 data-nosnippet>424</a>        camera.zoom(-<span class="number">300.0</span>);
+<a href=#425 id=425 data-nosnippet>425</a>        assert_near(camera.position, perspective.position);
+<a href=#426 id=426 data-nosnippet>426</a>
+<a href=#427 id=427 data-nosnippet>427</a>        <span class="kw">let </span><span class="kw-2">mut </span>camera = orthographic.clone();
+<a href=#428 id=428 data-nosnippet>428</a>        camera.zoom(<span class="number">300.0</span>);
+<a href=#429 id=429 data-nosnippet>429</a>        <span class="macro">assert!</span>(camera.ortho_height &gt; <span class="number">4.0</span>);
+<a href=#430 id=430 data-nosnippet>430</a>        <span class="macro">assert_eq!</span>(camera.position, orthographic.position);
+<a href=#431 id=431 data-nosnippet>431</a>        camera.zoom(-<span class="number">1e6</span>);
+<a href=#432 id=432 data-nosnippet>432</a>        <span class="macro">assert!</span>(camera.ortho_height &gt; <span class="number">0.0</span>);
+<a href=#433 id=433 data-nosnippet>433</a>    }
+<a href=#434 id=434 data-nosnippet>434</a>
+<a href=#435 id=435 data-nosnippet>435</a>    <span class="attr">#[test]
+<a href=#436 id=436 data-nosnippet>436</a>    </span><span class="kw">fn </span>slices_can_be_faced_from_any_side() {
+<a href=#437 id=437 data-nosnippet>437</a>        <span class="kw">for </span>normal <span class="kw">in </span>[Vec3::X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::new(<span class="number">1.0</span>, <span class="number">9.0</span>, <span class="number">0.5</span>)] {
+<a href=#438 id=438 data-nosnippet>438</a>            <span class="kw">let </span><span class="kw-2">mut </span>camera = Camera::new(<span class="number">1.0</span>);
+<a href=#439 id=439 data-nosnippet>439</a>            camera.look_along(Vec3::ONE, normal, <span class="number">3.0</span>);
+<a href=#440 id=440 data-nosnippet>440</a>            assert_near(camera.position, Vec3::ONE + normal.normalize() * <span class="number">3.0</span>);
+<a href=#441 id=441 data-nosnippet>441</a>            <span class="macro">assert!</span>(camera.up.is_normalized() &amp;&amp; camera.up.dot(normal).abs() &lt; <span class="number">1e-3</span>);
+<a href=#442 id=442 data-nosnippet>442</a>        }
+<a href=#443 id=443 data-nosnippet>443</a>        <span class="kw">let </span><span class="kw-2">mut </span>camera = Camera::new(<span class="number">1.0</span>);
+<a href=#444 id=444 data-nosnippet>444</a>        camera.look_along(Vec3::ONE, Vec3::ZERO, <span class="number">3.0</span>); <span class="comment">// no direction, so it stays
+<a href=#445 id=445 data-nosnippet>445</a>        </span><span class="macro">assert_eq!</span>(camera.target, Vec3::ZERO);
+<a href=#446 id=446 data-nosnippet>446</a>    }
+<a href=#447 id=447 data-nosnippet>447</a>
+<a href=#448 id=448 data-nosnippet>448</a>    <span class="attr">#[test]
+<a href=#449 id=449 data-nosnippet>449</a>    </span><span class="kw">fn </span>views_are_either_perspective_or_orthographic() {
+<a href=#450 id=450 data-nosnippet>450</a>        <span class="kw">let </span><span class="kw-2">mut </span>camera = Camera::new(<span class="number">1.0</span>);
+<a href=#451 id=451 data-nosnippet>451</a>        <span class="kw">let </span><span class="kw-2">mut </span>set = |height, fov| camera.set_view([<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">9.0</span>], [<span class="number">0.0</span>; <span class="number">3</span>], [<span class="number">0.0</span>, <span class="number">1.0</span>, <span class="number">0.0</span>], <span class="number">1.0</span>, <span class="number">20.0</span>, height, fov, <span class="bool-val">false</span>, <span class="number">1.0</span>);
+<a href=#452 id=452 data-nosnippet>452</a>        <span class="macro">assert!</span>(set(<span class="prelude-val">None</span>, <span class="prelude-val">None</span>).is_err());
+<a href=#453 id=453 data-nosnippet>453</a>        <span class="macro">assert!</span>(set(<span class="prelude-val">Some</span>(<span class="number">1.0</span>), <span class="prelude-val">Some</span>(<span class="number">45.0</span>)).is_err());
+<a href=#454 id=454 data-nosnippet>454</a>        <span class="macro">assert!</span>(set(<span class="prelude-val">None</span>, <span class="prelude-val">Some</span>(<span class="number">90.0</span>)).is_ok());
+<a href=#455 id=455 data-nosnippet>455</a>        <span class="macro">assert_eq!</span>(camera.projection_mode(), ProjectionMode::Perspective);
+<a href=#456 id=456 data-nosnippet>456</a>        <span class="comment">// at 90 degrees, what's as high as it's far away is at the edge
+<a href=#457 id=457 data-nosnippet>457</a>        </span>assert_near(on_screen(<span class="kw-2">&amp;</span>camera, Vec3::new(<span class="number">9.0</span>, -<span class="number">9.0</span>, <span class="number">0.0</span>)).with_z(<span class="number">0.0</span>), Vec3::new(<span class="number">1.0</span>, -<span class="number">1.0</span>, <span class="number">0.0</span>));
+<a href=#458 id=458 data-nosnippet>458</a>    }
+<a href=#459 id=459 data-nosnippet>459</a>
+<a href=#460 id=460 data-nosnippet>460</a>    <span class="attr">#[test]
+<a href=#461 id=461 data-nosnippet>461</a>    </span><span class="kw">fn </span>the_frustum_has_what_is_on_screen() {
+<a href=#462 id=462 data-nosnippet>462</a>        <span class="kw">for </span>camera <span class="kw">in </span>cameras() {
+<a href=#463 id=463 data-nosnippet>463</a>            <span class="kw">let </span>frustum = camera.frustum_planes();
+<a href=#464 id=464 data-nosnippet>464</a>            <span class="kw">let </span>has = |center: Vec3| frustum.contains_aabb_xy(center - <span class="number">0.1</span>, center + <span class="number">0.1</span>);
+<a href=#465 id=465 data-nosnippet>465</a>            <span class="macro">assert!</span>(has(camera.target));
+<a href=#466 id=466 data-nosnippet>466</a>            <span class="kw">let </span>forward = (camera.target - camera.position).normalize();
+<a href=#467 id=467 data-nosnippet>467</a>            <span class="kw">let </span>right = forward.cross(camera.up).normalize();
+<a href=#468 id=468 data-nosnippet>468</a>            <span class="kw">for </span>direction <span class="kw">in </span>[right, right.cross(forward)] {
+<a href=#469 id=469 data-nosnippet>469</a>                <span class="macro">assert!</span>(!has(camera.target + direction * <span class="number">20.0</span>));
+<a href=#470 id=470 data-nosnippet>470</a>                <span class="macro">assert!</span>(!has(camera.target - direction * <span class="number">20.0</span>));
+<a href=#471 id=471 data-nosnippet>471</a>            }
+<a href=#472 id=472 data-nosnippet>472</a>        }
+<a href=#473 id=473 data-nosnippet>473</a>    }
+<a href=#474 id=474 data-nosnippet>474</a>}
 </code></pre></div></section></main></body></html>

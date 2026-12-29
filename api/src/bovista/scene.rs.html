@@ -67,8 +67,8 @@
 <a href=#67 id=67 data-nosnippet>67</a></span><span class="kw">pub type </span>VisualRef = Shared&lt;<span class="kw">dyn </span>Visual&gt;;
 <a href=#68 id=68 data-nosnippet>68</a>
 <a href=#69 id=69 data-nosnippet>69</a><span class="doccomment">/// Tells visuals apart.
-<a href=#70 id=70 data-nosnippet>70</a></span><span class="kw">fn </span>address(visual: <span class="kw-2">&amp;</span>VisualRef) -&gt; usize {
-<a href=#71 id=71 data-nosnippet>71</a>    VisualRef::as_ptr(visual).cast::&lt;()&gt;() <span class="kw">as </span>usize
+<a href=#70 id=70 data-nosnippet>70</a></span><span class="kw">fn </span>address&lt;T: <span class="question-mark">?</span>Sized&gt;(visual: <span class="kw-2">&amp;</span>Shared&lt;T&gt;) -&gt; usize {
+<a href=#71 id=71 data-nosnippet>71</a>    Shared::&lt;T&gt;::as_ptr(visual).cast::&lt;()&gt;() <span class="kw">as </span>usize
 <a href=#72 id=72 data-nosnippet>72</a>}
 <a href=#73 id=73 data-nosnippet>73</a>
 <a href=#74 id=74 data-nosnippet>74</a><span class="doccomment">/// Part of the canvas, in physical pixels from its top left corner.
@@ -137,14 +137,14 @@
 <a href=#137 id=137 data-nosnippet>137</a>/// let mut scene = Scene::new();
 <a href=#138 id=138 data-nosnippet>138</a>///
 <a href=#139 id=139 data-nosnippet>139</a>/// // Add a visual (wrapped for the scene's interior mutability).
-<a href=#140 id=140 data-nosnippet>140</a>/// let index = scene.add(Arc::new(Mutex::new(points)));
-<a href=#141 id=141 data-nosnippet>141</a>///
-<a href=#142 id=142 data-nosnippet>142</a>/// // Per frame: prepare (updates GPU buffers) then render.
-<a href=#143 id=143 data-nosnippet>143</a>/// scene.prepare(&amp;device, &amp;queue, &amp;camera_info);
-<a href=#144 id=144 data-nosnippet>144</a>/// renderer.render(&amp;scene, &amp;view, &amp;depth_view, clear_color);
-<a href=#145 id=145 data-nosnippet>145</a>///
-<a href=#146 id=146 data-nosnippet>146</a>/// // Remove a visual by its insertion index.
-<a href=#147 id=147 data-nosnippet>147</a>/// scene.remove(index);
+<a href=#140 id=140 data-nosnippet>140</a>/// let points = Arc::new(Mutex::new(points));
+<a href=#141 id=141 data-nosnippet>141</a>/// scene.add(points.clone());
+<a href=#142 id=142 data-nosnippet>142</a>///
+<a href=#143 id=143 data-nosnippet>143</a>/// // Per frame: prepare (updates GPU buffers) then render.
+<a href=#144 id=144 data-nosnippet>144</a>/// scene.prepare(&amp;device, &amp;queue, &amp;camera_info);
+<a href=#145 id=145 data-nosnippet>145</a>/// renderer.render(&amp;scene, &amp;view, &amp;depth_view, clear_color);
+<a href=#146 id=146 data-nosnippet>146</a>///
+<a href=#147 id=147 data-nosnippet>147</a>/// scene.remove(&amp;points);
 <a href=#148 id=148 data-nosnippet>148</a>/// ```
 <a href=#149 id=149 data-nosnippet>149</a></span><span class="kw">pub struct </span>Scene {
 <a href=#150 id=150 data-nosnippet>150</a>    visuals: Vec&lt;Entry&gt;,
@@ -164,9 +164,9 @@
 <a href=#164 id=164 data-nosnippet>164</a>        }
 <a href=#165 id=165 data-nosnippet>165</a>    }
 <a href=#166 id=166 data-nosnippet>166</a>
-<a href=#167 id=167 data-nosnippet>167</a>    <span class="doccomment">/// Returns an index that can be used to remove the visual later
-<a href=#168 id=168 data-nosnippet>168</a>    </span><span class="kw">pub fn </span>add(<span class="kw-2">&amp;mut </span><span class="self">self</span>, visual: VisualRef) -&gt; usize {
-<a href=#169 id=169 data-nosnippet>169</a>        <span class="self">self</span>.push(visual, <span class="prelude-val">None</span>)
+<a href=#167 id=167 data-nosnippet>167</a>    <span class="doccomment">/// Draw a visual in all of the canvas, after those that are there.
+<a href=#168 id=168 data-nosnippet>168</a>    </span><span class="kw">pub fn </span>add(<span class="kw-2">&amp;mut </span><span class="self">self</span>, visual: VisualRef) {
+<a href=#169 id=169 data-nosnippet>169</a>        <span class="self">self</span>.visuals.push(Entry { visual, viewport: <span class="prelude-val">None </span>});
 <a href=#170 id=170 data-nosnippet>170</a>    }
 <a href=#171 id=171 data-nosnippet>171</a>
 <a href=#172 id=172 data-nosnippet>172</a>    <span class="doccomment">/// Like [`add`](Self::add), but draw the visual in part of the canvas only.
@@ -175,256 +175,255 @@
 <a href=#175 id=175 data-nosnippet>175</a>    /// should have its aspect ratio. A visual can be in several viewports of
 <a href=#176 id=176 data-nosnippet>176</a>    /// the same size. It isn't drawn where the viewport is empty or reaches
 <a href=#177 id=177 data-nosnippet>177</a>    /// outside of the canvas.
-<a href=#178 id=178 data-nosnippet>178</a>    </span><span class="kw">pub fn </span>add_in_viewport(<span class="kw-2">&amp;mut </span><span class="self">self</span>, visual: VisualRef, viewport: Viewport) -&gt; usize {
-<a href=#179 id=179 data-nosnippet>179</a>        <span class="self">self</span>.push(visual, <span class="prelude-val">Some</span>(viewport))
+<a href=#178 id=178 data-nosnippet>178</a>    </span><span class="kw">pub fn </span>add_in_viewport(<span class="kw-2">&amp;mut </span><span class="self">self</span>, visual: VisualRef, viewport: Viewport) {
+<a href=#179 id=179 data-nosnippet>179</a>        <span class="self">self</span>.visuals.push(Entry { visual, viewport: <span class="prelude-val">Some</span>(viewport) });
 <a href=#180 id=180 data-nosnippet>180</a>    }
 <a href=#181 id=181 data-nosnippet>181</a>
-<a href=#182 id=182 data-nosnippet>182</a>    <span class="kw">fn </span>push(<span class="kw-2">&amp;mut </span><span class="self">self</span>, visual: VisualRef, viewport: <span class="prelude-ty">Option</span>&lt;Viewport&gt;) -&gt; usize {
-<a href=#183 id=183 data-nosnippet>183</a>        <span class="self">self</span>.visuals.push(Entry { visual, viewport });
-<a href=#184 id=184 data-nosnippet>184</a>        <span class="self">self</span>.visuals.len() - <span class="number">1
-<a href=#185 id=185 data-nosnippet>185</a>    </span>}
-<a href=#186 id=186 data-nosnippet>186</a>
-<a href=#187 id=187 data-nosnippet>187</a>    <span class="doccomment">/// Point the render pass at an entry's viewport. Returns false if the entry
-<a href=#188 id=188 data-nosnippet>188</a>    /// can't be drawn.
-<a href=#189 id=189 data-nosnippet>189</a>    </span><span class="kw">fn </span>enter_viewport(
-<a href=#190 id=190 data-nosnippet>190</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
-<a href=#191 id=191 data-nosnippet>191</a>        entry: <span class="kw-2">&amp;</span>Entry,
-<a href=#192 id=192 data-nosnippet>192</a>        current: <span class="kw-2">&amp;mut </span><span class="prelude-ty">Option</span>&lt;Viewport&gt;,
-<a href=#193 id=193 data-nosnippet>193</a>        render_pass: <span class="kw-2">&amp;mut </span>wgpu::RenderPass,
-<a href=#194 id=194 data-nosnippet>194</a>    ) -&gt; bool {
-<a href=#195 id=195 data-nosnippet>195</a>        <span class="kw">if </span>entry.viewport.is_some_and(|v| !v.fits(<span class="self">self</span>.canvas_size)) {
-<a href=#196 id=196 data-nosnippet>196</a>            <span class="kw">return </span><span class="bool-val">false</span>;
+<a href=#182 id=182 data-nosnippet>182</a>    <span class="doccomment">/// Point the render pass at an entry's viewport. Returns false if the entry
+<a href=#183 id=183 data-nosnippet>183</a>    /// can't be drawn.
+<a href=#184 id=184 data-nosnippet>184</a>    </span><span class="kw">fn </span>enter_viewport(
+<a href=#185 id=185 data-nosnippet>185</a>        <span class="kw-2">&amp;</span><span class="self">self</span>,
+<a href=#186 id=186 data-nosnippet>186</a>        entry: <span class="kw-2">&amp;</span>Entry,
+<a href=#187 id=187 data-nosnippet>187</a>        current: <span class="kw-2">&amp;mut </span><span class="prelude-ty">Option</span>&lt;Viewport&gt;,
+<a href=#188 id=188 data-nosnippet>188</a>        render_pass: <span class="kw-2">&amp;mut </span>wgpu::RenderPass,
+<a href=#189 id=189 data-nosnippet>189</a>    ) -&gt; bool {
+<a href=#190 id=190 data-nosnippet>190</a>        <span class="kw">if </span>entry.viewport.is_some_and(|v| !v.fits(<span class="self">self</span>.canvas_size)) {
+<a href=#191 id=191 data-nosnippet>191</a>            <span class="kw">return </span><span class="bool-val">false</span>;
+<a href=#192 id=192 data-nosnippet>192</a>        }
+<a href=#193 id=193 data-nosnippet>193</a>        <span class="kw">if </span>entry.viewport != <span class="kw-2">*</span>current {
+<a href=#194 id=194 data-nosnippet>194</a>            <span class="kw">let </span>(width, height) = <span class="self">self</span>.canvas_size;
+<a href=#195 id=195 data-nosnippet>195</a>            entry.viewport.unwrap_or(Viewport { x: <span class="number">0</span>, y: <span class="number">0</span>, width, height }).apply(render_pass);
+<a href=#196 id=196 data-nosnippet>196</a>            <span class="kw-2">*</span>current = entry.viewport;
 <a href=#197 id=197 data-nosnippet>197</a>        }
-<a href=#198 id=198 data-nosnippet>198</a>        <span class="kw">if </span>entry.viewport != <span class="kw-2">*</span>current {
-<a href=#199 id=199 data-nosnippet>199</a>            <span class="kw">let </span>(width, height) = <span class="self">self</span>.canvas_size;
-<a href=#200 id=200 data-nosnippet>200</a>            entry.viewport.unwrap_or(Viewport { x: <span class="number">0</span>, y: <span class="number">0</span>, width, height }).apply(render_pass);
-<a href=#201 id=201 data-nosnippet>201</a>            <span class="kw-2">*</span>current = entry.viewport;
-<a href=#202 id=202 data-nosnippet>202</a>        }
-<a href=#203 id=203 data-nosnippet>203</a>        <span class="bool-val">true
-<a href=#204 id=204 data-nosnippet>204</a>    </span>}
-<a href=#205 id=205 data-nosnippet>205</a>
-<a href=#206 id=206 data-nosnippet>206</a>    <span class="kw">pub fn </span>remove(<span class="kw-2">&amp;mut </span><span class="self">self</span>, index: usize) -&gt; <span class="prelude-ty">Option</span>&lt;VisualRef&gt; {
-<a href=#207 id=207 data-nosnippet>207</a>        <span class="kw">if </span>index &lt; <span class="self">self</span>.visuals.len() {
-<a href=#208 id=208 data-nosnippet>208</a>            <span class="prelude-val">Some</span>(<span class="self">self</span>.visuals.remove(index).visual)
-<a href=#209 id=209 data-nosnippet>209</a>        } <span class="kw">else </span>{
-<a href=#210 id=210 data-nosnippet>210</a>            <span class="prelude-val">None
-<a href=#211 id=211 data-nosnippet>211</a>        </span>}
+<a href=#198 id=198 data-nosnippet>198</a>        <span class="bool-val">true
+<a href=#199 id=199 data-nosnippet>199</a>    </span>}
+<a href=#200 id=200 data-nosnippet>200</a>
+<a href=#201 id=201 data-nosnippet>201</a>    <span class="doccomment">/// Remove a visual, from all of its viewports, and return whether it was there. It keeps
+<a href=#202 id=202 data-nosnippet>202</a>    /// the tiles it has, and can be added again.
+<a href=#203 id=203 data-nosnippet>203</a>    </span><span class="kw">pub fn </span>remove&lt;T: <span class="question-mark">?</span>Sized&gt;(<span class="kw-2">&amp;mut </span><span class="self">self</span>, visual: <span class="kw-2">&amp;</span>Shared&lt;T&gt;) -&gt; bool {
+<a href=#204 id=204 data-nosnippet>204</a>        <span class="kw">let </span>count = <span class="self">self</span>.visuals.len();
+<a href=#205 id=205 data-nosnippet>205</a>        <span class="self">self</span>.visuals.retain(|entry| address(<span class="kw-2">&amp;</span>entry.visual) != address(visual));
+<a href=#206 id=206 data-nosnippet>206</a>        <span class="self">self</span>.visuals.len() &lt; count
+<a href=#207 id=207 data-nosnippet>207</a>    }
+<a href=#208 id=208 data-nosnippet>208</a>
+<a href=#209 id=209 data-nosnippet>209</a>    <span class="doccomment">/// Get the number of visuals in the scene
+<a href=#210 id=210 data-nosnippet>210</a>    </span><span class="kw">pub fn </span>len(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; usize {
+<a href=#211 id=211 data-nosnippet>211</a>        <span class="self">self</span>.visuals.len()
 <a href=#212 id=212 data-nosnippet>212</a>    }
 <a href=#213 id=213 data-nosnippet>213</a>
-<a href=#214 id=214 data-nosnippet>214</a>    <span class="doccomment">/// Get the number of visuals in the scene
-<a href=#215 id=215 data-nosnippet>215</a>    </span><span class="kw">pub fn </span>len(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; usize {
-<a href=#216 id=216 data-nosnippet>216</a>        <span class="self">self</span>.visuals.len()
+<a href=#214 id=214 data-nosnippet>214</a>    <span class="doccomment">/// Check if the scene is empty
+<a href=#215 id=215 data-nosnippet>215</a>    </span><span class="kw">pub fn </span>is_empty(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
+<a href=#216 id=216 data-nosnippet>216</a>        <span class="self">self</span>.visuals.is_empty()
 <a href=#217 id=217 data-nosnippet>217</a>    }
 <a href=#218 id=218 data-nosnippet>218</a>
-<a href=#219 id=219 data-nosnippet>219</a>    <span class="doccomment">/// Check if the scene is empty
-<a href=#220 id=220 data-nosnippet>220</a>    </span><span class="kw">pub fn </span>is_empty(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
-<a href=#221 id=221 data-nosnippet>221</a>        <span class="self">self</span>.visuals.is_empty()
+<a href=#219 id=219 data-nosnippet>219</a>    <span class="doccomment">/// Clear all visuals from the scene
+<a href=#220 id=220 data-nosnippet>220</a>    </span><span class="kw">pub fn </span>clear(<span class="kw-2">&amp;mut </span><span class="self">self</span>) {
+<a href=#221 id=221 data-nosnippet>221</a>        <span class="self">self</span>.visuals.clear();
 <a href=#222 id=222 data-nosnippet>222</a>    }
 <a href=#223 id=223 data-nosnippet>223</a>
-<a href=#224 id=224 data-nosnippet>224</a>    <span class="doccomment">/// Clear all visuals from the scene
-<a href=#225 id=225 data-nosnippet>225</a>    </span><span class="kw">pub fn </span>clear(<span class="kw-2">&amp;mut </span><span class="self">self</span>) {
-<a href=#226 id=226 data-nosnippet>226</a>        <span class="self">self</span>.visuals.clear();
+<a href=#224 id=224 data-nosnippet>224</a>    <span class="doccomment">/// Get an iterator over all visuals in the scene
+<a href=#225 id=225 data-nosnippet>225</a>    </span><span class="kw">pub fn </span>iter(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw">impl </span>Iterator&lt;Item = <span class="kw-2">&amp;</span>VisualRef&gt; {
+<a href=#226 id=226 data-nosnippet>226</a>        <span class="self">self</span>.visuals.iter().map(|entry| <span class="kw-2">&amp;</span>entry.visual)
 <a href=#227 id=227 data-nosnippet>227</a>    }
 <a href=#228 id=228 data-nosnippet>228</a>
-<a href=#229 id=229 data-nosnippet>229</a>    <span class="doccomment">/// Get an iterator over all visuals in the scene
-<a href=#230 id=230 data-nosnippet>230</a>    </span><span class="kw">pub fn </span>iter(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw">impl </span>Iterator&lt;Item = <span class="kw-2">&amp;</span>VisualRef&gt; {
-<a href=#231 id=231 data-nosnippet>231</a>        <span class="self">self</span>.visuals.iter().map(|entry| <span class="kw-2">&amp;</span>entry.visual)
-<a href=#232 id=232 data-nosnippet>232</a>    }
-<a href=#233 id=233 data-nosnippet>233</a>
-<a href=#234 id=234 data-nosnippet>234</a>    <span class="doccomment">/// Prepare all visuals in the scene for rendering
-<a href=#235 id=235 data-nosnippet>235</a>    </span><span class="kw">pub fn </span>prepare(<span class="kw-2">&amp;mut </span><span class="self">self</span>, device: <span class="kw-2">&amp;</span>wgpu::Device, queue: <span class="kw-2">&amp;</span>wgpu::Queue, camera_info: <span class="kw-2">&amp;</span>CameraInfo) {
-<a href=#236 id=236 data-nosnippet>236</a>        <span class="self">self</span>.canvas_size = (camera_info.viewport_width, camera_info.viewport_height);
-<a href=#237 id=237 data-nosnippet>237</a>        <span class="kw">let </span><span class="kw-2">mut </span>prepared = HashMap::new();
-<a href=#238 id=238 data-nosnippet>238</a>        <span class="kw">for </span>entry <span class="kw">in </span><span class="kw-2">&amp;</span><span class="self">self</span>.visuals {
-<a href=#239 id=239 data-nosnippet>239</a>            <span class="kw">let </span>is_shown = borrow_mut(<span class="kw-2">&amp;</span>entry.visual).map(|<span class="kw-2">mut </span>visual| {
-<a href=#240 id=240 data-nosnippet>240</a>                <span class="kw">if </span>visual.is_visible() {
-<a href=#241 id=241 data-nosnippet>241</a>                    visual.prepare(device, queue, <span class="kw-2">&amp;</span>entry.camera_info(camera_info));
-<a href=#242 id=242 data-nosnippet>242</a>                }
-<a href=#243 id=243 data-nosnippet>243</a>                visual.is_visible()
-<a href=#244 id=244 data-nosnippet>244</a>            });
-<a href=#245 id=245 data-nosnippet>245</a>            <span class="comment">// If it's in use elsewhere, there's no telling.
-<a href=#246 id=246 data-nosnippet>246</a>            </span><span class="kw">if </span>is_shown != <span class="prelude-val">Ok</span>(<span class="bool-val">false</span>) {
-<a href=#247 id=247 data-nosnippet>247</a>                prepared.insert(address(<span class="kw-2">&amp;</span>entry.visual), VisualRef::downgrade(<span class="kw-2">&amp;</span>entry.visual));
-<a href=#248 id=248 data-nosnippet>248</a>            }
-<a href=#249 id=249 data-nosnippet>249</a>        }
-<a href=#250 id=250 data-nosnippet>250</a>        <span class="comment">// Not when they're hidden or removed: scenes may be cleared and filled again for
-<a href=#251 id=251 data-nosnippet>251</a>        // every frame.
-<a href=#252 id=252 data-nosnippet>252</a>        </span><span class="kw">for </span>(address, visual) <span class="kw">in </span>std::mem::replace(<span class="kw-2">&amp;mut </span><span class="self">self</span>.prepared, prepared) {
-<a href=#253 id=253 data-nosnippet>253</a>            <span class="kw">if </span><span class="self">self</span>.prepared.contains_key(<span class="kw-2">&amp;</span>address) {
-<a href=#254 id=254 data-nosnippet>254</a>                <span class="kw">continue</span>;
-<a href=#255 id=255 data-nosnippet>255</a>            }
-<a href=#256 id=256 data-nosnippet>256</a>            <span class="kw">if let </span><span class="prelude-val">Some</span>(visual) = visual.upgrade() {
-<a href=#257 id=257 data-nosnippet>257</a>                <span class="kw">if let </span><span class="prelude-val">Ok</span>(<span class="kw-2">mut </span>visual) = borrow_mut(<span class="kw-2">&amp;</span>visual) { visual.stop_loading(); }
-<a href=#258 id=258 data-nosnippet>258</a>            }
-<a href=#259 id=259 data-nosnippet>259</a>        }
-<a href=#260 id=260 data-nosnippet>260</a>    }
-<a href=#261 id=261 data-nosnippet>261</a>
-<a href=#262 id=262 data-nosnippet>262</a>    <span class="doccomment">/// The visible visuals, in the order to draw them in.
-<a href=#263 id=263 data-nosnippet>263</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>plan(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; Vec&lt;Wave&gt; {
-<a href=#264 id=264 data-nosnippet>264</a>        <span class="kw">let </span>visible = <span class="self">self</span>.visuals.iter().enumerate().filter_map(|(i, entry)| {
-<a href=#265 id=265 data-nosnippet>265</a>            <span class="kw">let </span>visual = borrow(<span class="kw-2">&amp;</span>entry.visual).ok()<span class="question-mark">?</span>;
-<a href=#266 id=266 data-nosnippet>266</a>            <span class="kw">let </span>depth_use = visual.is_visible().then(|| visual.depth_use())<span class="question-mark">?</span>;
-<a href=#267 id=267 data-nosnippet>267</a>            <span class="prelude-val">Some</span>((i, entry.viewport, depth_use))
-<a href=#268 id=268 data-nosnippet>268</a>        });
-<a href=#269 id=269 data-nosnippet>269</a>        plan_waves(visible)
-<a href=#270 id=270 data-nosnippet>270</a>    }
-<a href=#271 id=271 data-nosnippet>271</a>
-<a href=#272 id=272 data-nosnippet>272</a>    <span class="doccomment">/// Draw some of the visuals, by index. The renderer is expected to have already bound
-<a href=#273 id=273 data-nosnippet>273</a>    /// the camera bind group at slot 0, and for visuals that read depth, the depth range
-<a href=#274 id=274 data-nosnippet>274</a>    /// at slot 3. No visual overrides those itself.
-<a href=#275 id=275 data-nosnippet>275</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>draw(<span class="kw-2">&amp;</span><span class="self">self</span>, indices: <span class="kw-2">&amp;</span>[usize], render_pass: <span class="kw-2">&amp;mut </span>wgpu::RenderPass) {
-<a href=#276 id=276 data-nosnippet>276</a>        <span class="kw">let </span><span class="kw-2">mut </span>current = <span class="prelude-val">None</span>;
-<a href=#277 id=277 data-nosnippet>277</a>        <span class="kw">for </span>entry <span class="kw">in </span>indices.iter().map(|<span class="kw-2">&amp;</span>i| <span class="kw-2">&amp;</span><span class="self">self</span>.visuals[i]) {
-<a href=#278 id=278 data-nosnippet>278</a>            <span class="kw">if </span><span class="self">self</span>.enter_viewport(entry, <span class="kw-2">&amp;mut </span>current, render_pass) {
-<a href=#279 id=279 data-nosnippet>279</a>                <span class="kw">if let </span><span class="prelude-val">Ok</span>(visual) = borrow(<span class="kw-2">&amp;</span>entry.visual) { visual.render(render_pass); }
-<a href=#280 id=280 data-nosnippet>280</a>            }
-<a href=#281 id=281 data-nosnippet>281</a>        }
-<a href=#282 id=282 data-nosnippet>282</a>    }
-<a href=#283 id=283 data-nosnippet>283</a>}
-<a href=#284 id=284 data-nosnippet>284</a>
-<a href=#285 id=285 data-nosnippet>285</a><span class="doccomment">/// Visuals, by index, that are drawn one group after the other.
-<a href=#286 id=286 data-nosnippet>286</a></span><span class="attr">#[derive(Debug, Default, PartialEq, Eq)]
-<a href=#287 id=287 data-nosnippet>287</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">struct </span>Wave {
-<a href=#288 id=288 data-nosnippet>288</a>    <span class="kw">pub </span>in_order: Vec&lt;usize&gt;,
-<a href=#289 id=289 data-nosnippet>289</a>    <span class="doccomment">/// Those that write depth.
-<a href=#290 id=290 data-nosnippet>290</a>    </span><span class="kw">pub </span>solids: Vec&lt;usize&gt;,
-<a href=#291 id=291 data-nosnippet>291</a>    <span class="doccomment">/// Whether anything behind `solids` can still show.
-<a href=#292 id=292 data-nosnippet>292</a>    </span><span class="kw">pub </span>see_through: bool,
-<a href=#293 id=293 data-nosnippet>293</a>    <span class="doccomment">/// Those that read depth.
-<a href=#294 id=294 data-nosnippet>294</a>    </span><span class="kw">pub </span>readers: Vec&lt;usize&gt;,
-<a href=#295 id=295 data-nosnippet>295</a>}
-<a href=#296 id=296 data-nosnippet>296</a>
-<a href=#297 id=297 data-nosnippet>297</a><span class="doccomment">/// Move visuals that read depth to after those that write it, as far as that's possible
-<a href=#298 id=298 data-nosnippet>298</a>/// without passing one that has to be drawn in order. Visuals in different viewports
-<a href=#299 id=299 data-nosnippet>299</a>/// don't affect each other.
-<a href=#300 id=300 data-nosnippet>300</a></span><span class="kw">fn </span>plan_waves(visuals: <span class="kw">impl </span>Iterator&lt;Item = (usize, <span class="prelude-ty">Option</span>&lt;Viewport&gt;, DepthUse)&gt;) -&gt; Vec&lt;Wave&gt; {
-<a href=#301 id=301 data-nosnippet>301</a>    <span class="kw">let </span><span class="kw-2">mut </span>waves: Vec&lt;Wave&gt; = Vec::new();
-<a href=#302 id=302 data-nosnippet>302</a>    <span class="comment">// By viewport: the last wave, and whether it has anything besides `in_order`.
-<a href=#303 id=303 data-nosnippet>303</a>    </span><span class="kw">let </span><span class="kw-2">mut </span>last: Vec&lt;(<span class="prelude-ty">Option</span>&lt;Viewport&gt;, (usize, bool))&gt; = Vec::new();
-<a href=#304 id=304 data-nosnippet>304</a>    <span class="kw">for </span>(index, viewport, depth_use) <span class="kw">in </span>visuals {
-<a href=#305 id=305 data-nosnippet>305</a>        <span class="kw">let </span>(<span class="kw-2">mut </span>wave, <span class="kw-2">mut </span>started) = last
-<a href=#306 id=306 data-nosnippet>306</a>            .iter()
-<a href=#307 id=307 data-nosnippet>307</a>            .filter(|(other, <span class="kw">_</span>)| viewport.is_none() || other.is_none() || <span class="kw-2">*</span>other == viewport)
-<a href=#308 id=308 data-nosnippet>308</a>            .map(|(<span class="kw">_</span>, state)| <span class="kw-2">*</span>state)
-<a href=#309 id=309 data-nosnippet>309</a>            .max()
-<a href=#310 id=310 data-nosnippet>310</a>            .unwrap_or_default();
-<a href=#311 id=311 data-nosnippet>311</a>        <span class="kw">if </span>depth_use == DepthUse::InOrder &amp;&amp; started {
-<a href=#312 id=312 data-nosnippet>312</a>            (wave, started) = (wave + <span class="number">1</span>, <span class="bool-val">false</span>);
+<a href=#229 id=229 data-nosnippet>229</a>    <span class="doccomment">/// Prepare all visuals in the scene for rendering
+<a href=#230 id=230 data-nosnippet>230</a>    </span><span class="kw">pub fn </span>prepare(<span class="kw-2">&amp;mut </span><span class="self">self</span>, device: <span class="kw-2">&amp;</span>wgpu::Device, queue: <span class="kw-2">&amp;</span>wgpu::Queue, camera_info: <span class="kw-2">&amp;</span>CameraInfo) {
+<a href=#231 id=231 data-nosnippet>231</a>        <span class="self">self</span>.canvas_size = (camera_info.viewport_width, camera_info.viewport_height);
+<a href=#232 id=232 data-nosnippet>232</a>        <span class="kw">let </span><span class="kw-2">mut </span>prepared = HashMap::new();
+<a href=#233 id=233 data-nosnippet>233</a>        <span class="kw">for </span>entry <span class="kw">in </span><span class="kw-2">&amp;</span><span class="self">self</span>.visuals {
+<a href=#234 id=234 data-nosnippet>234</a>            <span class="kw">let </span>is_shown = borrow_mut(<span class="kw-2">&amp;</span>entry.visual).map(|<span class="kw-2">mut </span>visual| {
+<a href=#235 id=235 data-nosnippet>235</a>                <span class="kw">if </span>visual.is_visible() {
+<a href=#236 id=236 data-nosnippet>236</a>                    visual.prepare(device, queue, <span class="kw-2">&amp;</span>entry.camera_info(camera_info));
+<a href=#237 id=237 data-nosnippet>237</a>                }
+<a href=#238 id=238 data-nosnippet>238</a>                visual.is_visible()
+<a href=#239 id=239 data-nosnippet>239</a>            });
+<a href=#240 id=240 data-nosnippet>240</a>            <span class="comment">// If it's in use elsewhere, there's no telling.
+<a href=#241 id=241 data-nosnippet>241</a>            </span><span class="kw">if </span>is_shown != <span class="prelude-val">Ok</span>(<span class="bool-val">false</span>) {
+<a href=#242 id=242 data-nosnippet>242</a>                prepared.insert(address(<span class="kw-2">&amp;</span>entry.visual), VisualRef::downgrade(<span class="kw-2">&amp;</span>entry.visual));
+<a href=#243 id=243 data-nosnippet>243</a>            }
+<a href=#244 id=244 data-nosnippet>244</a>        }
+<a href=#245 id=245 data-nosnippet>245</a>        <span class="comment">// Not when they're hidden or removed: scenes may be cleared and filled again for
+<a href=#246 id=246 data-nosnippet>246</a>        // every frame.
+<a href=#247 id=247 data-nosnippet>247</a>        </span><span class="kw">for </span>(address, visual) <span class="kw">in </span>std::mem::replace(<span class="kw-2">&amp;mut </span><span class="self">self</span>.prepared, prepared) {
+<a href=#248 id=248 data-nosnippet>248</a>            <span class="kw">if </span><span class="self">self</span>.prepared.contains_key(<span class="kw-2">&amp;</span>address) {
+<a href=#249 id=249 data-nosnippet>249</a>                <span class="kw">continue</span>;
+<a href=#250 id=250 data-nosnippet>250</a>            }
+<a href=#251 id=251 data-nosnippet>251</a>            <span class="kw">if let </span><span class="prelude-val">Some</span>(visual) = visual.upgrade() {
+<a href=#252 id=252 data-nosnippet>252</a>                <span class="kw">if let </span><span class="prelude-val">Ok</span>(<span class="kw-2">mut </span>visual) = borrow_mut(<span class="kw-2">&amp;</span>visual) { visual.stop_loading(); }
+<a href=#253 id=253 data-nosnippet>253</a>            }
+<a href=#254 id=254 data-nosnippet>254</a>        }
+<a href=#255 id=255 data-nosnippet>255</a>    }
+<a href=#256 id=256 data-nosnippet>256</a>
+<a href=#257 id=257 data-nosnippet>257</a>    <span class="doccomment">/// The visible visuals, in the order to draw them in.
+<a href=#258 id=258 data-nosnippet>258</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>plan(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; Vec&lt;Wave&gt; {
+<a href=#259 id=259 data-nosnippet>259</a>        <span class="kw">let </span>visible = <span class="self">self</span>.visuals.iter().enumerate().filter_map(|(i, entry)| {
+<a href=#260 id=260 data-nosnippet>260</a>            <span class="kw">let </span>visual = borrow(<span class="kw-2">&amp;</span>entry.visual).ok()<span class="question-mark">?</span>;
+<a href=#261 id=261 data-nosnippet>261</a>            <span class="kw">let </span>depth_use = visual.is_visible().then(|| visual.depth_use())<span class="question-mark">?</span>;
+<a href=#262 id=262 data-nosnippet>262</a>            <span class="prelude-val">Some</span>((i, entry.viewport, depth_use))
+<a href=#263 id=263 data-nosnippet>263</a>        });
+<a href=#264 id=264 data-nosnippet>264</a>        plan_waves(visible)
+<a href=#265 id=265 data-nosnippet>265</a>    }
+<a href=#266 id=266 data-nosnippet>266</a>
+<a href=#267 id=267 data-nosnippet>267</a>    <span class="doccomment">/// Draw some of the visuals, by index. The renderer is expected to have already bound
+<a href=#268 id=268 data-nosnippet>268</a>    /// the camera bind group at slot 0, and for visuals that read depth, the depth range
+<a href=#269 id=269 data-nosnippet>269</a>    /// at slot 3. No visual overrides those itself.
+<a href=#270 id=270 data-nosnippet>270</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>draw(<span class="kw-2">&amp;</span><span class="self">self</span>, indices: <span class="kw-2">&amp;</span>[usize], render_pass: <span class="kw-2">&amp;mut </span>wgpu::RenderPass) {
+<a href=#271 id=271 data-nosnippet>271</a>        <span class="kw">let </span><span class="kw-2">mut </span>current = <span class="prelude-val">None</span>;
+<a href=#272 id=272 data-nosnippet>272</a>        <span class="kw">for </span>entry <span class="kw">in </span>indices.iter().map(|<span class="kw-2">&amp;</span>i| <span class="kw-2">&amp;</span><span class="self">self</span>.visuals[i]) {
+<a href=#273 id=273 data-nosnippet>273</a>            <span class="kw">if </span><span class="self">self</span>.enter_viewport(entry, <span class="kw-2">&amp;mut </span>current, render_pass) {
+<a href=#274 id=274 data-nosnippet>274</a>                <span class="kw">if let </span><span class="prelude-val">Ok</span>(visual) = borrow(<span class="kw-2">&amp;</span>entry.visual) { visual.render(render_pass); }
+<a href=#275 id=275 data-nosnippet>275</a>            }
+<a href=#276 id=276 data-nosnippet>276</a>        }
+<a href=#277 id=277 data-nosnippet>277</a>    }
+<a href=#278 id=278 data-nosnippet>278</a>}
+<a href=#279 id=279 data-nosnippet>279</a>
+<a href=#280 id=280 data-nosnippet>280</a><span class="doccomment">/// Visuals, by index, that are drawn one group after the other.
+<a href=#281 id=281 data-nosnippet>281</a></span><span class="attr">#[derive(Debug, Default, PartialEq, Eq)]
+<a href=#282 id=282 data-nosnippet>282</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">struct </span>Wave {
+<a href=#283 id=283 data-nosnippet>283</a>    <span class="kw">pub </span>in_order: Vec&lt;usize&gt;,
+<a href=#284 id=284 data-nosnippet>284</a>    <span class="doccomment">/// Those that write depth.
+<a href=#285 id=285 data-nosnippet>285</a>    </span><span class="kw">pub </span>solids: Vec&lt;usize&gt;,
+<a href=#286 id=286 data-nosnippet>286</a>    <span class="doccomment">/// Whether anything behind `solids` can still show.
+<a href=#287 id=287 data-nosnippet>287</a>    </span><span class="kw">pub </span>see_through: bool,
+<a href=#288 id=288 data-nosnippet>288</a>    <span class="doccomment">/// Those that read depth.
+<a href=#289 id=289 data-nosnippet>289</a>    </span><span class="kw">pub </span>readers: Vec&lt;usize&gt;,
+<a href=#290 id=290 data-nosnippet>290</a>}
+<a href=#291 id=291 data-nosnippet>291</a>
+<a href=#292 id=292 data-nosnippet>292</a><span class="doccomment">/// Move visuals that read depth to after those that write it, as far as that's possible
+<a href=#293 id=293 data-nosnippet>293</a>/// without passing one that has to be drawn in order. Visuals in different viewports
+<a href=#294 id=294 data-nosnippet>294</a>/// don't affect each other.
+<a href=#295 id=295 data-nosnippet>295</a></span><span class="kw">fn </span>plan_waves(visuals: <span class="kw">impl </span>Iterator&lt;Item = (usize, <span class="prelude-ty">Option</span>&lt;Viewport&gt;, DepthUse)&gt;) -&gt; Vec&lt;Wave&gt; {
+<a href=#296 id=296 data-nosnippet>296</a>    <span class="kw">let </span><span class="kw-2">mut </span>waves: Vec&lt;Wave&gt; = Vec::new();
+<a href=#297 id=297 data-nosnippet>297</a>    <span class="comment">// By viewport: the last wave, and whether it has anything besides `in_order`.
+<a href=#298 id=298 data-nosnippet>298</a>    </span><span class="kw">let </span><span class="kw-2">mut </span>last: Vec&lt;(<span class="prelude-ty">Option</span>&lt;Viewport&gt;, (usize, bool))&gt; = Vec::new();
+<a href=#299 id=299 data-nosnippet>299</a>    <span class="kw">for </span>(index, viewport, depth_use) <span class="kw">in </span>visuals {
+<a href=#300 id=300 data-nosnippet>300</a>        <span class="kw">let </span>(<span class="kw-2">mut </span>wave, <span class="kw-2">mut </span>started) = last
+<a href=#301 id=301 data-nosnippet>301</a>            .iter()
+<a href=#302 id=302 data-nosnippet>302</a>            .filter(|(other, <span class="kw">_</span>)| viewport.is_none() || other.is_none() || <span class="kw-2">*</span>other == viewport)
+<a href=#303 id=303 data-nosnippet>303</a>            .map(|(<span class="kw">_</span>, state)| <span class="kw-2">*</span>state)
+<a href=#304 id=304 data-nosnippet>304</a>            .max()
+<a href=#305 id=305 data-nosnippet>305</a>            .unwrap_or_default();
+<a href=#306 id=306 data-nosnippet>306</a>        <span class="kw">if </span>depth_use == DepthUse::InOrder &amp;&amp; started {
+<a href=#307 id=307 data-nosnippet>307</a>            (wave, started) = (wave + <span class="number">1</span>, <span class="bool-val">false</span>);
+<a href=#308 id=308 data-nosnippet>308</a>        }
+<a href=#309 id=309 data-nosnippet>309</a>        started |= depth_use != DepthUse::InOrder;
+<a href=#310 id=310 data-nosnippet>310</a>        <span class="kw">match </span>last.iter_mut().find(|(other, <span class="kw">_</span>)| <span class="kw-2">*</span>other == viewport) {
+<a href=#311 id=311 data-nosnippet>311</a>            <span class="prelude-val">Some</span>((<span class="kw">_</span>, state)) =&gt; <span class="kw-2">*</span>state = (wave, started),
+<a href=#312 id=312 data-nosnippet>312</a>            <span class="prelude-val">None </span>=&gt; last.push((viewport, (wave, started))),
 <a href=#313 id=313 data-nosnippet>313</a>        }
-<a href=#314 id=314 data-nosnippet>314</a>        started |= depth_use != DepthUse::InOrder;
-<a href=#315 id=315 data-nosnippet>315</a>        <span class="kw">match </span>last.iter_mut().find(|(other, <span class="kw">_</span>)| <span class="kw-2">*</span>other == viewport) {
-<a href=#316 id=316 data-nosnippet>316</a>            <span class="prelude-val">Some</span>((<span class="kw">_</span>, state)) =&gt; <span class="kw-2">*</span>state = (wave, started),
-<a href=#317 id=317 data-nosnippet>317</a>            <span class="prelude-val">None </span>=&gt; last.push((viewport, (wave, started))),
-<a href=#318 id=318 data-nosnippet>318</a>        }
-<a href=#319 id=319 data-nosnippet>319</a>
-<a href=#320 id=320 data-nosnippet>320</a>        <span class="kw">if </span>wave &gt;= waves.len() {
-<a href=#321 id=321 data-nosnippet>321</a>            waves.resize_with(wave + <span class="number">1</span>, Wave::default);
-<a href=#322 id=322 data-nosnippet>322</a>        }
-<a href=#323 id=323 data-nosnippet>323</a>        <span class="kw">let </span>wave = <span class="kw-2">&amp;mut </span>waves[wave];
-<a href=#324 id=324 data-nosnippet>324</a>        <span class="kw">match </span>depth_use {
-<a href=#325 id=325 data-nosnippet>325</a>            DepthUse::InOrder =&gt; wave.in_order.push(index),
-<a href=#326 id=326 data-nosnippet>326</a>            DepthUse::Writes { see_through } =&gt; {
-<a href=#327 id=327 data-nosnippet>327</a>                wave.solids.push(index);
-<a href=#328 id=328 data-nosnippet>328</a>                wave.see_through |= see_through;
-<a href=#329 id=329 data-nosnippet>329</a>            }
-<a href=#330 id=330 data-nosnippet>330</a>            DepthUse::Reads =&gt; wave.readers.push(index),
-<a href=#331 id=331 data-nosnippet>331</a>        }
-<a href=#332 id=332 data-nosnippet>332</a>    }
-<a href=#333 id=333 data-nosnippet>333</a>    waves
-<a href=#334 id=334 data-nosnippet>334</a>}
-<a href=#335 id=335 data-nosnippet>335</a>
-<a href=#336 id=336 data-nosnippet>336</a><span class="kw">impl </span>Default <span class="kw">for </span>Scene {
-<a href=#337 id=337 data-nosnippet>337</a>    <span class="kw">fn </span>default() -&gt; <span class="self">Self </span>{
-<a href=#338 id=338 data-nosnippet>338</a>        <span class="self">Self</span>::new()
-<a href=#339 id=339 data-nosnippet>339</a>    }
-<a href=#340 id=340 data-nosnippet>340</a>}
-<a href=#341 id=341 data-nosnippet>341</a>
-<a href=#342 id=342 data-nosnippet>342</a><span class="attr">#[cfg(test)]
-<a href=#343 id=343 data-nosnippet>343</a></span><span class="kw">mod </span>tests {
-<a href=#344 id=344 data-nosnippet>344</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
-<a href=#345 id=345 data-nosnippet>345</a>    <span class="kw">use </span><span class="kw">crate</span>::visual::Base;
-<a href=#346 id=346 data-nosnippet>346</a>    <span class="kw">use </span>wgpu::RenderPass;
-<a href=#347 id=347 data-nosnippet>347</a>
-<a href=#348 id=348 data-nosnippet>348</a>    <span class="kw">struct </span>DummyVisual(Base);
-<a href=#349 id=349 data-nosnippet>349</a>
-<a href=#350 id=350 data-nosnippet>350</a>    <span class="kw">impl </span>Visual <span class="kw">for </span>DummyVisual {
-<a href=#351 id=351 data-nosnippet>351</a>        <span class="kw">fn </span>base(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span>Base { <span class="kw-2">&amp;</span><span class="self">self</span>.<span class="number">0 </span>}
-<a href=#352 id=352 data-nosnippet>352</a>        <span class="kw">fn </span>base_mut(<span class="kw-2">&amp;mut </span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;mut </span>Base { <span class="kw-2">&amp;mut </span><span class="self">self</span>.<span class="number">0 </span>}
-<a href=#353 id=353 data-nosnippet>353</a>        <span class="kw">fn </span>prepare(<span class="kw-2">&amp;mut </span><span class="self">self</span>, <span class="kw">_</span>: <span class="kw-2">&amp;</span>wgpu::Device, <span class="kw">_</span>: <span class="kw-2">&amp;</span>wgpu::Queue, <span class="kw">_</span>: <span class="kw-2">&amp;</span>CameraInfo) {}
-<a href=#354 id=354 data-nosnippet>354</a>        <span class="kw">fn </span>render(<span class="kw-2">&amp;</span><span class="self">self</span>, <span class="kw">_</span>: <span class="kw-2">&amp;mut </span>RenderPass) {}
-<a href=#355 id=355 data-nosnippet>355</a>    }
-<a href=#356 id=356 data-nosnippet>356</a>
-<a href=#357 id=357 data-nosnippet>357</a>    <span class="attr">#[test]
-<a href=#358 id=358 data-nosnippet>358</a>    </span><span class="kw">fn </span>viewports_have_to_be_inside_the_canvas() {
-<a href=#359 id=359 data-nosnippet>359</a>        <span class="kw">let </span>viewport = |x, width| Viewport { x, y: <span class="number">0</span>, width, height: <span class="number">10 </span>};
-<a href=#360 id=360 data-nosnippet>360</a>        <span class="macro">assert!</span>(viewport(<span class="number">50</span>, <span class="number">50</span>).fits((<span class="number">100</span>, <span class="number">10</span>)));
-<a href=#361 id=361 data-nosnippet>361</a>        <span class="macro">assert!</span>(!viewport(<span class="number">51</span>, <span class="number">50</span>).fits((<span class="number">100</span>, <span class="number">10</span>)));
-<a href=#362 id=362 data-nosnippet>362</a>        <span class="macro">assert!</span>(!viewport(<span class="number">0</span>, <span class="number">50</span>).fits((<span class="number">100</span>, <span class="number">9</span>)));
-<a href=#363 id=363 data-nosnippet>363</a>        <span class="macro">assert!</span>(!viewport(<span class="number">0</span>, <span class="number">0</span>).fits((<span class="number">100</span>, <span class="number">10</span>)));
-<a href=#364 id=364 data-nosnippet>364</a>        <span class="macro">assert!</span>(!viewport(u32::MAX, <span class="number">2</span>).fits((<span class="number">100</span>, <span class="number">10</span>)));
-<a href=#365 id=365 data-nosnippet>365</a>    }
+<a href=#314 id=314 data-nosnippet>314</a>
+<a href=#315 id=315 data-nosnippet>315</a>        <span class="kw">if </span>wave &gt;= waves.len() {
+<a href=#316 id=316 data-nosnippet>316</a>            waves.resize_with(wave + <span class="number">1</span>, Wave::default);
+<a href=#317 id=317 data-nosnippet>317</a>        }
+<a href=#318 id=318 data-nosnippet>318</a>        <span class="kw">let </span>wave = <span class="kw-2">&amp;mut </span>waves[wave];
+<a href=#319 id=319 data-nosnippet>319</a>        <span class="kw">match </span>depth_use {
+<a href=#320 id=320 data-nosnippet>320</a>            DepthUse::InOrder =&gt; wave.in_order.push(index),
+<a href=#321 id=321 data-nosnippet>321</a>            DepthUse::Writes { see_through } =&gt; {
+<a href=#322 id=322 data-nosnippet>322</a>                wave.solids.push(index);
+<a href=#323 id=323 data-nosnippet>323</a>                wave.see_through |= see_through;
+<a href=#324 id=324 data-nosnippet>324</a>            }
+<a href=#325 id=325 data-nosnippet>325</a>            DepthUse::Reads =&gt; wave.readers.push(index),
+<a href=#326 id=326 data-nosnippet>326</a>        }
+<a href=#327 id=327 data-nosnippet>327</a>    }
+<a href=#328 id=328 data-nosnippet>328</a>    waves
+<a href=#329 id=329 data-nosnippet>329</a>}
+<a href=#330 id=330 data-nosnippet>330</a>
+<a href=#331 id=331 data-nosnippet>331</a><span class="kw">impl </span>Default <span class="kw">for </span>Scene {
+<a href=#332 id=332 data-nosnippet>332</a>    <span class="kw">fn </span>default() -&gt; <span class="self">Self </span>{
+<a href=#333 id=333 data-nosnippet>333</a>        <span class="self">Self</span>::new()
+<a href=#334 id=334 data-nosnippet>334</a>    }
+<a href=#335 id=335 data-nosnippet>335</a>}
+<a href=#336 id=336 data-nosnippet>336</a>
+<a href=#337 id=337 data-nosnippet>337</a><span class="attr">#[cfg(test)]
+<a href=#338 id=338 data-nosnippet>338</a></span><span class="kw">mod </span>tests {
+<a href=#339 id=339 data-nosnippet>339</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
+<a href=#340 id=340 data-nosnippet>340</a>    <span class="kw">use </span><span class="kw">crate</span>::visual::Base;
+<a href=#341 id=341 data-nosnippet>341</a>    <span class="kw">use </span>wgpu::RenderPass;
+<a href=#342 id=342 data-nosnippet>342</a>
+<a href=#343 id=343 data-nosnippet>343</a>    <span class="kw">struct </span>DummyVisual(Base);
+<a href=#344 id=344 data-nosnippet>344</a>
+<a href=#345 id=345 data-nosnippet>345</a>    <span class="kw">impl </span>Visual <span class="kw">for </span>DummyVisual {
+<a href=#346 id=346 data-nosnippet>346</a>        <span class="kw">fn </span>base(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span>Base { <span class="kw-2">&amp;</span><span class="self">self</span>.<span class="number">0 </span>}
+<a href=#347 id=347 data-nosnippet>347</a>        <span class="kw">fn </span>base_mut(<span class="kw-2">&amp;mut </span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;mut </span>Base { <span class="kw-2">&amp;mut </span><span class="self">self</span>.<span class="number">0 </span>}
+<a href=#348 id=348 data-nosnippet>348</a>        <span class="kw">fn </span>prepare(<span class="kw-2">&amp;mut </span><span class="self">self</span>, <span class="kw">_</span>: <span class="kw-2">&amp;</span>wgpu::Device, <span class="kw">_</span>: <span class="kw-2">&amp;</span>wgpu::Queue, <span class="kw">_</span>: <span class="kw-2">&amp;</span>CameraInfo) {}
+<a href=#349 id=349 data-nosnippet>349</a>        <span class="kw">fn </span>render(<span class="kw-2">&amp;</span><span class="self">self</span>, <span class="kw">_</span>: <span class="kw-2">&amp;mut </span>RenderPass) {}
+<a href=#350 id=350 data-nosnippet>350</a>    }
+<a href=#351 id=351 data-nosnippet>351</a>
+<a href=#352 id=352 data-nosnippet>352</a>    <span class="attr">#[test]
+<a href=#353 id=353 data-nosnippet>353</a>    </span><span class="kw">fn </span>viewports_have_to_be_inside_the_canvas() {
+<a href=#354 id=354 data-nosnippet>354</a>        <span class="kw">let </span>viewport = |x, width| Viewport { x, y: <span class="number">0</span>, width, height: <span class="number">10 </span>};
+<a href=#355 id=355 data-nosnippet>355</a>        <span class="macro">assert!</span>(viewport(<span class="number">50</span>, <span class="number">50</span>).fits((<span class="number">100</span>, <span class="number">10</span>)));
+<a href=#356 id=356 data-nosnippet>356</a>        <span class="macro">assert!</span>(!viewport(<span class="number">51</span>, <span class="number">50</span>).fits((<span class="number">100</span>, <span class="number">10</span>)));
+<a href=#357 id=357 data-nosnippet>357</a>        <span class="macro">assert!</span>(!viewport(<span class="number">0</span>, <span class="number">50</span>).fits((<span class="number">100</span>, <span class="number">9</span>)));
+<a href=#358 id=358 data-nosnippet>358</a>        <span class="macro">assert!</span>(!viewport(<span class="number">0</span>, <span class="number">0</span>).fits((<span class="number">100</span>, <span class="number">10</span>)));
+<a href=#359 id=359 data-nosnippet>359</a>        <span class="macro">assert!</span>(!viewport(u32::MAX, <span class="number">2</span>).fits((<span class="number">100</span>, <span class="number">10</span>)));
+<a href=#360 id=360 data-nosnippet>360</a>    }
+<a href=#361 id=361 data-nosnippet>361</a>
+<a href=#362 id=362 data-nosnippet>362</a>    <span class="kw">const </span>ORDERED: DepthUse = DepthUse::InOrder;
+<a href=#363 id=363 data-nosnippet>363</a>    <span class="kw">const </span>SOLID: DepthUse = DepthUse::Writes { see_through: <span class="bool-val">false </span>};
+<a href=#364 id=364 data-nosnippet>364</a>    <span class="kw">const </span>GLASS: DepthUse = DepthUse::Writes { see_through: <span class="bool-val">true </span>};
+<a href=#365 id=365 data-nosnippet>365</a>    <span class="kw">const </span>FOG: DepthUse = DepthUse::Reads;
 <a href=#366 id=366 data-nosnippet>366</a>
-<a href=#367 id=367 data-nosnippet>367</a>    <span class="kw">const </span>ORDERED: DepthUse = DepthUse::InOrder;
-<a href=#368 id=368 data-nosnippet>368</a>    <span class="kw">const </span>SOLID: DepthUse = DepthUse::Writes { see_through: <span class="bool-val">false </span>};
-<a href=#369 id=369 data-nosnippet>369</a>    <span class="kw">const </span>GLASS: DepthUse = DepthUse::Writes { see_through: <span class="bool-val">true </span>};
-<a href=#370 id=370 data-nosnippet>370</a>    <span class="kw">const </span>FOG: DepthUse = DepthUse::Reads;
-<a href=#371 id=371 data-nosnippet>371</a>
-<a href=#372 id=372 data-nosnippet>372</a>    <span class="doccomment">/// (in_order, solids, see_through, readers) of each wave.
-<a href=#373 id=373 data-nosnippet>373</a>    </span><span class="kw">fn </span>waves(visuals: <span class="kw-2">&amp;</span>[(<span class="prelude-ty">Option</span>&lt;Viewport&gt;, DepthUse)]) -&gt; Vec&lt;(Vec&lt;usize&gt;, Vec&lt;usize&gt;, bool, Vec&lt;usize&gt;)&gt; {
-<a href=#374 id=374 data-nosnippet>374</a>        plan_waves(visuals.iter().enumerate().map(|(i, <span class="kw-2">&amp;</span>(viewport, depth_use))| (i, viewport, depth_use)))
-<a href=#375 id=375 data-nosnippet>375</a>            .into_iter()
-<a href=#376 id=376 data-nosnippet>376</a>            .map(|w| (w.in_order, w.solids, w.see_through, w.readers))
-<a href=#377 id=377 data-nosnippet>377</a>            .collect()
-<a href=#378 id=378 data-nosnippet>378</a>    }
-<a href=#379 id=379 data-nosnippet>379</a>
-<a href=#380 id=380 data-nosnippet>380</a>    <span class="attr">#[test]
-<a href=#381 id=381 data-nosnippet>381</a>    </span><span class="kw">fn </span>readers_come_after_what_they_read() {
-<a href=#382 id=382 data-nosnippet>382</a>        <span class="macro">assert_eq!</span>(
-<a href=#383 id=383 data-nosnippet>383</a>            waves(<span class="kw-2">&amp;</span>[(<span class="prelude-val">None</span>, FOG), (<span class="prelude-val">None</span>, SOLID), (<span class="prelude-val">None</span>, FOG), (<span class="prelude-val">None</span>, GLASS)]),
-<a href=#384 id=384 data-nosnippet>384</a>            [(<span class="macro">vec!</span>[], <span class="macro">vec!</span>[<span class="number">1</span>, <span class="number">3</span>], <span class="bool-val">true</span>, <span class="macro">vec!</span>[<span class="number">0</span>, <span class="number">2</span>])]
-<a href=#385 id=385 data-nosnippet>385</a>        );
-<a href=#386 id=386 data-nosnippet>386</a>        <span class="macro">assert_eq!</span>(waves(<span class="kw-2">&amp;</span>[(<span class="prelude-val">None</span>, SOLID), (<span class="prelude-val">None</span>, FOG)]), [(<span class="macro">vec!</span>[], <span class="macro">vec!</span>[<span class="number">0</span>], <span class="bool-val">false</span>, <span class="macro">vec!</span>[<span class="number">1</span>])]);
-<a href=#387 id=387 data-nosnippet>387</a>        <span class="macro">assert_eq!</span>(waves(<span class="kw-2">&amp;</span>[]), []);
-<a href=#388 id=388 data-nosnippet>388</a>    }
-<a href=#389 id=389 data-nosnippet>389</a>
-<a href=#390 id=390 data-nosnippet>390</a>    <span class="attr">#[test]
-<a href=#391 id=391 data-nosnippet>391</a>    </span><span class="kw">fn </span>nothing_passes_what_is_drawn_in_order() {
-<a href=#392 id=392 data-nosnippet>392</a>        <span class="macro">assert_eq!</span>(
-<a href=#393 id=393 data-nosnippet>393</a>            waves(<span class="kw-2">&amp;</span>[(<span class="prelude-val">None</span>, ORDERED), (<span class="prelude-val">None</span>, FOG), (<span class="prelude-val">None</span>, ORDERED), (<span class="prelude-val">None</span>, ORDERED), (<span class="prelude-val">None</span>, SOLID)]),
-<a href=#394 id=394 data-nosnippet>394</a>            [(<span class="macro">vec!</span>[<span class="number">0</span>], <span class="macro">vec!</span>[], <span class="bool-val">false</span>, <span class="macro">vec!</span>[<span class="number">1</span>]), (<span class="macro">vec!</span>[<span class="number">2</span>, <span class="number">3</span>], <span class="macro">vec!</span>[<span class="number">4</span>], <span class="bool-val">false</span>, <span class="macro">vec!</span>[])]
-<a href=#395 id=395 data-nosnippet>395</a>        );
-<a href=#396 id=396 data-nosnippet>396</a>    }
-<a href=#397 id=397 data-nosnippet>397</a>
-<a href=#398 id=398 data-nosnippet>398</a>    <span class="attr">#[test]
-<a href=#399 id=399 data-nosnippet>399</a>    </span><span class="kw">fn </span>viewports_are_planned_apart() {
-<a href=#400 id=400 data-nosnippet>400</a>        <span class="kw">let </span>part = |x| <span class="prelude-val">Some</span>(Viewport { x, y: <span class="number">0</span>, width: <span class="number">10</span>, height: <span class="number">10 </span>});
-<a href=#401 id=401 data-nosnippet>401</a>        <span class="macro">assert_eq!</span>(
-<a href=#402 id=402 data-nosnippet>402</a>            waves(<span class="kw-2">&amp;</span>[
-<a href=#403 id=403 data-nosnippet>403</a>                (part(<span class="number">0</span>), FOG), (part(<span class="number">0</span>), ORDERED), (part(<span class="number">10</span>), FOG), (part(<span class="number">10</span>), SOLID),
-<a href=#404 id=404 data-nosnippet>404</a>                (<span class="prelude-val">None</span>, ORDERED), (part(<span class="number">10</span>), SOLID),
-<a href=#405 id=405 data-nosnippet>405</a>            ]),
-<a href=#406 id=406 data-nosnippet>406</a>            [
-<a href=#407 id=407 data-nosnippet>407</a>                (<span class="macro">vec!</span>[], <span class="macro">vec!</span>[<span class="number">3</span>], <span class="bool-val">false</span>, <span class="macro">vec!</span>[<span class="number">0</span>, <span class="number">2</span>]),
-<a href=#408 id=408 data-nosnippet>408</a>                <span class="comment">// The whole canvas is above both.
-<a href=#409 id=409 data-nosnippet>409</a>                </span>(<span class="macro">vec!</span>[<span class="number">1</span>, <span class="number">4</span>], <span class="macro">vec!</span>[<span class="number">5</span>], <span class="bool-val">false</span>, <span class="macro">vec!</span>[]),
-<a href=#410 id=410 data-nosnippet>410</a>            ]
-<a href=#411 id=411 data-nosnippet>411</a>        );
-<a href=#412 id=412 data-nosnippet>412</a>    }
-<a href=#413 id=413 data-nosnippet>413</a>
-<a href=#414 id=414 data-nosnippet>414</a>    <span class="attr">#[test]
-<a href=#415 id=415 data-nosnippet>415</a>    </span><span class="kw">fn </span>test_scene_add_remove() {
-<a href=#416 id=416 data-nosnippet>416</a>        <span class="kw">let </span><span class="kw-2">mut </span>scene = Scene::new();
-<a href=#417 id=417 data-nosnippet>417</a>        <span class="macro">assert_eq!</span>(scene.len(), <span class="number">0</span>);
-<a href=#418 id=418 data-nosnippet>418</a>        <span class="macro">assert!</span>(scene.is_empty());
-<a href=#419 id=419 data-nosnippet>419</a>
-<a href=#420 id=420 data-nosnippet>420</a>        <span class="kw">let </span>idx = scene.add(share(DummyVisual(Base::new(<span class="string">"dummy"</span>))));
-<a href=#421 id=421 data-nosnippet>421</a>        <span class="macro">assert_eq!</span>(idx, <span class="number">0</span>);
-<a href=#422 id=422 data-nosnippet>422</a>        <span class="macro">assert_eq!</span>(scene.len(), <span class="number">1</span>);
-<a href=#423 id=423 data-nosnippet>423</a>        <span class="macro">assert!</span>(!scene.is_empty());
-<a href=#424 id=424 data-nosnippet>424</a>
-<a href=#425 id=425 data-nosnippet>425</a>        <span class="kw">let </span>removed = scene.remove(idx);
-<a href=#426 id=426 data-nosnippet>426</a>        <span class="macro">assert!</span>(removed.is_some());
-<a href=#427 id=427 data-nosnippet>427</a>        <span class="macro">assert_eq!</span>(scene.len(), <span class="number">0</span>);
-<a href=#428 id=428 data-nosnippet>428</a>    }
-<a href=#429 id=429 data-nosnippet>429</a>}
+<a href=#367 id=367 data-nosnippet>367</a>    <span class="doccomment">/// (in_order, solids, see_through, readers) of each wave.
+<a href=#368 id=368 data-nosnippet>368</a>    </span><span class="kw">fn </span>waves(visuals: <span class="kw-2">&amp;</span>[(<span class="prelude-ty">Option</span>&lt;Viewport&gt;, DepthUse)]) -&gt; Vec&lt;(Vec&lt;usize&gt;, Vec&lt;usize&gt;, bool, Vec&lt;usize&gt;)&gt; {
+<a href=#369 id=369 data-nosnippet>369</a>        plan_waves(visuals.iter().enumerate().map(|(i, <span class="kw-2">&amp;</span>(viewport, depth_use))| (i, viewport, depth_use)))
+<a href=#370 id=370 data-nosnippet>370</a>            .into_iter()
+<a href=#371 id=371 data-nosnippet>371</a>            .map(|w| (w.in_order, w.solids, w.see_through, w.readers))
+<a href=#372 id=372 data-nosnippet>372</a>            .collect()
+<a href=#373 id=373 data-nosnippet>373</a>    }
+<a href=#374 id=374 data-nosnippet>374</a>
+<a href=#375 id=375 data-nosnippet>375</a>    <span class="attr">#[test]
+<a href=#376 id=376 data-nosnippet>376</a>    </span><span class="kw">fn </span>readers_come_after_what_they_read() {
+<a href=#377 id=377 data-nosnippet>377</a>        <span class="macro">assert_eq!</span>(
+<a href=#378 id=378 data-nosnippet>378</a>            waves(<span class="kw-2">&amp;</span>[(<span class="prelude-val">None</span>, FOG), (<span class="prelude-val">None</span>, SOLID), (<span class="prelude-val">None</span>, FOG), (<span class="prelude-val">None</span>, GLASS)]),
+<a href=#379 id=379 data-nosnippet>379</a>            [(<span class="macro">vec!</span>[], <span class="macro">vec!</span>[<span class="number">1</span>, <span class="number">3</span>], <span class="bool-val">true</span>, <span class="macro">vec!</span>[<span class="number">0</span>, <span class="number">2</span>])]
+<a href=#380 id=380 data-nosnippet>380</a>        );
+<a href=#381 id=381 data-nosnippet>381</a>        <span class="macro">assert_eq!</span>(waves(<span class="kw-2">&amp;</span>[(<span class="prelude-val">None</span>, SOLID), (<span class="prelude-val">None</span>, FOG)]), [(<span class="macro">vec!</span>[], <span class="macro">vec!</span>[<span class="number">0</span>], <span class="bool-val">false</span>, <span class="macro">vec!</span>[<span class="number">1</span>])]);
+<a href=#382 id=382 data-nosnippet>382</a>        <span class="macro">assert_eq!</span>(waves(<span class="kw-2">&amp;</span>[]), []);
+<a href=#383 id=383 data-nosnippet>383</a>    }
+<a href=#384 id=384 data-nosnippet>384</a>
+<a href=#385 id=385 data-nosnippet>385</a>    <span class="attr">#[test]
+<a href=#386 id=386 data-nosnippet>386</a>    </span><span class="kw">fn </span>nothing_passes_what_is_drawn_in_order() {
+<a href=#387 id=387 data-nosnippet>387</a>        <span class="macro">assert_eq!</span>(
+<a href=#388 id=388 data-nosnippet>388</a>            waves(<span class="kw-2">&amp;</span>[(<span class="prelude-val">None</span>, ORDERED), (<span class="prelude-val">None</span>, FOG), (<span class="prelude-val">None</span>, ORDERED), (<span class="prelude-val">None</span>, ORDERED), (<span class="prelude-val">None</span>, SOLID)]),
+<a href=#389 id=389 data-nosnippet>389</a>            [(<span class="macro">vec!</span>[<span class="number">0</span>], <span class="macro">vec!</span>[], <span class="bool-val">false</span>, <span class="macro">vec!</span>[<span class="number">1</span>]), (<span class="macro">vec!</span>[<span class="number">2</span>, <span class="number">3</span>], <span class="macro">vec!</span>[<span class="number">4</span>], <span class="bool-val">false</span>, <span class="macro">vec!</span>[])]
+<a href=#390 id=390 data-nosnippet>390</a>        );
+<a href=#391 id=391 data-nosnippet>391</a>    }
+<a href=#392 id=392 data-nosnippet>392</a>
+<a href=#393 id=393 data-nosnippet>393</a>    <span class="attr">#[test]
+<a href=#394 id=394 data-nosnippet>394</a>    </span><span class="kw">fn </span>viewports_are_planned_apart() {
+<a href=#395 id=395 data-nosnippet>395</a>        <span class="kw">let </span>part = |x| <span class="prelude-val">Some</span>(Viewport { x, y: <span class="number">0</span>, width: <span class="number">10</span>, height: <span class="number">10 </span>});
+<a href=#396 id=396 data-nosnippet>396</a>        <span class="macro">assert_eq!</span>(
+<a href=#397 id=397 data-nosnippet>397</a>            waves(<span class="kw-2">&amp;</span>[
+<a href=#398 id=398 data-nosnippet>398</a>                (part(<span class="number">0</span>), FOG), (part(<span class="number">0</span>), ORDERED), (part(<span class="number">10</span>), FOG), (part(<span class="number">10</span>), SOLID),
+<a href=#399 id=399 data-nosnippet>399</a>                (<span class="prelude-val">None</span>, ORDERED), (part(<span class="number">10</span>), SOLID),
+<a href=#400 id=400 data-nosnippet>400</a>            ]),
+<a href=#401 id=401 data-nosnippet>401</a>            [
+<a href=#402 id=402 data-nosnippet>402</a>                (<span class="macro">vec!</span>[], <span class="macro">vec!</span>[<span class="number">3</span>], <span class="bool-val">false</span>, <span class="macro">vec!</span>[<span class="number">0</span>, <span class="number">2</span>]),
+<a href=#403 id=403 data-nosnippet>403</a>                <span class="comment">// The whole canvas is above both.
+<a href=#404 id=404 data-nosnippet>404</a>                </span>(<span class="macro">vec!</span>[<span class="number">1</span>, <span class="number">4</span>], <span class="macro">vec!</span>[<span class="number">5</span>], <span class="bool-val">false</span>, <span class="macro">vec!</span>[]),
+<a href=#405 id=405 data-nosnippet>405</a>            ]
+<a href=#406 id=406 data-nosnippet>406</a>        );
+<a href=#407 id=407 data-nosnippet>407</a>    }
+<a href=#408 id=408 data-nosnippet>408</a>
+<a href=#409 id=409 data-nosnippet>409</a>    <span class="attr">#[test]
+<a href=#410 id=410 data-nosnippet>410</a>    </span><span class="kw">fn </span>test_scene_add_remove() {
+<a href=#411 id=411 data-nosnippet>411</a>        <span class="kw">let </span><span class="kw-2">mut </span>scene = Scene::new();
+<a href=#412 id=412 data-nosnippet>412</a>        <span class="macro">assert_eq!</span>(scene.len(), <span class="number">0</span>);
+<a href=#413 id=413 data-nosnippet>413</a>        <span class="macro">assert!</span>(scene.is_empty());
+<a href=#414 id=414 data-nosnippet>414</a>
+<a href=#415 id=415 data-nosnippet>415</a>        <span class="kw">let </span>[first, second] = [(); <span class="number">2</span>].map(|<span class="kw">_</span>| share(DummyVisual(Base::new(<span class="string">"dummy"</span>))));
+<a href=#416 id=416 data-nosnippet>416</a>        scene.add(first.clone());
+<a href=#417 id=417 data-nosnippet>417</a>        scene.add(second.clone());
+<a href=#418 id=418 data-nosnippet>418</a>        scene.add_in_viewport(first.clone(), Viewport { x: <span class="number">0</span>, y: <span class="number">0</span>, width: <span class="number">1</span>, height: <span class="number">1 </span>});
+<a href=#419 id=419 data-nosnippet>419</a>        <span class="macro">assert_eq!</span>(scene.len(), <span class="number">3</span>);
+<a href=#420 id=420 data-nosnippet>420</a>        <span class="macro">assert!</span>(!scene.is_empty());
+<a href=#421 id=421 data-nosnippet>421</a>
+<a href=#422 id=422 data-nosnippet>422</a>        <span class="macro">assert!</span>(scene.remove(<span class="kw-2">&amp;</span>first)); <span class="comment">// from both
+<a href=#423 id=423 data-nosnippet>423</a>        </span><span class="macro">assert!</span>(!scene.remove(<span class="kw-2">&amp;</span>first));
+<a href=#424 id=424 data-nosnippet>424</a>        <span class="macro">assert_eq!</span>(scene.len(), <span class="number">1</span>);
+<a href=#425 id=425 data-nosnippet>425</a>        <span class="macro">assert!</span>(scene.remove(<span class="kw-2">&amp;</span>second));
+<a href=#426 id=426 data-nosnippet>426</a>        <span class="macro">assert!</span>(scene.is_empty());
+<a href=#427 id=427 data-nosnippet>427</a>    }
+<a href=#428 id=428 data-nosnippet>428</a>}
 </code></pre></div></section></main></body></html>

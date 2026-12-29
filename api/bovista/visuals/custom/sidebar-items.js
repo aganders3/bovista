@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["Custom"]};
+window.SIDEBAR_ITEMS = {"fn":["topology"],"struct":["Custom"]};

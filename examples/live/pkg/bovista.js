@@ -35,7 +35,85 @@ export const BlendMode = Object.freeze({
 });
 
 /**
- * r" A slice of a volume.
+ * Vertices drawn by a shader of your own.
+ */
+export class Custom {
+    static __wrap(ptr) {
+        const obj = Object.create(Custom.prototype);
+        obj.__wbg_ptr = ptr;
+        CustomFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        CustomFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_custom_free(ptr, 0);
+    }
+    /**
+     * Add this to the scene, in all of the canvas or in the viewport
+     * `[x, y, width, height]` (pixels from the top left).
+     * @param {Viewer} viewer
+     * @param {Uint32Array | null} [viewport]
+     */
+    addTo(viewer, viewport) {
+        _assertClass(viewer, Viewer);
+        var ptr0 = isLikeNone(viewport) ? 0 : passArray32ToWasm0(viewport, wasm.__wbindgen_malloc);
+        var len0 = WASM_VECTOR_LEN;
+        const ret = wasm.jscustom_addTo(this.__wbg_ptr, viewer.__wbg_ptr, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Create a visual with a WGSL shader, which has the entry points `vs_main` and `fs_main`,
+     * and the camera at `@group(0) @binding(0)`. Fails if anything is wrong with it.
+     *
+     * `vertex_data` is the bytes of all vertices, such as `new Uint8Array(floats.buffer)`.
+     * `topology` is "point_list", "line_list", "line_strip", "triangle_list" or
+     * "triangle_strip".
+     * @param {Viewer} viewer
+     * @param {string} shader_source
+     * @param {Uint8Array} vertex_data
+     * @param {VertexBufferLayout} vertex_layout
+     * @param {string} topology
+     * @returns {Promise<Custom>}
+     */
+    static new(viewer, shader_source, vertex_data, vertex_layout, topology) {
+        _assertClass(viewer, Viewer);
+        const ptr0 = passStringToWasm0(shader_source, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArray8ToWasm0(vertex_data, wasm.__wbindgen_malloc);
+        const len1 = WASM_VECTOR_LEN;
+        _assertClass(vertex_layout, VertexBufferLayout);
+        const ptr2 = passStringToWasm0(topology, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len2 = WASM_VECTOR_LEN;
+        const ret = wasm.jscustom_new(viewer.__wbg_ptr, ptr0, len0, ptr1, len1, vertex_layout.__wbg_ptr, ptr2, len2);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * Remove this from the scene, and from all of its viewports, and return whether
+     * it was there. It keeps the tiles it has, and can be added again.
+     * @param {Viewer} viewer
+     * @returns {boolean}
+     */
+    removeFrom(viewer) {
+        _assertClass(viewer, Viewer);
+        const ret = wasm.jscustom_removeFrom(this.__wbg_ptr, viewer.__wbg_ptr);
+        return ret !== 0;
+    }
+}
+if (Symbol.dispose) Custom.prototype[Symbol.dispose] = Custom.prototype.free;
+
+/**
+ * A slice of a volume.
  */
 export class Image {
     __destroy_into_raw() {
@@ -53,17 +131,15 @@ export class Image {
      * `[x, y, width, height]` (pixels from the top left).
      * @param {Viewer} viewer
      * @param {Uint32Array | null} [viewport]
-     * @returns {number}
      */
     addTo(viewer, viewport) {
         _assertClass(viewer, Viewer);
         var ptr0 = isLikeNone(viewport) ? 0 : passArray32ToWasm0(viewport, wasm.__wbindgen_malloc);
         var len0 = WASM_VECTOR_LEN;
         const ret = wasm.jsimage_addTo(this.__wbg_ptr, viewer.__wbg_ptr, ptr0, len0);
-        if (ret[2]) {
-            throw takeFromExternrefTable0(ret[1]);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
         }
-        return ret[0] >>> 0;
     }
     /**
      * Returns [loaded, visible] tile counts.
@@ -120,6 +196,17 @@ export class Image {
     pendingCount() {
         const ret = wasm.jsimage_pendingCount(this.__wbg_ptr);
         return ret >>> 0;
+    }
+    /**
+     * Remove this from the scene, and from all of its viewports, and return whether
+     * it was there. It keeps the tiles it has, and can be added again.
+     * @param {Viewer} viewer
+     * @returns {boolean}
+     */
+    removeFrom(viewer) {
+        _assertClass(viewer, Viewer);
+        const ret = wasm.jsimage_removeFrom(this.__wbg_ptr, viewer.__wbg_ptr);
+        return ret !== 0;
     }
     /**
      * How it's combined with what's behind it. `Additive` doesn't depend on the
@@ -356,6 +443,20 @@ export class Image {
         }
     }
     /**
+     * Also ask for the tiles of the next `lookahead` timepoints, of `t_count` in
+     * all, once those of the one that's shown are there. None by default.
+     * `wantedKeys()` has them last, with how many timepoints ahead they are as the
+     * priority.
+     * @param {number} lookahead
+     * @param {number} t_count
+     */
+    setPrefetch(lookahead, t_count) {
+        const ret = wasm.jsimage_setPrefetch(this.__wbg_ptr, lookahead, t_count);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * Set an oblique slice plane from two angles + an offset about `center`,
      * returning the resulting unit normal `[nx, ny, nz]` — pass it to
      * `Viewer.alignCameraToSlice` to face the slice head-on.
@@ -450,7 +551,7 @@ export class Image {
 if (Symbol.dispose) Image.prototype[Symbol.dispose] = Image.prototype.free;
 
 /**
- * r" The surface of a 3D segmentation, with a color for each label.
+ * The surface of a 3D segmentation, with a color for each label.
  */
 export class LabelVolume {
     __destroy_into_raw() {
@@ -468,17 +569,15 @@ export class LabelVolume {
      * `[x, y, width, height]` (pixels from the top left).
      * @param {Viewer} viewer
      * @param {Uint32Array | null} [viewport]
-     * @returns {number}
      */
     addTo(viewer, viewport) {
         _assertClass(viewer, Viewer);
         var ptr0 = isLikeNone(viewport) ? 0 : passArray32ToWasm0(viewport, wasm.__wbindgen_malloc);
         var len0 = WASM_VECTOR_LEN;
         const ret = wasm.jslabelvolume_addTo(this.__wbg_ptr, viewer.__wbg_ptr, ptr0, len0);
-        if (ret[2]) {
-            throw takeFromExternrefTable0(ret[1]);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
         }
-        return ret[0] >>> 0;
     }
     /**
      * Returns [loaded, visible] tile counts.
@@ -535,6 +634,17 @@ export class LabelVolume {
     pendingCount() {
         const ret = wasm.jslabelvolume_pendingCount(this.__wbg_ptr);
         return ret >>> 0;
+    }
+    /**
+     * Remove this from the scene, and from all of its viewports, and return whether
+     * it was there. It keeps the tiles it has, and can be added again.
+     * @param {Viewer} viewer
+     * @returns {boolean}
+     */
+    removeFrom(viewer) {
+        _assertClass(viewer, Viewer);
+        const ret = wasm.jslabelvolume_removeFrom(this.__wbg_ptr, viewer.__wbg_ptr);
+        return ret !== 0;
     }
     /**
      * How it's combined with what's behind it. `Additive` doesn't depend on the
@@ -784,6 +894,20 @@ export class LabelVolume {
         }
     }
     /**
+     * Also ask for the tiles of the next `lookahead` timepoints, of `t_count` in
+     * all, once those of the one that's shown are there. None by default.
+     * `wantedKeys()` has them last, with how many timepoints ahead they are as the
+     * priority.
+     * @param {number} lookahead
+     * @param {number} t_count
+     */
+    setPrefetch(lookahead, t_count) {
+        const ret = wasm.jslabelvolume_setPrefetch(this.__wbg_ptr, lookahead, t_count);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
      * @param {number} step
      */
@@ -822,8 +946,8 @@ export class LabelVolume {
 if (Symbol.dispose) LabelVolume.prototype[Symbol.dispose] = LabelVolume.prototype.free;
 
 /**
- * r" A slice of a segmentation: voxels are integer IDs, each with a color of its own, and 0
- * r" is transparent.
+ * A slice of a segmentation: voxels are integer IDs, each with a color of its own, and 0
+ * is transparent.
  */
 export class Labels {
     __destroy_into_raw() {
@@ -841,17 +965,15 @@ export class Labels {
      * `[x, y, width, height]` (pixels from the top left).
      * @param {Viewer} viewer
      * @param {Uint32Array | null} [viewport]
-     * @returns {number}
      */
     addTo(viewer, viewport) {
         _assertClass(viewer, Viewer);
         var ptr0 = isLikeNone(viewport) ? 0 : passArray32ToWasm0(viewport, wasm.__wbindgen_malloc);
         var len0 = WASM_VECTOR_LEN;
         const ret = wasm.jslabels_addTo(this.__wbg_ptr, viewer.__wbg_ptr, ptr0, len0);
-        if (ret[2]) {
-            throw takeFromExternrefTable0(ret[1]);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
         }
-        return ret[0] >>> 0;
     }
     /**
      * Returns [loaded, visible] tile counts.
@@ -908,6 +1030,17 @@ export class Labels {
     pendingCount() {
         const ret = wasm.jslabels_pendingCount(this.__wbg_ptr);
         return ret >>> 0;
+    }
+    /**
+     * Remove this from the scene, and from all of its viewports, and return whether
+     * it was there. It keeps the tiles it has, and can be added again.
+     * @param {Viewer} viewer
+     * @returns {boolean}
+     */
+    removeFrom(viewer) {
+        _assertClass(viewer, Viewer);
+        const ret = wasm.jslabels_removeFrom(this.__wbg_ptr, viewer.__wbg_ptr);
+        return ret !== 0;
     }
     /**
      * How it's combined with what's behind it. `Additive` doesn't depend on the
@@ -1167,6 +1300,20 @@ export class Labels {
         }
     }
     /**
+     * Also ask for the tiles of the next `lookahead` timepoints, of `t_count` in
+     * all, once those of the one that's shown are there. None by default.
+     * `wantedKeys()` has them last, with how many timepoints ahead they are as the
+     * priority.
+     * @param {number} lookahead
+     * @param {number} t_count
+     */
+    setPrefetch(lookahead, t_count) {
+        const ret = wasm.jslabels_setPrefetch(this.__wbg_ptr, lookahead, t_count);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * Set an oblique slice plane from two angles + an offset about `center`,
      * returning the resulting unit normal `[nx, ny, nz]` — pass it to
      * `Viewer.alignCameraToSlice` to face the slice head-on.
@@ -1393,17 +1540,15 @@ export class Lines {
      * `[x, y, width, height]` (pixels from the top left).
      * @param {Viewer} viewer
      * @param {Uint32Array | null} [viewport]
-     * @returns {number}
      */
     addTo(viewer, viewport) {
         _assertClass(viewer, Viewer);
         var ptr0 = isLikeNone(viewport) ? 0 : passArray32ToWasm0(viewport, wasm.__wbindgen_malloc);
         var len0 = WASM_VECTOR_LEN;
         const ret = wasm.jslines_addTo(this.__wbg_ptr, viewer.__wbg_ptr, ptr0, len0);
-        if (ret[2]) {
-            throw takeFromExternrefTable0(ret[1]);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
         }
-        return ret[0] >>> 0;
     }
     /**
      * Create a 3-axis helper (X=red, Y=green, Z=blue).
@@ -1440,6 +1585,17 @@ export class Lines {
         return this;
     }
     /**
+     * Remove this from the scene, and from all of its viewports, and return whether
+     * it was there. It keeps the tiles it has, and can be added again.
+     * @param {Viewer} viewer
+     * @returns {boolean}
+     */
+    removeFrom(viewer) {
+        _assertClass(viewer, Viewer);
+        const ret = wasm.jslines_removeFrom(this.__wbg_ptr, viewer.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
      * Create a wireframe unit cube.
      * @param {Viewer} viewer
      * @returns {Lines}
@@ -1453,8 +1609,8 @@ export class Lines {
 if (Symbol.dispose) Lines.prototype[Symbol.dispose] = Lines.prototype.free;
 
 /**
- * r" Symbols at 3D positions, always facing the camera. Colors are RGBA in 0-1
- * r" with straight alpha, in display (sRGB) values. All arrays are flat.
+ * Symbols at 3D positions, always facing the camera. Colors are RGBA in 0-1
+ * with straight alpha, in display (sRGB) values. All arrays are flat.
  */
 export class Markers {
     __destroy_into_raw() {
@@ -1472,17 +1628,15 @@ export class Markers {
      * `[x, y, width, height]` (pixels from the top left).
      * @param {Viewer} viewer
      * @param {Uint32Array | null} [viewport]
-     * @returns {number}
      */
     addTo(viewer, viewport) {
         _assertClass(viewer, Viewer);
         var ptr0 = isLikeNone(viewport) ? 0 : passArray32ToWasm0(viewport, wasm.__wbindgen_malloc);
         var len0 = WASM_VECTOR_LEN;
         const ret = wasm.jsmarkers_addTo(this.__wbg_ptr, viewer.__wbg_ptr, ptr0, len0);
-        if (ret[2]) {
-            throw takeFromExternrefTable0(ret[1]);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
         }
-        return ret[0] >>> 0;
     }
     /**
      * @param {Viewer} viewer
@@ -1493,6 +1647,17 @@ export class Markers {
         this.__wbg_ptr = ret;
         MarkersFinalization.register(this, this.__wbg_ptr, this);
         return this;
+    }
+    /**
+     * Remove this from the scene, and from all of its viewports, and return whether
+     * it was there. It keeps the tiles it has, and can be added again.
+     * @param {Viewer} viewer
+     * @returns {boolean}
+     */
+    removeFrom(viewer) {
+        _assertClass(viewer, Viewer);
+        const ret = wasm.jsmarkers_removeFrom(this.__wbg_ptr, viewer.__wbg_ptr);
+        return ret !== 0;
     }
     /**
      * Width of antialiased edges in pixels (default 1); 0 for sharp ones.
@@ -1627,7 +1792,7 @@ export class Markers {
 if (Symbol.dispose) Markers.prototype[Symbol.dispose] = Markers.prototype.free;
 
 /**
- * r" A triangle mesh, seen from both sides.
+ * A triangle mesh, seen from both sides.
  */
 export class Mesh {
     __destroy_into_raw() {
@@ -1645,17 +1810,15 @@ export class Mesh {
      * `[x, y, width, height]` (pixels from the top left).
      * @param {Viewer} viewer
      * @param {Uint32Array | null} [viewport]
-     * @returns {number}
      */
     addTo(viewer, viewport) {
         _assertClass(viewer, Viewer);
         var ptr0 = isLikeNone(viewport) ? 0 : passArray32ToWasm0(viewport, wasm.__wbindgen_malloc);
         var len0 = WASM_VECTOR_LEN;
         const ret = wasm.jsmesh_addTo(this.__wbg_ptr, viewer.__wbg_ptr, ptr0, len0);
-        if (ret[2]) {
-            throw takeFromExternrefTable0(ret[1]);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
         }
-        return ret[0] >>> 0;
     }
     /**
      * @param {Viewer} viewer
@@ -1666,6 +1829,17 @@ export class Mesh {
         this.__wbg_ptr = ret;
         MeshFinalization.register(this, this.__wbg_ptr, this);
         return this;
+    }
+    /**
+     * Remove this from the scene, and from all of its viewports, and return whether
+     * it was there. It keeps the tiles it has, and can be added again.
+     * @param {Viewer} viewer
+     * @returns {boolean}
+     */
+    removeFrom(viewer) {
+        _assertClass(viewer, Viewer);
+        const ret = wasm.jsmesh_removeFrom(this.__wbg_ptr, viewer.__wbg_ptr);
+        return ret !== 0;
     }
     /**
      * How it's combined with what's behind it. `Additive` doesn't depend on the
@@ -1807,17 +1981,15 @@ export class Points {
      * `[x, y, width, height]` (pixels from the top left).
      * @param {Viewer} viewer
      * @param {Uint32Array | null} [viewport]
-     * @returns {number}
      */
     addTo(viewer, viewport) {
         _assertClass(viewer, Viewer);
         var ptr0 = isLikeNone(viewport) ? 0 : passArray32ToWasm0(viewport, wasm.__wbindgen_malloc);
         var len0 = WASM_VECTOR_LEN;
         const ret = wasm.jspoints_addTo(this.__wbg_ptr, viewer.__wbg_ptr, ptr0, len0);
-        if (ret[2]) {
-            throw takeFromExternrefTable0(ret[1]);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
         }
-        return ret[0] >>> 0;
     }
     /**
      * Create a point cloud from flat Float32Arrays.
@@ -1841,6 +2013,17 @@ export class Points {
         this.__wbg_ptr = ret[0];
         PointsFinalization.register(this, this.__wbg_ptr, this);
         return this;
+    }
+    /**
+     * Remove this from the scene, and from all of its viewports, and return whether
+     * it was there. It keeps the tiles it has, and can be added again.
+     * @param {Viewer} viewer
+     * @returns {boolean}
+     */
+    removeFrom(viewer) {
+        _assertClass(viewer, Viewer);
+        const ret = wasm.jspoints_removeFrom(this.__wbg_ptr, viewer.__wbg_ptr);
+        return ret !== 0;
     }
     /**
      * Create a test cube of points.
@@ -1872,7 +2055,7 @@ export const ProjectionMode = Object.freeze({
 });
 
 /**
- * r" Line segments with a width in pixels and round caps.
+ * Line segments with a width in pixels and round caps.
  */
 export class Segments {
     __destroy_into_raw() {
@@ -1890,17 +2073,15 @@ export class Segments {
      * `[x, y, width, height]` (pixels from the top left).
      * @param {Viewer} viewer
      * @param {Uint32Array | null} [viewport]
-     * @returns {number}
      */
     addTo(viewer, viewport) {
         _assertClass(viewer, Viewer);
         var ptr0 = isLikeNone(viewport) ? 0 : passArray32ToWasm0(viewport, wasm.__wbindgen_malloc);
         var len0 = WASM_VECTOR_LEN;
         const ret = wasm.jssegments_addTo(this.__wbg_ptr, viewer.__wbg_ptr, ptr0, len0);
-        if (ret[2]) {
-            throw takeFromExternrefTable0(ret[1]);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
         }
-        return ret[0] >>> 0;
     }
     /**
      * @param {Viewer} viewer
@@ -1911,6 +2092,17 @@ export class Segments {
         this.__wbg_ptr = ret;
         SegmentsFinalization.register(this, this.__wbg_ptr, this);
         return this;
+    }
+    /**
+     * Remove this from the scene, and from all of its viewports, and return whether
+     * it was there. It keeps the tiles it has, and can be added again.
+     * @param {Viewer} viewer
+     * @returns {boolean}
+     */
+    removeFrom(viewer) {
+        _assertClass(viewer, Viewer);
+        const ret = wasm.jssegments_removeFrom(this.__wbg_ptr, viewer.__wbg_ptr);
+        return ret !== 0;
     }
     /**
      * How it's combined with what's behind it. `Additive` doesn't depend on the
@@ -2007,7 +2199,7 @@ export class Segments {
 if (Symbol.dispose) Segments.prototype[Symbol.dispose] = Segments.prototype.free;
 
 /**
- * r" Pieces of a texture that keep their size on screen, like labels.
+ * Pieces of a texture that keep their size on screen, like labels.
  */
 export class Sprites {
     __destroy_into_raw() {
@@ -2025,17 +2217,15 @@ export class Sprites {
      * `[x, y, width, height]` (pixels from the top left).
      * @param {Viewer} viewer
      * @param {Uint32Array | null} [viewport]
-     * @returns {number}
      */
     addTo(viewer, viewport) {
         _assertClass(viewer, Viewer);
         var ptr0 = isLikeNone(viewport) ? 0 : passArray32ToWasm0(viewport, wasm.__wbindgen_malloc);
         var len0 = WASM_VECTOR_LEN;
         const ret = wasm.jssprites_addTo(this.__wbg_ptr, viewer.__wbg_ptr, ptr0, len0);
-        if (ret[2]) {
-            throw takeFromExternrefTable0(ret[1]);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
         }
-        return ret[0] >>> 0;
     }
     /**
      * @param {Viewer} viewer
@@ -2046,6 +2236,17 @@ export class Sprites {
         this.__wbg_ptr = ret;
         SpritesFinalization.register(this, this.__wbg_ptr, this);
         return this;
+    }
+    /**
+     * Remove this from the scene, and from all of its viewports, and return whether
+     * it was there. It keeps the tiles it has, and can be added again.
+     * @param {Viewer} viewer
+     * @returns {boolean}
+     */
+    removeFrom(viewer) {
+        _assertClass(viewer, Viewer);
+        const ret = wasm.jssprites_removeFrom(this.__wbg_ptr, viewer.__wbg_ptr);
+        return ret !== 0;
     }
     /**
      * How it's combined with what's behind it. `Additive` doesn't depend on the
@@ -2151,6 +2352,40 @@ export class Sprites {
 if (Symbol.dispose) Sprites.prototype[Symbol.dispose] = Sprites.prototype.free;
 
 /**
+ * Where a vertex has what, for `Custom`.
+ */
+export class VertexBufferLayout {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        VertexBufferLayoutFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_vertexbufferlayout_free(ptr, 0);
+    }
+    /**
+     * `stride` is the number of bytes from one vertex to the next. `attributes` has a
+     * `[location, format, offset]` for each input of the shader, with the offset in bytes from
+     * the start of a vertex. Formats are "Float32", "Float32x2", "Float32x3" and "Float32x4",
+     * and the same with "Uint32".
+     * @param {number} stride
+     * @param {readonly (readonly [location: number, format: string, offset: number])[]} attributes
+     */
+    constructor(stride, attributes) {
+        const ret = wasm.jsvertexbufferlayout_new(stride, attributes);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        this.__wbg_ptr = ret[0];
+        VertexBufferLayoutFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+}
+if (Symbol.dispose) VertexBufferLayout.prototype[Symbol.dispose] = VertexBufferLayout.prototype.free;
+
+/**
  * JavaScript viewer for Bovista
  */
 export class Viewer {
@@ -2187,8 +2422,8 @@ export class Viewer {
     /**
      * Remove all visuals. They keep the tiles they have, and can be added again.
      */
-    clearScene() {
-        wasm.jsviewer_clearScene(this.__wbg_ptr);
+    clearVisuals() {
+        wasm.jsviewer_clearVisuals(this.__wbg_ptr);
     }
     /**
      * From the camera to its target.
@@ -2368,7 +2603,7 @@ export class Viewer {
 if (Symbol.dispose) Viewer.prototype[Symbol.dispose] = Viewer.prototype.free;
 
 /**
- * r" Ray marching through a volume.
+ * Ray marching through a volume.
  */
 export class Volume {
     __destroy_into_raw() {
@@ -2386,17 +2621,15 @@ export class Volume {
      * `[x, y, width, height]` (pixels from the top left).
      * @param {Viewer} viewer
      * @param {Uint32Array | null} [viewport]
-     * @returns {number}
      */
     addTo(viewer, viewport) {
         _assertClass(viewer, Viewer);
         var ptr0 = isLikeNone(viewport) ? 0 : passArray32ToWasm0(viewport, wasm.__wbindgen_malloc);
         var len0 = WASM_VECTOR_LEN;
         const ret = wasm.jsvolume_addTo(this.__wbg_ptr, viewer.__wbg_ptr, ptr0, len0);
-        if (ret[2]) {
-            throw takeFromExternrefTable0(ret[1]);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
         }
-        return ret[0] >>> 0;
     }
     /**
      * Returns [loaded, visible] tile counts.
@@ -2453,6 +2686,17 @@ export class Volume {
     pendingCount() {
         const ret = wasm.jsvolume_pendingCount(this.__wbg_ptr);
         return ret >>> 0;
+    }
+    /**
+     * Remove this from the scene, and from all of its viewports, and return whether
+     * it was there. It keeps the tiles it has, and can be added again.
+     * @param {Viewer} viewer
+     * @returns {boolean}
+     */
+    removeFrom(viewer) {
+        _assertClass(viewer, Viewer);
+        const ret = wasm.jsvolume_removeFrom(this.__wbg_ptr, viewer.__wbg_ptr);
+        return ret !== 0;
     }
     /**
      * How it's combined with what's behind it. `Additive` doesn't depend on the
@@ -2679,6 +2923,20 @@ export class Volume {
         }
     }
     /**
+     * Also ask for the tiles of the next `lookahead` timepoints, of `t_count` in
+     * all, once those of the one that's shown are there. None by default.
+     * `wantedKeys()` has them last, with how many timepoints ahead they are as the
+     * priority.
+     * @param {number} lookahead
+     * @param {number} t_count
+     */
+    setPrefetch(lookahead, t_count) {
+        const ret = wasm.jsvolume_setPrefetch(this.__wbg_ptr, lookahead, t_count);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
      * @param {number} step
      */
@@ -2755,6 +3013,11 @@ function __wbg_get_imports() {
         },
         __wbg___wbindgen_is_null_2042690d351e14f0: function(arg0) {
             const ret = arg0 === null;
+            return ret;
+        },
+        __wbg___wbindgen_is_object_b4593df85baada48: function(arg0) {
+            const val = arg0;
+            const ret = typeof(val) === 'object' && val !== null;
             return ret;
         },
         __wbg___wbindgen_is_undefined_35bb9f4c7fd651d5: function(arg0) {
@@ -2836,6 +3099,10 @@ function __wbg_get_imports() {
             const ret = arg0.createView(arg1);
             return ret;
         }, arguments); },
+        __wbg_custom_new: function(arg0) {
+            const ret = Custom.__wrap(arg0);
+            return ret;
+        },
         __wbg_document_3540635616a18455: function(arg0) {
             const ret = arg0.document;
             return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
@@ -2942,6 +3209,26 @@ function __wbg_get_imports() {
             let result;
             try {
                 result = arg0 instanceof GPUCanvasContext;
+            } catch (_) {
+                result = false;
+            }
+            const ret = result;
+            return ret;
+        },
+        __wbg_instanceof_GpuOutOfMemoryError_7b1554dded417c4f: function(arg0) {
+            let result;
+            try {
+                result = arg0 instanceof GPUOutOfMemoryError;
+            } catch (_) {
+                result = false;
+            }
+            const ret = result;
+            return ret;
+        },
+        __wbg_instanceof_GpuValidationError_124458c5a6bb3b58: function(arg0) {
+            let result;
+            try {
+                result = arg0 instanceof GPUValidationError;
             } catch (_) {
                 result = false;
             }
@@ -3120,6 +3407,13 @@ function __wbg_get_imports() {
             const ret = arg0.maxVertexBuffers;
             return ret;
         },
+        __wbg_message_bd5755a324c3b999: function(arg0, arg1) {
+            const ret = arg1.message;
+            const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len1 = WASM_VECTOR_LEN;
+            getDataViewMemory0().setInt32(arg0 + 4 * 1, len1, true);
+            getDataViewMemory0().setInt32(arg0 + 4 * 0, ptr1, true);
+        },
         __wbg_minStorageBufferOffsetAlignment_58fcc139ce14bbb9: function(arg0) {
             const ret = arg0.minStorageBufferOffsetAlignment;
             return ret;
@@ -3186,8 +3480,15 @@ function __wbg_get_imports() {
             const ret = arg0.performance;
             return ret;
         },
+        __wbg_popErrorScope_20ec53d3d70b2173: function(arg0) {
+            const ret = arg0.popErrorScope();
+            return ret;
+        },
         __wbg_prototypesetcall_5f9bdc8d75e07276: function(arg0, arg1, arg2) {
             Uint8Array.prototype.set.call(getArrayU8FromWasm0(arg0, arg1), arg2);
+        },
+        __wbg_pushErrorScope_d3e17b69be8837df: function(arg0, arg1) {
+            arg0.pushErrorScope(__wbindgen_enum_GpuErrorFilter[arg1]);
         },
         __wbg_push_b77c476b01548d0a: function(arg0, arg1) {
             const ret = arg0.push(arg1);
@@ -3737,6 +4038,13 @@ function __wbg_get_imports() {
         __wbg_set_z_b6182f4c230116a7: function(arg0, arg1) {
             arg0.z = arg1 >>> 0;
         },
+        __wbg_slice_82cd168f40b6b26b: function(arg0, arg1) {
+            const ret = arg1.slice();
+            const ptr1 = passArrayJsValueToWasm0(ret, wasm.__wbindgen_malloc);
+            const len1 = WASM_VECTOR_LEN;
+            getDataViewMemory0().setInt32(arg0 + 4 * 1, len1, true);
+            getDataViewMemory0().setInt32(arg0 + 4 * 0, ptr1, true);
+        },
         __wbg_stack_3b0d974bbf31e44f: function(arg0, arg1) {
             const ret = arg1.stack;
             const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
@@ -3789,7 +4097,7 @@ function __wbg_get_imports() {
             arg0.writeTexture(arg1, arg2, arg3, arg4);
         }, arguments); },
         __wbindgen_cast_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 159, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 180, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue__core_37adf5fa73ae8b92___result__Result_____wasm_bindgen_a0c3c95190c59f21___JsError___true_);
             return ret;
         },
@@ -3857,6 +4165,9 @@ const __wbindgen_enum_GpuCompareFunction = ["never", "less", "equal", "less-equa
 const __wbindgen_enum_GpuCullMode = ["none", "front", "back"];
 
 
+const __wbindgen_enum_GpuErrorFilter = ["validation", "out-of-memory", "internal"];
+
+
 const __wbindgen_enum_GpuFilterMode = ["nearest", "linear"];
 
 
@@ -3909,6 +4220,9 @@ const __wbindgen_enum_GpuVertexFormat = ["uint8", "uint8x2", "uint8x4", "sint8",
 
 
 const __wbindgen_enum_GpuVertexStepMode = ["vertex", "instance"];
+const CustomFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_custom_free(ptr, 1));
 const ImageFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_image_free(ptr, 1));
@@ -3939,6 +4253,9 @@ const SegmentsFinalization = (typeof FinalizationRegistry === 'undefined')
 const SpritesFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_sprites_free(ptr, 1));
+const VertexBufferLayoutFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_vertexbufferlayout_free(ptr, 1));
 const ViewerFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_viewer_free(ptr, 1));

@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-0976201f.js";
+            window.path_to_searchindex_js = "searchindex-1668f82e.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -245,13 +245,13 @@
 <tr><td><code>Labels</code></td><td>Slice of a label image, with a color for each ID; the same as <code>Image</code> otherwise</td></tr>
 <tr><td><code>Volume</code></td><td>Ray marching through a volume; same streaming back-end as <code>Image</code></td></tr>
 <tr><td><code>LabelVolume</code></td><td>The surfaces of a label image in 3D, with a color for each ID</td></tr>
-<tr><td><code>Custom</code></td><td>User-supplied WGSL shader; Bovista provides the camera bind group and depth buffer. In Rust and Python</td></tr>
+<tr><td><code>Custom</code></td><td>User-supplied WGSL shader; Bovista provides the camera bind group and depth buffer</td></tr>
 </tbody>
 </table>
 </div>
 <p>What a <code>Volume</code> looks like is a <code>VolumeRendering</code>: <code>Translucent</code>, <code>Mip</code>, <code>Minip</code>, <code>Average</code> or <code>Iso</code>. Each has only the settings that apply to it, and <code>Volume::set_rendering</code> switches between them without loading tiles again. The camera can be inside a volume. <code>Image</code>, <code>Labels</code> and the volume visuals share the virtual texture system; see <a href="./virtual-textures.html">Virtual Textures</a>.</p>
 <h2 id="adding-a-new-visual-type"><a class="header" href="#adding-a-new-visual-type">Adding a New Visual Type</a></h2>
-<p>For a single shader, <code>Custom</code> may be enough, from Rust or Python. Otherwise, implement the <code>Visual</code> trait in Rust, with a <code>Base</code> in your struct. Implement <code>Styled</code> too, with a <code>Style</code>, if it has a transform, opacity or blend mode. A scene takes shared visuals: <code>scene.add(share(visual))</code>, with <code>share</code> from <code>bovista::scene</code>. A <code>Renderer</code> has the device, surface format and camera bind group layout to make its pipeline with. <code>bovista-core/src/visuals/primitives.rs</code>, which <code>Points</code>, <code>Lines</code> and <code>Custom</code> share, is the simplest example; <code>bovista-core/src/visuals/image.rs</code> shows per-frame GPU updates. All visuals share the camera bind group (<code>@group(0)</code>), which <code>Renderer</code> sets once per frame before iterating the scene.</p>
+<p>For a single shader, <code>Custom</code> may be enough. Otherwise, implement the <code>Visual</code> trait in Rust, with a <code>Base</code> in your struct. Implement <code>Styled</code> too, with a <code>Style</code>, if it has a transform, opacity or blend mode. A scene takes shared visuals: <code>scene.add(share(visual))</code>, with <code>share</code> from <code>bovista::scene</code>. A <code>Renderer</code> has the device, surface format and camera bind group layout to make its pipeline with. <code>bovista-core/src/visuals/primitives.rs</code>, which <code>Points</code>, <code>Lines</code> and <code>Custom</code> share, is the simplest example; <code>bovista-core/src/visuals/image.rs</code> shows per-frame GPU updates. All visuals share the camera bind group (<code>@group(0)</code>), which <code>Renderer</code> sets once per frame before iterating the scene.</p>
 
                     </main>
 

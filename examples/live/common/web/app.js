@@ -129,7 +129,7 @@ export class App {
     #createVisuals() {
         // Free what's there first: there may not be memory for both.
         this.#loader?.stop();
-        this.viewer.clearScene();
+        this.viewer.clearVisuals();
         this.visuals.forEach(visual => visual.free());
         this.visuals = [];
 
