@@ -15,7 +15,7 @@ napari_bovista.install()
 viewer = napari.Viewer()
 ```
 
-It works with napari 0.10.0 and later. napari has no setting for this yet, so `install()` replaces its canvas while it runs, without changing any files. Once napari has one, this will use it.
+It works with napari 0.10.0 and later. napari has no setting for this yet, so `install()` replaces its canvas while it runs, without changing any files. `uninstall()` puts vispy back, for viewers made after it. Once napari has one, this will use it.
 
 ## What it supports
 
@@ -53,6 +53,9 @@ It looks the same over a black background. Over anything else, dark parts are se
 - Those two and `average` show what's inside the volume at its depth, if the layer's blending is `translucent`. So does a `mip` or `attenuated_mip` with a see-through colormap. Images start out as `translucent_no_depth`, which draws layers strictly in order.
 - Only the depth of the nearest object counts. What's seen through a see-through one isn't covered by the volume between the two.
 - Attenuated MIP is approximate.
+- Plane depiction shows a single slice, whatever the plane's thickness.
+- Labels have one rendering in 3D.
+- Each image or labels layer uses up to 1 GiB of GPU memory. What needs more is drawn at a coarser level.
 - The handles of selected shapes are square, and the coordinate grid only has lines at the labels.
 - `viewer.screenshot(canvas_only=False)` leaves the canvas blank on macOS and Windows, unless `NAPARI_BOVISTA_PRESENT=bitmap` is set.
 
@@ -65,11 +68,12 @@ it's missing for the current view, and the layer's adapter supplies them:
 
 - **Single-scale layers**: napari loads the slice as always (also
   asynchronously), and the adapter cuts it into chunks.
-- **Multiscale layers**: chunks are read one at a time through napari's own
-  slicing code, in worker threads. Each part of the view gets the level it
+- **Multiscale layers**: chunks are read through napari's own slicing code, in
+  up to 8 worker threads. Each part of the view gets the level it
   needs, in 2D and 3D, with coarser data showing until finer data arrives.
   Recently viewed slices stay on the GPU. If what's stored are larger pieces than
-  bovista's chunks, each is read once for all the chunks in it.
+  bovista's chunks, each is read once for all the chunks in it. A chunk that
+  fails to load gives a warning, and is tried again once you come back to its slice.
 
 | Module | |
 | --- | --- |
@@ -77,9 +81,11 @@ it's missing for the current view, and the layer's adapter supplies them:
 | `layers/` | Adapters from layer models to bovista visuals |
 | `overlays/` | Adapters from overlay models to bovista visuals |
 | `visuals.py`, `text.py` | Lines, markers, triangles and text for both kinds of adapters |
-| `canvas.py` | What napari's Qt code expects from a canvas |
+| `colormaps.py` | `see_through()` |
+| `canvas.py`, `viewbox.py` | What napari's Qt code expects from a canvas, and the parts of it in grid mode |
 | `widget.py` | The Qt widget and the `bovista.Viewer` in it |
-| `camera.py`, `events.py` | Camera and input, shared with napari-pygfx |
+| `camera.py`, `events.py` | Camera and input, much the same as in napari-pygfx |
+| `_install.py` | Puts all this in the place of napari's canvas |
 | `web/` | The same canvas in a web page |
 
 Text and overlays that stay in place on the canvas are painted by Qt and shown

@@ -96,13 +96,14 @@ impl ColormapLut {
     pub fn layout(&self) -> &wgpu::BindGroupLayout { &self.layout }
     pub fn bind_group(&self) -> &wgpu::BindGroup { &self.bind_group }
 
-    /// Set a 256-entry RGBA8 ramp; any other length restores the default.
-    pub fn set_ramp(&mut self, rgba: &[u8]) {
-        self.pending = Some(if rgba.len() == RAMP_BYTES {
-            rgba.to_vec()
-        } else {
-            self.default_ramp.clone()
+    /// Set a 256-entry RGBA8 ramp, or restore the default if it's empty.
+    pub fn set_ramp(&mut self, rgba: &[u8]) -> Result<(), String> {
+        self.pending = Some(match rgba.len() {
+            0 => self.default_ramp.clone(),
+            RAMP_BYTES => rgba.to_vec(),
+            other => return Err(format!("a colormap has 256 colors of 4 bytes each, not {other} bytes")),
         });
+        Ok(())
     }
 
     /// Set an RGBA8 table of any length, padded with transparent entries.

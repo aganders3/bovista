@@ -46,6 +46,6 @@ class BovistaShapesLayer(BovistaTextLayer):
         if vertices is not None and len(vertices) > 0:
             visuals += self._visuals.handles(
                 gpu, 'handles', pad_xyz(vertices), layer._vertex_size, face_color, self._pixel_ratio,
-                edge=edge_color, edge_width=thickness, symbol='square', world_per_pixel=layer.scale_factor,
+                edge=edge_color, edge_width=thickness, symbol='square', world_per_pixel=self._world_per_pixel(),
             )
         return visuals

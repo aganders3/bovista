@@ -123,8 +123,7 @@ impl RayMode {
 
     /// What to do with depth. The other modes could stop at what's in front of them
     /// too, but they paint opaque pixels: all that's in the volume would get lost
-    /// behind the slightest noise.
-    /// Unless the colormap's alpha counts.
+    /// behind the slightest noise. Unless the colormap's alpha counts.
     fn depth_use(self, blend_mode: BlendMode, see_through: bool) -> DepthUse {
         match blend_mode {
             BlendMode::Normal
@@ -233,12 +232,12 @@ struct VolumeCore {
 }
 
 impl VolumeCore {
-    fn new(renderer: &Renderer, lod_levels: Vec<LodLevelConfig>, atlas: AtlasOptions, mode: RayMode) -> Self {
+    fn new(renderer: &Renderer, lod_levels: Vec<LodLevelConfig>, atlas: AtlasOptions, mode: RayMode) -> Result<Self, String> {
         let device = renderer.device();
         let is_labels = mode == RayMode::Labels;
         // Grayscale with proportional alpha
         let gray = (0..=255u8).flat_map(|v| [v, v, v, v]).collect();
-        let tiled = TiledState::new(device, lod_levels, atlas, is_labels, true, gray);
+        let tiled = TiledState::new(device, lod_levels, atlas, is_labels, true, gray)?;
         let filterable = tiled.vt.atlas_format != wgpu::TextureFormat::R32Float
             || device.features().contains(wgpu::Features::FLOAT32_FILTERABLE);
 
@@ -341,7 +340,7 @@ impl VolumeCore {
             ],
             push_constant_ranges: &[],
         });
-        Self {
+        Ok(Self {
             base: Base::new(if is_labels { "LabelVolume" } else { "Volume" }),
             style: Style::default(),
             tiled,
@@ -362,7 +361,7 @@ impl VolumeCore {
             depth_use: DepthUse::InOrder,
             relative_step_size: 1.0,
             filterable,
-        }
+        })
     }
 
     /// Choose the pipeline, and build it if it doesn't exist yet.
@@ -449,7 +448,7 @@ impl Visual for VolumeCore {
         let (depth, height, width) = vt.levels[0].volume_size;
         let mut vol_uniforms = VolumeUniforms {
             vol_min: vol_aabb.min.into(),
-            relative_step_size: self.relative_step_size,
+            relative_step_size: self.relative_step_size.max(0.05),
             vol_max: vol_aabb.max.into(),
             density_scale: 0.0,
             camera_pos: camera_info.position.into(),
@@ -497,7 +496,7 @@ impl Visual for VolumeCore {
         let index_buffer =
             if self.mirrored { &self.mirrored_index_buffer } else { &self.index_buffer };
         render_pass.set_pipeline(pipeline);
-        // @group(0) is the renderer's camera bind group, bound by Scene::render.
+        // @group(0) is the renderer's camera bind group, bound by the renderer.
         render_pass.set_bind_group(1, &self.vt_bind_group, &[]);
         render_pass.set_bind_group(2, self.tiled.colormap.bind_group(), &[]);
         render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
@@ -525,9 +524,10 @@ pub struct Volume {
 }
 
 impl Volume {
-    /// `lod_levels` go from high to low resolution.
-    pub fn new(renderer: &Renderer, lod_levels: Vec<LodLevelConfig>, atlas: AtlasOptions) -> Self {
-        Self { core: VolumeCore::new(renderer, lod_levels, atlas, RayMode::Image(VolumeRendering::default())) }
+    /// `lod_levels` go from high to low resolution. It's an error if any has a size of 0, or
+    /// chunks that are too large for the device.
+    pub fn new(renderer: &Renderer, lod_levels: Vec<LodLevelConfig>, atlas: AtlasOptions) -> Result<Self, String> {
+        Ok(Self { core: VolumeCore::new(renderer, lod_levels, atlas, RayMode::Image(VolumeRendering::default()))? })
     }
 
     /// Tiles stay loaded. The settings of the rendering it had before are gone.
@@ -535,7 +535,8 @@ impl Volume {
         self.core.mode = RayMode::Image(rendering);
     }
 
-    /// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD).
+    /// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD), at least 0.05. Smaller ones
+    /// would take the GPU so long that it gets reset.
     pub fn set_relative_step_size(&mut self, step: f32) {
         self.core.relative_step_size = step;
     }
@@ -551,9 +552,10 @@ pub struct LabelVolume {
 }
 
 impl LabelVolume {
-    /// `lod_levels` go from high to low resolution.
-    pub fn new(renderer: &Renderer, lod_levels: Vec<LodLevelConfig>, atlas: AtlasOptions) -> Self {
-        Self { core: VolumeCore::new(renderer, lod_levels, atlas, RayMode::Labels) }
+    /// `lod_levels` go from high to low resolution. It's an error if any has a size of 0, or
+    /// chunks that are too large for the device.
+    pub fn new(renderer: &Renderer, lod_levels: Vec<LodLevelConfig>, atlas: AtlasOptions) -> Result<Self, String> {
+        Ok(Self { core: VolumeCore::new(renderer, lod_levels, atlas, RayMode::Labels)? })
     }
 
     /// See [`Volume::set_relative_step_size`].

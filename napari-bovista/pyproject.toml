@@ -19,9 +19,6 @@ classifiers = [
 dependencies = [
     "av>=14",
     "bovista>=0.1.0a1",
-    "cryptography>=42",
-    # later ones have no wheels for Intel Macs, and building one needs Rust and OpenSSL
-    "cryptography<49; sys_platform == 'darwin' and platform_machine == 'x86_64'",
     "ipython>=8",
     "napari>=0.10",
     "numpy",

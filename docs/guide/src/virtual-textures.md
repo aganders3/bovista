@@ -10,8 +10,8 @@ This back-end (`bovista-core/src/visuals/virtual_texture.rs`) is shared by `Imag
 
 The full volume is logically a grid of uniform tiles at each LOD, but only resident tiles live on the GPU. Two textures implement the indirection:
 
-- **Atlas** (`AtlasAllocator` + 3D `wgpu::Texture`) — a fixed-size 3D texture holding all resident tiles in a uniform grid of slots, sized at creation from `max_tiles` and the finest LOD's tile size. When it fills, the least-recently-used slot is evicted.
-- **Page table** (`PageTable` + 2D-array `wgpu::Texture`; `bovista-core/src/visuals/page_table.rs`) — an integer texture with one layer per LOD, and a texel for each tile. That says whether the tile is resident, in which atlas slot, for which timepoint, and what its lowest and highest values are. The shader reads it at runtime to locate a tile, or to learn that it's absent and fall back to a coarser LOD. Ray marching also skips tiles whose values are all outside the contrast limits, where that can't change the picture.
+- **Atlas** (`AtlasAllocator` + 3D `wgpu::Texture`) — a fixed-size 3D texture holding all resident tiles in a uniform grid of slots, sized at creation from `max_tiles` and the largest tile size of any level. When it fills, the least-recently-used slot is evicted.
+- **Page table** (`PageTable` + 2D-array `wgpu::Texture`; `bovista-core/src/visuals/page_table.rs`) — an integer texture with one layer per LOD, and a texel of four 32-bit numbers for each tile. That says whether the tile is resident, in which atlas slot, for which timepoint, and what its lowest and highest values are. The shader reads it at runtime to locate a tile, or to learn that it's absent and fall back to a coarser LOD. Ray marching also skips tiles whose values are all outside the contrast limits, where that can't change the picture.
 
 ```
 Virtual address:  (lod, z_tile, y_tile, x_tile)
@@ -21,7 +21,7 @@ Virtual address:  (lod, z_tile, y_tile, x_tile)
 Atlas slot index → 3D atlas sample
 ```
 
-Because the indirection is resolved in the shader, both `Image` and the volume visuals issue a **single draw call per frame** regardless of resident tile count — no per-tile state changes.
+Because the indirection is resolved in the shader, both `Image` and the volume visuals need a **single draw call** regardless of resident tile count — no per-tile state changes. A volume takes a second one if there are both visuals inside it and see-through ones that write depth.
 
 ## Per-Frame Streaming Loop
 
@@ -29,14 +29,16 @@ This happens in every frame, in `VirtualTextureData`:
 
 1. **LOD selection** — the size of a voxel on screen selects the ideal LOD (biased by `lod_bias`): one for a whole slice, and one for each part of a volume.
 2. **Tile visibility** — finds which tiles of those LODs are in view, and on the slice plane for slices. The coarsest tiles in view are always included, as a fallback. If all of them don't fit in the atlas, coarser LODs are used.
-3. **Upload arrived tiles** — moves tiles from `PendingChunks`, where they're pushed, into atlas slots, and updates the page table. That's 16 per frame, unless you change it.
-4. **Publish wanted tiles** — lists the key `(lod, t, z, y, x)` of each tile that's missing, with a priority (lower = more urgent).
+3. **Upload arrived tiles** — moves tiles from `PendingChunks`, where they're pushed, into atlas slots, and updates the page table. That's 16 per frame, unless you change it. Tiles in another format, or larger than their level's tile size, are left out with a warning in the log, and not asked for again.
+4. **Publish wanted tiles** — lists the key `(lod, t, z, y, x)` of each tile that's missing, with a priority (lower = more urgent). There are at most 512 at a time, counting those that wait for step 3.
 
 Loading is **pull-based**: the engine only publishes what it wants; the app polls that set and pushes tiles back, with no engine callback on the hot path and implicit cancellation (a tile that leaves the view simply drops out of the set). The poll-loop API — `wanted_keys()` / `wantedKeys()` and `set_chunk_data_u16()` / `setChunkDataU16()` — is covered in the [Python API](./12-python.md#tile-loading) and [JavaScript API](./13-wasm.md#tile-loading).
 
 ## LOD Selection and Fallback
 
 A volume is described as an array of `LevelMetadata` (one per resolution level, level 0 finest; see the API pages for the constructor). Bovista picks the finest level whose voxels are at least a pixel large on screen, or the coarsest if none are.
+
+Levels needn't differ by a factor of two, and each can have its own tile size. Slots in the atlas have the size of the largest, so similar ones waste the least memory.
 
 When a tile is absent at the ideal LOD, the shader looks for the nearest coarser one that's there:
 
@@ -49,7 +51,7 @@ for (var lod = ideal_lod; lod <= max_lod; lod++) {
 // then the same for finer levels
 ```
 
-Coarse tiles fill in immediately while finer ones stream, giving smooth progressive refinement.
+Coarse tiles fill in immediately while finer ones stream, giving smooth progressive refinement. The same happens with a new timepoint: tiles of the last one aren't shown anymore, and until any of the new one are there, nothing is.
 
 ## Memory Budget
 
@@ -98,9 +100,9 @@ Tiles stream on demand, so the atlas doesn't limit the size of a dataset. These 
 | Limit | Value | Source |
 |-------|-------|--------|
 | Voxels per axis | 2³² ≈ 4.3 billion | `volume_size` is `u32` per axis |
-| Tiles in the finest LOD | `max_texture_dimension_2d²`: 8192² ≈ 67 million in Python, and up to 16384² in browsers, depending on the GPU | they share a layer of the page table; with more, making the visual fails |
-| Resident tiles | 4 atlases × 65,536 = 262,144 | a page-table texel has 16 bits for the slot and 2 for the atlas. The size of a 3D texture usually limits it sooner |
-| Timepoints (4D) | 8,192 | 13-bit `t` field in the page-table texel |
+| Tiles in a LOD | `max_texture_dimension_2d²`: 8192² ≈ 67 million in Python, and up to 16384² in browsers, depending on the GPU | they share a layer of the page table; with more, making the visual is an error |
+| Resident tiles | 4 atlases × 65,536 = 262,144 | a page-table texel has 8, 8 and 16 bits for the slot's position, and 2 for the atlas. The size of a 3D texture usually limits it sooner |
+| Timepoints (4D) | 2²⁹ ≈ 537 million | 29-bit `t` field in the page-table texel |
 | LOD levels | 16 | `VT_MAX_LODS` |
 
 In practice, the memory of the page table comes first. It takes 16 bytes for each tile of the finest level, times the number of levels. With 64³ tiles and 8 levels, that is:

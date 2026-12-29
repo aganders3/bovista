@@ -9,7 +9,6 @@ export interface Renderer {
 export async function startRenderer(
   kind: Render, canvas: HTMLCanvasElement, fail: (error: unknown) => void,
 ): Promise<Renderer> {
-  // @ts-ignore: plain JavaScript
   const { start } = kind === 'server' ? await import('./video.js') : await import('./browser.js');
   return start(canvas, fail);
 }

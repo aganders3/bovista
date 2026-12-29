@@ -56,7 +56,7 @@ impl TiledState {
         is_labels: bool,
         is_volume: bool,
         ramp: Vec<u8>,
-    ) -> Self {
+    ) -> Result<Self, String> {
         use wgpu::TextureFormat::{R16Float, R32Float, R8Unorm};
         let format = match atlas.format {
             // IDs are read as they are, not scaled like the integer formats do.
@@ -69,8 +69,8 @@ impl TiledState {
             VirtualTextureData::for_volume(device, lod_levels, atlas.max_tiles, atlas.count, format, !is_labels)
         } else {
             VirtualTextureData::new(device, lod_levels, atlas.max_tiles, atlas.count, format)
-        };
-        Self {
+        }?;
+        Ok(Self {
             colormap: ColormapLut::new(device, "Colormap", if is_labels { categorical_colormap() } else { ramp }),
             contrast_limits: (0.0, 1.0),
             color_mode: match vt.holds_colors() {
@@ -83,7 +83,7 @@ impl TiledState {
             interpolate: false,
             frame_number: 0,
             vt,
-        }
+        })
     }
 
     pub(crate) fn uniforms(&self, style: &Style) -> VTUniforms {
@@ -178,9 +178,10 @@ pub trait Tiled: Styled {
 
     /// Set a colormap LUT from 256 RGBA entries (1024 bytes, values in 0..=255).
     /// Pass an empty slice to reset to the default: grayscale, or many colors for labels.
+    /// Any other length is an error.
     /// The upload is deferred to the next `prepare()` call.
-    fn set_colormap(&mut self, rgba: &[u8]) {
-        self.tiled_mut().colormap.set_ramp(rgba);
+    fn set_colormap(&mut self, rgba: &[u8]) -> Result<(), String> {
+        self.tiled_mut().colormap.set_ramp(rgba)
     }
 
     /// Whether colormap entries are display (sRGB) values to output unchanged,
@@ -206,7 +207,8 @@ pub trait Tiled: Styled {
         self.tiled_mut().vt.max_tiles_per_frame = tiles.max(1);
     }
 
-    /// Show timepoint `t`: the page table flips once the visible tiles for it have arrived.
+    /// Show timepoint `t`: coarser tiles stand in for those that
+    /// haven't arrived yet, and what was there before is gone at once.
     fn set_desired_timepoint(&mut self, t: u32) {
         self.tiled_mut().vt.set_desired_timepoint(t);
     }

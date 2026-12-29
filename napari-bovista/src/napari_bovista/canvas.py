@@ -531,9 +531,9 @@ class BovistaCanvas:
             viewer.cursor.events,
             viewer.canvas.events,
             viewer.canvas.grid.events,
-            viewer.canvas.overlay_tiling.events,
         ):
             disconnect_events(group, self)
+        viewer.canvas.overlay_tiling.events.disconnect(self)
         viewer.canvas.overlays._zoom_box.events.zoom_area.disconnect(self._on_boxzoom)
 
 

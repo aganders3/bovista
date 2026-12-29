@@ -1,9 +1,9 @@
 //! Camera system for 3D navigation and projection.
 //!
-//! Provides a perspective camera with intuitive controls for visualizing 3D data:
+//! Provides a perspective or orthographic camera with intuitive controls for visualizing 3D data:
 //! - Orbit: rotate around a target point
-//! - Zoom: move closer/farther from target
-//! - Pan: translate the view target
+//! - Zoom: move closer/farther from target, or change the height of an orthographic view
+//! - Pan: move the camera and its target sideways
 //! - Frustum culling: test visibility of objects
 
 use glam::{Mat4, Vec3, Vec4};
@@ -50,11 +50,16 @@ pub struct Camera {
     pub position: Vec3,
     pub target: Vec3,
     pub up: Vec3,
+    /// Vertical field of view in radians, for perspective.
     pub fov_y: f32,
+    /// Width over height of the canvas.
     pub aspect_ratio: f32,
+    /// Distance from which on things are visible.
     pub near: f32,
+    /// Distance up to which things are visible.
     pub far: f32,
     pub projection_mode: ProjectionMode,
+    /// Height of what's in view, in world units, for an orthographic projection.
     pub ortho_height: f32,
     /// Flip the image left-right. Needed to show data whose axes form a
     /// left-handed frame on screen, which no rotation can reproduce.
@@ -150,7 +155,7 @@ impl Camera {
         self.aspect_ratio = aspect_ratio;
     }
 
-    /// Orbit the camera around the target
+    /// Orbit the camera around the target, by angles in radians. +Y stays up.
     pub fn orbit(&mut self, delta_x: f32, delta_y: f32) {
         let radius = (self.position - self.target).length();
 
@@ -171,7 +176,7 @@ impl Camera {
         self.position = self.target + Vec3::new(x, y, z);
     }
 
-    /// Pan the camera (move both position and target in the view plane)
+    /// Pan the camera (move both position and target in the view plane), by world units
     pub fn pan(&mut self, delta_x: f32, delta_y: f32) {
         // Get camera's right and up vectors
         let forward = (self.target - self.position).normalize();
@@ -187,27 +192,15 @@ impl Camera {
 
     /// Zoom by moving camera closer/farther from target (perspective)
     /// or adjusting ortho height (orthographic)
-    /// Uses exponential scaling for smooth, consistent zoom at all distances
+    /// Uses exponential scaling for smooth, consistent zoom at all distances: 0.1% per unit
+    /// of `delta`. Positive zooms out.
     pub fn zoom(&mut self, delta: f32) {
+        let scale = 1.001_f32.powf(delta);
         match self.projection_mode {
             ProjectionMode::Perspective => {
-                let direction = (self.position - self.target).normalize();
-                let distance = (self.position - self.target).length();
-
-                // Exponential zoom: each delta unit multiplies distance by a factor
-                // Very small factor for smooth, fine control
-                let zoom_sensitivity = 0.001_f32; // 0.1% change per unit
-                let scale = (1.0_f32 + zoom_sensitivity).powf(delta);
-                let new_distance = (distance * scale).max(distance * 1e-4);
-
-                self.position = self.target + direction * new_distance;
+                self.position = self.target + (self.position - self.target) * scale.max(1e-4);
             }
-            ProjectionMode::Orthographic => {
-                // For orthographic, zoom by adjusting the view height
-                let zoom_sensitivity = 0.001_f32; // 0.1% change per unit
-                let scale = (1.0_f32 + zoom_sensitivity).powf(delta);
-                self.ortho_height = (self.ortho_height * scale).max(0.001);
-            }
+            ProjectionMode::Orthographic => self.set_ortho_height(self.ortho_height * scale),
         }
     }
 

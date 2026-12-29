@@ -99,21 +99,22 @@ impl CliArgs {
         )
     }
 
-    /// Budget in-flight worker threads against the CPU count, leaving room for
-    /// the render + rayon pools. Mirrors remote_volume_renderer's heuristic.
+    /// `--max-inflight`, or what suits this machine.
     pub fn resolved_max_inflight(&self) -> usize {
-        if let Some(n) = self.max_inflight {
-            return n;
-        }
-        let rayon_threads: usize = std::env::var("RAYON_NUM_THREADS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(8);
-        let cpus = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(8);
-        cpus.saturating_sub(2).saturating_sub(rayon_threads).max(8)
+        self.max_inflight.unwrap_or_else(default_max_inflight)
     }
+}
+
+/// How many threads zarrs may decode with (`RAYON_NUM_THREADS`). By default it's one per
+/// core, which thrashes on machines with many.
+pub fn rayon_threads() -> usize {
+    std::env::var("RAYON_NUM_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(8)
+}
+
+/// How many tiles to read at once, leaving cores for rendering and decoding.
+pub fn default_max_inflight() -> usize {
+    let cpus = std::thread::available_parallelism().map_or(8, |n| n.get());
+    cpus.saturating_sub(2).saturating_sub(rayon_threads()).max(8)
 }
 
 pub fn check_unknown_flags(args: &[String], known: &[&str]) {

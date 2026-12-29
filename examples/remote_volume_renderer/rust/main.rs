@@ -1,33 +1,34 @@
-//! Orbiting OME-Zarr stream — renders a volume with an orbiting camera, encodes
-//! the frames as fragmented MP4 via ffmpeg, and serves the live stream over
-//! plain HTTP. Connect via:
+//! Orbiting OME-Zarr stream: renders a volume with an orbiting camera, encodes
+//! the frames as fragmented MP4 with ffmpeg, and serves them over plain HTTP.
 //!
-//!   `http://localhost:<port>/`  in a browser (`<video>` plays fMP4 natively)
-//!   or in QuickTime ("File → Open Location..."), or `mpv http://...`.
+//!   `http://localhost:<port>/`        a page with the video and sliders
+//!   `http://localhost:<port>/stream`  only the video, such as for `mpv`
 //!
-//! With no `--zarr` flag, a synthetic 128³ notched cube is rendered. Pass
-//! `--zarr <path-or-url>` to load any OME-Zarr v0.4 (zarr v2) or v0.5 (zarr v3)
-//! multiscale pyramid. Filesystem paths (e.g. NFS mounts) and http(s):// URLs
-//! are both supported.
+//! One client can watch at a time. The page needs a browser with WebCodecs.
 //!
 //! Usage:
-//!   cargo run --release --example remote_volume_renderer
 //!   cargo run --release --example remote_volume_renderer -- --zarr /nfs/.../foo.ome.zarr
 //!   cargo run --release --example remote_volume_renderer -- --zarr https://… --port 9090
 //!
 //! Flags:
-//!   --zarr PATH-OR-URL   OME-Zarr root; omit for synthetic cube
+//!   --zarr PATH-OR-URL   OME-Zarr v0.4 or v0.5 (required)
 //!   --width N            (default 1024)
 //!   --height N           (default 768)
 //!   --fps N              (default 30)
 //!   --port N             (default 8080)
 //!   --backend NAME       auto | vulkan | gl | metal  (default auto)
-//!   --cache-tiles N      atlas slot count (default 1 synthetic, 4096 zarr)
-//!   --prefetch N         timepoints to prefetch ahead of desired_t (default 16)
-//!   --contrast-min F     contrast window floor (default 0.0)
-//!   --contrast-max F     contrast window ceiling (default 1.0)
-//!   --density-mult F     multiplier on the auto-density heuristic (default 1.0)
-//!   --lod-bias F         shader LOD bias (+ = finer, − = coarser; default 0.0)
+//!   --cache-tiles N      atlas slot count
+//!   --atlas-count N      textures to spread the slots over, 1 to 4 (default 1)
+//!   --max-inflight N     tiles to read at once (default: by the number of cores)
+//!   --timepoint N        to start with (default 0)
+//!   --prefetch N         timepoints to load ahead (default 16)
+//!   --mode NAME          direct | mip | minip | average | iso  (default direct)
+//!   --density-mult F     (direct) multiplier on the automatic density (default 1.0)
+//!   --attenuation F      (mip) how much depth darkens (default 0.0)
+//!   --iso-threshold F    (iso) value of the surface (default 0.5)
+//!   --contrast-min F     (default 0.0)
+//!   --contrast-max F     (default 1.0)
+//!   --lod-bias F         + is finer, - is coarser (default 0.0)
 //!
 //! Set BOVISTA_FORCE_LIBX264=1 to skip the NVENC probe and always use libx264.
 
@@ -40,37 +41,21 @@ use std::time::{Duration, Instant};
 
 use bovista::visual::CameraInfo;
 use bovista::prelude::*;
-use bovista::{AtlasOptions, Camera, ProjectionMode, Renderer, Scene, SurfaceColor, Volume, VolumeRendering};
+use bovista::{AtlasOptions, Camera, Renderer, Scene, Volume};
 
-// Shared OME-Zarr loader machinery, lifted out of this file into examples/common/
-// and dedup'd across the native examples. `loader` and `ome_zarr` are mutually
-// referential (ome_zarr::open spawns loader::spawn_workers; loader reads
-// ome_zarr::read_tile), so both are top-level modules reachable as crate::*.
+#[path = "../../common/camera_setup.rs"]
+mod camera_setup;
+#[path = "../../common/cli.rs"]
+mod cli;
 #[path = "../../common/loader.rs"]
 mod loader;
 #[path = "../../common/ome_zarr.rs"]
 mod ome_zarr;
+#[path = "../../common/volume_mode.rs"]
+mod volume_mode;
 
-// ── Mode dispatch ───────────────────────────────────────────────────────────
-//
-// remote_volume_renderer picks one of bovista's volume render modes at startup via
-// `--mode`.
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-enum VolumeMode { Direct, Mip, Minip, Average, Iso }
-
-impl VolumeMode {
-    fn parse(s: &str) -> Option<Self> {
-        match s {
-            "direct"     => Some(Self::Direct),
-            "mip"        => Some(Self::Mip),
-            "minip"      => Some(Self::Minip),
-            "average"    => Some(Self::Average),
-            "iso" | "isosurface" => Some(Self::Iso),
-            _ => None,
-        }
-    }
-}
+use cli::{check_unknown_flags, flag_str_opt};
+use volume_mode::{VolumeMode, VolumeSettings};
 
 fn main() {
     env_logger::init();
@@ -84,25 +69,7 @@ fn main() {
     ];
     check_unknown_flags(&args, KNOWN_FLAGS);
 
-    // ── Thread-budgeting ───────────────────────────────────────────────────
-    // zarrs's chunk reads dispatch through the global rayon pool. By default
-    // rayon takes available_parallelism() threads, which on a 64-core HPC
-    // node is huge and means our spawned in-flight workers all expand into
-    // a shared pool of 64+ threads and start thrashing.
-    //
-    // Cap the rayon pool to a fixed number (default 8, override via env)
-    // and budget MAX_INFLIGHT against what's left: leave 2 cores for the
-    // render thread + writer thread + ffmpeg, give rayon its share, use
-    // the remainder for concurrent NFS reads.
-    let rayon_threads: usize = std::env::var("RAYON_NUM_THREADS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(8);
-    let _ = rayon::ThreadPoolBuilder::new()
-        .num_threads(rayon_threads)
-        .build_global();
-    let cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(8);
-    let auto_inflight = cpus.saturating_sub(2).saturating_sub(rayon_threads).max(8);
+    loader::cap_rayon_pool();
 
     let width: u32 = flag_u32(&args, "--width", 1024);
     let height: u32 = flag_u32(&args, "--height", 768);
@@ -116,7 +83,7 @@ fn main() {
         .and_then(|v| v.parse().ok()).unwrap_or(1);
     let max_inflight: usize = flag_str_opt(&args, "--max-inflight")
         .and_then(|v| v.parse().ok())
-        .unwrap_or(auto_inflight);
+        .unwrap_or_else(cli::default_max_inflight);
     // How many timepoints ahead of `desired_t` to prefetch. Atlas
     // capacity / visible-tile-count tiles per timepoint puts a natural
     // ceiling (e.g. 4096 / 180 ≈ 22 timepoints). Lookahead = 16 fills
@@ -126,16 +93,16 @@ fn main() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(16);
     println!(
-        "[orbit] thread budget: rayon={} max_inflight={} prefetch={} (cpus={})",
-        rayon_threads, max_inflight, prefetch_lookahead, cpus,
+        "[orbit] thread budget: rayon={} max_inflight={} prefetch={}",
+        cli::rayon_threads(), max_inflight, prefetch_lookahead,
     );
 
     let contrast_min: f32 = flag_str_opt(&args, "--contrast-min").and_then(|v| v.parse().ok()).unwrap_or(0.0);
     let contrast_max: f32 = flag_str_opt(&args, "--contrast-max").and_then(|v| v.parse().ok()).unwrap_or(1.0);
     let density_mult: f32 = flag_str_opt(&args, "--density-mult").and_then(|v| v.parse().ok()).unwrap_or(1.0);
     let lod_bias: f32 = flag_str_opt(&args, "--lod-bias").and_then(|v| v.parse().ok()).unwrap_or(0.0);
-    let mode: VolumeMode = flag_str_opt(&args, "--mode")
-        .as_deref().and_then(VolumeMode::parse).unwrap_or(VolumeMode::Direct);
+    let timepoint = flag_u32(&args, "--timepoint", 0);
+    let mode = VolumeMode::from_flag(flag_str_opt(&args, "--mode").as_deref());
     let mip_attenuation: f32 = flag_str_opt(&args, "--attenuation")
         .and_then(|v| v.parse().ok()).unwrap_or(0.0);
     let iso_threshold: f32 = flag_str_opt(&args, "--iso-threshold")
@@ -197,10 +164,8 @@ fn main() {
     let color_view = color_tex.create_view(&wgpu::TextureViewDescriptor::default());
     let depth_view = renderer.create_depth_texture(width, height);
 
-    // Shared view state — the render loop reads each frame, HTTP `/set`
-    // writes from slider events on the served HTML page. Constructed before
-    // the OME-Zarr open so the loader can capture it (the zarr loader reads
-    // view_state.timepoint() per tile request).
+    // Shared view state: the render loop reads it each frame, and the page's
+    // sliders write it with `/set`.
     let view_state = Arc::new(ViewState::new(
         1.0,           // zoom (× world_max for camera radius)
         contrast_min,
@@ -231,18 +196,13 @@ fn main() {
     };
     let cache_capacity = cache_override.unwrap_or(setup.cache_capacity);
     let n_timepoints = setup.n_timepoints;
+    view_state.apply("timepoint", timepoint.min(n_timepoints - 1) as f32);
     let queue_count_at = setup.queue_count_at.clone();
 
     let atlas = AtlasOptions { count: atlas_count, ..AtlasOptions::new(cache_capacity as usize) };
-    let mut volume = Volume::new(&renderer, setup.lods.clone(), atlas);
-    let rendering = move |density_scale: f32| match mode {
-        VolumeMode::Direct => VolumeRendering::Translucent {
-            density_scale, early_exit_alpha: VolumeRendering::DEFAULT_EARLY_EXIT_ALPHA, debug: None,
-        },
-        VolumeMode::Mip => VolumeRendering::Mip { attenuation: mip_attenuation, colormap_alpha: false },
-        VolumeMode::Minip => VolumeRendering::Minip { colormap_alpha: false },
-        VolumeMode::Average => VolumeRendering::Average { colormap_alpha: false },
-        VolumeMode::Iso => VolumeRendering::Iso { threshold: iso_threshold, color: SurfaceColor::WHITE },
+    let mut volume = Volume::new(&renderer, setup.lods.clone(), atlas).expect("a usable dataset");
+    let rendering = move |density_scale: f32| {
+        mode.rendering(&VolumeSettings { density_scale, debug: None, attenuation: mip_attenuation, iso_threshold })
     };
     println!(
         "[orbit] render mode: {:?} (--attenuation={} --iso-threshold={})",
@@ -252,8 +212,8 @@ fn main() {
     *setup.wanted_slot.lock().unwrap() = Some(volume.wanted_handle());
     // Background-prefetch the next `--prefetch` timepoints. Workers
     // pull current-t first (priority 0) and only fetch prefetch keys
-    // when current-t is satisfied; `pick_slot` evicts prefetch slots
-    // before current ones, so prefetch never starves a live scrub.
+    // when current-t is satisfied. Their slots are reused before current
+    // ones, so prefetch never starves a live scrub.
     if n_timepoints > 1 {
         volume.set_prefetch(prefetch_lookahead, n_timepoints);
     }
@@ -261,12 +221,7 @@ fn main() {
     // Density scales with voxel-to-world ratio so the same visible opacity
     // works whether voxels are 1 mm or 20 nm. Matches the Python OME-Zarr
     // example's auto-density heuristic.
-    let lod0 = &setup.lods[0];
-    let voxel_min = lod0.voxel_size.0
-        .min(lod0.voxel_size.1)
-        .min(lod0.voxel_size.2)
-        .max(1e-9);
-    let base_density = 0.5 / voxel_min;
+    let base_density = volume_mode::base_density(setup.lods[0].voxel_size);
     println!(
         "[orbit] base_density={:.2} (× {} init); contrast=[{:.3}, {:.3}] init; lod_bias={:+.1} init",
         base_density, density_mult, contrast_min, contrast_max, lod_bias,
@@ -277,21 +232,12 @@ fn main() {
     scene.add(volume_arc.clone());
 
     // Camera setup. Radius is recomputed each frame from view_state.zoom().
-    let (wz, wy, wx) = setup.world_extents;
-    let world_max = wz.max(wy).max(wx);
-    let mut camera = Camera::new(width as f32 / height as f32);
-    camera.target = glam::Vec3::ZERO;
-    camera.up = glam::Vec3::Y;
-    camera.fov_y = 45.0_f32.to_radians();
-    // Scale clip planes to the world extent so volumes with arbitrary voxel
-    // units (microns, meters, mm, …) all fit comfortably between near and far.
-    camera.near = (world_max * 0.001).max(1e-6);
-    camera.far  = world_max * 100.0;
-    camera.projection_mode = ProjectionMode::Perspective;
+    let world_max = camera_setup::world_max(setup.world_extents);
+    let mut camera = camera_setup::camera_for_extents(width as f32 / height as f32, setup.world_extents, 2.0);
 
     // ── HTTP server ─────────────────────────────────────────────────────────
     // Routes (single accept loop, thread-per-connection):
-    //   GET /              → HTML page with <video> + sliders
+    //   GET /              → HTML page with the video + sliders
     //   GET /stream        → fragmented MP4 (single client)
     //   GET /set?key=val…  → update ViewState, returns 204
     //
@@ -325,9 +271,9 @@ fn main() {
     let mut loop_start = Instant::now();
     let mut frame_n: u64 = 0;
     let max_frame_lag = frame_dt * 3; // tolerate up to 3 frames of slip
-    // Last seen t_generation so we can detect timepoint changes and flush
-    // the atlas exactly once per change (rather than every frame).
-    let mut last_t_gen: u32 = view_state.t_generation();
+    // Last seen t_generation, to handle each timepoint change once. Starts
+    // as none, so that the first frame shows `--timepoint`.
+    let mut last_t_gen: Option<u32> = None;
     // Perf accumulators — flushed once per wall-clock second.
     let mut perf_last_report = Instant::now();
     let mut perf_frame_count: u32 = 0;
@@ -375,25 +321,22 @@ fn main() {
         }
 
         // Apply current view state to the volume (cheap; writes only on next
-        // prepare() submission). If the timepoint changed, flush the atlas
-        // so visible tiles re-request with the new t, and arm the flush
-        // diagnostics.
+        // prepare() submission). If the timepoint changed, also arm the
+        // diagnostics of loading it.
         {
             let mut v = volume_arc.lock().unwrap();
             v.set_contrast_limits(view_state.contrast_min(), view_state.contrast_max());
             v.set_rendering(rendering(base_density * view_state.density_mult()));
             v.set_lod_bias(view_state.lod_bias());
             let gen = view_state.t_generation();
-            if gen != last_t_gen {
+            if last_t_gen != Some(gen) {
                 if flush_active {
                     print_flush_summary(&flush_diag, "interrupted");
                 }
-                // Wait-to-swap: bovista keeps showing the previous timepoint
-                // until every visible spatial tile is present at the new t.
-                // No clear, no flicker — adjacent timepoints stay resident
-                // in the atlas as a free cache.
+                // Tiles of other timepoints stay in the atlas as a free cache.
+                // Until all of this one's are there, coarser ones stand in.
                 v.set_desired_timepoint(view_state.timepoint());
-                last_t_gen = gen;
+                last_t_gen = Some(gen);
                 let t_ns = view_state.ns_since_start();
                 flush_diag.start(t_ns);
                 flush_active = true;
@@ -592,7 +535,7 @@ fn render_one_frame(
     let bpp = 4u32;
     let unpadded = width * bpp;
     let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-    let padded = ((unpadded + align - 1) / align) * align;
+    let padded = unpadded.next_multiple_of(align);
 
     let staging = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("orbit-readback"),
@@ -639,9 +582,6 @@ fn render_one_frame(
     staging.unmap();
     (out, prepare_dt)
 }
-
-// SceneSetup now lives in examples/common/ome_zarr.rs (ome_zarr::SceneSetup),
-// shared with the slice_renderer / volume_renderer native examples.
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ffmpeg
@@ -746,9 +686,7 @@ struct ViewState {
     density_mult: AtomicU32,
     orbit_speed:  AtomicU32,
     lod_bias:     AtomicU32,
-    /// Current OME-Zarr timepoint (or 0 for non-temporal data). The zarr
-    /// loader reads this for every tile request; the render loop watches
-    /// `t_generation` and flushes the atlas when it bumps.
+    /// Current OME-Zarr timepoint (or 0 for non-temporal data).
     timepoint:    AtomicU32,
     /// Increments whenever `timepoint` changes, so that the render loop only handles each
     /// change once.
@@ -757,13 +695,6 @@ struct ViewState {
     program_start: Instant,
 }
 
-/// Single-slot frame handoff between render thread and the ffmpeg writer
-/// thread. Render `push`-es overwrites whatever's currently there (latest
-/// frame wins); writer `pop`s and blocks if empty. This decouples render
-/// from network/encoder backpressure entirely — when downstream stalls
-/// (e.g. browser tab in background), the writer blocks on stdin and the
-/// render thread keeps producing frames into the slot, with old frames
-/// silently overwritten. No backlog accumulates anywhere.
 /// Per-second counters covering paths that aren't in the render
 /// thread's `[perf]` line: the stream writer + socket loop, and the
 /// /set HTTP handler. All read+reset once per second from the render
@@ -812,6 +743,13 @@ impl PerfCounters {
     }
 }
 
+/// Single-slot frame handoff between render thread and the ffmpeg writer
+/// thread. Render `push`-es overwrites whatever's currently there (latest
+/// frame wins); writer `pop`s and blocks if empty. This decouples render
+/// from network/encoder backpressure entirely — when downstream stalls
+/// (e.g. browser tab in background), the writer blocks on stdin and the
+/// render thread keeps producing frames into the slot, with old frames
+/// silently overwritten. No backlog accumulates anywhere.
 struct LatestFrame {
     inner: Mutex<Option<Vec<u8>>>,
     cvar: Condvar,
@@ -1052,7 +990,7 @@ fn serve_html(
 ) {
     // Hide the t-slider entirely on non-temporal datasets.
     let t_row_style = if n_timepoints > 1 { "" } else { "display:none;" };
-    let t_max = n_timepoints.saturating_sub(1).max(0);
+    let t_max = n_timepoints.saturating_sub(1);
     let body = INDEX_HTML
         .replace("{{WIDTH}}",        &format!("{}", width))
         .replace("{{HEIGHT}}",       &format!("{}", height))
@@ -1353,38 +1291,4 @@ fn flag_u32(args: &[String], name: &str, default: u32) -> u32 {
 }
 fn flag_str(args: &[String], name: &str, default: &str) -> String {
     flag_str_opt(args, name).unwrap_or_else(|| default.to_string())
-}
-fn check_unknown_flags(args: &[String], known: &[&str]) {
-    let mut i = 0;
-    while i < args.len() {
-        let a = &args[i];
-        if a.starts_with("--") {
-            let name = a.split('=').next().unwrap();
-            if !known.contains(&name) {
-                eprintln!("[orbit] error: unknown flag {:?}", a);
-                eprintln!("[orbit] known flags: {}", known.join(", "));
-                std::process::exit(2);
-            }
-            // Skip the value token if it's a separate arg.
-            if !a.contains('=') && i + 1 < args.len() && !args[i + 1].starts_with("--") {
-                i += 1;
-            }
-        }
-        i += 1;
-    }
-}
-
-fn flag_str_opt(args: &[String], name: &str) -> Option<String> {
-    let eq = format!("{}=", name);
-    let mut i = 0;
-    while i < args.len() {
-        if args[i] == name {
-            return args.get(i + 1).cloned();
-        }
-        if let Some(rest) = args[i].strip_prefix(&eq) {
-            return Some(rest.to_string());
-        }
-        i += 1;
-    }
-    None
 }

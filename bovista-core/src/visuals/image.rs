@@ -136,18 +136,19 @@ pub struct Image {
 }
 
 impl Image {
-    /// `lod_levels` go from high to low resolution.
-    pub fn new(renderer: &Renderer, lod_levels: Vec<LodLevelConfig>, atlas: AtlasOptions) -> Self {
+    /// `lod_levels` go from high to low resolution. It's an error if any has a size of 0, or
+    /// chunks that are too large for the device. The slice starts in the middle of Z.
+    pub fn new(renderer: &Renderer, lod_levels: Vec<LodLevelConfig>, atlas: AtlasOptions) -> Result<Self, String> {
         Self::build(renderer, lod_levels, atlas, false)
     }
 
     pub(crate) fn build(
         renderer: &Renderer, lod_levels: Vec<LodLevelConfig>, atlas: AtlasOptions, is_labels: bool,
-    ) -> Self {
+    ) -> Result<Self, String> {
         let device = renderer.device();
-        let depth = lod_levels.first().map_or(1, |level| level.volume_size.0);
         let gray = (0..=255u8).flat_map(|v| [v, v, v, 255]).collect();
-        let tiled = TiledState::new(device, lod_levels, atlas, is_labels, false, gray);
+        let tiled = TiledState::new(device, lod_levels, atlas, is_labels, false, gray)?;
+        let volume = tiled.vt.volume_aabb();
 
         let vt_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("VT Bind Group Layout"),
@@ -173,11 +174,11 @@ impl Image {
             push_constant_ranges: &[],
         });
 
-        Self {
+        Ok(Self {
             base: Base::new(if is_labels { "Labels" } else { "Image" }),
             style: Style::default(),
             tiled,
-            slice: Slice { plane: SlicePlane::xy(depth as f32 / 2.0), debug_mode: false },
+            slice: Slice { plane: SlicePlane::xy((volume.min.z + volume.max.z) / 2.0), debug_mode: false },
             vt_shader,
             vt_pipeline_layout,
             surface_format: renderer.surface_format(),
@@ -187,7 +188,7 @@ impl Image {
             vt_vertex_buffer: None,
             vt_index_buffer: None,
             vt_index_count: 0,
-        }
+        })
     }
 
     /// Build the pipeline for the current blend mode if it doesn't exist yet.

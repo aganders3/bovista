@@ -36,12 +36,13 @@ image.set_slice_plane(cx, cy, cz, 0.0, 0.0, 1.0)  # XY slice
 image.set_contrast(0.0, 0.5)
 viewer.add(image)
 
-# Pull loop: poll the wanted set, fetch tiles, push them back.
-# Run this on a background thread; keys are sorted by priority.
+# Load what it wants, most urgent first. In an app, do that in other threads.
 for lod, t, z, y, x, priority in image.wanted_keys():
     data = fetch_tile(lod, t, z, y, x)        # uint16 numpy array
     image.set_chunk_data_u16(lod, t, z, y, x, data)
 ```
+
+The guide has [a loader with threads](https://aganders3.github.io/bovista/12-python.html#loading-in-the-background).
 
 ## API pattern (JavaScript)
 
@@ -52,12 +53,8 @@ image.setSlicePlane(cx, cy, cz, 0, 0, 1);
 image.setContrast(0.0, 0.5);
 image.addTo(viewer);
 
-// Pull loop: wantedKeys() is a flat Uint32Array of
-// [lod, t, z, y, x, priority, ...] (6 ints per key), sorted by priority.
-const w = image.wantedKeys();
-for (let i = 0; i < w.length; i += 6) {
-    const [lod, t, z, y, x, prio] = w.slice(i, i + 6);
-    fetchTile(lod, t, z, y, x).then(arr =>
-        image.setChunkDataU16(lod, t, z, y, x, arr, zShape, yShape, xShape));
-}
+// Each frame, load what it wants, and draw.
+const w = image.wantedKeys(); // [lod, t, z, y, x, priority, ...], most urgent first
 ```
+
+The guide has [the loop that loads them](https://aganders3.github.io/bovista/13-wasm.html#tile-loading), without asking for the same tile twice.

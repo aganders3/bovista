@@ -10,22 +10,24 @@
 //! ### Core Components
 //!
 //! - **[`Renderer`]**: Manages GPU resources, render pipelines, and coordinates frame rendering
-//! - **[`Scene`]**: Container for visual objects that implements visibility culling and rendering order
-//! - **[`Camera`]**: Perspective camera with orbit, zoom, and projection controls
+//! - **[`Scene`]**: Container for visual objects that decides the order they're drawn in
+//! - **[`Camera`]**: Perspective or orthographic camera with orbit, pan and zoom
 //! - **[`Visual`]**: Base trait for all renderable objects in the scene
 //!
 //! ### Visual Types
 //!
 //! Bovista provides several built-in visual types for different use cases:
 //!
-//! - **[`Points`]**: Render point clouds with per-point colors
-//! - **[`Lines`]**: Render line segments and wireframes
-//! - **[`Image`]**: Slice-plane rendering through a 3D volume (arbitrary orientation)
+//! - **[`Image`]**: a slice through a volume, at any angle, or a 2D image
+//! - **[`Labels`]**: the same for a segmentation, with a color for each ID
 //! - **[`Volume`]**: volume ray marching; [`VolumeRendering`] says what it looks like
 //! - **[`LabelVolume`]**: the surface of a 3D segmentation
-//! - **[`Custom`]**: Base for creating custom visualization types
+//! - **[`Markers`]**, **[`Segments`]**, **[`Mesh`]** and **[`Sprites`]**: symbols, thick
+//!   lines, surfaces, and pieces of a texture like text, all of which can be changed later
+//! - **[`Points`]** and **[`Lines`]**: one pixel wide, and fixed once they're made
+//! - **[`Custom`]**: your own shader and vertices
 //!
-//! [`Image`] and the volume visuals share the virtual-texture streaming back-end
+//! The first four share the virtual-texture streaming back-end
 //! (atlas + page table + multi-resolution LOD), so terabyte-scale datasets render
 //! from a fixed VRAM budget regardless of size.
 //!
@@ -42,24 +44,33 @@
 //!    screen-space-appropriate LOD are wanted
 //! 3. **LRU cache**: the atlas is fixed-size; least-recently-used tiles are evicted
 //! 4. **Pull-based loading**: the engine publishes a `wanted` set; the application
-//!    polls it, fetches the bytes, and pushes them back, both with a [`TileLoader`]. There is no engine callback on the hot path.
+//!    polls it, fetches the bytes, and pushes them back, both with a [`TileLoader`]. There is
+//!    no engine callback on the hot path.
 //!
 //! ## Usage (native Rust)
 //!
-//! ```ignore
-//! use bovista::{Renderer, Scene, Camera};
+//! ```no_run
+//! use bovista::visual::CameraInfo;
+//! use bovista::{Camera, Points, Renderer, Scene};
 //!
+//! # async fn example(device: wgpu::Device, queue: wgpu::Queue, surface_format: wgpu::TextureFormat,
+//! #     color_view: wgpu::TextureView) {
+//! // Request `visuals::OPTIONAL_FEATURES` too, as far as the adapter has them.
 //! let renderer = Renderer::new(device, queue, surface_format).await;
 //! let mut scene = Scene::new();
-//! let camera = Camera::new(aspect_ratio);
+//! let (width, height) = (800, 600);
+//! let camera = Camera::new(width as f32 / height as f32);
+//! let depth_view = renderer.create_depth_texture(width, height);
 //!
-//! // Visuals are wrapped for the scene's interior mutability.
-//! scene.add(Arc::new(Mutex::new(points)));
+//! // Keep a clone of what `share` returns to change the visual later.
+//! let points = bovista::scene::share(Points::test_cube(&renderer, 10));
+//! scene.add(points.clone());
 //!
 //! // Per frame:
 //! renderer.update_camera(&camera);
-//! scene.prepare(&device, &queue, &camera_info);
-//! renderer.render(&scene, &view, &depth_view, clear_color);
+//! scene.prepare(renderer.device(), renderer.queue(), &CameraInfo::new(&camera, width, height));
+//! renderer.render(&scene, &color_view, &depth_view, wgpu::Color::BLACK);
+//! # }
 //! ```
 //!
 //! ## Other languages

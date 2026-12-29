@@ -55,6 +55,6 @@ You can also:
 - [Have a Python console](https://aganders3.github.io/bovista/napari.html#python-in-the-page) in the page
 - [Draw napari's own window](https://aganders3.github.io/bovista/napari-backend.html) with bovista, instead of vispy
 
-**Whoever has the link can see and change your data**, or with the console, run any code as you. It only opens on your own computer unless you share it. See [Security](https://aganders3.github.io/bovista/napari.html#security).
+**Whoever has the link can see and change your data**, or with the console, run any code as you. It only opens on your own computer, unless you make a tunnel to it. See [Security](https://aganders3.github.io/bovista/napari.html#security).
 
 This is an early, experimental release. The browser needs WebGPU, as in recent versions of Chrome, Edge and Safari. The [guide](https://aganders3.github.io/bovista/napari.html) has the rest, and [how to develop it](https://aganders3.github.io/bovista/development.html#napari-bovista).

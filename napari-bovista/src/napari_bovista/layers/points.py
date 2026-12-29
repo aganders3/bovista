@@ -66,7 +66,7 @@ class BovistaPointsLayer(BovistaTextLayer):
                 self._set_markers(
                     gpu, 'selected', layer.data[np.ix_(indices, layer._slice_input.displayed)], size,
                     layer.symbol[indices], (0, 0, 0, 0), color,
-                    2 * np.minimum(thickness * layer.scale_factor, size), extra_pixels=thickness,
+                    2 * np.minimum(thickness * self._world_per_pixel(), size), extra_pixels=thickness,
                 )
             )
         box = layer._highlight_box

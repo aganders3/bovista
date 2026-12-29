@@ -10,7 +10,6 @@ import numpy as np
 import pytest
 from napari.components import ViewerModel
 
-from napari_bovista.web import share
 from napari_bovista.web.session import PageSession, Session
 from napari_bovista.web.spectator import SpectatorSession
 
@@ -232,6 +231,37 @@ def test_size_has_limits(viewer, show):
     assert max(page.session.canvas.native.physical_size()) <= 8192
 
 
+@pytest.mark.parametrize('size', [{'ratio': float('nan')}, {'width': float('nan')}])
+def test_size_has_to_be_a_number(viewer, show, size):
+    with pytest.raises(ValueError):
+        show(viewer, SpectatorSession, SIZE | size)
+
+
+def test_selections_and_text_follow_the_own_zoom(show, qtbot):
+    viewer = ViewerModel()
+    text = {'string': ['a', 'b'], 'scaling': True, 'size': 12}
+    points = viewer.add_points([[10, 10], [50, 50]], size=5, text=text)
+    points.selected_data = {0}
+    viewer.canvas.size = 200, 300
+    viewer.reset_view()
+    page = show(viewer, SpectatorSession)
+    page.last(qtbot)
+    (adapter,) = page.session.canvas.layer_to_visual.values()
+    calls = []
+    for name in ('_update_highlight', '_update_text'):
+        def update(gpu, name=name, original=getattr(adapter, name)):
+            calls.append(name)
+            return original(gpu)
+
+        setattr(adapter, name, update)
+    page.session.view.scene.camera.zoom *= 8
+    page.last(qtbot)
+    assert calls == ['_update_text', '_update_highlight']
+    viewer.camera.zoom *= 2
+    page.last(qtbot)
+    assert len(calls) == 2
+
+
 def test_does_not_load_for_the_viewer(show, qtbot, monkeypatch):
     viewer = ViewerModel()
     layer = viewer.add_image(np.zeros((40, 60)))
@@ -267,9 +297,6 @@ def server(viewer, monkeypatch, tmp_path):
     (tmp_path / 'pkg' / 'bovista.js').touch()
     (tmp_path / 'index.html').write_text('the page')
     monkeypatch.setattr(module, 'STATIC', tmp_path)
-    monkeypatch.setattr(share, 'network_address', lambda: '127.0.0.1')
-    certificate_for = share.certificate_for
-    monkeypatch.setattr(share, 'certificate_for', lambda address: certificate_for(address, tmp_path / 'certificates'))
     server = module.serve(viewer, port=0, console=True)
     yield server
     server.close()
@@ -381,17 +408,6 @@ def test_only_so_many(server, qtbot, monkeypatch):
     assert future.result() == ({'type': 'full'}, None)  # and closed, so it can't try again later
 
 
-def test_stops_with_sharing(server, qtbot):
-    server.share('network')
-    assert '/view/?token=' in server.shared_view_url
-    connect(server, server.view_url, qtbot, 1)
-    (here,) = server.spectators
-    connect(server, server.shared_view_url, qtbot, 2)
-    server.stop_sharing()
-    assert list(server.spectators) == [here]
-    assert server.shared_view_url is None
-
-
 def test_data_stays_here_if_drawn_here(viewer, monkeypatch, server):
     from napari_bovista.web import server as module
 
@@ -417,7 +433,7 @@ def test_the_command_can_start():
         [sys.executable, '-m', 'napari_bovista.web', '--help'], capture_output=True, text=True, timeout=60, check=False
     )
     assert done.returncode == 0, done.stderr
-    assert 'a link to only watch' in ' '.join(done.stdout.split())
+    assert 'a Python console in the page' in ' '.join(done.stdout.split())
 
 
 @pytest.mark.parametrize('has_window', [False, True])

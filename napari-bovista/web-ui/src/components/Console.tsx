@@ -102,17 +102,17 @@ function Entry({ cells, isRunning, onRun }: { cells: ConsoleCell[]; isRunning: b
     if (entered.current === undefined || newest?.code !== entered.current) return;
     if (input.current!.value === entered.current) replace('');
     entered.current = recalled.current = undefined;
-  }, [newest?.id]); // eslint-disable-line
+  }, [newest?.id]);
   useEffect(() => {
     if (entered.current !== undefined && input.current!.value === entered.current) insert(`\n${' '.repeat(incomplete!.indent)}`);
     entered.current = undefined;
-  }, [incomplete]); // eslint-disable-line
+  }, [incomplete]);
   useEffect(() => {
     if (!completions || completions.request !== asked.current) return;
     const { start, matches } = completions;
     if (matches.length === 1) insert(matches[0], start);
     else if (matches.length) setChoice({ start, matches, at: 0 });
-  }, [completions]); // eslint-disable-line
+  }, [completions]);
 
   const recall = (direction: 1 | -1) => {
     const index = (recalled.current?.index ?? cells.length) + direction;

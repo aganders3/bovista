@@ -169,7 +169,7 @@ impl PyViewer {
     /// Initialize with a native window handle (for embedding in Qt/Tk/etc)
     ///
     /// Args:
-    ///     handle: Native window handle (NSView* on macOS, HWND on Windows, Window on X11)
+    ///     handle: Native window handle (NSView* on macOS, HWND on Windows). It doesn't work on Linux yet
     ///     width: Window width in pixels
     ///     height: Window height in pixels
     fn initialize_with_window(&mut self, handle: usize, width: u32, height: u32) -> PyResult<()> {
@@ -270,6 +270,7 @@ impl PyViewer {
             .find(|f| !f.is_srgb())
             .unwrap_or(surface_caps.formats[0]);
 
+        let (width, height) = (width.max(1), height.max(1));
         self.initialize_device(&adapter, surface_format, width, height)?;
 
         // Configure surface
@@ -356,45 +357,73 @@ impl PyViewer {
         }
     }
 
+    /// Remove all visuals. They keep the tiles they have, and can be added again.
     fn clear_visuals(&mut self) {
         self.scene.clear();
     }
+
+    /// How many visuals there are, counting each viewport of one.
     fn visual_count(&self) -> usize {
         self.scene.len()
     }
+
+    /// Where the camera is. It starts at (0, 0, 5).
     fn set_camera_position(&mut self, x: f32, y: f32, z: f32) {
         self.camera.position = [x, y, z].into();
     }
+
+    /// The point that the camera looks at, and turns around. It starts at the origin.
     fn set_camera_target(&mut self, x: f32, y: f32, z: f32) {
         self.camera.target = [x, y, z].into();
     }
+
+    /// The direction that's up in the picture. It starts as +Y.
     fn set_camera_up(&mut self, x: f32, y: f32, z: f32) {
         self.camera.up = [x, y, z].into();
     }
+
+    /// Turn around the target: `delta_x` about the world's Y axis, and `delta_y` up or down, in radians.
     fn orbit_camera(&mut self, delta_x: f32, delta_y: f32) {
         self.camera.orbit(delta_x, delta_y);
     }
+
+    /// Move the camera and its target sideways, in world units.
     fn pan_camera(&mut self, delta_x: f32, delta_y: f32) {
         self.camera.pan(delta_x, delta_y);
     }
+
+    /// Zoom in if `delta` is negative, or out: the distance to the target, or the ortho height,
+    /// becomes 1.001 to the power of `delta` times what it was.
     fn zoom_camera(&mut self, delta: f32) {
         self.camera.zoom(delta);
     }
+
+    /// Only what's between these distances from the camera is drawn. They start as 0.1 and 100.
     fn set_camera_clip_planes(&mut self, near: f32, far: f32) {
         (self.camera.near, self.camera.far) = (near, far);
     }
+
+    /// Perspective, which it starts with, or orthographic, which has a size of its own: the ortho height.
     fn set_camera_projection_mode(&mut self, mode: PyProjectionMode) {
         self.camera.set_projection_mode(mode.into());
     }
+
+    /// Perspective or orthographic.
     fn get_camera_projection_mode(&self) -> PyProjectionMode {
         self.camera.projection_mode().into()
     }
+
+    /// How much of the world an orthographic view shows from top to bottom.
     fn set_camera_ortho_height(&mut self, height: f32) {
         self.camera.set_ortho_height(height);
     }
+
+    /// How much of the world an orthographic view shows from top to bottom.
     fn get_camera_ortho_height(&self) -> f32 {
         self.camera.ortho_height()
     }
+
+    /// From the camera to its target.
     fn get_camera_distance(&self) -> f32 {
         self.camera.position.distance(self.camera.target)
     }
@@ -533,7 +562,14 @@ impl PyViewer {
     }
 }
 
-/// Python wrapper for LevelMetadata
+/// One resolution of the data. All sizes are in (z, y, x) order.
+///
+/// - `volume_size`: how many voxels it has
+/// - `chunk_size`: how many voxels its tiles have. Those at the end may be smaller
+/// - `voxel_size`: how large a voxel is in the world
+/// - `scale_factor`: how much larger its voxels are than those of the finest level, along the
+///   axis where that's the most
+/// - `translation`: where the first voxel starts in the world
 #[pyclass(name = "LevelMetadata")]
 #[derive(Clone)]
 pub struct PyLevelMetadata {
@@ -679,7 +715,7 @@ pub struct PyTiledVisual {
 impl PyTiledVisual {
     /// Snapshot of the tile keys bovista currently wants in the atlas.
     /// Returned as `[(lod, t, z, y, x, priority), ...]` sorted by
-    /// priority (lower = more urgent; 0 = current t, positive = prefetch).
+    /// priority (lower = more urgent), and then from coarse to fine.
     fn wanted_keys(&self) -> Vec<(usize, u32, u32, u32, u32, i32)> {
         self.loader.wanted()
     }
@@ -701,10 +737,11 @@ impl PyTiledVisual {
     }
 
     /// Set a colormap LUT. `rgba` is a (256, 4) uint8 array; pass None
-    /// or an empty array to reset to grayscale, or to many colors for labels.
+    /// or an empty array to reset to grayscale, or to many colors for labels. It's a
+    /// ValueError if there's any other number of colors.
     #[pyo3(signature = (rgba=None))]
     fn set_colormap(&self, rgba: Option<PyReadonlyArrayDyn<u8>>) -> PyResult<()> {
-        with(&self.visual, |v| v.set_colormap(&rgba.as_ref().map(values).unwrap_or_default()))
+        with(&self.visual, |v| v.set_colormap(&rgba.as_ref().map(values).unwrap_or_default()))?.map_err(value_error)
     }
 
     /// Treat colormap colors as display (sRGB) values and output them
@@ -730,7 +767,7 @@ impl PyTiledVisual {
         with(&self.visual, |v| v.set_max_tiles_per_frame(tiles))
     }
 
-    /// Show timepoint `t` (0..=8191), the `t` of `wanted_keys()` and
+    /// Show timepoint `t`, the `t` of `wanted_keys()` and
     /// `set_chunk_data_*`. Tiles of other timepoints stay cached.
     fn set_desired_timepoint(&self, t: u32) -> PyResult<()> {
         with(&self.visual, |v| v.set_desired_timepoint(t))
@@ -790,7 +827,7 @@ impl PyTiledVisual {
 
 /// Make a visual with the arguments that all with tiles have.
 fn tiled<T: Tiled + 'static>(
-    create: fn(&Renderer, Vec<LodLevelConfig>, AtlasOptions) -> T,
+    create: fn(&Renderer, Vec<LodLevelConfig>, AtlasOptions) -> Result<T, String>,
     viewer: &PyViewer,
     levels: Vec<PyLevelMetadata>,
     max_tiles: usize,
@@ -798,11 +835,9 @@ fn tiled<T: Tiled + 'static>(
     format: &str,
 ) -> PyResult<(Shared<T>, PyClassInitializer<PyTiledVisual>)> {
     let format = packing::atlas_format(format).map_err(value_error)?;
-    if levels.is_empty() {
-        return Err(value_error("Must provide at least one LOD level"));
-    }
     let levels = levels.iter().map(PyLevelMetadata::to_lod_level_config).collect();
     let visual = create(viewer.initialized_renderer()?, levels, AtlasOptions { max_tiles, count, format });
+    let visual = visual.map_err(value_error)?;
     let loader = visual.loader();
     let visual = share(visual);
     let class = styled(&visual).add_subclass(PyTiledVisual { visual: visual.clone(), loader });
@@ -1435,12 +1470,21 @@ impl PyCustom {
             ))),
         };
         let layout = vertex_layout.to_layout()?;
-        let visual = Custom::new(viewer.initialized_renderer()?, shader_source, vertex_data, layout, topology);
+        let renderer = viewer.initialized_renderer()?;
+        // Without this, wgpu panics if there's anything wrong.
+        renderer.device().push_error_scope(wgpu::ErrorFilter::Validation);
+        let visual = Custom::new(renderer, shader_source, vertex_data, layout, topology);
+        if let Some(error) = pollster::block_on(renderer.device().pop_error_scope()) {
+            return Err(value_error(error));
+        }
         Py::new(py, (Self, PyVisual(share(visual))))
     }
 }
 
-/// Python wrapper for vertex buffer layout
+/// Where a vertex has what. `stride` is the number of bytes from one vertex to the next, and
+/// `attributes` has a (location, format, offset) for each input of the shader, with the offset
+/// in bytes from the start of a vertex. Formats are "Float32", "Float32x2", "Float32x3" and
+/// "Float32x4".
 #[pyclass(name = "VertexBufferLayout")]
 #[derive(Clone)]
 pub struct PyVertexBufferLayout {
@@ -1451,14 +1495,17 @@ pub struct PyVertexBufferLayout {
 #[pymethods]
 impl PyVertexBufferLayout {
     #[new]
-    fn new(stride: u64, attributes: Vec<(u32, String, u64)>) -> Self {
-        Self { stride, attributes }
+    fn new(stride: u64, attributes: Vec<(u32, String, u64)>) -> PyResult<Self> {
+        if stride == 0 {
+            return Err(value_error("stride must be more than 0"));
+        }
+        Ok(Self { stride, attributes })
     }
 }
 
 impl PyVertexBufferLayout {
     fn to_layout(&self) -> PyResult<VertexBufferLayout> {
-        let attribute = |(location, format, _offset): &(u32, String, u64)| {
+        let attribute = |(location, format, offset): &(u32, String, u64)| {
             let format = match format.to_lowercase().as_str() {
                 "float32" => VertexFormat::Float32,
                 "float32x2" => VertexFormat::Float32x2,
@@ -1466,7 +1513,7 @@ impl PyVertexBufferLayout {
                 "float32x4" => VertexFormat::Float32x4,
                 _ => return Err(value_error(format!("Unknown vertex format: {format}"))),
             };
-            Ok(VertexAttribute { name: format!("attr_{location}"), format, location: *location })
+            Ok(VertexAttribute { location: *location, format, offset: *offset })
         };
         let attributes = self.attributes.iter().map(attribute).collect::<PyResult<_>>()?;
         Ok(VertexBufferLayout { stride: self.stride, attributes })

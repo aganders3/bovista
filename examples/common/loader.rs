@@ -9,9 +9,6 @@
 //! queue, and cancellation is implicit (keys that vanish are simply never
 //! picked again).
 //!
-//! Tiles are pushed with the native `push_tile`, NOT the pyo3-only
-//! `set_chunk_data_u16`.
-//!
 //! `#[path]`-included into each example binary; self-contained (no `super::`).
 
 #![allow(dead_code)]
@@ -137,11 +134,7 @@ pub fn spawn_workers(handles: LoaderHandles, n_workers: usize) {
 /// fixed thread count so spawned in-flight workers don't thrash a huge shared
 /// pool on many-core machines. Idempotent-ish: only the first call wins.
 pub fn cap_rayon_pool() {
-    let rayon_threads: usize = std::env::var("RAYON_NUM_THREADS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(8);
     let _ = rayon::ThreadPoolBuilder::new()
-        .num_threads(rayon_threads)
+        .num_threads(crate::cli::rayon_threads())
         .build_global();
 }

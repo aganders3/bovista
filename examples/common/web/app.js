@@ -29,6 +29,14 @@ function setStatus(message, state) {
     element('status-text').className = `status-${state}`;
 }
 
+/** The ratio of pixels also changes on another screen, where the canvas may keep its size. */
+function onRatioChange(callback) {
+    matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', () => {
+        callback();
+        onRatioChange(callback);
+    }, { once: true });
+}
+
 /** How many tiles fit in `bytes`. They're in a 3D texture, so there's room for a whole grid of them. */
 function tilesThatFit(bytes, [depth, height, width]) {
     const tileBytes = depth * height * width * 2; // 16-bit
@@ -77,10 +85,12 @@ export class App {
             setStatus(`Error: ${error.message ?? error}`, 'error');
             return;
         }
-        new ResizeObserver(() => {
+        const resize = () => {
             this.#resizeCanvas();
             this.viewer.resize(this.#canvas.width, this.#canvas.height);
-        }).observe(this.#canvas);
+        };
+        new ResizeObserver(resize).observe(this.#canvas);
+        onRatioChange(resize);
         this.#listen();
         this.#render();
         setInterval(() => this.#showStats(), 500);

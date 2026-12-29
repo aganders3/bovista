@@ -122,6 +122,7 @@ class RemoteVisual:
         self._lock = threading.Lock()  # chunks are set from worker threads
         self._chunks_per_frame = max(1, CHUNK_BYTES_PER_FRAME // max(chunk_bytes, 1))
         self._wanted: list[tuple] = []
+        self._timepoint = 0
         self._grids = grids
         self._supplied: dict[tuple, bool] = {}
         """Chunks that the browser may still ask for, as it had to answer before it got them.
@@ -151,6 +152,10 @@ class RemoteVisual:
     def set_clip_planes(self, planes: Any) -> None:
         self.__getattr__('set_clip_planes')(np.asarray(planes, np.float32).ravel())
 
+    def set_desired_timepoint(self, timepoint: int) -> None:
+        self._timepoint = int(timepoint)
+        self.__getattr__('set_desired_timepoint')(timepoint)
+
     # -- chunks ------------------------------------------------------------------
     def _supply(self, method: str, *args: Any) -> None:
         with self._lock:
@@ -160,10 +165,15 @@ class RemoteVisual:
 
     def wanted_keys(self) -> list[tuple]:
         """What the browser said it's missing after the last frame, most urgent
-        first, but no more than should go in one."""
+        first, but no more than should go in one.
+
+        The last frame may have shown another timepoint. What's in view is the same, so
+        this asks for those chunks of the current one.
+        """
         with self._lock:
             room = self._chunks_per_frame - len(self._supplied)
-            return [key for key in self._wanted if key[:5] not in self._supplied][: max(room, 0)]
+            wanted = [(level, self._timepoint, *rest) for level, _, *rest in self._wanted]
+            return [key for key in wanted if key[:5] not in self._supplied][: max(room, 0)]
 
     def pending_count(self) -> int:
         return 0  # the browser reports what's left
@@ -261,7 +271,8 @@ class RemoteViewer:
             operation = self._operations.pop(0)
             operations.append(operation)
             if operation[0] == 'call' and operation[2].startswith('set_chunk_data_'):
-                visual = self._streaming[operation[1]]()
+                reference = self._streaming.get(operation[1])  # gone if a thread was late
+                visual = reference and reference()
                 if visual is not None:
                     visual._on_sent(tuple(operation[3][:5]))
         return encode({'operations': operations, 'scene': self._scene})
