@@ -27,8 +27,8 @@ The others are for what only some visuals have:
 
 | Trait | Methods for | Visuals |
 |-------|-------------|---------|
-| `Styled` | Transform, opacity, blend mode, clip planes | All but `Points`, `Lines` and `Custom` |
-| `Tiled` | Loading tiles, contrast, colormap, clip regions, level of detail, timepoints | `Image`, `Labels`, `Volume`, `LabelVolume` |
+| `Styled` | Transform, opacity, blend mode, clip planes and regions | All but `Points`, `Lines` and `Custom` |
+| `Tiled` | Loading tiles, contrast, colormap, level of detail, timepoints | `Image`, `Labels`, `Volume`, `LabelVolume` |
 | `Sliced` | The slice plane | `Image`, `Labels` |
 | `LabelColors` | The colors of IDs | `Labels`, `LabelVolume` |
 | `Geometry` | Positions in pixels | `Markers`, `Segments`, `Mesh`, `Sprites` |
@@ -55,10 +55,12 @@ There are two ways to show only part of a visual. If it has both, what's left is
 |--|--|--|
 | Shape | Up to 8 planes | Any closed convex shape: a box, slab, sphere or mesh |
 | Space | That of the data, so they move with the visual | The world, so visuals can share one, and move through it |
-| Visuals | All `Styled` ones | All `Tiled` ones: images, labels and volumes |
 | Tiles that are cut off | Loaded anyway | Not loaded |
+| Geometry in screen space | Cut too | Not cut, as it isn't in the world |
 
-`ClipRegion` makes regions, and `Tiled::set_clip_region` sets one. Its surface is drawn to a texture first, with where each pixel's ray enters and leaves it, so how many faces it has makes next to no difference to the speed. That takes 8 bytes per pixel for each visual that has a region. The texture is only drawn again if the camera, region or viewport changes.
+All `Styled` visuals can have both. Markers and sprites aren't cut, but shown or hidden as a whole, by their position.
+
+`ClipRegion` makes regions, and `Styled::set_clip_region` sets one. Its surface is drawn to a texture first, with where each pixel's ray enters and leaves it, so how many faces it has makes next to no difference to the speed. That takes 8 bytes per pixel for each visual that has a region. The texture is only drawn again if the camera, region or viewport changes.
 
 ## Built-in Visual Types
 

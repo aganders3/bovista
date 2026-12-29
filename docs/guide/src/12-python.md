@@ -154,7 +154,7 @@ image.set_clip_planes([[position, normal]])       # up to 8, (x, y, z) before th
 image.set_clip_region(region)                     # only show what's in a bv.ClipRegion; None for everything
 ```
 
-A `bv.ClipRegion` is a closed convex shape in world space. Unlike clip planes, it stays where it is if the visual has a transform, and tiles outside of it aren't loaded. Any number of images, labels and volumes can share one:
+A `bv.ClipRegion` is a closed convex shape in world space. Unlike clip planes, it stays where it is if the visual has a transform, and tiles outside of it aren't loaded. Any number of visuals can share one:
 
 ```python
 region = bv.ClipRegion.box((0, 0, 0), (100, 50, 20))              # two opposite corners
@@ -285,9 +285,9 @@ sprites.set_data(
 
 The symbols are `disc`, `arrow`, `ring`, `clobber`, `square`, `diamond`, `vbar`, `hbar`, `cross`, `tailed_arrow`, `x`, `triangle_up`, `triangle_down` and `star`.
 
-Transforms move markers, but don't change their size. Clip planes cut segments and meshes, but show or hide markers and sprites as a whole, by their position.
+Transforms move markers, but don't change their size. Clip planes and regions cut segments and meshes, but show or hide markers and sprites as a whole, by their position.
 
-Consecutive segments that share a point are joined without overlapping, so translucent paths have an even opacity. All of these have `set_transform`, `set_opacity`, `set_blend_mode`, `set_clip_planes`, and `set_screen_space(True)`, which takes positions as pixels from the top left corner of the viewport instead of world coordinates.
+Consecutive segments that share a point are joined without overlapping, so translucent paths have an even opacity. All of these have `set_transform`, `set_opacity`, `set_blend_mode`, `set_clip_planes`, `set_clip_region`, and `set_screen_space(True)`, which takes positions as pixels from the top left corner of the viewport instead of world coordinates. Clip regions have no effect in screen space.
 
 ## `Custom`
 

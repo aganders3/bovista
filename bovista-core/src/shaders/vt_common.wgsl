@@ -83,19 +83,8 @@ struct VTUniforms {
 @group(1) @binding(6)
 var<uniform> vt: VTUniforms;
 
-// For each pixel of the viewport, where its ray enters and leaves the region to show: z in
-// clip space, before the division by w. See clip_region.wgsl.
+// Where rays enter and leave the region to show. See clip_span.wgsl.
 @group(1) @binding(8) var clip_region: texture_2d<f32>;
-// What it has where a ray doesn't. If it only leaves, the camera is inside.
-const NOTHING: f32 = -1e30;
-
-// Those two for a point in clip space. The texture only covers the viewport, so this
-// doesn't go by the position on the canvas.
-fn clip_span(point: vec4f) -> vec2f {
-    let size = vec2f(textureDimensions(clip_region));
-    let pixel = (point.xy / point.w * vec2f(0.5, -0.5) + 0.5) * size;
-    return textureLoad(clip_region, vec2u(clamp(pixel, vec2f(0.0), size - 1.0)), 0).xy;
-}
 
 // ── Group 2: colormap LUT ────────────────────────────────────────────────────
 

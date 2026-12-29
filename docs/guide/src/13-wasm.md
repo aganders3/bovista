@@ -184,7 +184,7 @@ After the tile's key come the data and its shape:
 
 ## Geometry
 
-Colors are 0–1. All but `Points` and `Lines` have an alpha, and `setTransform`, `setOpacity`, `setBlendMode`, `setClipPlanes` and `setScreenSpace(true)`, which takes positions as pixels from the top left. Their data can be replaced at any time with `setData`. The arrays are `Float32Array`, except as noted.
+Colors are 0–1. All but `Points` and `Lines` have an alpha, and `setTransform`, `setOpacity`, `setBlendMode`, `setClipPlanes`, `setClipRegion` and `setScreenSpace(true)`, which takes positions as pixels from the top left, where clip regions have no effect. Their data can be replaced at any time with `setData`. The arrays are `Float32Array`, except as noted.
 
 ```javascript
 const points = new Points(viewer, positions, colors);     // 3 numbers per point in both

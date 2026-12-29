@@ -6,14 +6,14 @@ use glam::{DVec3, Mat4, Quat, Vec3, Vec4};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// A closed convex shape in world space. [`Tiled::set_clip_region`] hides what's outside of
+/// A closed convex shape in world space. [`Styled::set_clip_region`] hides what's outside of
 /// it: a box crops, a slab is a thick slice at any angle, a sphere shows what's around a
 /// point, and a mesh can be anything else.
 ///
 /// Clones share their data, so one region can cut any number of visuals. How many faces it
 /// has makes next to no difference to how long those take to draw.
 ///
-/// [`Tiled::set_clip_region`]: crate::Tiled::set_clip_region
+/// [`Styled::set_clip_region`]: crate::Styled::set_clip_region
 #[derive(Clone, Debug)]
 pub struct ClipRegion(Arc<Shape>);
 
@@ -29,7 +29,8 @@ struct Shape {
 }
 
 /// With more faces than this, [`Shape::bounds`] are planes in fixed directions instead.
-const MAX_BOUNDS: usize = 32;
+/// geometry.wgsl has this too.
+pub(crate) const MAX_BOUNDS: usize = 32;
 
 impl ClipRegion {
     /// The inside of a closed convex mesh: three vertices, by index, for each triangle. They
@@ -164,8 +165,17 @@ impl ClipRegion {
         self.0.planes.iter().all(|plane| plane.dot(point) >= 0.0)
     }
 
-    /// Planes around the region in the space that `transform` is from. What's behind any of
-    /// them is outside.
+    /// Planes around the region, at most [`MAX_BOUNDS`]. What's behind any of them is outside.
+    pub(crate) fn bounds(&self) -> &[Vec4] {
+        &self.0.bounds
+    }
+
+    /// Whether all that's in front of the [`Self::bounds`] is inside.
+    pub(crate) fn has_exact_bounds(&self) -> bool {
+        self.0.planes.len() <= MAX_BOUNDS
+    }
+
+    /// The [`Self::bounds`] in the space that `transform` is from.
     pub(crate) fn bounds_before(&self, transform: &Transform) -> Vec<Vec4> {
         let to_local = transform.matrix.transpose();
         self.0.bounds.iter().map(|&plane| to_local * plane).collect()
@@ -182,6 +192,7 @@ impl Shape {
 /// Where the rays of a visual's pixels enter and leave its [`ClipRegion`], as a texture. Each
 /// visual has its own, since the size of viewports can differ.
 pub(crate) struct ClipSpans {
+    /// The one that `gpu` and the texture are for.
     region: Option<ClipRegion>,
     /// A single texel without a region.
     view: wgpu::TextureView,
@@ -212,24 +223,25 @@ impl ClipSpans {
         Self { region: None, view: create_view(device, [1, 1]), gpu: None, drawn: None }
     }
 
-    pub fn set_region(&mut self, region: Option<ClipRegion>) {
-        self.region = region;
-        self.gpu = None;
-        self.drawn = None;
-    }
-
-    pub fn region(&self) -> Option<&ClipRegion> {
-        self.region.as_ref()
-    }
-
     pub fn view(&self) -> &wgpu::TextureView {
         &self.view
     }
 
     /// Draw the region, unless the texture has it already. `camera` is that of the world.
     /// Returns whether `view` is another one than before.
-    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, camera: &CameraInfo) -> bool {
-        let size = match self.region {
+    pub fn prepare(
+        &mut self, device: &wgpu::Device, queue: &wgpu::Queue, camera: &CameraInfo, region: Option<&ClipRegion>,
+    ) -> bool {
+        let is_same = match (&self.region, region) {
+            (Some(old), Some(new)) => Arc::ptr_eq(&old.0, &new.0),
+            (old, new) => old.is_none() && new.is_none(),
+        };
+        if !is_same {
+            self.region = region.cloned();
+            self.gpu = None;
+            self.drawn = None;
+        }
+        let size = match region {
             Some(_) => [camera.viewport_width.max(1), camera.viewport_height.max(1)],
             None => [1, 1],
         };
@@ -239,7 +251,7 @@ impl ClipSpans {
             self.view = create_view(device, size);
             self.drawn = None;
         }
-        let Some(region) = &self.region else { return is_new };
+        let Some(region) = region else { return is_new };
         if self.drawn == Some((camera.view_proj, size)) {
             return is_new;
         }

@@ -35,7 +35,7 @@ ONLY_JAVASCRIPT = {
     'Viewer.new': 'bv.Viewer() and initialize_...()',
     'Lines.constructor': 'bv.Lines.from_numpy()',
     'Points.constructor': 'bv.Points.from_numpy()',
-    **{f'{name}.clear_clip_region': 'set_clip_region(None)' for name in TILED},
+    **{f'{name}.clear_clip_region': 'set_clip_region(None)' for name in TILED + GEOMETRY},
 }
 IN_ALL_JAVASCRIPT = {'free', 'add_to', 'remove_from', 'constructor'}  # memory, viewer.add() and remove(), and classes that Python can call
 # of arrays, which NumPy's know

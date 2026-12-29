@@ -3,6 +3,7 @@
 //! This module defines the [`Visual`] trait that all renderable objects must implement,
 //! along with utilities for defining custom vertex layouts.
 
+use crate::visuals::clip_region::ClipRegion;
 use crate::visuals::gpu_structs::ClipPlanes;
 use glam::Mat4;
 use wgpu::RenderPass;
@@ -374,6 +375,7 @@ pub struct Style {
     pub(crate) blend_mode: BlendMode,
     pub(crate) opacity: f32,
     pub(crate) clip_planes: ClipPlanes,
+    pub(crate) clip_region: Option<ClipRegion>,
 }
 
 impl Default for Style {
@@ -383,6 +385,7 @@ impl Default for Style {
             blend_mode: BlendMode::Normal,
             opacity: 1.0,
             clip_planes: ClipPlanes::default(),
+            clip_region: None,
         }
     }
 }
@@ -423,5 +426,13 @@ pub trait Styled: Visual {
     /// and sprites are shown if their position is.
     fn set_clip_planes(&mut self, planes: ClipPlanes) {
         self.style_mut().clip_planes = planes;
+    }
+
+    /// Only show what's inside a region, on top of [`Self::set_clip_planes`]. It's in world
+    /// space: the visual can move through it. Tiles outside of it aren't loaded. Images,
+    /// volumes, lines and surfaces are cut; markers and sprites are shown if their position
+    /// is inside. It has no effect on geometry in screen space.
+    fn set_clip_region(&mut self, region: Option<ClipRegion>) {
+        self.style_mut().clip_region = region;
     }
 }

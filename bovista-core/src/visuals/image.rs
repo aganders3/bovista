@@ -162,7 +162,7 @@ impl Image {
         let vt_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("VT Shader"),
             source: wgpu::ShaderSource::Wgsl(
-                concat!(include_str!("../shaders/vt_common.wgsl"), include_str!("../shaders/virtual_tile.wgsl")).into(),
+                concat!(include_str!("../shaders/clip_span.wgsl"), include_str!("../shaders/vt_common.wgsl"), include_str!("../shaders/virtual_tile.wgsl")).into(),
             ),
         });
         let vt_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

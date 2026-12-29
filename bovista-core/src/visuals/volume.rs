@@ -307,13 +307,13 @@ impl VolumeCore {
         // ── Shader and layout; pipelines are built on first use ──────────────────────────────────────────
         let shader_source = if tiled.vt.holds_colors() {
             concat!(
-                include_str!("../shaders/vt_common.wgsl"),
+                include_str!("../shaders/clip_span.wgsl"), include_str!("../shaders/vt_common.wgsl"),
                 include_str!("../shaders/volume_rgba.wgsl"),
                 include_str!("../shaders/volume_raymarch.wgsl"),
             )
         } else {
             concat!(
-                include_str!("../shaders/vt_common.wgsl"),
+                include_str!("../shaders/clip_span.wgsl"), include_str!("../shaders/vt_common.wgsl"),
                 include_str!("../shaders/volume_scalar.wgsl"),
                 include_str!("../shaders/volume_raymarch.wgsl"),
             )

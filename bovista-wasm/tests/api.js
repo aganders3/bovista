@@ -186,6 +186,19 @@ for (const [name, make] of Object.entries(geometry)) {
   };
 }
 
+for (const [name, make] of Object.entries(geometry)) {
+  tests[`${name} can have a clip region`] = async () => {
+    const visual = make();
+    visual.addTo(viewer);
+    visual.setClipRegion(ClipRegion.sphere([100, 16, 16], 8));
+    equal(await colorAt(CENTER), BLACK, 'the center, outside');
+    visual.setClipRegion(ClipRegion.sphere([16, 16, 16], 8));
+    equal(await colorAt(CENTER), RED, 'the center, inside');
+    visual.clearClipRegion();
+    equal(await colorAt(CENTER), RED, 'the center, without a region');
+  };
+}
+
 tests['Points and Lines draw'] = async () => {
   const place = [16.5, 15.5, 16]; // the middle of a pixel
   const points = new Points(viewer, new Float32Array(place), new Float32Array([1, 0, 0]));

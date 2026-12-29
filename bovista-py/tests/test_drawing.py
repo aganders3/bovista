@@ -76,6 +76,19 @@ def test_clip_regions_are_convex_and_closed():
         bv.ClipRegion.sphere((0, 0, 0), -1)
 
 
+@pytest.mark.parametrize('make', ['markers', 'segments', 'mesh', 'sprites'])
+def test_clip_regions_and_geometry(viewer, make):
+    visual = globals()[make](viewer)
+    viewer.add(visual)
+    whole = color_at(viewer)
+    visual.set_clip_region(bv.ClipRegion.sphere((100, 16, 16), 8))
+    assert color_at(viewer)[:3] == [0, 0, 0]
+    visual.set_clip_region(bv.ClipRegion.sphere((16, 16, 16), 8))
+    assert color_at(viewer) == whole != [0, 0, 0, 255]
+    visual.set_clip_region(None)
+    assert color_at(viewer) == whole
+
+
 @pytest.mark.parametrize('cls', [bv.Labels, bv.LabelVolume])
 def test_labels(viewer, cls):
     visual = cls(viewer, make_levels(), max_tiles=50)

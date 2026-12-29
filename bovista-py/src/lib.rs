@@ -695,6 +695,14 @@ impl PyStyledVisual {
         let planes = ClipPlanes::try_new(&planes).map_err(value_error)?;
         with(&self.0, |v| v.set_clip_planes(planes))
     }
+
+    /// Only show what's inside a `ClipRegion`, or everything again with None. It's in world
+    /// space, unlike clip planes, which it adds to. Tiles outside of it aren't loaded. Markers
+    /// and sprites are shown if their position is inside. Not for what's in screen space.
+    #[pyo3(signature = (region=None))]
+    fn set_clip_region(&self, region: Option<PyClipRegion>) -> PyResult<()> {
+        with(&self.0, |v| v.set_clip_region(region.map(|region| region.0)))
+    }
 }
 
 /// A closed convex shape in world space, for `set_clip_region`. Any number of visuals can
@@ -802,13 +810,6 @@ impl PyTiledVisual {
     /// one (the default). Labels ignore this.
     fn set_interpolation(&self, linear: bool) -> PyResult<()> {
         with(&self.visual, |v| v.set_interpolation(linear))
-    }
-
-    /// Only show what's inside a `ClipRegion`, or everything again with None. It's in world
-    /// space, unlike clip planes, which it adds to. Tiles outside of it aren't loaded.
-    #[pyo3(signature = (region=None))]
-    fn set_clip_region(&self, region: Option<PyClipRegion>) -> PyResult<()> {
-        with(&self.visual, |v| v.set_clip_region(region.map(|region| region.0)))
     }
 
     /// LOD bias: positive = prefer finer LOD, negative = prefer coarser.

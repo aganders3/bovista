@@ -580,6 +580,20 @@ macro_rules! styled_methods {
                 let planes = clip_planes(planes)?;
                 with(&self.visual, |v| v.set_clip_planes(planes))
             }
+
+            /// Only show what's inside of `region`. It's in world space, unlike clip planes,
+            /// which it adds to. Tiles outside of it aren't loaded. Markers and sprites are
+            /// shown if their position is inside. Not for what's in screen space.
+            #[wasm_bindgen(js_name = setClipRegion)]
+            pub fn set_clip_region(&self, region: &JsClipRegion) -> Result<(), JsValue> {
+                with(&self.visual, |v| v.set_clip_region(Some(region.0.clone())))
+            }
+
+            /// Show everything again.
+            #[wasm_bindgen(js_name = clearClipRegion)]
+            pub fn clear_clip_region(&self) -> Result<(), JsValue> {
+                with(&self.visual, |v| v.set_clip_region(None))
+            }
         }
     )+};
 }
@@ -677,19 +691,6 @@ macro_rules! tiled_visual {
             #[wasm_bindgen(js_name = setInterpolation)]
             pub fn set_interpolation(&self, linear: bool) -> Result<(), JsValue> {
                 with(&self.visual, |v| v.set_interpolation(linear))
-            }
-
-            /// Only show what's inside of `region`. It's in world space, unlike clip planes,
-            /// which it adds to. Tiles outside of it aren't loaded.
-            #[wasm_bindgen(js_name = setClipRegion)]
-            pub fn set_clip_region(&self, region: &JsClipRegion) -> Result<(), JsValue> {
-                with(&self.visual, |v| v.set_clip_region(Some(region.0.clone())))
-            }
-
-            /// Show everything again.
-            #[wasm_bindgen(js_name = clearClipRegion)]
-            pub fn clear_clip_region(&self) -> Result<(), JsValue> {
-                with(&self.visual, |v| v.set_clip_region(None))
             }
 
             /// LOD bias: positive = prefer finer LOD, negative = prefer coarser.

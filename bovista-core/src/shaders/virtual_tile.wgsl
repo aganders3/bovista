@@ -153,13 +153,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     for (var i = 0u; i < vt.clip_count; i++) {
         if dot(vt.clip_planes[i].xyz, input.vol_uv) + vt.clip_planes[i].w < 0.0 { discard; }
     }
-    if vt.has_clip_region != 0u {
-        let span = clip_span(input.in_clip_space);
-        let z = input.in_clip_space.z;
-        // For slices that are in a face of the region, which rounding would make holes in.
-        let margin = 4e-6 * max(abs(z), abs(camera.view_proj[3].z));
-        if span.y == NOTHING || z < span.x - margin || z > span.y + margin { discard; }
-    }
+    if vt.has_clip_region != 0u && is_outside_region(input.in_clip_space, camera.view_proj) { discard; }
 
     let result  = sample_vvt(input.vol_uv);
     let raw     = result.texel.r;
