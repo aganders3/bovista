@@ -201,9 +201,11 @@ struct VolumeCore {
     style: Style,
     tiled: TiledState,
 
-    // @group(1): atlas + page_table + vt_uniforms + vol_uniforms.
+    // @group(1): atlas + page_table + vt_uniforms + vol_uniforms + clip_region.
     // @group(2): colormap + colormap sampler. @group(0) is the camera bind
     // group set once per pass by the renderer.
+    vt_bind_group_layout: wgpu::BindGroupLayout,
+    atlas_sampler: wgpu::Sampler,
     vt_bind_group: wgpu::BindGroup,
     vt_uniform_buffer: wgpu::Buffer,
     vol_uniform_buffer: wgpu::Buffer,
@@ -276,16 +278,8 @@ impl VolumeCore {
             min_filter: filter,
             ..Default::default()
         });
-        let mut entries = tiled.bind_group_entries(&vt_uniform_buffer);
-        entries.extend([
-            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&atlas_sampler) },
-            wgpu::BindGroupEntry { binding: 7, resource: vol_uniform_buffer.as_entire_binding() },
-        ]);
-        let vt_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Volume VT Bind Group"),
-            layout: &vt_bgl,
-            entries: &entries,
-        });
+        let vt_bind_group =
+            create_bind_group(device, &vt_bgl, &tiled, &vt_uniform_buffer, &vol_uniform_buffer, &atlas_sampler);
 
         // ── Box geometry ────────────────────────────────────────────────────
         use wgpu::util::DeviceExt;
@@ -344,6 +338,8 @@ impl VolumeCore {
             base: Base::new(if is_labels { "LabelVolume" } else { "Volume" }),
             style: Style::default(),
             tiled,
+            vt_bind_group_layout: vt_bgl,
+            atlas_sampler,
             vt_bind_group,
             vt_uniform_buffer,
             vol_uniform_buffer,
@@ -422,6 +418,22 @@ impl VolumeCore {
 
 }
 
+fn create_bind_group(
+    device: &wgpu::Device, layout: &wgpu::BindGroupLayout, tiled: &TiledState,
+    vt_uniforms: &wgpu::Buffer, vol_uniforms: &wgpu::Buffer, atlas_sampler: &wgpu::Sampler,
+) -> wgpu::BindGroup {
+    let mut entries = tiled.bind_group_entries(vt_uniforms);
+    entries.extend([
+        wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(atlas_sampler) },
+        wgpu::BindGroupEntry { binding: 7, resource: vol_uniforms.as_entire_binding() },
+    ]);
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("Volume VT Bind Group"),
+        layout,
+        entries: &entries,
+    })
+}
+
 impl Visual for VolumeCore {
     fn base(&self) -> &Base { &self.base }
     fn base_mut(&mut self) -> &mut Base { &mut self.base }
@@ -431,6 +443,12 @@ impl Visual for VolumeCore {
     fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, camera_info: &CameraInfo) {
         self.tiled.colormap.upload(device, queue);
         self.ensure_pipeline(device);
+        if self.tiled.prepare_clip_region(device, queue, camera_info, &self.style) {
+            self.vt_bind_group = create_bind_group(
+                device, &self.vt_bind_group_layout, &self.tiled,
+                &self.vt_uniform_buffer, &self.vol_uniform_buffer, &self.atlas_sampler,
+            );
+        }
 
         // Everything below, shader included, works in the volume's local space.
         let camera_info = &camera_info.in_local_space(&self.style.transform);

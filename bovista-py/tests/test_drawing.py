@@ -39,6 +39,43 @@ def test_images_and_volumes(viewer, cls):
     assert color_at(viewer)[:3] == [0, 0, 0]
 
 
+TETRAHEDRON = np.array([[0, 0, 0], [40, 0, 0], [0, 40, 0], [0, 0, 40]], 'f4')
+FACES = np.array([[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]], 'u4')
+
+
+# (row, column): x is the column - 16, and y is 48 - the row.
+@pytest.mark.parametrize('cls', [bv.Image, bv.Volume])
+@pytest.mark.parametrize(('region', 'shown', 'hidden'), [
+    (bv.ClipRegion.box((0, 0, 0), (12, 32, 32)), (32, 26), (32, 44)),
+    (bv.ClipRegion.slab((8, 16, 16), (1, 0, 0), 8, 100), (32, 24), (32, 44)),
+    (bv.ClipRegion.sphere((16, 16, 16), 8), (32, 32), (32, 44)),
+    (bv.ClipRegion.mesh(TETRAHEDRON, FACES), (44, 20), (20, 44)),
+])
+def test_clip_regions(viewer, cls, region, shown, hidden):
+    visual = cls(viewer, make_levels(), max_tiles=50)
+    viewer.add(visual)
+    fill(viewer, visual, 255)
+    assert color_at(viewer, shown) == color_at(viewer, hidden) == WHITE
+    visual.set_clip_region(region)
+    assert color_at(viewer, shown) == WHITE
+    assert color_at(viewer, hidden)[:3] == [0, 0, 0]
+    visual.set_clip_region(None)
+    assert color_at(viewer, hidden) == WHITE
+
+
+def test_clip_regions_are_convex_and_closed():
+    region = bv.ClipRegion.mesh(TETRAHEDRON, FACES)
+    assert region.contains((1, 1, 1))
+    assert not region.contains((20, 20, 20))
+    for faces in (FACES[:3], FACES + 1):
+        with pytest.raises(ValueError):
+            bv.ClipRegion.mesh(TETRAHEDRON, faces)
+    with pytest.raises(ValueError):
+        bv.ClipRegion.box((0, 0, 0), (1, 0, 1))
+    with pytest.raises(ValueError):
+        bv.ClipRegion.sphere((0, 0, 0), -1)
+
+
 @pytest.mark.parametrize('cls', [bv.Labels, bv.LabelVolume])
 def test_labels(viewer, cls):
     visual = cls(viewer, make_levels(), max_tiles=50)

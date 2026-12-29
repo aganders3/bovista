@@ -16,7 +16,7 @@ use bovista_core::visuals::geometry::{Marker, MeshVertex, Segment, Sprite, Symbo
 use bovista_core::visuals::gpu_structs::TileKey;
 use bovista_core::visuals::primitives::ColorVertex;
 use bovista_core::{
-    AtlasOptions, BlendMode, Camera, ClipPlanes, Custom, Image, LabelVolume, Labels, Lines, LodLevelConfig, Markers,
+    AtlasOptions, BlendMode, Camera, ClipPlanes, ClipRegion, Custom, Image, LabelVolume, Labels, Lines, LodLevelConfig, Markers,
     Mesh, Points, ProjectionMode, Renderer, Scene, Segments, SlicePlane, Sprites, SurfaceColor, Transform,
     VertexBufferLayout, Viewport, Volume, VolumeDebug, VolumeRendering,
 };
@@ -697,6 +697,47 @@ impl PyStyledVisual {
     }
 }
 
+/// A closed convex shape in world space, for `set_clip_region`. Any number of visuals can
+/// have the same one. All coordinates are (x, y, z).
+#[pyclass(name = "ClipRegion", frozen)]
+#[derive(Clone)]
+pub struct PyClipRegion(ClipRegion);
+
+#[pymethods]
+impl PyClipRegion {
+    /// A box along the axes, between two opposite corners.
+    #[staticmethod]
+    #[pyo3(name = "box")]
+    fn cuboid(min: [f32; 3], max: [f32; 3]) -> PyResult<Self> {
+        ClipRegion::cuboid(min, max).map(Self).map_err(value_error)
+    }
+
+    /// What's within half of `thickness` from a plane, as far as half of `width` from
+    /// `position` in the directions along it: a few times the size of the data.
+    #[staticmethod]
+    fn slab(position: [f32; 3], normal: [f32; 3], thickness: f32, width: f32) -> PyResult<Self> {
+        ClipRegion::slab(position, normal, thickness, width).map(Self).map_err(value_error)
+    }
+
+    #[staticmethod]
+    fn sphere(center: [f32; 3], radius: f32) -> PyResult<Self> {
+        ClipRegion::sphere(center, radius).map(Self).map_err(value_error)
+    }
+
+    /// The inside of a closed convex mesh: `vertices` is a float32 array of shape (n, 3), and
+    /// `faces` a uint32 one with three indices of vertices for each triangle, in any order.
+    /// It's a ValueError if the mesh has holes or dents.
+    #[staticmethod]
+    fn mesh(vertices: PyReadonlyArray2<f32>, faces: PyReadonlyArray2<u32>) -> PyResult<Self> {
+        ClipRegion::mesh(rows("vertices", &vertices)?, rows("faces", &faces)?).map(Self).map_err(value_error)
+    }
+
+    /// Whether a point is inside.
+    fn contains(&self, point: [f32; 3]) -> bool {
+        self.0.contains(point)
+    }
+}
+
 fn styled<T: Styled + 'static>(visual: &Shared<T>) -> PyClassInitializer<PyStyledVisual> {
     PyClassInitializer::from(PyVisual(visual.clone())).add_subclass(PyStyledVisual(visual.clone()))
 }
@@ -761,6 +802,13 @@ impl PyTiledVisual {
     /// one (the default). Labels ignore this.
     fn set_interpolation(&self, linear: bool) -> PyResult<()> {
         with(&self.visual, |v| v.set_interpolation(linear))
+    }
+
+    /// Only show what's inside a `ClipRegion`, or everything again with None. It's in world
+    /// space, unlike clip planes, which it adds to. Tiles outside of it aren't loaded.
+    #[pyo3(signature = (region=None))]
+    fn set_clip_region(&self, region: Option<PyClipRegion>) -> PyResult<()> {
+        with(&self.visual, |v| v.set_clip_region(region.map(|region| region.0)))
     }
 
     /// LOD bias: positive = prefer finer LOD, negative = prefer coarser.
@@ -1525,6 +1573,7 @@ fn bovista(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyVisual>()?;
     m.add_class::<PyStyledVisual>()?;
     m.add_class::<PyTiledVisual>()?;
+    m.add_class::<PyClipRegion>()?;
     m.add_class::<PySliceVisual>()?;
     m.add_class::<PyGeometryVisual>()?;
     m.add_class::<PyPoints>()?;

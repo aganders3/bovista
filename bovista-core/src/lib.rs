@@ -92,7 +92,7 @@ pub use scene::{Scene, Viewport};
 pub use visual::{BlendMode, DepthUse, Styled, Transform, VertexAttribute, VertexBufferLayout, VertexFormat, Visual};
 pub use visuals::gpu_structs::ClipPlanes;
 pub use visuals::{
-    AtlasOptions, Custom, Geometry, Image, LabelColors, LabelVolume, Labels, Lines, LodLevelConfig, Markers,
+    AtlasOptions, ClipRegion, Custom, Geometry, Image, LabelColors, LabelVolume, Labels, Lines, LodLevelConfig, Markers,
     Mesh, Points, Segments, SlicePlane, Sliced, Sprites, SurfaceColor, Tiled, Volume, VolumeDebug, VolumeRendering,
 };
 

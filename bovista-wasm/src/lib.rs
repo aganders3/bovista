@@ -12,7 +12,7 @@ use bovista_core::visuals::geometry::{Marker, MeshVertex, Segment, Sprite, Symbo
 use bovista_core::visuals::gpu_structs::TileKey;
 use bovista_core::visuals::primitives::ColorVertex;
 use bovista_core::{
-    AtlasOptions, BlendMode, Camera, ClipPlanes, Custom, Image, LabelVolume, Labels, Lines, LodLevelConfig, Markers, Mesh,
+    AtlasOptions, BlendMode, Camera, ClipPlanes, ClipRegion, Custom, Image, LabelVolume, Labels, Lines, LodLevelConfig, Markers, Mesh,
     Points, ProjectionMode, Renderer, Scene, Segments, SlicePlane, Sprites, SurfaceColor, Transform,
     VertexBufferLayout, Viewport, Volume, VolumeDebug, VolumeRendering,
 };
@@ -478,6 +478,45 @@ impl JsLevelMetadata {
     }
 }
 
+/// A closed convex shape in world space, for `setClipRegion`. Any number of visuals can have
+/// the same one. All coordinates are [x, y, z].
+#[wasm_bindgen(js_name = "ClipRegion")]
+pub struct JsClipRegion(ClipRegion);
+
+#[wasm_bindgen(js_class = "ClipRegion")]
+impl JsClipRegion {
+    /// A box along the axes, between two opposite corners.
+    #[wasm_bindgen(js_name = "box")]
+    pub fn cuboid(min: &[f32], max: &[f32]) -> Result<Self, JsValue> {
+        ClipRegion::cuboid(fixed("min", min)?, fixed("max", max)?).map(Self).map_err(js_error)
+    }
+
+    /// What's within half of `thickness` from a plane, as far as half of `width` from
+    /// `position` in the directions along it: a few times the size of the data.
+    pub fn slab(position: &[f32], normal: &[f32], thickness: f32, width: f32) -> Result<Self, JsValue> {
+        ClipRegion::slab(fixed("position", position)?, fixed("normal", normal)?, thickness, width)
+            .map(Self)
+            .map_err(js_error)
+    }
+
+    pub fn sphere(center: &[f32], radius: f32) -> Result<Self, JsValue> {
+        ClipRegion::sphere(fixed("center", center)?, radius).map(Self).map_err(js_error)
+    }
+
+    /// The inside of a closed convex mesh: three values per vertex, and three indices of
+    /// vertices per triangle, in any order. It's an error if the mesh has holes or dents.
+    pub fn mesh(vertices: &[f32], faces: &[u32]) -> Result<Self, JsValue> {
+        ClipRegion::mesh(rows("vertices", vertices)?.to_vec(), rows("faces", faces)?.to_vec())
+            .map(Self)
+            .map_err(js_error)
+    }
+
+    /// Whether a point is inside.
+    pub fn contains(&self, point: &[f32]) -> Result<bool, JsValue> {
+        Ok(self.0.contains(fixed("point", point)?))
+    }
+}
+
 // ── What several visuals have in common ──────────────────────────────────────
 //
 // wasm-bindgen has no inheritance, so each of these macros gives a class the methods of a
@@ -638,6 +677,19 @@ macro_rules! tiled_visual {
             #[wasm_bindgen(js_name = setInterpolation)]
             pub fn set_interpolation(&self, linear: bool) -> Result<(), JsValue> {
                 with(&self.visual, |v| v.set_interpolation(linear))
+            }
+
+            /// Only show what's inside of `region`. It's in world space, unlike clip planes,
+            /// which it adds to. Tiles outside of it aren't loaded.
+            #[wasm_bindgen(js_name = setClipRegion)]
+            pub fn set_clip_region(&self, region: &JsClipRegion) -> Result<(), JsValue> {
+                with(&self.visual, |v| v.set_clip_region(Some(region.0.clone())))
+            }
+
+            /// Show everything again.
+            #[wasm_bindgen(js_name = clearClipRegion)]
+            pub fn clear_clip_region(&self) -> Result<(), JsValue> {
+                with(&self.visual, |v| v.set_clip_region(None))
             }
 
             /// LOD bias: positive = prefer finer LOD, negative = prefer coarser.

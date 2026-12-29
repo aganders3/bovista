@@ -9,7 +9,7 @@
 //
 // Bind groups:
 //   0 — camera
-//   1 — atlas[0..=3], page_table, vt_uniforms
+//   1 — atlas[0..=3], page_table, vt_uniforms, clip_region
 //   2 — colormap LUT
 //
 // vt_common.wgsl, which is put before this file, declares all of them.
@@ -34,12 +34,15 @@ struct VertexInput {
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) vol_uv: vec3<f32>,
+    // The same as clip_position, which is in pixels once it's in the fragment shader.
+    @location(1) in_clip_space: vec4<f32>,
 }
 
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     out.clip_position = camera.view_proj * vec4f(input.position, 1.0);
+    out.in_clip_space = out.clip_position;
     out.vol_uv = input.texcoord;
     return out;
 }
@@ -149,6 +152,13 @@ fn sample_linear(vol_uv: vec3f, lod: i32, fallback: vec4f) -> vec4f {
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     for (var i = 0u; i < vt.clip_count; i++) {
         if dot(vt.clip_planes[i].xyz, input.vol_uv) + vt.clip_planes[i].w < 0.0 { discard; }
+    }
+    if vt.has_clip_region != 0u {
+        let span = clip_span(input.in_clip_space);
+        let z = input.in_clip_space.z;
+        // For slices that are in a face of the region, which rounding would make holes in.
+        let margin = 4e-6 * max(abs(z), abs(camera.view_proj[3].z));
+        if span.y == NOTHING || z < span.x - margin || z > span.y + margin { discard; }
     }
 
     let result  = sample_vvt(input.vol_uv);

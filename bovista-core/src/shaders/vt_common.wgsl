@@ -71,6 +71,8 @@ struct VTUniforms {
     // Voxels of the next tiles that each atlas slot holds after its own, per axis.
     // Only volumes have any.
     apron: u32,
+    // 1: only show what's in clip_region.
+    has_clip_region: u32,
     // Size of an atlas slot in voxels, including the apron.
     slot_dims: vec3<u32>,
     lods: array<VTLodInfo, 16>,
@@ -80,6 +82,20 @@ struct VTUniforms {
 
 @group(1) @binding(6)
 var<uniform> vt: VTUniforms;
+
+// For each pixel of the viewport, where its ray enters and leaves the region to show: z in
+// clip space, before the division by w. See clip_region.wgsl.
+@group(1) @binding(8) var clip_region: texture_2d<f32>;
+// What it has where a ray doesn't. If it only leaves, the camera is inside.
+const NOTHING: f32 = -1e30;
+
+// Those two for a point in clip space. The texture only covers the viewport, so this
+// doesn't go by the position on the canvas.
+fn clip_span(point: vec4f) -> vec2f {
+    let size = vec2f(textureDimensions(clip_region));
+    let pixel = (point.xy / point.w * vec2f(0.5, -0.5) + 0.5) * size;
+    return textureLoad(clip_region, vec2u(clamp(pixel, vec2f(0.0), size - 1.0)), 0).xy;
+}
 
 // ── Group 2: colormap LUT ────────────────────────────────────────────────────
 

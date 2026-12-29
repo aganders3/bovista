@@ -28,7 +28,7 @@ The others are for what only some visuals have:
 | Trait | Methods for | Visuals |
 |-------|-------------|---------|
 | `Styled` | Transform, opacity, blend mode, clip planes | All but `Points`, `Lines` and `Custom` |
-| `Tiled` | Loading tiles, contrast, colormap, level of detail, timepoints | `Image`, `Labels`, `Volume`, `LabelVolume` |
+| `Tiled` | Loading tiles, contrast, colormap, clip regions, level of detail, timepoints | `Image`, `Labels`, `Volume`, `LabelVolume` |
 | `Sliced` | The slice plane | `Image`, `Labels` |
 | `LabelColors` | The colors of IDs | `Labels`, `LabelVolume` |
 | `Geometry` | Positions in pixels | `Markers`, `Segments`, `Mesh`, `Sprites` |
@@ -46,6 +46,19 @@ The others are for what only some visuals have:
 | `Minimum`, `Multiplicative` | The lowest value, or the product, of each channel | None: strictly in order |
 
 Visuals are drawn in the order they were added, with one exception. Translucent and average volumes fill space, so other visuals can be inside them. With `Normal` or `Additive` blending, they are moved to after the visuals that write depth, and only the part of the volume in front of those covers them. The same goes for a MIP with `Normal` blending and `colormap_alpha`, which makes it as opaque as its colormap says. Visuals that don't write depth, such as those with a `...NoDepth` blend mode, keep their place, and nothing is moved past them. A visual says which kind it is with `Visual::depth_use`.
+
+## Cutting
+
+There are two ways to show only part of a visual. If it has both, what's left is what both show.
+
+| | Clip planes | Clip region |
+|--|--|--|
+| Shape | Up to 8 planes | Any closed convex shape: a box, slab, sphere or mesh |
+| Space | That of the data, so they move with the visual | The world, so visuals can share one, and move through it |
+| Visuals | All `Styled` ones | All `Tiled` ones: images, labels and volumes |
+| Tiles that are cut off | Loaded anyway | Not loaded |
+
+`ClipRegion` makes regions, and `Tiled::set_clip_region` sets one. Its surface is drawn to a texture first, with where each pixel's ray enters and leaves it, so how many faces it has makes next to no difference to the speed. That takes 8 bytes per pixel for each visual that has a region. The texture is only drawn again if the camera, region or viewport changes.
 
 ## Built-in Visual Types
 

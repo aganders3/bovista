@@ -128,6 +128,7 @@ pub struct Image {
     vt_pipeline_layout: wgpu::PipelineLayout,
     surface_format: wgpu::TextureFormat,
     vt_pipelines: HashMap<BlendMode, wgpu::RenderPipeline>,
+    vt_bind_group_layout: wgpu::BindGroupLayout,
     vt_bind_group: wgpu::BindGroup,
     vt_uniform_buffer: wgpu::Buffer,
     vt_vertex_buffer: Option<wgpu::Buffer>,
@@ -156,11 +157,7 @@ impl Image {
             entries: &TiledState::layout_entries(false),
         });
         let vt_uniform_buffer = uniform_buffer::<VTUniforms>(device, "VT Uniform Buffer");
-        let vt_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("VT Bind Group"),
-            layout: &vt_bgl,
-            entries: &tiled.bind_group_entries(&vt_uniform_buffer),
-        });
+        let vt_bind_group = create_bind_group(device, &vt_bgl, &tiled, &vt_uniform_buffer);
 
         let vt_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("VT Shader"),
@@ -183,6 +180,7 @@ impl Image {
             vt_pipeline_layout,
             surface_format: renderer.surface_format(),
             vt_pipelines: HashMap::new(),
+            vt_bind_group_layout: vt_bgl,
             vt_bind_group,
             vt_uniform_buffer,
             vt_vertex_buffer: None,
@@ -224,6 +222,16 @@ impl Image {
     }
 }
 
+fn create_bind_group(
+    device: &wgpu::Device, layout: &wgpu::BindGroupLayout, tiled: &TiledState, uniforms: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("VT Bind Group"),
+        layout,
+        entries: &tiled.bind_group_entries(uniforms),
+    })
+}
+
 impl Visual for Image {
     fn base(&self) -> &Base { &self.base }
     fn base_mut(&mut self) -> &mut Base { &mut self.base }
@@ -231,6 +239,10 @@ impl Visual for Image {
     fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, camera_info: &CameraInfo) {
         self.tiled.colormap.upload(device, queue);
         self.ensure_pipeline(device);
+        if self.tiled.prepare_clip_region(device, queue, camera_info, &self.style) {
+            self.vt_bind_group =
+                create_bind_group(device, &self.vt_bind_group_layout, &self.tiled, &self.vt_uniform_buffer);
+        }
 
         self.tiled.frame_number += 1;
 

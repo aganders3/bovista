@@ -151,7 +151,19 @@ image.set_transform(matrix)                       # 4x4 row-major, data (x, y, z
 image.set_display_colors(True)                    # colormap holds display (sRGB) values, not linear light
 image.set_interpolation(True)                     # blend neighboring voxels (labels never do)
 image.set_clip_planes([[position, normal]])       # up to 8, (x, y, z) before the transform; shows the normal's side
+image.set_clip_region(region)                     # only show what's in a bv.ClipRegion; None for everything
 ```
+
+A `bv.ClipRegion` is a closed convex shape in world space. Unlike clip planes, it stays where it is if the visual has a transform, and tiles outside of it aren't loaded. Any number of images, labels and volumes can share one:
+
+```python
+region = bv.ClipRegion.box((0, 0, 0), (100, 50, 20))              # two opposite corners
+region = bv.ClipRegion.slab(position, normal, thickness=5, width=1000)  # a thick slice; width: a few times the data's size
+region = bv.ClipRegion.sphere(center, radius=20)
+region.contains((16, 16, 16))                                     # whether a point is inside
+```
+
+`bv.ClipRegion.mesh(vertices, faces)` makes one of any other convex mesh, from a float32 array of shape (n, 3) and a uint32 one of (m, 3). It has to be closed, with triangles that share their vertices, or it's a `ValueError`. For the convex hull of some points, SciPy has the faces: `ConvexHull(points).simplices.astype('u4')`.
 
 Diagnostics:
 
@@ -216,7 +228,7 @@ A solid color is taken like those of a colormap: as linear light, unless `set_di
 
 For the surfaces of labels, there's `bv.LabelVolume`. It has no renderings, but the methods for IDs and colors that `Labels` has.
 
-Opacity, blending, transforms, clip planes, interpolation, statistics and tile loading are the same as for `Image`.
+Opacity, blending, transforms, clip planes and regions, interpolation, statistics and tile loading are the same as for `Image`.
 
 ## `Points`, `Lines`
 

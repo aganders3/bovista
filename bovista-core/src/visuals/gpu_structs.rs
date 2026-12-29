@@ -343,7 +343,9 @@ pub struct VTUniforms {
     pub clip_count: u32,
     /// Voxels of the next tiles that each atlas slot holds after its own, per axis.
     pub apron: u32,
-    pub _pad: [u32; 2],
+    /// 1 = only show what's in the clip region; see `visuals::clip_region`.
+    pub has_clip_region: u32,
+    pub _pad: u32,
     /// Size of an atlas slot (x, y, z) in voxels, including the apron.
     pub slot_dims: [u32; 3],
     pub _pad2: u32,
@@ -369,7 +371,8 @@ impl Default for VTUniforms {
             interpolate: 0,
             clip_count: 0,
             apron: 0,
-            _pad: [0; 2],
+            has_clip_region: 0,
+            _pad: 0,
             slot_dims: [1; 3],
             _pad2: 0,
             lods: [VTLodInfo::default(); VT_MAX_LODS],

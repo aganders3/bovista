@@ -36,7 +36,7 @@ def names(viewer):
         # camera
         'x': 0, 'y': 0, 'z': 0, 'delta_x': 0.1, 'delta_y': 0.1, 'delta': 1, 'near': 1, 'far': 200, 'height': 32, 'width': 32,
         'cx': 0, 'cy': 0, 'cz': 0, 'nx': 0, 'ny': 0, 'nz': 1, 'distance': 50, 'w': SIZE, 'h': SIZE,
-        'position': (0, 0, 50), 'target': (0, 0, 0), 'up': (0, 1, 0), 'extent': 32, 'center': (16, 16, 16),
+        'region': bv.ClipRegion.sphere((16, 16, 16), 8), 'position': (0, 0, 50), 'target': (0, 0, 0), 'up': (0, 1, 0), 'extent': 32, 'center': (16, 16, 16),
         # levels and slices
         'depth': 32, 'cd': 16, 'ch': 16, 'cw': 16, 'vz': 1, 'vy': 1, 'vx': 1, 'tz': 0, 'ty': 0, 'tx': 0,
         'px': 0, 'py': 0, 'pz': 0, 'angle_x': 0.1, 'angle_y': 0.1, 'offset': 1,

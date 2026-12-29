@@ -1,7 +1,7 @@
 // Whether what JavaScript passes on gets to the screen, and mistakes are errors. See run.mjs.
 // How it's drawn is tested in Rust.
 import init, {
-  Custom, Image, LabelVolume, Labels, LevelMetadata, Lines, Markers, Mesh, Points, ProjectionMode, Segments, Sprites,
+  ClipRegion, Custom, Image, LabelVolume, Labels, LevelMetadata, Lines, Markers, Mesh, Points, ProjectionMode, Segments, Sprites,
   VertexBufferLayout, Viewer, Volume,
 } from '/pkg/bovista.js';
 
@@ -107,6 +107,38 @@ for (const Class of [Image, Volume]) {
     equal(await colorAt(CENTER), BLACK, 'without opacity, the center');
   };
 }
+
+const TETRAHEDRON = new Float32Array([0, 0, 0, 40, 0, 0, 0, 40, 0, 0, 0, 40]);
+const FACES = new Uint32Array([0, 1, 2, 0, 1, 3, 0, 2, 3, 1, 2, 3]);
+
+for (const Class of [Image, Volume]) {
+  tests[`${Class.name} is cut by regions`] = async () => {
+    const visual = new Class(viewer, makeLevels(), 50);
+    visual.addTo(viewer);
+    fillWith(visual, 255);
+    for (const [region, shown, hidden] of [
+      [ClipRegion.box([0, 0, 0], [12, 32, 32]), [26, 32], [44, 32]],
+      [ClipRegion.slab([8, 16, 16], [1, 0, 0], 8, 100), [24, 32], [44, 32]],
+      [ClipRegion.sphere([16, 16, 16], 8), [32, 32], [44, 32]],
+      [ClipRegion.mesh(TETRAHEDRON, FACES), [20, 44], [44, 20]],
+    ]) {
+      visual.setClipRegion(region);
+      equal(await colorAt(shown), WHITE, 'the inside');
+      equal(await colorAt(hidden), BLACK, 'the outside');
+      visual.clearClipRegion();
+      equal(await colorAt(hidden), WHITE, 'without a region, the outside');
+    }
+  };
+}
+
+tests['clip regions are convex and closed'] = () => {
+  const region = ClipRegion.mesh(TETRAHEDRON, FACES);
+  equal([region.contains([1, 1, 1]), region.contains([20, 20, 20])], [true, false], 'what is inside');
+  fails(() => ClipRegion.mesh(TETRAHEDRON, FACES.slice(3)), 'an open mesh');
+  fails(() => ClipRegion.box([0, 0, 0], [1, 0, 1]), 'an empty box');
+  fails(() => ClipRegion.box([0, 0], [1, 1, 1]), 'a corner of two values');
+  fails(() => region.contains([1]), 'a point of one value');
+};
 
 for (const Class of [Labels, LabelVolume]) {
   tests[`${Class.name} has the colors of its table`] = async () => {
