@@ -213,6 +213,21 @@ def test_labels_behind_labels(viewer, perspective):
     np.testing.assert_allclose(look(viewer, perspective)[MIDDLE], 2 * first, atol=6)
 
 
+def test_default_color_has_inner_surfaces(viewer):
+    """Labels without a color of their own have index 0."""
+    red, clear = (1, 0, 0, 1), (0, 0, 0, 0)
+    both = slabs((25, 35, 1), (5, 15, 2))
+    seen = []
+    for colors in ({1: red, 2: red}, {None: red}, {None: red, 2: red}):
+        viewer.layers.clear()
+        viewer.add_labels(both, colormap={0: clear, None: clear, **colors}, opacity=0.5)
+        napari_bovista.set_transparency(viewer, 'peeled', inner_surfaces=True)
+        seen.append(look(viewer)[MIDDLE].astype(float))
+    assert seen[0][0] > 100
+    # the default color is one label to bovista, but these two don't touch
+    np.testing.assert_allclose(seen[1:], [seen[0]] * 2, atol=2)
+
+
 def test_inner_surfaces_take_layers(viewer):
     viewer.add_labels(slabs((25, 35, 1), (18, 25, 2), (5, 12, 3)), colormap=COLORS, opacity=0.5)
     for layers in (1, 2, 3):

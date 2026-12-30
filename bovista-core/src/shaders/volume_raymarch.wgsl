@@ -897,11 +897,11 @@ fn is_outside(run: Run, labels: bool) -> bool {
 }
 
 /// What the surface is a level of: the normalised value, or 1 in labels and 0 outside. If
-/// `only` isn't 0, all other labels count as outside. It's 0 too where nothing is resident.
+/// `only` isn't `OUTSIDE`, all other labels count as outside. It's 0 too where nothing is resident.
 fn sample_field(vol_uv: vec3f, labels: bool, only: f32) -> f32 {
     let found = sample_at(vol_uv, LINEAR && !labels);
     if found.lod < 0 { return 0.0; }
-    if labels && only != 0.0 { return select(0.0, 1.0, value(found.voxel) == only); }
+    if labels && only != OUTSIDE { return select(0.0, 1.0, value(found.voxel) == only); }
     if labels { return select(0.0, 1.0, is_label(value(found.voxel))); }
     return contrast_normalise(value(found.voxel));
 }
@@ -1029,12 +1029,15 @@ fn first_surface(s: RaySetup, labels: bool) -> Hit {
         if run.resident { t_before = t - run.advance; }
     }
 
-    return Hit(hit_t, surface, t_prev, 0.0);
+    return Hit(hit_t, surface, t_prev, OUTSIDE);
 }
 
-// What part of a volume a voxel is in: its label, or 1 inside of an isosurface. 0 is outside.
+// The region outside of all surfaces. Not 0, which can be a label with a color.
+const OUTSIDE = -1.0;
+
+// What part of a volume a voxel is in: its label, or 1 inside of an isosurface.
 fn region_of(voxel: Voxel, labels: bool) -> f32 {
-    if !is_inside(voxel, labels) { return 0.0; }
+    if !is_inside(voxel, labels) { return OUTSIDE; }
     return select(1.0, value(voxel), labels);
 }
 
@@ -1061,9 +1064,9 @@ fn next_surface(s: RaySetup, last: f32, labels: bool) -> Hit {
     var t = s.t_start;
     // The last sample, and the region that's in.
     var t_prev = s.t_enter;
-    var region = 0.0;
+    var region = OUTSIDE;
     // The last region but the outside, and where the ray was last in it.
-    var inside = 0.0;
+    var inside = OUTSIDE;
     var t_inside = s.t_enter;
     if s.t_enter > whole.t_enter {
         // `last` is rounded, so look a little behind it for what it's the surface of. If that's
@@ -1073,7 +1076,7 @@ fn next_surface(s: RaySetup, last: f32, labels: bool) -> Hit {
         t_prev = t;
         region = region_at(s, t, labels);
         inside = region;
-        if inside == 0.0 { inside = region_at(s, t_near, labels); }
+        if inside == OUTSIDE { inside = region_at(s, t_near, labels); }
     }
 
     while t < s.t_exit {
@@ -1094,7 +1097,7 @@ fn next_surface(s: RaySetup, last: f32, labels: bool) -> Hit {
             for (var j = 0; j < 4 && i + j < count; j++) {
                 let t_here = run.t + run.advance * f32(i + j);
                 let here = region_of(four[j], labels);
-                if here != 0.0 {
+                if here != OUTSIDE {
                     if here != inside || t_here - t_inside > GAP * run.advance {
                         return Hit(t_here, Sample(four[j], run.lod), t_prev, region);
                     }
@@ -1106,16 +1109,16 @@ fn next_surface(s: RaySetup, last: f32, labels: bool) -> Hit {
         }
         if is_uniform {
             t_prev = t - run.advance;
-            if region != 0.0 { t_inside = t_prev; }
+            if region != OUTSIDE { t_inside = t_prev; }
         }
     }
-    return Hit(-1.0, Sample(), 0.0, 0.0);
+    return Hit(-1.0, Sample(), 0.0, OUTSIDE);
 }
 
 fn region_at(s: RaySetup, t: f32, labels: bool) -> f32 {
     let uv = clamp((s.ray_origin + s.ray_dir * t - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
     let found = sample_at(uv, LINEAR && !labels);
-    if found.lod < 0 { return 0.0; }
+    if found.lod < 0 { return OUTSIDE; }
     return region_of(found.voxel, labels);
 }
 
@@ -1161,7 +1164,7 @@ fn shade(s: RaySetup, hit: Hit, labels: bool) -> vec4f {
     // outward-pointing normal (= −∇f, pointing from high-density interior
     // toward low-density exterior) — used directly without another flip.
     let voxel = lod_voxel_size_uv(surface.lod);
-    let grad = sobel_gradient(surface_uv, voxel, labels, select(0.0, value(surface.voxel), hit.outside != 0.0));
+    let grad = sobel_gradient(surface_uv, voxel, labels, select(OUTSIDE, value(surface.voxel), hit.outside != OUTSIDE));
     let glen = length(grad);
     let normal = select(vec3f(0.0, 0.0, 1.0), grad / glen, glen > 1e-6);
 
