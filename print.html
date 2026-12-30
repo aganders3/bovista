@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-85907c0f.js";
+            window.path_to_searchindex_js = "searchindex-1355e154.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -368,7 +368,7 @@ server = serve(viewer)  # open server.url
 </div>
 <p><code>server.view_url</code> is the address for others to only watch. To open either on <a href="#sharing-and-remote-computers">other computers</a>, use a tunnel.</p>
 <h2 id="whats-in-the-page"><a class="header" href="#whats-in-the-page">What’s in the page</a></h2>
-<p>The page has the layer list, the tools and settings of every layer type, sliders with playback, grid mode, overlays, and napari’s shortcuts. On a phone, the settings are below the picture, and the button at the top left hides them.</p>
+<p>The page has the layer list, the tools and settings of every layer type, sliders with playback, grid mode, overlays, and napari’s shortcuts. In 3D, <em>View</em> also has ways to <a href="#translucent-layers-in-3d">see translucent layers through each other</a>. On a phone, the settings are below the picture, and the button at the top left hides them.</p>
 <p>It leaves out opening and saving files, processing layers, and anything from other plugins: do those in Python, or in napari’s window. Browsers keep some shortcuts for themselves, such as Cmd+T. Playback makes 10 steps a second and starts again at the end, whatever napari’s settings.</p>
 <p>One page at a time has the controls. If you open the link again, that page takes over. Others can <a href="#for-others-to-only-watch">watch</a>.</p>
 <h2 id="python-in-the-page"><a class="header" href="#python-in-the-page">Python in the page</a></h2>
@@ -494,11 +494,28 @@ viewer = napari.Viewer()
 layer.blending = 'translucent'
 </code></pre>
 <p>It looks the same over a black background. Over anything else, dark parts are see-through.</p>
+<h3 id="translucent-layers-in-3d"><a class="header" href="#translucent-layers-in-3d">Translucent layers in 3D</a></h3>
+<p>In 3D, a layer with <code>translucent</code> blending hides those behind it that are above it in the layer list, however see-through it is. That’s also so in vispy. To see all of them, whatever their order:</p>
+<pre><code class="language-python">napari_bovista.set_transparency(viewer, 'peeled', layers=8)
+</code></pre>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Mode</th><th></th></tr>
+</thead>
+<tbody>
+<tr><td><code>'in_order'</code></td><td>As in vispy. The default</td></tr>
+<tr><td><code>'weighted'</code></td><td>An average of their colors, in which what’s near counts for more. Fast, but it’s hard to tell what’s in front</td></tr>
+<tr><td><code>'peeled'</code></td><td>Blends the nearest <code>layers</code> surfaces at each pixel, 4 by default and at most 32, from back to front. What’s behind those is left out. It’s exact, but draws the layers that many times, which is slow for labels and volumes</td></tr>
+</tbody>
+</table>
+</div>
+<p>These also sort the points, triangles and so on within a layer. They’re also in the <em>View</em> menu, under <em>Blend Translucent Layers (Bovista)</em> in napari’s window and <em>Blend translucent layers</em> in the web page. Layers with other blending, such as <code>translucent_no_depth</code>, which images start out with, stay in their place in the layer list. They also keep the ones below from being sorted with the ones above, so put those images first. <a href="#see-through-surfaces">Visual System</a> has the details.</p>
 <h3 id="differences-from-vispy"><a class="header" href="#differences-from-vispy">Differences from vispy</a></h3>
 <ul>
 <li><code>translucent</code> and <code>additive</code> volume rendering are the same: brighter is denser, or for RGBA, alpha is the opacity of a voxel.</li>
 <li>Those two and <code>average</code> show what’s inside the volume at its depth, if the layer’s blending is <code>translucent</code>. So does a <code>mip</code> or <code>attenuated_mip</code> with a see-through colormap. Images start out as <code>translucent_no_depth</code>, which draws layers strictly in order.</li>
-<li>Only the depth of the nearest object counts. What’s seen through a see-through one isn’t covered by the volume between the two.</li>
+<li>Only the depth of the nearest object counts. What’s seen through a see-through one isn’t covered by the volume between the two, unless they’re <a href="#translucent-layers-in-3d">peeled</a>.</li>
 <li>Attenuated MIP is approximate.</li>
 <li>Plane depiction shows a single slice, whatever the plane’s thickness.</li>
 <li>Labels have one rendering in 3D.</li>
@@ -531,6 +548,8 @@ fails to load gives a warning, and is tried again once you come back to its slic
 <tr><td><code>overlays/</code></td><td>Adapters from overlay models to bovista visuals</td></tr>
 <tr><td><code>visuals.py</code>, <code>text.py</code></td><td>Lines, markers, triangles and text for both kinds of adapters</td></tr>
 <tr><td><code>colormaps.py</code></td><td><code>see_through()</code></td></tr>
+<tr><td><code>transparency.py</code></td><td><code>set_transparency()</code></td></tr>
+<tr><td><code>menu.py</code></td><td>The choice of that in napari’s View menu</td></tr>
 <tr><td><code>canvas.py</code>, <code>viewbox.py</code></td><td>What napari’s Qt code expects from a canvas, and the parts of it in grid mode</td></tr>
 <tr><td><code>widget.py</code></td><td>The Qt widget and the <code>bovista.Viewer</code> in it</td></tr>
 <tr><td><code>camera.py</code>, <code>events.py</code></td><td>Camera and input, much the same as in napari-pygfx</td></tr>
@@ -597,6 +616,30 @@ as textures.</p>
 </table>
 </div>
 <p>Visuals are drawn in the order they were added, with one exception. Translucent and average volumes fill space, so other visuals can be inside them. With <code>Normal</code> or <code>Additive</code> blending, they are moved to after the visuals that write depth, and only the part of the volume in front of those covers them. The same goes for a MIP with <code>Normal</code> blending and <code>colormap_alpha</code>, which makes it as opaque as its colormap says. Visuals that don’t write depth, such as those with a <code>...NoDepth</code> blend mode, keep their place, and nothing is moved past them. A visual says which kind it is with <code>Visual::depth_use</code>.</p>
+<h3 id="see-through-surfaces"><a class="header" href="#see-through-surfaces">See-through surfaces</a></h3>
+<p>With <code>Normal</code> blending, a see-through visual that’s drawn first hides those behind it that come later. <code>Scene::set_transparency</code> changes that, for all visuals with that blend mode except volumes that fill space:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th><code>Transparency</code></th><th>See-through surfaces behind each other</th><th>Cost</th></tr>
+</thead>
+<tbody>
+<tr><td><code>InOrder</code></td><td>As above. The default</td><td></td></tr>
+<tr><td><code>Weighted</code></td><td>Their average color, in which those near the camera count for more: weighted, blended order-independent transparency (<a href="https://jcgt.org/published/0002/02/09/">McGuire and Bavoil, 2013</a>). How much of the background shows is exact, but not which surface is in front</td><td>One more pass, however many there are</td></tr>
+<tr><td><code>Peeled { layers }</code></td><td>Blended from back to front, exactly, for the nearest <code>layers</code> (4 by default, up to 32) at each pixel: depth peeling. Those behind them are left out</td><td>Draws all of them once per layer, and each layer takes the memory of a canvas and its depth</td></tr>
+</tbody>
+</table>
+</div>
+<p>What’s opaque hides what’s behind it as ever, also if only part of a visual is. So a visual that’s opaque all over doesn’t need a layer. Some details:</p>
+<ul>
+<li>An object that’s closed shows its far side too, which takes another layer. Edges that are antialiased take one as well.</li>
+<li><code>LabelVolume</code> and those <code>Volume</code> renderings that show one place along each ray count as one surface each. Marching those rays is what costs most, so <code>Peeled</code> takes about as many times longer as it has layers.</li>
+<li>Volumes that fill space are drawn between the layers with <code>Peeled</code>, so each surface is covered by what’s in front of it. With the others, that only goes for the nearest.</li>
+<li>Of surfaces at the very same depth, <code>Peeled</code> only shows the last.</li>
+<li>What’s drawn strictly in order still keeps its place. Visuals before it aren’t sorted with those after it, and hide them.</li>
+<li><code>Custom</code> visuals count as opaque unless it’s <code>InOrder</code>, so they’re drawn before the see-through ones.</li>
+<li><code>Points</code> and <code>Lines</code> are opaque.</li>
+</ul>
 <h2 id="cutting"><a class="header" href="#cutting">Cutting</a></h2>
 <p><code>Styled::set_clip_region</code> shows only the part of a visual that’s inside a <code>ClipRegion</code>. That’s any convex shape, which can be open to infinity:</p>
 <div class="table-wrapper">
@@ -652,7 +695,7 @@ as textures.</p>
 </div>
 <p>What a <code>Volume</code> looks like is a <code>VolumeRendering</code>: <code>Translucent</code>, <code>Mip</code>, <code>Minip</code>, <code>Average</code> or <code>Iso</code>. Each has only the settings that apply to it, and <code>Volume::set_rendering</code> switches between them without loading tiles again. The camera can be inside a volume. <code>Image</code>, <code>Labels</code> and the volume visuals share the virtual texture system; see <a href="#virtual-textures">Virtual Textures</a>.</p>
 <h2 id="adding-a-new-visual-type"><a class="header" href="#adding-a-new-visual-type">Adding a New Visual Type</a></h2>
-<p>For a single shader, <code>Custom</code> may be enough. Otherwise, implement the <code>Visual</code> trait in Rust, with a <code>Base</code> in your struct. Implement <code>Styled</code> too, with a <code>Style</code>, if it has a transform, opacity or blend mode. A scene takes shared visuals: <code>scene.add(share(visual))</code>, with <code>share</code> from <code>bovista::scene</code>. A <code>Renderer</code> has the device, surface format and camera bind group layout to make its pipeline with. <code>bovista-core/src/visuals/primitives.rs</code>, which <code>Points</code>, <code>Lines</code> and <code>Custom</code> share, is the simplest example; <code>bovista-core/src/visuals/image.rs</code> shows per-frame GPU updates. All visuals share the camera bind group (<code>@group(0)</code>), which <code>Renderer</code> sets once per frame before iterating the scene.</p>
+<p>For a single shader, <code>Custom</code> may be enough. Otherwise, implement the <code>Visual</code> trait in Rust, with a <code>Base</code> in your struct. Implement <code>Styled</code> too, with a <code>Style</code>, if it has a transform, opacity or blend mode. A scene takes shared visuals: <code>scene.add(share(visual))</code>, with <code>share</code> from <code>bovista::scene</code>. A <code>Renderer</code> has the device, surface format and camera bind group layout to make its pipeline with. <code>bovista-core/src/visuals/primitives.rs</code>, which <code>Points</code>, <code>Lines</code> and <code>Custom</code> share, is the simplest example; <code>bovista-core/src/visuals/image.rs</code> shows per-frame GPU updates. All visuals share the camera bind group (<code>@group(0)</code>), which <code>Renderer</code> sets in each pass. For <code>Weighted</code> and <code>Peeled</code>, also implement <code>Visual::prepare_part</code> and <code>render_part</code>; without them, all of the visual counts as opaque.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="virtual-textures"><a class="header" href="#virtual-textures">Virtual Textures</a></h1>
 <p>Volumetric datasets routinely dwarf VRAM — light-sheet and whole-brain imaging reach tens of terabytes, and 4D time-series go further. Bovista renders them by streaming through a <strong>virtual texture</strong>: the volume is divided into tiles at multiple LOD levels, and only the visible ones — typically hundreds out of millions — ever reach the GPU. The atlas has a fixed size, whatever that of the dataset, and evicts what was used the longest ago, so terabyte-scale data renders interactively straight from remote storage (S3 / Zarr / HTTP).</p>
@@ -830,11 +873,13 @@ count = viewer.visual_count()
 <pre><code class="language-python">viewer.render_frame()   # render one frame to the attached window surface
 viewer.resize(w, h)     # call when the window is resized
 viewer.set_background_color(r, g, b)
+viewer.set_transparency(bv.Transparency.Peeled(layers=4))  # sort see-through surfaces; or .Weighted(), or .InOrder()
 </code></pre>
 <p>Offscreen:</p>
 <pre><code class="language-python">rgba = viewer.render_to_array()  # draw offscreen -&gt; numpy (height, width, 4) uint8
 viewer.prepare()                 # update wanted_keys() without drawing
 </code></pre>
+<p>For what the kinds of <code>Transparency</code> do, see <a href="#see-through-surfaces">Visual System</a>.</p>
 <p>To hide a visual, remove it and add it again later. It keeps its tiles, so nothing is loaded twice. Visuals are drawn in the order they were added: to put one back in its place, clear them all and add them again.</p>
 <p>There is one camera, and its image fills every viewport. So a grid of views needs viewports of the same size, and <code>aspect_ratio</code> set to match. Viewports have to fit in the canvas, or nothing is drawn in them.</p>
 <p>What visuals have in common is in base classes, for <code>isinstance</code>: <code>Visual</code>, then <code>StyledVisual</code> for all but <code>Points</code>, <code>Lines</code> and <code>Custom</code>, and of those <code>TiledVisual</code> (<code>Image</code>, <code>Labels</code>, <code>Volume</code> and <code>LabelVolume</code>; the first two are a <code>SliceVisual</code> too) and <code>GeometryVisual</code> (<code>Markers</code>, <code>Segments</code>, <code>Mesh</code> and <code>Sprites</code>).</p>
@@ -1148,6 +1193,7 @@ viewer.clearVisuals();
 
 // Drawing
 viewer.setBackgroundColor(r, g, b);  // 0–1
+viewer.setTransparency({ type: 'peeled', layers: 4 });  // or 'weighted' or 'inOrder'; see Visual System
 viewer.renderFrame();                // from requestAnimationFrame
 viewer.resize(width, height);        // when the canvas changes size
 viewer.takeError();                  // the GPU's first error since the last call, like 'Out of Memory', or undefined

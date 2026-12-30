@@ -198,6 +198,7 @@ export const jsviewer_setCameraPosition: (a: number, b: number, c: number, d: nu
 export const jsviewer_setCameraProjectionMode: (a: number, b: number) => void;
 export const jsviewer_setCameraTarget: (a: number, b: number, c: number, d: number) => void;
 export const jsviewer_setCameraUp: (a: number, b: number, c: number, d: number) => void;
+export const jsviewer_setTransparency: (a: number, b: any) => [number, number];
 export const jsviewer_takeError: (a: number) => [number, number];
 export const jsviewer_visualCount: (a: number) => number;
 export const jsviewer_zoomCamera: (a: number, b: number) => void;

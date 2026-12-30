@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-85907c0f.js";
+            window.path_to_searchindex_js = "searchindex-1355e154.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -227,6 +227,7 @@ viewer.clearVisuals();
 
 // Drawing
 viewer.setBackgroundColor(r, g, b);  // 0–1
+viewer.setTransparency({ type: 'peeled', layers: 4 });  // or 'weighted' or 'inOrder'; see Visual System
 viewer.renderFrame();                // from requestAnimationFrame
 viewer.resize(width, height);        // when the canvas changes size
 viewer.takeError();                  // the GPU's first error since the last call, like 'Out of Memory', or undefined

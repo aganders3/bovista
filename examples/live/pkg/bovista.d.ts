@@ -1,6 +1,28 @@
 /* tslint:disable */
 /* eslint-disable */
 
+/**
+ * What becomes of see-through surfaces that are behind each other. That's visuals with
+ * `BlendMode.Normal`, except volumes that fill space.
+ *
+ * - `inOrder`: They're blended in the order they are drawn in, and what's drawn after
+ *   something in front of it is hidden. The fastest.
+ * - `weighted`: Their average color, in which what's near the camera counts for more. Fast,
+ *   however many there are, but only approximate.
+ * - `peeled`: The nearest `layers` at each pixel are blended from back to front, which is
+ *   exact. Those behind them are left out. Draws everything once per layer.
+ */
+export type Transparency =
+| { type: 'inOrder' }
+| { type: 'weighted' }
+| {
+    type: 'peeled',
+    /** By default 4, at most 32. */
+    layers?: number,
+};
+
+
+
 /** How a `Volume` is drawn, with the settings that has. */
 export type VolumeRendering =
 | {
@@ -1138,6 +1160,11 @@ export class Viewer {
      */
     setCameraUp(x: number, y: number, z: number): void;
     /**
+     * Set what becomes of see-through surfaces that are behind each other, such as
+     * `{ type: 'peeled', layers: 8 }`: at first `{ type: 'inOrder' }`.
+     */
+    setTransparency(transparency: Transparency): void;
+    /**
      * The first error of the GPU since the last call, if any, such as "Out of Memory" for
      * a visual with too many tiles. What it's about isn't drawn.
      */
@@ -1507,6 +1534,7 @@ export interface InitOutput {
     readonly jsviewer_setCameraProjectionMode: (a: number, b: number) => void;
     readonly jsviewer_setCameraTarget: (a: number, b: number, c: number, d: number) => void;
     readonly jsviewer_setCameraUp: (a: number, b: number, c: number, d: number) => void;
+    readonly jsviewer_setTransparency: (a: number, b: any) => [number, number];
     readonly jsviewer_takeError: (a: number) => [number, number];
     readonly jsviewer_visualCount: (a: number) => number;
     readonly jsviewer_zoomCamera: (a: number, b: number) => void;

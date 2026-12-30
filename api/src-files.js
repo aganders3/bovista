@@ -1,2 +1,2 @@
-createSrcSidebar('[["bovista",["",[["visuals",[],["atlas.rs","clip_region.rs","colormap.rs","custom.rs","geometry.rs","gpu_structs.rs","image.rs","label_colors.rs","labels.rs","lines.rs","mod.rs","page_table.rs","points.rs","primitives.rs","tile_border.rs","tiled.rs","virtual_texture.rs","volume.rs"]]],["camera.rs","lib.rs","packing.rs","renderer.rs","scene.rs","visual.rs"]]]]');
-//{"start":19,"fragment_lengths":[359]}
+createSrcSidebar('[["bovista",["",[["visuals",[],["atlas.rs","clip_region.rs","colormap.rs","custom.rs","geometry.rs","gpu_structs.rs","image.rs","label_colors.rs","labels.rs","lines.rs","mod.rs","page_table.rs","points.rs","primitives.rs","tile_border.rs","tiled.rs","virtual_texture.rs","volume.rs"]]],["camera.rs","lib.rs","packing.rs","renderer.rs","scene.rs","transparency.rs","visual.rs"]]]]');
+//{"start":19,"fragment_lengths":[377]}

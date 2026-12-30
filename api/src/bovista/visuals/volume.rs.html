@@ -1,614 +1,672 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `bovista-core/src/visuals/volume.rs`."><title>volume.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../static.files/rustdoc-020b02a2.css"><meta name="rustdoc-vars" data-root-path="../../../" data-static-root-path="../../../static.files/" data-current-crate="bovista" data-themes="" data-resource-suffix="" data-rustdoc-version="1.101.0 (4fe83d837 2026-12-22)" data-channel="1.101.0" data-search-js="search-835b9732.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-9b351432.js" ><script src="../../../static.files/storage-41dd4d93.js"></script><script defer src="../../../static.files/src-script-813739b1.js"></script><script defer src="../../../src-files.js"></script><script defer src="../../../static.files/main-b2682d9c.js"></script><noscript><link rel="stylesheet" href="../../../static.files/noscript-101b5a15.css"></noscript><link rel="alternate icon" type="image/png" href="../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">bovista/visuals/</div>volume.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="kw">use </span><span class="kw">crate</span>::renderer::Renderer;
 <a href=#2 id=2 data-nosnippet>2</a><span class="kw">use </span><span class="kw">crate</span>::visual::{Base, BlendMode, CameraInfo, DepthUse, Style, Styled, Visual};
-<a href=#3 id=3 data-nosnippet>3</a><span class="kw">use </span><span class="kw">crate</span>::visuals::gpu_structs::{blend_state, depth_range_layout, depth_state, VolumeUniforms, VolumeVertex, VTUniforms};
-<a href=#4 id=4 data-nosnippet>4</a><span class="kw">use </span><span class="kw">crate</span>::visuals::tiled::{
-<a href=#5 id=5 data-nosnippet>5</a>    uniform_buffer, wrap_tiled, AtlasOptions, LabelColors, Tiled, TiledState, UNIFORM_BINDING,
-<a href=#6 id=6 data-nosnippet>6</a>};
-<a href=#7 id=7 data-nosnippet>7</a><span class="kw">use </span><span class="kw">crate</span>::visuals::virtual_texture::LodLevelConfig;
-<a href=#8 id=8 data-nosnippet>8</a><span class="kw">use </span>std::collections::HashMap;
-<a href=#9 id=9 data-nosnippet>9</a><span class="kw">use </span>wgpu::RenderPass;
-<a href=#10 id=10 data-nosnippet>10</a>
-<a href=#11 id=11 data-nosnippet>11</a><span class="comment">// ── What a volume looks like ─────────────────────────────────────────────────
-<a href=#12 id=12 data-nosnippet>12</a>
-<a href=#13 id=13 data-nosnippet>13</a></span><span class="doccomment">/// How a [`Volume`] is drawn, with the settings that has. Values out of range count as
-<a href=#14 id=14 data-nosnippet>14</a>/// the nearest that isn't.
-<a href=#15 id=15 data-nosnippet>15</a></span><span class="attr">#[derive(Copy, Clone, Debug, PartialEq)]
-<a href=#16 id=16 data-nosnippet>16</a></span><span class="kw">pub enum </span>VolumeRendering {
-<a href=#17 id=17 data-nosnippet>17</a>    <span class="doccomment">/// Front-to-back alpha compositing (Beer-Lambert).
-<a href=#18 id=18 data-nosnippet>18</a>    </span>Translucent {
-<a href=#19 id=19 data-nosnippet>19</a>        <span class="doccomment">/// Opacity per world unit, for the colormap's alpha. Higher is denser.
-<a href=#20 id=20 data-nosnippet>20</a>        </span>density_scale: f32,
-<a href=#21 id=21 data-nosnippet>21</a>        <span class="doccomment">/// Opacity (0..1) at which rays stop. Lower is faster, but can show as rings in
-<a href=#22 id=22 data-nosnippet>22</a>        /// smooth data.
-<a href=#23 id=23 data-nosnippet>23</a>        </span>early_exit_alpha: f32,
-<a href=#24 id=24 data-nosnippet>24</a>        debug: <span class="prelude-ty">Option</span>&lt;VolumeDebug&gt;,
-<a href=#25 id=25 data-nosnippet>25</a>    },
-<a href=#26 id=26 data-nosnippet>26</a>    <span class="doccomment">/// Maximum intensity projection.
-<a href=#27 id=27 data-nosnippet>27</a>    </span>Mip {
-<a href=#28 id=28 data-nosnippet>28</a>        <span class="doccomment">/// 0 for a plain MIP. If it's more, each sample is scaled by `exp(-attenuation * sum)`,
-<a href=#29 id=29 data-nosnippet>29</a>        /// where `sum` is that of the normalised values before it, so that what's near the
-<a href=#30 id=30 data-nosnippet>30</a>        /// camera stands out ("attenuated MIP" in napari).
-<a href=#31 id=31 data-nosnippet>31</a>        </span>attenuation: f32,
-<a href=#32 id=32 data-nosnippet>32</a>        <span class="doccomment">/// Whether the colormap's alpha counts. If not, the projection is opaque. If it
-<a href=#33 id=33 data-nosnippet>33</a>        /// does, it's drawn around what's inside the volume, like a translucent one.
-<a href=#34 id=34 data-nosnippet>34</a>        /// Volumes that hold colors have alpha of their own instead.
-<a href=#35 id=35 data-nosnippet>35</a>        </span>colormap_alpha: bool,
-<a href=#36 id=36 data-nosnippet>36</a>    },
-<a href=#37 id=37 data-nosnippet>37</a>    <span class="doccomment">/// Minimum intensity projection.
-<a href=#38 id=38 data-nosnippet>38</a>    </span>Minip {
-<a href=#39 id=39 data-nosnippet>39</a>        <span class="doccomment">/// Whether the colormap's alpha counts. If not, the projection is opaque.
-<a href=#40 id=40 data-nosnippet>40</a>        </span>colormap_alpha: bool,
-<a href=#41 id=41 data-nosnippet>41</a>    },
-<a href=#42 id=42 data-nosnippet>42</a>    <span class="doccomment">/// Mean intensity along the ray.
-<a href=#43 id=43 data-nosnippet>43</a>    </span>Average {
-<a href=#44 id=44 data-nosnippet>44</a>        <span class="doccomment">/// Whether the colormap's alpha counts. If not, the projection is opaque.
-<a href=#45 id=45 data-nosnippet>45</a>        </span>colormap_alpha: bool,
-<a href=#46 id=46 data-nosnippet>46</a>    },
-<a href=#47 id=47 data-nosnippet>47</a>    <span class="doccomment">/// The first surface that rays hit, with Phong shading.
-<a href=#48 id=48 data-nosnippet>48</a>    </span>Iso {
-<a href=#49 id=49 data-nosnippet>49</a>        <span class="doccomment">/// Where the surface is, from 0 to 1 within the contrast limits.
-<a href=#50 id=50 data-nosnippet>50</a>        </span>threshold: f32,
-<a href=#51 id=51 data-nosnippet>51</a>        color: SurfaceColor,
-<a href=#52 id=52 data-nosnippet>52</a>    },
-<a href=#53 id=53 data-nosnippet>53</a>}
-<a href=#54 id=54 data-nosnippet>54</a>
-<a href=#55 id=55 data-nosnippet>55</a><span class="doccomment">/// The color of an isosurface. Volumes that hold colors use those instead.
-<a href=#56 id=56 data-nosnippet>56</a></span><span class="attr">#[derive(Copy, Clone, Debug, PartialEq)]
-<a href=#57 id=57 data-nosnippet>57</a></span><span class="kw">pub enum </span>SurfaceColor {
-<a href=#58 id=58 data-nosnippet>58</a>    <span class="doccomment">/// The same everywhere: red, green and blue from 0 to 1, taken like those of a
-<a href=#59 id=59 data-nosnippet>59</a>    /// colormap (see [`crate::Image::set_display_colors`]).
-<a href=#60 id=60 data-nosnippet>60</a>    </span>Solid([f32; <span class="number">3</span>]),
-<a href=#61 id=61 data-nosnippet>61</a>    <span class="doccomment">/// That of its value in the colormap, but opaque.
-<a href=#62 id=62 data-nosnippet>62</a>    </span>Colormap,
-<a href=#63 id=63 data-nosnippet>63</a>    <span class="doccomment">/// The same, as opaque as the colormap says.
-<a href=#64 id=64 data-nosnippet>64</a>    </span>ColormapAlpha,
-<a href=#65 id=65 data-nosnippet>65</a>}
-<a href=#66 id=66 data-nosnippet>66</a>
-<a href=#67 id=67 data-nosnippet>67</a><span class="kw">impl </span>SurfaceColor {
-<a href=#68 id=68 data-nosnippet>68</a>    <span class="kw">pub const </span>WHITE: <span class="self">Self </span>= <span class="self">Self</span>::Solid([<span class="number">1.0</span>; <span class="number">3</span>]);
-<a href=#69 id=69 data-nosnippet>69</a>}
-<a href=#70 id=70 data-nosnippet>70</a>
-<a href=#71 id=71 data-nosnippet>71</a><span class="kw">impl </span>Default <span class="kw">for </span>SurfaceColor {
-<a href=#72 id=72 data-nosnippet>72</a>    <span class="kw">fn </span>default() -&gt; <span class="self">Self </span>{ <span class="self">Self</span>::WHITE }
-<a href=#73 id=73 data-nosnippet>73</a>}
-<a href=#74 id=74 data-nosnippet>74</a>
-<a href=#75 id=75 data-nosnippet>75</a><span class="doccomment">/// What a translucent volume shows instead, to see how it's drawn.
-<a href=#76 id=76 data-nosnippet>76</a></span><span class="attr">#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-<a href=#77 id=77 data-nosnippet>77</a></span><span class="kw">pub enum </span>VolumeDebug {
-<a href=#78 id=78 data-nosnippet>78</a>    <span class="doccomment">/// Tiles have a wireframe, and a tint for their level of detail.
-<a href=#79 id=79 data-nosnippet>79</a>    </span>LodTint = <span class="number">1</span>,
-<a href=#80 id=80 data-nosnippet>80</a>    <span class="doccomment">/// The atlas as it is, without the page table.
-<a href=#81 id=81 data-nosnippet>81</a>    </span>Atlas = <span class="number">2</span>,
-<a href=#82 id=82 data-nosnippet>82</a>    <span class="doccomment">/// How many steps each ray takes.
-<a href=#83 id=83 data-nosnippet>83</a>    </span>Steps = <span class="number">3</span>,
-<a href=#84 id=84 data-nosnippet>84</a>}
-<a href=#85 id=85 data-nosnippet>85</a>
-<a href=#86 id=86 data-nosnippet>86</a><span class="kw">impl </span>VolumeRendering {
-<a href=#87 id=87 data-nosnippet>87</a>    <span class="kw">pub const </span>DEFAULT_DENSITY_SCALE: f32 = <span class="number">0.01</span>;
-<a href=#88 id=88 data-nosnippet>88</a>    <span class="doccomment">/// The last 10% of opacity makes no difference to speak of, but takes many steps in
-<a href=#89 id=89 data-nosnippet>89</a>    /// dense regions.
-<a href=#90 id=90 data-nosnippet>90</a>    </span><span class="kw">pub const </span>DEFAULT_EARLY_EXIT_ALPHA: f32 = <span class="number">0.9</span>;
-<a href=#91 id=91 data-nosnippet>91</a>    <span class="kw">pub const </span>DEFAULT_ISO_THRESHOLD: f32 = <span class="number">0.5</span>;
-<a href=#92 id=92 data-nosnippet>92</a>}
-<a href=#93 id=93 data-nosnippet>93</a>
-<a href=#94 id=94 data-nosnippet>94</a><span class="kw">impl </span>Default <span class="kw">for </span>VolumeRendering {
-<a href=#95 id=95 data-nosnippet>95</a>    <span class="kw">fn </span>default() -&gt; <span class="self">Self </span>{ <span class="self">Self</span>::Mip { attenuation: <span class="number">0.0</span>, colormap_alpha: <span class="bool-val">false </span>} }
-<a href=#96 id=96 data-nosnippet>96</a>}
-<a href=#97 id=97 data-nosnippet>97</a>
-<a href=#98 id=98 data-nosnippet>98</a><span class="doccomment">/// What the rays do.
-<a href=#99 id=99 data-nosnippet>99</a></span><span class="attr">#[derive(Copy, Clone, Debug, PartialEq)]
-<a href=#100 id=100 data-nosnippet>100</a></span><span class="kw">enum </span>RayMode {
-<a href=#101 id=101 data-nosnippet>101</a>    Image(VolumeRendering),
-<a href=#102 id=102 data-nosnippet>102</a>    <span class="doccomment">/// First-hit isosurface of a segmentation, colored per label.
-<a href=#103 id=103 data-nosnippet>103</a>    </span>Labels,
-<a href=#104 id=104 data-nosnippet>104</a>}
-<a href=#105 id=105 data-nosnippet>105</a>
-<a href=#106 id=106 data-nosnippet>106</a><span class="kw">impl </span>RayMode {
-<a href=#107 id=107 data-nosnippet>107</a>    <span class="doccomment">/// Whether rays show one place in the volume, which then has a depth.
-<a href=#108 id=108 data-nosnippet>108</a>    </span><span class="kw">fn </span>has_depth(<span class="self">self</span>) -&gt; bool {
-<a href=#109 id=109 data-nosnippet>109</a>        !<span class="macro">matches!</span>(<span class="self">self</span>, <span class="self">Self</span>::Image(VolumeRendering::Translucent { .. } | VolumeRendering::Average { .. }))
-<a href=#110 id=110 data-nosnippet>110</a>    }
-<a href=#111 id=111 data-nosnippet>111</a>
-<a href=#112 id=112 data-nosnippet>112</a>    <span class="doccomment">/// Whether the colormap's alpha counts, for modes where it doesn't always.
-<a href=#113 id=113 data-nosnippet>113</a>    </span><span class="kw">fn </span>colormap_alpha(<span class="self">self</span>) -&gt; bool {
-<a href=#114 id=114 data-nosnippet>114</a>        <span class="kw">use </span>VolumeRendering::<span class="kw-2">*</span>;
-<a href=#115 id=115 data-nosnippet>115</a>        <span class="kw">match </span><span class="self">self </span>{
-<a href=#116 id=116 data-nosnippet>116</a>            <span class="self">Self</span>::Image(Mip { colormap_alpha, .. } | Minip { colormap_alpha } | Average { colormap_alpha }) =&gt; {
-<a href=#117 id=117 data-nosnippet>117</a>                colormap_alpha
-<a href=#118 id=118 data-nosnippet>118</a>            }
-<a href=#119 id=119 data-nosnippet>119</a>            <span class="self">Self</span>::Image(Iso { color, .. }) =&gt; color == SurfaceColor::ColormapAlpha,
-<a href=#120 id=120 data-nosnippet>120</a>            <span class="self">Self</span>::Image(Translucent { .. }) | <span class="self">Self</span>::Labels =&gt; <span class="bool-val">false</span>,
-<a href=#121 id=121 data-nosnippet>121</a>        }
-<a href=#122 id=122 data-nosnippet>122</a>    }
-<a href=#123 id=123 data-nosnippet>123</a>
-<a href=#124 id=124 data-nosnippet>124</a>    <span class="doccomment">/// What to do with depth. The other modes could stop at what's in front of them
-<a href=#125 id=125 data-nosnippet>125</a>    /// too, but they paint opaque pixels: all that's in the volume would get lost
-<a href=#126 id=126 data-nosnippet>126</a>    /// behind the slightest noise. Unless the colormap's alpha counts.
-<a href=#127 id=127 data-nosnippet>127</a>    </span><span class="kw">fn </span>depth_use(<span class="self">self</span>, blend_mode: BlendMode, see_through: bool) -&gt; DepthUse {
-<a href=#128 id=128 data-nosnippet>128</a>        <span class="kw">match </span>blend_mode {
-<a href=#129 id=129 data-nosnippet>129</a>            BlendMode::Normal
-<a href=#130 id=130 data-nosnippet>130</a>                <span class="kw">if </span><span class="macro">matches!</span>(<span class="self">self</span>, <span class="self">Self</span>::Image(VolumeRendering::Mip { colormap_alpha: <span class="bool-val">true</span>, .. })) =&gt;
-<a href=#131 id=131 data-nosnippet>131</a>            {
-<a href=#132 id=132 data-nosnippet>132</a>                DepthUse::Reads
-<a href=#133 id=133 data-nosnippet>133</a>            }
-<a href=#134 id=134 data-nosnippet>134</a>            BlendMode::Normal | BlendMode::Additive <span class="kw">if </span>!<span class="self">self</span>.has_depth() =&gt; DepthUse::Reads,
-<a href=#135 id=135 data-nosnippet>135</a>            BlendMode::Normal | BlendMode::Opaque <span class="kw">if </span><span class="self">self</span>.has_depth() =&gt; {
-<a href=#136 id=136 data-nosnippet>136</a>                DepthUse::Writes { see_through: see_through &amp;&amp; blend_mode == BlendMode::Normal }
-<a href=#137 id=137 data-nosnippet>137</a>            }
-<a href=#138 id=138 data-nosnippet>138</a>            <span class="kw">_ </span>=&gt; DepthUse::InOrder,
-<a href=#139 id=139 data-nosnippet>139</a>        }
-<a href=#140 id=140 data-nosnippet>140</a>    }
-<a href=#141 id=141 data-nosnippet>141</a>
-<a href=#142 id=142 data-nosnippet>142</a>    <span class="doccomment">/// The name of the fragment entry point, in two parts. Extras and depth only get a
-<a href=#143 id=143 data-nosnippet>143</a>    /// pipeline of their own because they slow down the others.
-<a href=#144 id=144 data-nosnippet>144</a>    </span><span class="kw">fn </span>fragment_entry(<span class="self">self</span>, with_depth: bool, depth_use: DepthUse) -&gt; (<span class="kw-2">&amp;</span><span class="lifetime">'static </span>str, <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str) {
-<a href=#145 id=145 data-nosnippet>145</a>        <span class="kw">use </span>VolumeRendering::<span class="kw-2">*</span>;
-<a href=#146 id=146 data-nosnippet>146</a>        <span class="kw">let </span>mode = <span class="kw">match </span><span class="self">self </span>{
-<a href=#147 id=147 data-nosnippet>147</a>            <span class="self">Self</span>::Image(Translucent { debug: <span class="prelude-val">Some</span>(<span class="kw">_</span>), .. }) =&gt; <span class="string">"fs_translucent_debug"</span>,
-<a href=#148 id=148 data-nosnippet>148</a>            <span class="self">Self</span>::Image(Translucent { .. }) =&gt; <span class="string">"fs_translucent"</span>,
-<a href=#149 id=149 data-nosnippet>149</a>            <span class="self">Self</span>::Image(Mip { attenuation, .. }) <span class="kw">if </span>attenuation &gt; <span class="number">0.0 </span>=&gt; <span class="string">"fs_attenuated_mip"</span>,
-<a href=#150 id=150 data-nosnippet>150</a>            <span class="self">Self</span>::Image(Mip { .. }) =&gt; <span class="string">"fs_mip"</span>,
-<a href=#151 id=151 data-nosnippet>151</a>            <span class="self">Self</span>::Image(Minip { .. }) =&gt; <span class="string">"fs_minip"</span>,
-<a href=#152 id=152 data-nosnippet>152</a>            <span class="self">Self</span>::Image(Average { .. }) =&gt; <span class="string">"fs_average"</span>,
-<a href=#153 id=153 data-nosnippet>153</a>            <span class="self">Self</span>::Image(Iso { .. }) =&gt; <span class="string">"fs_iso"</span>,
-<a href=#154 id=154 data-nosnippet>154</a>            <span class="self">Self</span>::Labels =&gt; <span class="string">"fs_label_iso"</span>,
-<a href=#155 id=155 data-nosnippet>155</a>        };
-<a href=#156 id=156 data-nosnippet>156</a>        <span class="kw">let </span>depth = <span class="kw">match </span>depth_use {
-<a href=#157 id=157 data-nosnippet>157</a>            DepthUse::Reads =&gt; <span class="string">"_between"</span>,
-<a href=#158 id=158 data-nosnippet>158</a>            <span class="kw">_ if </span>with_depth =&gt; <span class="string">"_depth"</span>,
-<a href=#159 id=159 data-nosnippet>159</a>            <span class="kw">_ </span>=&gt; <span class="string">""</span>,
-<a href=#160 id=160 data-nosnippet>160</a>        };
-<a href=#161 id=161 data-nosnippet>161</a>        (mode, depth)
-<a href=#162 id=162 data-nosnippet>162</a>    }
-<a href=#163 id=163 data-nosnippet>163</a>}
-<a href=#164 id=164 data-nosnippet>164</a>
-<a href=#165 id=165 data-nosnippet>165</a><span class="doccomment">/// Fragment entry point, blend mode, whether to interpolate, and whether the colormap's
-<a href=#166 id=166 data-nosnippet>166</a>/// alpha counts.
-<a href=#167 id=167 data-nosnippet>167</a></span><span class="kw">type </span>PipelineKey = ((<span class="kw-2">&amp;</span><span class="lifetime">'static </span>str, <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str), BlendMode, bool, bool);
-<a href=#168 id=168 data-nosnippet>168</a>
-<a href=#169 id=169 data-nosnippet>169</a><span class="comment">// ── Box geometry shared by all volume types ─────────────────────────────────
+<a href=#3 id=3 data-nosnippet>3</a><span class="kw">use </span><span class="kw">crate</span>::transparency::{with_parts, Drawing, Part};
+<a href=#4 id=4 data-nosnippet>4</a><span class="kw">use </span><span class="kw">crate</span>::visuals::gpu_structs::{VolumeUniforms, VolumeVertex, VTUniforms};
+<a href=#5 id=5 data-nosnippet>5</a><span class="kw">use </span><span class="kw">crate</span>::visuals::tiled::{
+<a href=#6 id=6 data-nosnippet>6</a>    uniform_buffer, wrap_tiled, AtlasOptions, LabelColors, Tiled, TiledState, UNIFORM_BINDING,
+<a href=#7 id=7 data-nosnippet>7</a>};
+<a href=#8 id=8 data-nosnippet>8</a><span class="kw">use </span><span class="kw">crate</span>::visuals::virtual_texture::LodLevelConfig;
+<a href=#9 id=9 data-nosnippet>9</a><span class="kw">use </span>std::collections::HashMap;
+<a href=#10 id=10 data-nosnippet>10</a><span class="kw">use </span>wgpu::RenderPass;
+<a href=#11 id=11 data-nosnippet>11</a>
+<a href=#12 id=12 data-nosnippet>12</a><span class="comment">// ── What a volume looks like ─────────────────────────────────────────────────
+<a href=#13 id=13 data-nosnippet>13</a>
+<a href=#14 id=14 data-nosnippet>14</a></span><span class="doccomment">/// How a [`Volume`] is drawn, with the settings that has. Values out of range count as
+<a href=#15 id=15 data-nosnippet>15</a>/// the nearest that isn't.
+<a href=#16 id=16 data-nosnippet>16</a></span><span class="attr">#[derive(Copy, Clone, Debug, PartialEq)]
+<a href=#17 id=17 data-nosnippet>17</a></span><span class="kw">pub enum </span>VolumeRendering {
+<a href=#18 id=18 data-nosnippet>18</a>    <span class="doccomment">/// Front-to-back alpha compositing (Beer-Lambert).
+<a href=#19 id=19 data-nosnippet>19</a>    </span>Translucent {
+<a href=#20 id=20 data-nosnippet>20</a>        <span class="doccomment">/// Opacity per world unit, for the colormap's alpha. Higher is denser.
+<a href=#21 id=21 data-nosnippet>21</a>        </span>density_scale: f32,
+<a href=#22 id=22 data-nosnippet>22</a>        <span class="doccomment">/// Opacity (0..1) at which rays stop. Lower is faster, but can show as rings in
+<a href=#23 id=23 data-nosnippet>23</a>        /// smooth data.
+<a href=#24 id=24 data-nosnippet>24</a>        </span>early_exit_alpha: f32,
+<a href=#25 id=25 data-nosnippet>25</a>        debug: <span class="prelude-ty">Option</span>&lt;VolumeDebug&gt;,
+<a href=#26 id=26 data-nosnippet>26</a>    },
+<a href=#27 id=27 data-nosnippet>27</a>    <span class="doccomment">/// Maximum intensity projection.
+<a href=#28 id=28 data-nosnippet>28</a>    </span>Mip {
+<a href=#29 id=29 data-nosnippet>29</a>        <span class="doccomment">/// 0 for a plain MIP. If it's more, each sample is scaled by `exp(-attenuation * sum)`,
+<a href=#30 id=30 data-nosnippet>30</a>        /// where `sum` is that of the normalised values before it, so that what's near the
+<a href=#31 id=31 data-nosnippet>31</a>        /// camera stands out ("attenuated MIP" in napari).
+<a href=#32 id=32 data-nosnippet>32</a>        </span>attenuation: f32,
+<a href=#33 id=33 data-nosnippet>33</a>        <span class="doccomment">/// Whether the colormap's alpha counts. If not, the projection is opaque. If it
+<a href=#34 id=34 data-nosnippet>34</a>        /// does, it's drawn around what's inside the volume, like a translucent one.
+<a href=#35 id=35 data-nosnippet>35</a>        /// Volumes that hold colors have alpha of their own instead.
+<a href=#36 id=36 data-nosnippet>36</a>        </span>colormap_alpha: bool,
+<a href=#37 id=37 data-nosnippet>37</a>    },
+<a href=#38 id=38 data-nosnippet>38</a>    <span class="doccomment">/// Minimum intensity projection.
+<a href=#39 id=39 data-nosnippet>39</a>    </span>Minip {
+<a href=#40 id=40 data-nosnippet>40</a>        <span class="doccomment">/// Whether the colormap's alpha counts. If not, the projection is opaque.
+<a href=#41 id=41 data-nosnippet>41</a>        </span>colormap_alpha: bool,
+<a href=#42 id=42 data-nosnippet>42</a>    },
+<a href=#43 id=43 data-nosnippet>43</a>    <span class="doccomment">/// Mean intensity along the ray.
+<a href=#44 id=44 data-nosnippet>44</a>    </span>Average {
+<a href=#45 id=45 data-nosnippet>45</a>        <span class="doccomment">/// Whether the colormap's alpha counts. If not, the projection is opaque.
+<a href=#46 id=46 data-nosnippet>46</a>        </span>colormap_alpha: bool,
+<a href=#47 id=47 data-nosnippet>47</a>    },
+<a href=#48 id=48 data-nosnippet>48</a>    <span class="doccomment">/// The first surface that rays hit, with Phong shading.
+<a href=#49 id=49 data-nosnippet>49</a>    </span>Iso {
+<a href=#50 id=50 data-nosnippet>50</a>        <span class="doccomment">/// Where the surface is, from 0 to 1 within the contrast limits.
+<a href=#51 id=51 data-nosnippet>51</a>        </span>threshold: f32,
+<a href=#52 id=52 data-nosnippet>52</a>        color: SurfaceColor,
+<a href=#53 id=53 data-nosnippet>53</a>    },
+<a href=#54 id=54 data-nosnippet>54</a>}
+<a href=#55 id=55 data-nosnippet>55</a>
+<a href=#56 id=56 data-nosnippet>56</a><span class="doccomment">/// The color of an isosurface. Volumes that hold colors use those instead.
+<a href=#57 id=57 data-nosnippet>57</a></span><span class="attr">#[derive(Copy, Clone, Debug, PartialEq)]
+<a href=#58 id=58 data-nosnippet>58</a></span><span class="kw">pub enum </span>SurfaceColor {
+<a href=#59 id=59 data-nosnippet>59</a>    <span class="doccomment">/// The same everywhere: red, green and blue from 0 to 1, taken like those of a
+<a href=#60 id=60 data-nosnippet>60</a>    /// colormap (see [`crate::Image::set_display_colors`]).
+<a href=#61 id=61 data-nosnippet>61</a>    </span>Solid([f32; <span class="number">3</span>]),
+<a href=#62 id=62 data-nosnippet>62</a>    <span class="doccomment">/// That of its value in the colormap, but opaque.
+<a href=#63 id=63 data-nosnippet>63</a>    </span>Colormap,
+<a href=#64 id=64 data-nosnippet>64</a>    <span class="doccomment">/// The same, as opaque as the colormap says.
+<a href=#65 id=65 data-nosnippet>65</a>    </span>ColormapAlpha,
+<a href=#66 id=66 data-nosnippet>66</a>}
+<a href=#67 id=67 data-nosnippet>67</a>
+<a href=#68 id=68 data-nosnippet>68</a><span class="kw">impl </span>SurfaceColor {
+<a href=#69 id=69 data-nosnippet>69</a>    <span class="kw">pub const </span>WHITE: <span class="self">Self </span>= <span class="self">Self</span>::Solid([<span class="number">1.0</span>; <span class="number">3</span>]);
+<a href=#70 id=70 data-nosnippet>70</a>}
+<a href=#71 id=71 data-nosnippet>71</a>
+<a href=#72 id=72 data-nosnippet>72</a><span class="kw">impl </span>Default <span class="kw">for </span>SurfaceColor {
+<a href=#73 id=73 data-nosnippet>73</a>    <span class="kw">fn </span>default() -&gt; <span class="self">Self </span>{ <span class="self">Self</span>::WHITE }
+<a href=#74 id=74 data-nosnippet>74</a>}
+<a href=#75 id=75 data-nosnippet>75</a>
+<a href=#76 id=76 data-nosnippet>76</a><span class="doccomment">/// What a translucent volume shows instead, to see how it's drawn.
+<a href=#77 id=77 data-nosnippet>77</a></span><span class="attr">#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+<a href=#78 id=78 data-nosnippet>78</a></span><span class="kw">pub enum </span>VolumeDebug {
+<a href=#79 id=79 data-nosnippet>79</a>    <span class="doccomment">/// Tiles have a wireframe, and a tint for their level of detail.
+<a href=#80 id=80 data-nosnippet>80</a>    </span>LodTint = <span class="number">1</span>,
+<a href=#81 id=81 data-nosnippet>81</a>    <span class="doccomment">/// The atlas as it is, without the page table.
+<a href=#82 id=82 data-nosnippet>82</a>    </span>Atlas = <span class="number">2</span>,
+<a href=#83 id=83 data-nosnippet>83</a>    <span class="doccomment">/// How many steps each ray takes.
+<a href=#84 id=84 data-nosnippet>84</a>    </span>Steps = <span class="number">3</span>,
+<a href=#85 id=85 data-nosnippet>85</a>}
+<a href=#86 id=86 data-nosnippet>86</a>
+<a href=#87 id=87 data-nosnippet>87</a><span class="kw">impl </span>VolumeRendering {
+<a href=#88 id=88 data-nosnippet>88</a>    <span class="kw">pub const </span>DEFAULT_DENSITY_SCALE: f32 = <span class="number">0.01</span>;
+<a href=#89 id=89 data-nosnippet>89</a>    <span class="doccomment">/// The last 10% of opacity makes no difference to speak of, but takes many steps in
+<a href=#90 id=90 data-nosnippet>90</a>    /// dense regions.
+<a href=#91 id=91 data-nosnippet>91</a>    </span><span class="kw">pub const </span>DEFAULT_EARLY_EXIT_ALPHA: f32 = <span class="number">0.9</span>;
+<a href=#92 id=92 data-nosnippet>92</a>    <span class="kw">pub const </span>DEFAULT_ISO_THRESHOLD: f32 = <span class="number">0.5</span>;
+<a href=#93 id=93 data-nosnippet>93</a>}
+<a href=#94 id=94 data-nosnippet>94</a>
+<a href=#95 id=95 data-nosnippet>95</a><span class="kw">impl </span>Default <span class="kw">for </span>VolumeRendering {
+<a href=#96 id=96 data-nosnippet>96</a>    <span class="kw">fn </span>default() -&gt; <span class="self">Self </span>{ <span class="self">Self</span>::Mip { attenuation: <span class="number">0.0</span>, colormap_alpha: <span class="bool-val">false </span>} }
+<a href=#97 id=97 data-nosnippet>97</a>}
+<a href=#98 id=98 data-nosnippet>98</a>
+<a href=#99 id=99 data-nosnippet>99</a><span class="doccomment">/// What the rays do.
+<a href=#100 id=100 data-nosnippet>100</a></span><span class="attr">#[derive(Copy, Clone, Debug, PartialEq)]
+<a href=#101 id=101 data-nosnippet>101</a></span><span class="kw">enum </span>RayMode {
+<a href=#102 id=102 data-nosnippet>102</a>    Image(VolumeRendering),
+<a href=#103 id=103 data-nosnippet>103</a>    <span class="doccomment">/// First-hit isosurface of a segmentation, colored per label.
+<a href=#104 id=104 data-nosnippet>104</a>    </span>Labels,
+<a href=#105 id=105 data-nosnippet>105</a>}
+<a href=#106 id=106 data-nosnippet>106</a>
+<a href=#107 id=107 data-nosnippet>107</a><span class="kw">impl </span>RayMode {
+<a href=#108 id=108 data-nosnippet>108</a>    <span class="doccomment">/// Whether rays show one place in the volume, which then has a depth.
+<a href=#109 id=109 data-nosnippet>109</a>    </span><span class="kw">fn </span>has_depth(<span class="self">self</span>) -&gt; bool {
+<a href=#110 id=110 data-nosnippet>110</a>        !<span class="macro">matches!</span>(<span class="self">self</span>, <span class="self">Self</span>::Image(VolumeRendering::Translucent { .. } | VolumeRendering::Average { .. }))
+<a href=#111 id=111 data-nosnippet>111</a>    }
+<a href=#112 id=112 data-nosnippet>112</a>
+<a href=#113 id=113 data-nosnippet>113</a>    <span class="doccomment">/// Whether the colormap's alpha counts, for modes where it doesn't always.
+<a href=#114 id=114 data-nosnippet>114</a>    </span><span class="kw">fn </span>colormap_alpha(<span class="self">self</span>) -&gt; bool {
+<a href=#115 id=115 data-nosnippet>115</a>        <span class="kw">use </span>VolumeRendering::<span class="kw-2">*</span>;
+<a href=#116 id=116 data-nosnippet>116</a>        <span class="kw">match </span><span class="self">self </span>{
+<a href=#117 id=117 data-nosnippet>117</a>            <span class="self">Self</span>::Image(Mip { colormap_alpha, .. } | Minip { colormap_alpha } | Average { colormap_alpha }) =&gt; {
+<a href=#118 id=118 data-nosnippet>118</a>                colormap_alpha
+<a href=#119 id=119 data-nosnippet>119</a>            }
+<a href=#120 id=120 data-nosnippet>120</a>            <span class="self">Self</span>::Image(Iso { color, .. }) =&gt; color == SurfaceColor::ColormapAlpha,
+<a href=#121 id=121 data-nosnippet>121</a>            <span class="self">Self</span>::Image(Translucent { .. }) | <span class="self">Self</span>::Labels =&gt; <span class="bool-val">false</span>,
+<a href=#122 id=122 data-nosnippet>122</a>        }
+<a href=#123 id=123 data-nosnippet>123</a>    }
+<a href=#124 id=124 data-nosnippet>124</a>
+<a href=#125 id=125 data-nosnippet>125</a>    <span class="doccomment">/// What to do with depth. The other modes could stop at what's in front of them
+<a href=#126 id=126 data-nosnippet>126</a>    /// too, but they paint opaque pixels: all that's in the volume would get lost
+<a href=#127 id=127 data-nosnippet>127</a>    /// behind the slightest noise. Unless the colormap's alpha counts.
+<a href=#128 id=128 data-nosnippet>128</a>    </span><span class="kw">fn </span>depth_use(<span class="self">self</span>, blend_mode: BlendMode, see_through: bool) -&gt; DepthUse {
+<a href=#129 id=129 data-nosnippet>129</a>        <span class="kw">match </span>blend_mode {
+<a href=#130 id=130 data-nosnippet>130</a>            BlendMode::Normal
+<a href=#131 id=131 data-nosnippet>131</a>                <span class="kw">if </span><span class="macro">matches!</span>(<span class="self">self</span>, <span class="self">Self</span>::Image(VolumeRendering::Mip { colormap_alpha: <span class="bool-val">true</span>, .. })) =&gt;
+<a href=#132 id=132 data-nosnippet>132</a>            {
+<a href=#133 id=133 data-nosnippet>133</a>                DepthUse::Reads
+<a href=#134 id=134 data-nosnippet>134</a>            }
+<a href=#135 id=135 data-nosnippet>135</a>            BlendMode::Normal | BlendMode::Additive <span class="kw">if </span>!<span class="self">self</span>.has_depth() =&gt; DepthUse::Reads,
+<a href=#136 id=136 data-nosnippet>136</a>            BlendMode::Normal | BlendMode::Opaque <span class="kw">if </span><span class="self">self</span>.has_depth() =&gt; {
+<a href=#137 id=137 data-nosnippet>137</a>                DepthUse::Writes { see_through: see_through &amp;&amp; blend_mode == BlendMode::Normal }
+<a href=#138 id=138 data-nosnippet>138</a>            }
+<a href=#139 id=139 data-nosnippet>139</a>            <span class="kw">_ </span>=&gt; DepthUse::InOrder { tests_depth: blend_mode.tests_depth() },
+<a href=#140 id=140 data-nosnippet>140</a>        }
+<a href=#141 id=141 data-nosnippet>141</a>    }
+<a href=#142 id=142 data-nosnippet>142</a>
+<a href=#143 id=143 data-nosnippet>143</a>    <span class="doccomment">/// The name of the fragment entry point, without what comes after it. Extras only get
+<a href=#144 id=144 data-nosnippet>144</a>    /// one of their own because they slow down the others, and so does depth.
+<a href=#145 id=145 data-nosnippet>145</a>    </span><span class="kw">fn </span>fragment_entry(<span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str {
+<a href=#146 id=146 data-nosnippet>146</a>        <span class="kw">use </span>VolumeRendering::<span class="kw-2">*</span>;
+<a href=#147 id=147 data-nosnippet>147</a>        <span class="kw">match </span><span class="self">self </span>{
+<a href=#148 id=148 data-nosnippet>148</a>            <span class="self">Self</span>::Image(Translucent { debug: <span class="prelude-val">Some</span>(<span class="kw">_</span>), .. }) =&gt; <span class="string">"fs_translucent_debug"</span>,
+<a href=#149 id=149 data-nosnippet>149</a>            <span class="self">Self</span>::Image(Translucent { .. }) =&gt; <span class="string">"fs_translucent"</span>,
+<a href=#150 id=150 data-nosnippet>150</a>            <span class="self">Self</span>::Image(Mip { attenuation, .. }) <span class="kw">if </span>attenuation &gt; <span class="number">0.0 </span>=&gt; <span class="string">"fs_attenuated_mip"</span>,
+<a href=#151 id=151 data-nosnippet>151</a>            <span class="self">Self</span>::Image(Mip { .. }) =&gt; <span class="string">"fs_mip"</span>,
+<a href=#152 id=152 data-nosnippet>152</a>            <span class="self">Self</span>::Image(Minip { .. }) =&gt; <span class="string">"fs_minip"</span>,
+<a href=#153 id=153 data-nosnippet>153</a>            <span class="self">Self</span>::Image(Average { .. }) =&gt; <span class="string">"fs_average"</span>,
+<a href=#154 id=154 data-nosnippet>154</a>            <span class="self">Self</span>::Image(Iso { .. }) =&gt; <span class="string">"fs_iso"</span>,
+<a href=#155 id=155 data-nosnippet>155</a>            <span class="self">Self</span>::Labels =&gt; <span class="string">"fs_label_iso"</span>,
+<a href=#156 id=156 data-nosnippet>156</a>        }
+<a href=#157 id=157 data-nosnippet>157</a>    }
+<a href=#158 id=158 data-nosnippet>158</a>}
+<a href=#159 id=159 data-nosnippet>159</a>
+<a href=#160 id=160 data-nosnippet>160</a><span class="doccomment">/// What a pipeline of a volume is for.
+<a href=#161 id=161 data-nosnippet>161</a></span><span class="attr">#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+<a href=#162 id=162 data-nosnippet>162</a></span><span class="kw">enum </span>RayDrawing {
+<a href=#163 id=163 data-nosnippet>163</a>    <span class="doccomment">/// All of it between two depths, in a pass without a depth buffer.
+<a href=#164 id=164 data-nosnippet>164</a>    </span>Between(BlendMode),
+<a href=#165 id=165 data-nosnippet>165</a>    <span class="doccomment">/// All of it. Opaque volumes without a depth of their own count as being where their box
+<a href=#166 id=166 data-nosnippet>166</a>    /// ends: hidden by all that's in it, and they hide nothing.
+<a href=#167 id=167 data-nosnippet>167</a>    </span>Whole { mode: BlendMode, with_depth: bool },
+<a href=#168 id=168 data-nosnippet>168</a>    Part(Part),
+<a href=#169 id=169 data-nosnippet>169</a>}
 <a href=#170 id=170 data-nosnippet>170</a>
-<a href=#171 id=171 data-nosnippet>171</a></span><span class="doccomment">/// Unit-cube vertices (positions only).
-<a href=#172 id=172 data-nosnippet>172</a></span><span class="attr">#[rustfmt::skip]
-<a href=#173 id=173 data-nosnippet>173</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">const </span>BOX_VERTICES: <span class="kw-2">&amp;</span>[[f32; <span class="number">3</span>]] = <span class="kw-2">&amp;</span>[
-<a href=#174 id=174 data-nosnippet>174</a>    [<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>], [<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>], [<span class="number">1.0</span>, <span class="number">1.0</span>, <span class="number">0.0</span>], [<span class="number">0.0</span>, <span class="number">1.0</span>, <span class="number">0.0</span>],
-<a href=#175 id=175 data-nosnippet>175</a>    [<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">1.0</span>], [<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">1.0</span>], [<span class="number">1.0</span>, <span class="number">1.0</span>, <span class="number">1.0</span>], [<span class="number">0.0</span>, <span class="number">1.0</span>, <span class="number">1.0</span>],
-<a href=#176 id=176 data-nosnippet>176</a>];
-<a href=#177 id=177 data-nosnippet>177</a>
-<a href=#178 id=178 data-nosnippet>178</a><span class="doccomment">/// 12 triangles (36 indices), CW winding viewed from outside (inward-wound).
-<a href=#179 id=179 data-nosnippet>179</a>/// Combined with `cull_mode: Back`, this renders only the far/exit faces, which are
-<a href=#180 id=180 data-nosnippet>180</a>/// also in view when the camera is in the box.
-<a href=#181 id=181 data-nosnippet>181</a></span><span class="attr">#[rustfmt::skip]
-<a href=#182 id=182 data-nosnippet>182</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">const </span>BOX_INDICES: <span class="kw-2">&amp;</span>[u16] = <span class="kw-2">&amp;</span>[
-<a href=#183 id=183 data-nosnippet>183</a>    <span class="number">0</span>, <span class="number">1</span>, <span class="number">2</span>,  <span class="number">0</span>, <span class="number">2</span>, <span class="number">3</span>,    <span class="comment">// -Z
-<a href=#184 id=184 data-nosnippet>184</a>    </span><span class="number">4</span>, <span class="number">6</span>, <span class="number">5</span>,  <span class="number">4</span>, <span class="number">7</span>, <span class="number">6</span>,    <span class="comment">// +Z
-<a href=#185 id=185 data-nosnippet>185</a>    </span><span class="number">0</span>, <span class="number">5</span>, <span class="number">1</span>,  <span class="number">0</span>, <span class="number">4</span>, <span class="number">5</span>,    <span class="comment">// -Y
-<a href=#186 id=186 data-nosnippet>186</a>    </span><span class="number">3</span>, <span class="number">2</span>, <span class="number">6</span>,  <span class="number">3</span>, <span class="number">6</span>, <span class="number">7</span>,    <span class="comment">// +Y
-<a href=#187 id=187 data-nosnippet>187</a>    </span><span class="number">0</span>, <span class="number">7</span>, <span class="number">4</span>,  <span class="number">0</span>, <span class="number">3</span>, <span class="number">7</span>,    <span class="comment">// -X
-<a href=#188 id=188 data-nosnippet>188</a>    </span><span class="number">1</span>, <span class="number">6</span>, <span class="number">2</span>,  <span class="number">1</span>, <span class="number">5</span>, <span class="number">6</span>,    <span class="comment">// +X
-<a href=#189 id=189 data-nosnippet>189</a></span>];
-<a href=#190 id=190 data-nosnippet>190</a>
-<a href=#191 id=191 data-nosnippet>191</a><span class="comment">// ── VolumeCore: shared GPU state for all volume visual types ────────────────
-<a href=#192 id=192 data-nosnippet>192</a>
-<a href=#193 id=193 data-nosnippet>193</a></span><span class="doccomment">/// What [`Volume`] and [`LabelVolume`] have in common, which is nearly all of it. They
-<a href=#194 id=194 data-nosnippet>194</a>/// aren't one type since labels are stored in the atlas in another way.
-<a href=#195 id=195 data-nosnippet>195</a>///
-<a href=#196 id=196 data-nosnippet>196</a>/// TODO: real cross-visual sharing (4-up orthogonal slices +
-<a href=#197 id=197 data-nosnippet>197</a>/// volume + cut planes against the same atlas) belongs at the
-<a href=#198 id=198 data-nosnippet>198</a>/// `VirtualTextureData` layer — see the TODO there.
-<a href=#199 id=199 data-nosnippet>199</a></span><span class="kw">struct </span>VolumeCore {
-<a href=#200 id=200 data-nosnippet>200</a>    base: Base,
-<a href=#201 id=201 data-nosnippet>201</a>    style: Style,
-<a href=#202 id=202 data-nosnippet>202</a>    tiled: TiledState,
-<a href=#203 id=203 data-nosnippet>203</a>
-<a href=#204 id=204 data-nosnippet>204</a>    <span class="comment">// @group(1): atlas + page_table + vt_uniforms + vol_uniforms + clip_region.
-<a href=#205 id=205 data-nosnippet>205</a>    // @group(2): colormap + colormap sampler. @group(0) is the camera bind
-<a href=#206 id=206 data-nosnippet>206</a>    // group set once per pass by the renderer.
-<a href=#207 id=207 data-nosnippet>207</a>    </span>vt_bind_group_layout: wgpu::BindGroupLayout,
-<a href=#208 id=208 data-nosnippet>208</a>    atlas_sampler: wgpu::Sampler,
-<a href=#209 id=209 data-nosnippet>209</a>    vt_bind_group: <span class="prelude-ty">Option</span>&lt;wgpu::BindGroup&gt;,
-<a href=#210 id=210 data-nosnippet>210</a>    vt_uniform_buffer: wgpu::Buffer,
-<a href=#211 id=211 data-nosnippet>211</a>    vol_uniform_buffer: wgpu::Buffer,
-<a href=#212 id=212 data-nosnippet>212</a>
-<a href=#213 id=213 data-nosnippet>213</a>    vertex_buffer: wgpu::Buffer,
-<a href=#214 id=214 data-nosnippet>214</a>    index_buffer: wgpu::Buffer,
-<a href=#215 id=215 data-nosnippet>215</a>    <span class="doccomment">/// Same box with opposite winding, for when the camera or transform
-<a href=#216 id=216 data-nosnippet>216</a>    /// mirrors the scene and would otherwise swap front and back faces.
-<a href=#217 id=217 data-nosnippet>217</a>    </span>mirrored_index_buffer: wgpu::Buffer,
-<a href=#218 id=218 data-nosnippet>218</a>    mirrored: bool,
-<a href=#219 id=219 data-nosnippet>219</a>
-<a href=#220 id=220 data-nosnippet>220</a>    <span class="doccomment">/// Pipelines for this visual's mode. The one for `pipeline_key` is built on first use, in prepare.
-<a href=#221 id=221 data-nosnippet>221</a>    </span>mode: RayMode,
-<a href=#222 id=222 data-nosnippet>222</a>    shader: wgpu::ShaderModule,
-<a href=#223 id=223 data-nosnippet>223</a>    pipeline_layout: wgpu::PipelineLayout,
-<a href=#224 id=224 data-nosnippet>224</a>    <span class="doccomment">/// The same, plus the bind group with depths to draw between.
-<a href=#225 id=225 data-nosnippet>225</a>    </span>reading_pipeline_layout: wgpu::PipelineLayout,
-<a href=#226 id=226 data-nosnippet>226</a>    surface_format: wgpu::TextureFormat,
-<a href=#227 id=227 data-nosnippet>227</a>    pipelines: HashMap&lt;PipelineKey, wgpu::RenderPipeline&gt;,
-<a href=#228 id=228 data-nosnippet>228</a>    pipeline_key: PipelineKey,
-<a href=#229 id=229 data-nosnippet>229</a>    depth_use: DepthUse,
+<a href=#171 id=171 data-nosnippet>171</a><span class="kw">impl </span>RayDrawing {
+<a href=#172 id=172 data-nosnippet>172</a>    <span class="kw">fn </span>drawing(<span class="self">self</span>) -&gt; Drawing {
+<a href=#173 id=173 data-nosnippet>173</a>        <span class="kw">match </span><span class="self">self </span>{
+<a href=#174 id=174 data-nosnippet>174</a>            <span class="self">Self</span>::Between(mode) | <span class="self">Self</span>::Whole { mode, .. } =&gt; Drawing::Whole(mode),
+<a href=#175 id=175 data-nosnippet>175</a>            <span class="self">Self</span>::Part(part) =&gt; Drawing::Part(part),
+<a href=#176 id=176 data-nosnippet>176</a>        }
+<a href=#177 id=177 data-nosnippet>177</a>    }
+<a href=#178 id=178 data-nosnippet>178</a>
+<a href=#179 id=179 data-nosnippet>179</a>    <span class="doccomment">/// The end of the name of the fragment entry point.
+<a href=#180 id=180 data-nosnippet>180</a>    </span><span class="kw">fn </span>suffix(<span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str {
+<a href=#181 id=181 data-nosnippet>181</a>        <span class="kw">match </span><span class="self">self </span>{
+<a href=#182 id=182 data-nosnippet>182</a>            <span class="self">Self</span>::Between(<span class="kw">_</span>) =&gt; <span class="string">"_between"</span>,
+<a href=#183 id=183 data-nosnippet>183</a>            <span class="self">Self</span>::Whole { with_depth: <span class="bool-val">true</span>, .. } =&gt; <span class="string">"_depth"</span>,
+<a href=#184 id=184 data-nosnippet>184</a>            <span class="self">Self</span>::Whole { .. } | <span class="self">Self</span>::Part(<span class="kw">_</span>) =&gt; <span class="self">self</span>.drawing().suffix(),
+<a href=#185 id=185 data-nosnippet>185</a>        }
+<a href=#186 id=186 data-nosnippet>186</a>    }
+<a href=#187 id=187 data-nosnippet>187</a>
+<a href=#188 id=188 data-nosnippet>188</a>    <span class="kw">fn </span>depth_stencil(<span class="self">self</span>) -&gt; <span class="prelude-ty">Option</span>&lt;wgpu::DepthStencilState&gt; {
+<a href=#189 id=189 data-nosnippet>189</a>        <span class="kw">let </span><span class="kw-2">mut </span>state = <span class="self">self</span>.drawing().depth_state();
+<a href=#190 id=190 data-nosnippet>190</a>        <span class="kw">match </span><span class="self">self </span>{
+<a href=#191 id=191 data-nosnippet>191</a>            <span class="self">Self</span>::Between(<span class="kw">_</span>) =&gt; <span class="kw">return </span><span class="prelude-val">None</span>,
+<a href=#192 id=192 data-nosnippet>192</a>            <span class="self">Self</span>::Whole { with_depth, .. } =&gt; state.depth_write_enabled &amp;= with_depth,
+<a href=#193 id=193 data-nosnippet>193</a>            <span class="self">Self</span>::Part(<span class="kw">_</span>) =&gt; {}
+<a href=#194 id=194 data-nosnippet>194</a>        }
+<a href=#195 id=195 data-nosnippet>195</a>        <span class="prelude-val">Some</span>(state)
+<a href=#196 id=196 data-nosnippet>196</a>    }
+<a href=#197 id=197 data-nosnippet>197</a>}
+<a href=#198 id=198 data-nosnippet>198</a>
+<a href=#199 id=199 data-nosnippet>199</a><span class="doccomment">/// Everything that pipelines of a volume differ in.
+<a href=#200 id=200 data-nosnippet>200</a></span><span class="attr">#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+<a href=#201 id=201 data-nosnippet>201</a></span><span class="kw">struct </span>PipelineKey {
+<a href=#202 id=202 data-nosnippet>202</a>    <span class="doccomment">/// The name of the fragment entry point, up to what `drawing` adds.
+<a href=#203 id=203 data-nosnippet>203</a>    </span>entry: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>str,
+<a href=#204 id=204 data-nosnippet>204</a>    drawing: RayDrawing,
+<a href=#205 id=205 data-nosnippet>205</a>    interpolate: bool,
+<a href=#206 id=206 data-nosnippet>206</a>    colormap_alpha: bool,
+<a href=#207 id=207 data-nosnippet>207</a>}
+<a href=#208 id=208 data-nosnippet>208</a>
+<a href=#209 id=209 data-nosnippet>209</a><span class="comment">// ── Box geometry shared by all volume types ─────────────────────────────────
+<a href=#210 id=210 data-nosnippet>210</a>
+<a href=#211 id=211 data-nosnippet>211</a></span><span class="doccomment">/// Unit-cube vertices (positions only).
+<a href=#212 id=212 data-nosnippet>212</a></span><span class="attr">#[rustfmt::skip]
+<a href=#213 id=213 data-nosnippet>213</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">const </span>BOX_VERTICES: <span class="kw-2">&amp;</span>[[f32; <span class="number">3</span>]] = <span class="kw-2">&amp;</span>[
+<a href=#214 id=214 data-nosnippet>214</a>    [<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>], [<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">0.0</span>], [<span class="number">1.0</span>, <span class="number">1.0</span>, <span class="number">0.0</span>], [<span class="number">0.0</span>, <span class="number">1.0</span>, <span class="number">0.0</span>],
+<a href=#215 id=215 data-nosnippet>215</a>    [<span class="number">0.0</span>, <span class="number">0.0</span>, <span class="number">1.0</span>], [<span class="number">1.0</span>, <span class="number">0.0</span>, <span class="number">1.0</span>], [<span class="number">1.0</span>, <span class="number">1.0</span>, <span class="number">1.0</span>], [<span class="number">0.0</span>, <span class="number">1.0</span>, <span class="number">1.0</span>],
+<a href=#216 id=216 data-nosnippet>216</a>];
+<a href=#217 id=217 data-nosnippet>217</a>
+<a href=#218 id=218 data-nosnippet>218</a><span class="doccomment">/// 12 triangles (36 indices), CW winding viewed from outside (inward-wound).
+<a href=#219 id=219 data-nosnippet>219</a>/// Combined with `cull_mode: Back`, this renders only the far/exit faces, which are
+<a href=#220 id=220 data-nosnippet>220</a>/// also in view when the camera is in the box.
+<a href=#221 id=221 data-nosnippet>221</a></span><span class="attr">#[rustfmt::skip]
+<a href=#222 id=222 data-nosnippet>222</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">const </span>BOX_INDICES: <span class="kw-2">&amp;</span>[u16] = <span class="kw-2">&amp;</span>[
+<a href=#223 id=223 data-nosnippet>223</a>    <span class="number">0</span>, <span class="number">1</span>, <span class="number">2</span>,  <span class="number">0</span>, <span class="number">2</span>, <span class="number">3</span>,    <span class="comment">// -Z
+<a href=#224 id=224 data-nosnippet>224</a>    </span><span class="number">4</span>, <span class="number">6</span>, <span class="number">5</span>,  <span class="number">4</span>, <span class="number">7</span>, <span class="number">6</span>,    <span class="comment">// +Z
+<a href=#225 id=225 data-nosnippet>225</a>    </span><span class="number">0</span>, <span class="number">5</span>, <span class="number">1</span>,  <span class="number">0</span>, <span class="number">4</span>, <span class="number">5</span>,    <span class="comment">// -Y
+<a href=#226 id=226 data-nosnippet>226</a>    </span><span class="number">3</span>, <span class="number">2</span>, <span class="number">6</span>,  <span class="number">3</span>, <span class="number">6</span>, <span class="number">7</span>,    <span class="comment">// +Y
+<a href=#227 id=227 data-nosnippet>227</a>    </span><span class="number">0</span>, <span class="number">7</span>, <span class="number">4</span>,  <span class="number">0</span>, <span class="number">3</span>, <span class="number">7</span>,    <span class="comment">// -X
+<a href=#228 id=228 data-nosnippet>228</a>    </span><span class="number">1</span>, <span class="number">6</span>, <span class="number">2</span>,  <span class="number">1</span>, <span class="number">5</span>, <span class="number">6</span>,    <span class="comment">// +X
+<a href=#229 id=229 data-nosnippet>229</a></span>];
 <a href=#230 id=230 data-nosnippet>230</a>
-<a href=#231 id=231 data-nosnippet>231</a>    relative_step_size: f32,
-<a href=#232 id=232 data-nosnippet>232</a>    <span class="doccomment">/// Whether the device can blend voxels of the atlas's format when sampling.
-<a href=#233 id=233 data-nosnippet>233</a>    </span>filterable: bool,
-<a href=#234 id=234 data-nosnippet>234</a>}
-<a href=#235 id=235 data-nosnippet>235</a>
-<a href=#236 id=236 data-nosnippet>236</a><span class="kw">impl </span>VolumeCore {
-<a href=#237 id=237 data-nosnippet>237</a>    <span class="kw">fn </span>new(renderer: <span class="kw-2">&amp;</span>Renderer, lod_levels: Vec&lt;LodLevelConfig&gt;, atlas: AtlasOptions, mode: RayMode) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, String&gt; {
-<a href=#238 id=238 data-nosnippet>238</a>        <span class="kw">let </span>device = renderer.device();
-<a href=#239 id=239 data-nosnippet>239</a>        <span class="kw">let </span>is_labels = mode == RayMode::Labels;
-<a href=#240 id=240 data-nosnippet>240</a>        <span class="comment">// Grayscale with proportional alpha
-<a href=#241 id=241 data-nosnippet>241</a>        </span><span class="kw">let </span>gray = (<span class="number">0</span>..=<span class="number">255u8</span>).flat_map(|v| [v, v, v, v]).collect();
-<a href=#242 id=242 data-nosnippet>242</a>        <span class="kw">let </span>tiled = TiledState::new(device, lod_levels, atlas, is_labels, <span class="bool-val">true</span>, gray)<span class="question-mark">?</span>;
-<a href=#243 id=243 data-nosnippet>243</a>        <span class="kw">let </span>filterable = tiled.vt.atlas_format != wgpu::TextureFormat::R32Float
-<a href=#244 id=244 data-nosnippet>244</a>            || device.features().contains(wgpu::Features::FLOAT32_FILTERABLE);
-<a href=#245 id=245 data-nosnippet>245</a>
-<a href=#246 id=246 data-nosnippet>246</a>        <span class="kw">let </span>vt_uniform_buffer = uniform_buffer::&lt;VTUniforms&gt;(device, <span class="string">"Volume VT Uniform Buffer"</span>);
-<a href=#247 id=247 data-nosnippet>247</a>        <span class="kw">let </span>vol_uniform_buffer = uniform_buffer::&lt;VolumeUniforms&gt;(device, <span class="string">"Volume Vol Uniform Buffer"</span>);
-<a href=#248 id=248 data-nosnippet>248</a>
-<a href=#249 id=249 data-nosnippet>249</a>        <span class="comment">// ── Group 1: what all tiled visuals have, atlas_sampler (4) and vol_uniforms (7) ──
-<a href=#250 id=250 data-nosnippet>250</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>layout_entries = TiledState::layout_entries(filterable);
-<a href=#251 id=251 data-nosnippet>251</a>        layout_entries.extend([
-<a href=#252 id=252 data-nosnippet>252</a>            wgpu::BindGroupLayoutEntry {
-<a href=#253 id=253 data-nosnippet>253</a>                binding: <span class="number">4</span>,
-<a href=#254 id=254 data-nosnippet>254</a>                visibility: wgpu::ShaderStages::FRAGMENT,
-<a href=#255 id=255 data-nosnippet>255</a>                ty: wgpu::BindingType::Sampler(<span class="kw">if </span>filterable {
-<a href=#256 id=256 data-nosnippet>256</a>                    wgpu::SamplerBindingType::Filtering
-<a href=#257 id=257 data-nosnippet>257</a>                } <span class="kw">else </span>{
-<a href=#258 id=258 data-nosnippet>258</a>                    wgpu::SamplerBindingType::NonFiltering
-<a href=#259 id=259 data-nosnippet>259</a>                }),
-<a href=#260 id=260 data-nosnippet>260</a>                count: <span class="prelude-val">None</span>,
-<a href=#261 id=261 data-nosnippet>261</a>            },
-<a href=#262 id=262 data-nosnippet>262</a>            wgpu::BindGroupLayoutEntry {
-<a href=#263 id=263 data-nosnippet>263</a>                binding: <span class="number">7</span>,
-<a href=#264 id=264 data-nosnippet>264</a>                <span class="comment">// vs reads vol_min/vol_max for the box-vertex world transform.
-<a href=#265 id=265 data-nosnippet>265</a>                </span>visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-<a href=#266 id=266 data-nosnippet>266</a>                ty: UNIFORM_BINDING,
-<a href=#267 id=267 data-nosnippet>267</a>                count: <span class="prelude-val">None</span>,
-<a href=#268 id=268 data-nosnippet>268</a>            },
-<a href=#269 id=269 data-nosnippet>269</a>        ]);
-<a href=#270 id=270 data-nosnippet>270</a>        <span class="kw">let </span>vt_bgl = device.create_bind_group_layout(<span class="kw-2">&amp;</span>wgpu::BindGroupLayoutDescriptor {
-<a href=#271 id=271 data-nosnippet>271</a>            label: <span class="prelude-val">Some</span>(<span class="string">"Volume VT Bind Group Layout"</span>),
-<a href=#272 id=272 data-nosnippet>272</a>            entries: <span class="kw-2">&amp;</span>layout_entries,
-<a href=#273 id=273 data-nosnippet>273</a>        });
-<a href=#274 id=274 data-nosnippet>274</a>        <span class="kw">let </span>filter = <span class="kw">if </span>filterable { wgpu::FilterMode::Linear } <span class="kw">else </span>{ wgpu::FilterMode::Nearest };
-<a href=#275 id=275 data-nosnippet>275</a>        <span class="kw">let </span>atlas_sampler = device.create_sampler(<span class="kw-2">&amp;</span>wgpu::SamplerDescriptor {
-<a href=#276 id=276 data-nosnippet>276</a>            label: <span class="prelude-val">Some</span>(<span class="string">"Volume Atlas Sampler"</span>),
-<a href=#277 id=277 data-nosnippet>277</a>            mag_filter: filter,
-<a href=#278 id=278 data-nosnippet>278</a>            min_filter: filter,
-<a href=#279 id=279 data-nosnippet>279</a>            ..Default::default()
-<a href=#280 id=280 data-nosnippet>280</a>        });
-<a href=#281 id=281 data-nosnippet>281</a>
-<a href=#282 id=282 data-nosnippet>282</a>        <span class="comment">// ── Box geometry ────────────────────────────────────────────────────
-<a href=#283 id=283 data-nosnippet>283</a>        </span><span class="kw">use </span>wgpu::util::DeviceExt;
-<a href=#284 id=284 data-nosnippet>284</a>        <span class="kw">let </span>box_verts: Vec&lt;VolumeVertex&gt; = BOX_VERTICES.iter()
-<a href=#285 id=285 data-nosnippet>285</a>            .map(|p| VolumeVertex { position: <span class="kw-2">*</span>p })
-<a href=#286 id=286 data-nosnippet>286</a>            .collect();
-<a href=#287 id=287 data-nosnippet>287</a>        <span class="kw">let </span>vertex_buffer = device.create_buffer_init(<span class="kw-2">&amp;</span>wgpu::util::BufferInitDescriptor {
-<a href=#288 id=288 data-nosnippet>288</a>            label: <span class="prelude-val">Some</span>(<span class="string">"Volume Box Vertex Buffer"</span>),
-<a href=#289 id=289 data-nosnippet>289</a>            contents: bytemuck::cast_slice(<span class="kw-2">&amp;</span>box_verts),
-<a href=#290 id=290 data-nosnippet>290</a>            usage: wgpu::BufferUsages::VERTEX,
-<a href=#291 id=291 data-nosnippet>291</a>        });
-<a href=#292 id=292 data-nosnippet>292</a>        <span class="kw">let </span>index_buffer = device.create_buffer_init(<span class="kw-2">&amp;</span>wgpu::util::BufferInitDescriptor {
-<a href=#293 id=293 data-nosnippet>293</a>            label: <span class="prelude-val">Some</span>(<span class="string">"Volume Box Index Buffer"</span>),
-<a href=#294 id=294 data-nosnippet>294</a>            contents: bytemuck::cast_slice(BOX_INDICES),
-<a href=#295 id=295 data-nosnippet>295</a>            usage: wgpu::BufferUsages::INDEX,
-<a href=#296 id=296 data-nosnippet>296</a>        });
-<a href=#297 id=297 data-nosnippet>297</a>        <span class="kw">let </span>mirrored_indices: Vec&lt;u16&gt; =
-<a href=#298 id=298 data-nosnippet>298</a>            BOX_INDICES.chunks_exact(<span class="number">3</span>).flat_map(|t| [t[<span class="number">0</span>], t[<span class="number">2</span>], t[<span class="number">1</span>]]).collect();
-<a href=#299 id=299 data-nosnippet>299</a>        <span class="kw">let </span>mirrored_index_buffer = device.create_buffer_init(<span class="kw-2">&amp;</span>wgpu::util::BufferInitDescriptor {
-<a href=#300 id=300 data-nosnippet>300</a>            label: <span class="prelude-val">Some</span>(<span class="string">"Volume Box Index Buffer (mirrored)"</span>),
-<a href=#301 id=301 data-nosnippet>301</a>            contents: bytemuck::cast_slice(<span class="kw-2">&amp;</span>mirrored_indices),
-<a href=#302 id=302 data-nosnippet>302</a>            usage: wgpu::BufferUsages::INDEX,
-<a href=#303 id=303 data-nosnippet>303</a>        });
-<a href=#304 id=304 data-nosnippet>304</a>
-<a href=#305 id=305 data-nosnippet>305</a>        <span class="comment">// ── Shader and layout; pipelines are built on first use ──────────────────────────────────────────
-<a href=#306 id=306 data-nosnippet>306</a>        </span><span class="kw">let </span>shader_source = <span class="kw">if </span>tiled.vt.holds_colors() {
-<a href=#307 id=307 data-nosnippet>307</a>            <span class="macro">concat!</span>(
-<a href=#308 id=308 data-nosnippet>308</a>                <span class="macro">include_str!</span>(<span class="string">"../shaders/clip_span.wgsl"</span>), <span class="macro">include_str!</span>(<span class="string">"../shaders/vt_common.wgsl"</span>),
-<a href=#309 id=309 data-nosnippet>309</a>                <span class="macro">include_str!</span>(<span class="string">"../shaders/volume_rgba.wgsl"</span>),
-<a href=#310 id=310 data-nosnippet>310</a>                <span class="macro">include_str!</span>(<span class="string">"../shaders/volume_raymarch.wgsl"</span>),
-<a href=#311 id=311 data-nosnippet>311</a>            )
-<a href=#312 id=312 data-nosnippet>312</a>        } <span class="kw">else </span>{
-<a href=#313 id=313 data-nosnippet>313</a>            <span class="macro">concat!</span>(
-<a href=#314 id=314 data-nosnippet>314</a>                <span class="macro">include_str!</span>(<span class="string">"../shaders/clip_span.wgsl"</span>), <span class="macro">include_str!</span>(<span class="string">"../shaders/vt_common.wgsl"</span>),
-<a href=#315 id=315 data-nosnippet>315</a>                <span class="macro">include_str!</span>(<span class="string">"../shaders/volume_scalar.wgsl"</span>),
-<a href=#316 id=316 data-nosnippet>316</a>                <span class="macro">include_str!</span>(<span class="string">"../shaders/volume_raymarch.wgsl"</span>),
-<a href=#317 id=317 data-nosnippet>317</a>            )
-<a href=#318 id=318 data-nosnippet>318</a>        };
-<a href=#319 id=319 data-nosnippet>319</a>        <span class="kw">let </span>shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-<a href=#320 id=320 data-nosnippet>320</a>            label: <span class="prelude-val">Some</span>(<span class="string">"Volume Ray March Shader"</span>),
-<a href=#321 id=321 data-nosnippet>321</a>            source: wgpu::ShaderSource::Wgsl(shader_source.into()),
-<a href=#322 id=322 data-nosnippet>322</a>        });
-<a href=#323 id=323 data-nosnippet>323</a>        <span class="kw">let </span>pipeline_layout = device.create_pipeline_layout(<span class="kw-2">&amp;</span>wgpu::PipelineLayoutDescriptor {
-<a href=#324 id=324 data-nosnippet>324</a>            label: <span class="prelude-val">Some</span>(<span class="string">"Volume Pipeline Layout"</span>),
-<a href=#325 id=325 data-nosnippet>325</a>            bind_group_layouts: <span class="kw-2">&amp;</span>[renderer.camera_bind_group_layout(), <span class="kw-2">&amp;</span>vt_bgl, tiled.colormap.layout()],
-<a href=#326 id=326 data-nosnippet>326</a>            push_constant_ranges: <span class="kw-2">&amp;</span>[],
-<a href=#327 id=327 data-nosnippet>327</a>        });
-<a href=#328 id=328 data-nosnippet>328</a>        <span class="kw">let </span>reading_pipeline_layout = device.create_pipeline_layout(<span class="kw-2">&amp;</span>wgpu::PipelineLayoutDescriptor {
-<a href=#329 id=329 data-nosnippet>329</a>            label: <span class="prelude-val">Some</span>(<span class="string">"Depth Reading Volume Pipeline Layout"</span>),
-<a href=#330 id=330 data-nosnippet>330</a>            bind_group_layouts: <span class="kw-2">&amp;</span>[
-<a href=#331 id=331 data-nosnippet>331</a>                renderer.camera_bind_group_layout(), <span class="kw-2">&amp;</span>vt_bgl, tiled.colormap.layout(), <span class="kw-2">&amp;</span>depth_range_layout(device),
-<a href=#332 id=332 data-nosnippet>332</a>            ],
-<a href=#333 id=333 data-nosnippet>333</a>            push_constant_ranges: <span class="kw-2">&amp;</span>[],
+<a href=#231 id=231 data-nosnippet>231</a><span class="comment">// ── VolumeCore: shared GPU state for all volume visual types ────────────────
+<a href=#232 id=232 data-nosnippet>232</a>
+<a href=#233 id=233 data-nosnippet>233</a></span><span class="doccomment">/// What [`Volume`] and [`LabelVolume`] have in common, which is nearly all of it. They
+<a href=#234 id=234 data-nosnippet>234</a>/// aren't one type since labels are stored in the atlas in another way.
+<a href=#235 id=235 data-nosnippet>235</a>///
+<a href=#236 id=236 data-nosnippet>236</a>/// TODO: real cross-visual sharing (4-up orthogonal slices +
+<a href=#237 id=237 data-nosnippet>237</a>/// volume + cut planes against the same atlas) belongs at the
+<a href=#238 id=238 data-nosnippet>238</a>/// `VirtualTextureData` layer — see the TODO there.
+<a href=#239 id=239 data-nosnippet>239</a></span><span class="kw">struct </span>VolumeCore {
+<a href=#240 id=240 data-nosnippet>240</a>    base: Base,
+<a href=#241 id=241 data-nosnippet>241</a>    style: Style,
+<a href=#242 id=242 data-nosnippet>242</a>    tiled: TiledState,
+<a href=#243 id=243 data-nosnippet>243</a>
+<a href=#244 id=244 data-nosnippet>244</a>    <span class="comment">// @group(1): atlas + page_table + vt_uniforms + vol_uniforms + clip_region.
+<a href=#245 id=245 data-nosnippet>245</a>    // @group(2): colormap + colormap sampler. @group(0) is the camera bind
+<a href=#246 id=246 data-nosnippet>246</a>    // group set once per pass by the renderer.
+<a href=#247 id=247 data-nosnippet>247</a>    </span>vt_bind_group_layout: wgpu::BindGroupLayout,
+<a href=#248 id=248 data-nosnippet>248</a>    atlas_sampler: wgpu::Sampler,
+<a href=#249 id=249 data-nosnippet>249</a>    vt_bind_group: <span class="prelude-ty">Option</span>&lt;wgpu::BindGroup&gt;,
+<a href=#250 id=250 data-nosnippet>250</a>    vt_uniform_buffer: wgpu::Buffer,
+<a href=#251 id=251 data-nosnippet>251</a>    vol_uniform_buffer: wgpu::Buffer,
+<a href=#252 id=252 data-nosnippet>252</a>
+<a href=#253 id=253 data-nosnippet>253</a>    vertex_buffer: wgpu::Buffer,
+<a href=#254 id=254 data-nosnippet>254</a>    index_buffer: wgpu::Buffer,
+<a href=#255 id=255 data-nosnippet>255</a>    <span class="doccomment">/// Same box with opposite winding, for when the camera or transform
+<a href=#256 id=256 data-nosnippet>256</a>    /// mirrors the scene and would otherwise swap front and back faces.
+<a href=#257 id=257 data-nosnippet>257</a>    </span>mirrored_index_buffer: wgpu::Buffer,
+<a href=#258 id=258 data-nosnippet>258</a>    mirrored: bool,
+<a href=#259 id=259 data-nosnippet>259</a>
+<a href=#260 id=260 data-nosnippet>260</a>    <span class="doccomment">/// Pipelines for this visual's mode. The one for `pipeline_key` is built on first use, in prepare.
+<a href=#261 id=261 data-nosnippet>261</a>    </span>mode: RayMode,
+<a href=#262 id=262 data-nosnippet>262</a>    shader: wgpu::ShaderModule,
+<a href=#263 id=263 data-nosnippet>263</a>    pipeline_layout: wgpu::PipelineLayout,
+<a href=#264 id=264 data-nosnippet>264</a>    surface_format: wgpu::TextureFormat,
+<a href=#265 id=265 data-nosnippet>265</a>    pipelines: HashMap&lt;PipelineKey, wgpu::RenderPipeline&gt;,
+<a href=#266 id=266 data-nosnippet>266</a>    pipeline_key: PipelineKey,
+<a href=#267 id=267 data-nosnippet>267</a>    depth_use: DepthUse,
+<a href=#268 id=268 data-nosnippet>268</a>
+<a href=#269 id=269 data-nosnippet>269</a>    relative_step_size: f32,
+<a href=#270 id=270 data-nosnippet>270</a>    <span class="doccomment">/// Whether the device can blend voxels of the atlas's format when sampling.
+<a href=#271 id=271 data-nosnippet>271</a>    </span>filterable: bool,
+<a href=#272 id=272 data-nosnippet>272</a>}
+<a href=#273 id=273 data-nosnippet>273</a>
+<a href=#274 id=274 data-nosnippet>274</a><span class="kw">impl </span>VolumeCore {
+<a href=#275 id=275 data-nosnippet>275</a>    <span class="kw">fn </span>new(renderer: <span class="kw-2">&amp;</span>Renderer, lod_levels: Vec&lt;LodLevelConfig&gt;, atlas: AtlasOptions, mode: RayMode) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, String&gt; {
+<a href=#276 id=276 data-nosnippet>276</a>        <span class="kw">let </span>device = renderer.device();
+<a href=#277 id=277 data-nosnippet>277</a>        <span class="kw">let </span>is_labels = mode == RayMode::Labels;
+<a href=#278 id=278 data-nosnippet>278</a>        <span class="comment">// Grayscale with proportional alpha
+<a href=#279 id=279 data-nosnippet>279</a>        </span><span class="kw">let </span>gray = (<span class="number">0</span>..=<span class="number">255u8</span>).flat_map(|v| [v, v, v, v]).collect();
+<a href=#280 id=280 data-nosnippet>280</a>        <span class="kw">let </span>tiled = TiledState::new(device, lod_levels, atlas, is_labels, <span class="bool-val">true</span>, gray)<span class="question-mark">?</span>;
+<a href=#281 id=281 data-nosnippet>281</a>        <span class="kw">let </span>filterable = tiled.vt.atlas_format != wgpu::TextureFormat::R32Float
+<a href=#282 id=282 data-nosnippet>282</a>            || device.features().contains(wgpu::Features::FLOAT32_FILTERABLE);
+<a href=#283 id=283 data-nosnippet>283</a>
+<a href=#284 id=284 data-nosnippet>284</a>        <span class="kw">let </span>vt_uniform_buffer = uniform_buffer::&lt;VTUniforms&gt;(device, <span class="string">"Volume VT Uniform Buffer"</span>);
+<a href=#285 id=285 data-nosnippet>285</a>        <span class="kw">let </span>vol_uniform_buffer = uniform_buffer::&lt;VolumeUniforms&gt;(device, <span class="string">"Volume Vol Uniform Buffer"</span>);
+<a href=#286 id=286 data-nosnippet>286</a>
+<a href=#287 id=287 data-nosnippet>287</a>        <span class="comment">// ── Group 1: what all tiled visuals have, atlas_sampler (4) and vol_uniforms (7) ──
+<a href=#288 id=288 data-nosnippet>288</a>        </span><span class="kw">let </span><span class="kw-2">mut </span>layout_entries = TiledState::layout_entries(filterable);
+<a href=#289 id=289 data-nosnippet>289</a>        layout_entries.extend([
+<a href=#290 id=290 data-nosnippet>290</a>            wgpu::BindGroupLayoutEntry {
+<a href=#291 id=291 data-nosnippet>291</a>                binding: <span class="number">4</span>,
+<a href=#292 id=292 data-nosnippet>292</a>                visibility: wgpu::ShaderStages::FRAGMENT,
+<a href=#293 id=293 data-nosnippet>293</a>                ty: wgpu::BindingType::Sampler(<span class="kw">if </span>filterable {
+<a href=#294 id=294 data-nosnippet>294</a>                    wgpu::SamplerBindingType::Filtering
+<a href=#295 id=295 data-nosnippet>295</a>                } <span class="kw">else </span>{
+<a href=#296 id=296 data-nosnippet>296</a>                    wgpu::SamplerBindingType::NonFiltering
+<a href=#297 id=297 data-nosnippet>297</a>                }),
+<a href=#298 id=298 data-nosnippet>298</a>                count: <span class="prelude-val">None</span>,
+<a href=#299 id=299 data-nosnippet>299</a>            },
+<a href=#300 id=300 data-nosnippet>300</a>            wgpu::BindGroupLayoutEntry {
+<a href=#301 id=301 data-nosnippet>301</a>                binding: <span class="number">7</span>,
+<a href=#302 id=302 data-nosnippet>302</a>                <span class="comment">// vs reads vol_min/vol_max for the box-vertex world transform.
+<a href=#303 id=303 data-nosnippet>303</a>                </span>visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+<a href=#304 id=304 data-nosnippet>304</a>                ty: UNIFORM_BINDING,
+<a href=#305 id=305 data-nosnippet>305</a>                count: <span class="prelude-val">None</span>,
+<a href=#306 id=306 data-nosnippet>306</a>            },
+<a href=#307 id=307 data-nosnippet>307</a>        ]);
+<a href=#308 id=308 data-nosnippet>308</a>        <span class="kw">let </span>vt_bgl = device.create_bind_group_layout(<span class="kw-2">&amp;</span>wgpu::BindGroupLayoutDescriptor {
+<a href=#309 id=309 data-nosnippet>309</a>            label: <span class="prelude-val">Some</span>(<span class="string">"Volume VT Bind Group Layout"</span>),
+<a href=#310 id=310 data-nosnippet>310</a>            entries: <span class="kw-2">&amp;</span>layout_entries,
+<a href=#311 id=311 data-nosnippet>311</a>        });
+<a href=#312 id=312 data-nosnippet>312</a>        <span class="kw">let </span>filter = <span class="kw">if </span>filterable { wgpu::FilterMode::Linear } <span class="kw">else </span>{ wgpu::FilterMode::Nearest };
+<a href=#313 id=313 data-nosnippet>313</a>        <span class="kw">let </span>atlas_sampler = device.create_sampler(<span class="kw-2">&amp;</span>wgpu::SamplerDescriptor {
+<a href=#314 id=314 data-nosnippet>314</a>            label: <span class="prelude-val">Some</span>(<span class="string">"Volume Atlas Sampler"</span>),
+<a href=#315 id=315 data-nosnippet>315</a>            mag_filter: filter,
+<a href=#316 id=316 data-nosnippet>316</a>            min_filter: filter,
+<a href=#317 id=317 data-nosnippet>317</a>            ..Default::default()
+<a href=#318 id=318 data-nosnippet>318</a>        });
+<a href=#319 id=319 data-nosnippet>319</a>
+<a href=#320 id=320 data-nosnippet>320</a>        <span class="comment">// ── Box geometry ────────────────────────────────────────────────────
+<a href=#321 id=321 data-nosnippet>321</a>        </span><span class="kw">use </span>wgpu::util::DeviceExt;
+<a href=#322 id=322 data-nosnippet>322</a>        <span class="kw">let </span>box_verts: Vec&lt;VolumeVertex&gt; = BOX_VERTICES.iter()
+<a href=#323 id=323 data-nosnippet>323</a>            .map(|p| VolumeVertex { position: <span class="kw-2">*</span>p })
+<a href=#324 id=324 data-nosnippet>324</a>            .collect();
+<a href=#325 id=325 data-nosnippet>325</a>        <span class="kw">let </span>vertex_buffer = device.create_buffer_init(<span class="kw-2">&amp;</span>wgpu::util::BufferInitDescriptor {
+<a href=#326 id=326 data-nosnippet>326</a>            label: <span class="prelude-val">Some</span>(<span class="string">"Volume Box Vertex Buffer"</span>),
+<a href=#327 id=327 data-nosnippet>327</a>            contents: bytemuck::cast_slice(<span class="kw-2">&amp;</span>box_verts),
+<a href=#328 id=328 data-nosnippet>328</a>            usage: wgpu::BufferUsages::VERTEX,
+<a href=#329 id=329 data-nosnippet>329</a>        });
+<a href=#330 id=330 data-nosnippet>330</a>        <span class="kw">let </span>index_buffer = device.create_buffer_init(<span class="kw-2">&amp;</span>wgpu::util::BufferInitDescriptor {
+<a href=#331 id=331 data-nosnippet>331</a>            label: <span class="prelude-val">Some</span>(<span class="string">"Volume Box Index Buffer"</span>),
+<a href=#332 id=332 data-nosnippet>332</a>            contents: bytemuck::cast_slice(BOX_INDICES),
+<a href=#333 id=333 data-nosnippet>333</a>            usage: wgpu::BufferUsages::INDEX,
 <a href=#334 id=334 data-nosnippet>334</a>        });
-<a href=#335 id=335 data-nosnippet>335</a>        <span class="prelude-val">Ok</span>(<span class="self">Self </span>{
-<a href=#336 id=336 data-nosnippet>336</a>            base: Base::new(<span class="kw">if </span>is_labels { <span class="string">"LabelVolume" </span>} <span class="kw">else </span>{ <span class="string">"Volume" </span>}),
-<a href=#337 id=337 data-nosnippet>337</a>            style: Style::default(),
-<a href=#338 id=338 data-nosnippet>338</a>            tiled,
-<a href=#339 id=339 data-nosnippet>339</a>            vt_bind_group_layout: vt_bgl,
-<a href=#340 id=340 data-nosnippet>340</a>            atlas_sampler,
-<a href=#341 id=341 data-nosnippet>341</a>            vt_bind_group: <span class="prelude-val">None</span>,
-<a href=#342 id=342 data-nosnippet>342</a>            vt_uniform_buffer,
-<a href=#343 id=343 data-nosnippet>343</a>            vol_uniform_buffer,
-<a href=#344 id=344 data-nosnippet>344</a>            vertex_buffer,
-<a href=#345 id=345 data-nosnippet>345</a>            index_buffer,
-<a href=#346 id=346 data-nosnippet>346</a>            mirrored_index_buffer,
-<a href=#347 id=347 data-nosnippet>347</a>            mirrored: <span class="bool-val">false</span>,
-<a href=#348 id=348 data-nosnippet>348</a>            mode,
-<a href=#349 id=349 data-nosnippet>349</a>            shader,
-<a href=#350 id=350 data-nosnippet>350</a>            pipeline_layout,
-<a href=#351 id=351 data-nosnippet>351</a>            reading_pipeline_layout,
-<a href=#352 id=352 data-nosnippet>352</a>            surface_format: renderer.surface_format(),
-<a href=#353 id=353 data-nosnippet>353</a>            pipelines: HashMap::new(),
-<a href=#354 id=354 data-nosnippet>354</a>            pipeline_key: ((<span class="string">""</span>, <span class="string">""</span>), BlendMode::Normal, <span class="bool-val">false</span>, <span class="bool-val">false</span>),
-<a href=#355 id=355 data-nosnippet>355</a>            depth_use: DepthUse::InOrder,
-<a href=#356 id=356 data-nosnippet>356</a>            relative_step_size: <span class="number">1.0</span>,
-<a href=#357 id=357 data-nosnippet>357</a>            filterable,
-<a href=#358 id=358 data-nosnippet>358</a>        })
-<a href=#359 id=359 data-nosnippet>359</a>    }
-<a href=#360 id=360 data-nosnippet>360</a>
-<a href=#361 id=361 data-nosnippet>361</a>    <span class="doccomment">/// Choose the pipeline, and build it if it doesn't exist yet.
-<a href=#362 id=362 data-nosnippet>362</a>    </span><span class="kw">fn </span>ensure_pipeline(<span class="kw-2">&amp;mut </span><span class="self">self</span>, device: <span class="kw-2">&amp;</span>wgpu::Device) {
-<a href=#363 id=363 data-nosnippet>363</a>        <span class="kw">let </span><span class="kw-2">mut </span>depth_stencil = depth_state(<span class="self">self</span>.style.blend_mode);
-<a href=#364 id=364 data-nosnippet>364</a>        <span class="kw">let </span>uses_depth = depth_stencil.depth_compare != wgpu::CompareFunction::Always;
-<a href=#365 id=365 data-nosnippet>365</a>        <span class="kw">let </span>with_depth = uses_depth &amp;&amp; <span class="self">self</span>.mode.has_depth();
-<a href=#366 id=366 data-nosnippet>366</a>        <span class="comment">// Opaque volumes without a depth of their own count as being where their box ends:
-<a href=#367 id=367 data-nosnippet>367</a>        // hidden by all that's in it, and they hide nothing.
-<a href=#368 id=368 data-nosnippet>368</a>        </span>depth_stencil.depth_write_enabled &amp;= with_depth;
-<a href=#369 id=369 data-nosnippet>369</a>        <span class="kw">let </span>colormap_alpha = <span class="self">self</span>.mode.colormap_alpha();
-<a href=#370 id=370 data-nosnippet>370</a>        <span class="kw">let </span>see_through = <span class="self">self</span>.style.opacity &lt; <span class="number">1.0 </span>|| <span class="self">self</span>.tiled.vt.holds_colors() || colormap_alpha;
-<a href=#371 id=371 data-nosnippet>371</a>        <span class="self">self</span>.depth_use = <span class="self">self</span>.mode.depth_use(<span class="self">self</span>.style.blend_mode, see_through);
-<a href=#372 id=372 data-nosnippet>372</a>        <span class="kw">let </span>reads_depth = <span class="self">self</span>.depth_use == DepthUse::Reads;
-<a href=#373 id=373 data-nosnippet>373</a>        <span class="kw">let </span>entry = <span class="self">self</span>.mode.fragment_entry(with_depth, <span class="self">self</span>.depth_use);
-<a href=#374 id=374 data-nosnippet>374</a>        <span class="self">self</span>.pipeline_key = (entry, <span class="self">self</span>.style.blend_mode, <span class="self">self</span>.tiled.interpolate, colormap_alpha);
-<a href=#375 id=375 data-nosnippet>375</a>        <span class="kw">if </span><span class="self">self</span>.pipelines.contains_key(<span class="kw-2">&amp;</span><span class="self">self</span>.pipeline_key) {
-<a href=#376 id=376 data-nosnippet>376</a>            <span class="kw">return</span>;
-<a href=#377 id=377 data-nosnippet>377</a>        }
-<a href=#378 id=378 data-nosnippet>378</a>        <span class="kw">let </span>entry = <span class="macro">format!</span>(<span class="string">"{}{}"</span>, entry.<span class="number">0</span>, entry.<span class="number">1</span>);
-<a href=#379 id=379 data-nosnippet>379</a>        <span class="kw">let </span>constants = [
-<a href=#380 id=380 data-nosnippet>380</a>            (<span class="string">"LINEAR"</span>, <span class="self">self</span>.tiled.interpolate <span class="kw">as </span>u32 <span class="kw">as </span>f64),
-<a href=#381 id=381 data-nosnippet>381</a>            (<span class="string">"FILTERABLE"</span>, <span class="self">self</span>.filterable <span class="kw">as </span>u32 <span class="kw">as </span>f64),
-<a href=#382 id=382 data-nosnippet>382</a>            (<span class="string">"ATLAS_COUNT"</span>, <span class="self">self</span>.tiled.vt.atlas_count <span class="kw">as </span>f64),
-<a href=#383 id=383 data-nosnippet>383</a>            (<span class="string">"COLORMAP_ALPHA"</span>, colormap_alpha <span class="kw">as </span>u32 <span class="kw">as </span>f64),
-<a href=#384 id=384 data-nosnippet>384</a>        ];
-<a href=#385 id=385 data-nosnippet>385</a>        <span class="kw">let </span>pipeline = device.create_render_pipeline(<span class="kw-2">&amp;</span>wgpu::RenderPipelineDescriptor {
-<a href=#386 id=386 data-nosnippet>386</a>            label: <span class="prelude-val">Some</span>(<span class="string">"Volume Render Pipeline"</span>),
-<a href=#387 id=387 data-nosnippet>387</a>            layout: <span class="prelude-val">Some</span>(<span class="kw">if </span>reads_depth { <span class="kw-2">&amp;</span><span class="self">self</span>.reading_pipeline_layout } <span class="kw">else </span>{ <span class="kw-2">&amp;</span><span class="self">self</span>.pipeline_layout }),
-<a href=#388 id=388 data-nosnippet>388</a>            vertex: wgpu::VertexState {
-<a href=#389 id=389 data-nosnippet>389</a>                module: <span class="kw-2">&amp;</span><span class="self">self</span>.shader,
-<a href=#390 id=390 data-nosnippet>390</a>                entry_point: <span class="prelude-val">Some</span>(<span class="string">"vs_main"</span>),
-<a href=#391 id=391 data-nosnippet>391</a>                buffers: <span class="kw-2">&amp;</span>[VolumeVertex::desc()],
-<a href=#392 id=392 data-nosnippet>392</a>                compilation_options: Default::default(),
-<a href=#393 id=393 data-nosnippet>393</a>            },
-<a href=#394 id=394 data-nosnippet>394</a>            fragment: <span class="prelude-val">Some</span>(wgpu::FragmentState {
-<a href=#395 id=395 data-nosnippet>395</a>                module: <span class="kw-2">&amp;</span><span class="self">self</span>.shader,
-<a href=#396 id=396 data-nosnippet>396</a>                entry_point: <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>entry),
-<a href=#397 id=397 data-nosnippet>397</a>                targets: <span class="kw-2">&amp;</span>[<span class="prelude-val">Some</span>(wgpu::ColorTargetState {
-<a href=#398 id=398 data-nosnippet>398</a>                    format: <span class="self">self</span>.surface_format,
-<a href=#399 id=399 data-nosnippet>399</a>                    blend: <span class="prelude-val">Some</span>(blend_state(<span class="self">self</span>.style.blend_mode)),
-<a href=#400 id=400 data-nosnippet>400</a>                    write_mask: wgpu::ColorWrites::ALL,
-<a href=#401 id=401 data-nosnippet>401</a>                })],
-<a href=#402 id=402 data-nosnippet>402</a>                compilation_options: wgpu::PipelineCompilationOptions {
-<a href=#403 id=403 data-nosnippet>403</a>                    constants: <span class="kw-2">&amp;</span>constants,
-<a href=#404 id=404 data-nosnippet>404</a>                    ..Default::default()
-<a href=#405 id=405 data-nosnippet>405</a>                },
-<a href=#406 id=406 data-nosnippet>406</a>            }),
-<a href=#407 id=407 data-nosnippet>407</a>            primitive: wgpu::PrimitiveState { cull_mode: <span class="prelude-val">Some</span>(wgpu::Face::Back), ..Default::default() },
-<a href=#408 id=408 data-nosnippet>408</a>            <span class="comment">// What reads depth is drawn in a pass without a depth buffer.
-<a href=#409 id=409 data-nosnippet>409</a>            </span>depth_stencil: (!reads_depth).then_some(depth_stencil),
-<a href=#410 id=410 data-nosnippet>410</a>            multisample: wgpu::MultisampleState::default(),
-<a href=#411 id=411 data-nosnippet>411</a>            multiview: <span class="prelude-val">None</span>,
-<a href=#412 id=412 data-nosnippet>412</a>            cache: <span class="prelude-val">None</span>,
-<a href=#413 id=413 data-nosnippet>413</a>        });
-<a href=#414 id=414 data-nosnippet>414</a>        <span class="self">self</span>.pipelines.insert(<span class="self">self</span>.pipeline_key, pipeline);
-<a href=#415 id=415 data-nosnippet>415</a>    }
-<a href=#416 id=416 data-nosnippet>416</a>
-<a href=#417 id=417 data-nosnippet>417</a>}
-<a href=#418 id=418 data-nosnippet>418</a>
-<a href=#419 id=419 data-nosnippet>419</a><span class="kw">impl </span>Visual <span class="kw">for </span>VolumeCore {
-<a href=#420 id=420 data-nosnippet>420</a>    <span class="kw">fn </span>base(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span>Base { <span class="kw-2">&amp;</span><span class="self">self</span>.base }
-<a href=#421 id=421 data-nosnippet>421</a>    <span class="kw">fn </span>base_mut(<span class="kw-2">&amp;mut </span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;mut </span>Base { <span class="kw-2">&amp;mut </span><span class="self">self</span>.base }
-<a href=#422 id=422 data-nosnippet>422</a>    <span class="kw">fn </span>stop_loading(<span class="kw-2">&amp;mut </span><span class="self">self</span>) { <span class="self">self</span>.tiled.vt.stop_loading(); }
-<a href=#423 id=423 data-nosnippet>423</a>    <span class="kw">fn </span>depth_use(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; DepthUse { <span class="self">self</span>.depth_use }
+<a href=#335 id=335 data-nosnippet>335</a>        <span class="kw">let </span>mirrored_indices: Vec&lt;u16&gt; =
+<a href=#336 id=336 data-nosnippet>336</a>            BOX_INDICES.chunks_exact(<span class="number">3</span>).flat_map(|t| [t[<span class="number">0</span>], t[<span class="number">2</span>], t[<span class="number">1</span>]]).collect();
+<a href=#337 id=337 data-nosnippet>337</a>        <span class="kw">let </span>mirrored_index_buffer = device.create_buffer_init(<span class="kw-2">&amp;</span>wgpu::util::BufferInitDescriptor {
+<a href=#338 id=338 data-nosnippet>338</a>            label: <span class="prelude-val">Some</span>(<span class="string">"Volume Box Index Buffer (mirrored)"</span>),
+<a href=#339 id=339 data-nosnippet>339</a>            contents: bytemuck::cast_slice(<span class="kw-2">&amp;</span>mirrored_indices),
+<a href=#340 id=340 data-nosnippet>340</a>            usage: wgpu::BufferUsages::INDEX,
+<a href=#341 id=341 data-nosnippet>341</a>        });
+<a href=#342 id=342 data-nosnippet>342</a>
+<a href=#343 id=343 data-nosnippet>343</a>        <span class="comment">// ── Shader and layout; pipelines are built on first use ──────────────────────────────────────────
+<a href=#344 id=344 data-nosnippet>344</a>        </span><span class="kw">let </span>shader_source = <span class="kw">if </span>tiled.vt.holds_colors() {
+<a href=#345 id=345 data-nosnippet>345</a>            <span class="macro">concat!</span>(
+<a href=#346 id=346 data-nosnippet>346</a>                <span class="macro">include_str!</span>(<span class="string">"../shaders/clip_span.wgsl"</span>),
+<a href=#347 id=347 data-nosnippet>347</a>                <span class="macro">include_str!</span>(<span class="string">"../shaders/vt_common.wgsl"</span>),
+<a href=#348 id=348 data-nosnippet>348</a>                <span class="macro">include_str!</span>(<span class="string">"../shaders/volume_rgba.wgsl"</span>),
+<a href=#349 id=349 data-nosnippet>349</a>                <span class="macro">include_str!</span>(<span class="string">"../shaders/volume_raymarch.wgsl"</span>),
+<a href=#350 id=350 data-nosnippet>350</a>            )
+<a href=#351 id=351 data-nosnippet>351</a>        } <span class="kw">else </span>{
+<a href=#352 id=352 data-nosnippet>352</a>            <span class="macro">concat!</span>(
+<a href=#353 id=353 data-nosnippet>353</a>                <span class="macro">include_str!</span>(<span class="string">"../shaders/clip_span.wgsl"</span>),
+<a href=#354 id=354 data-nosnippet>354</a>                <span class="macro">include_str!</span>(<span class="string">"../shaders/vt_common.wgsl"</span>),
+<a href=#355 id=355 data-nosnippet>355</a>                <span class="macro">include_str!</span>(<span class="string">"../shaders/volume_scalar.wgsl"</span>),
+<a href=#356 id=356 data-nosnippet>356</a>                <span class="macro">include_str!</span>(<span class="string">"../shaders/volume_raymarch.wgsl"</span>),
+<a href=#357 id=357 data-nosnippet>357</a>            )
+<a href=#358 id=358 data-nosnippet>358</a>        };
+<a href=#359 id=359 data-nosnippet>359</a>        <span class="kw">let </span>surfaces = [<span class="string">"mip"</span>, <span class="string">"attenuated_mip"</span>, <span class="string">"minip"</span>, <span class="string">"iso"</span>, <span class="string">"label_iso"</span>].map(|name| (name, <span class="string">"VertexOutput"</span>));
+<a href=#360 id=360 data-nosnippet>360</a>        <span class="kw">let </span>shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+<a href=#361 id=361 data-nosnippet>361</a>            label: <span class="prelude-val">Some</span>(<span class="string">"Volume Ray March Shader"</span>),
+<a href=#362 id=362 data-nosnippet>362</a>            source: wgpu::ShaderSource::Wgsl(with_parts(shader_source, <span class="kw-2">&amp;</span>surfaces).into()),
+<a href=#363 id=363 data-nosnippet>363</a>        });
+<a href=#364 id=364 data-nosnippet>364</a>        <span class="kw">let </span>pipeline_layout = device.create_pipeline_layout(<span class="kw-2">&amp;</span>wgpu::PipelineLayoutDescriptor {
+<a href=#365 id=365 data-nosnippet>365</a>            label: <span class="prelude-val">Some</span>(<span class="string">"Volume Pipeline Layout"</span>),
+<a href=#366 id=366 data-nosnippet>366</a>            bind_group_layouts: <span class="kw-2">&amp;</span>[
+<a href=#367 id=367 data-nosnippet>367</a>                renderer.camera_bind_group_layout(), <span class="kw-2">&amp;</span>vt_bgl, tiled.colormap.layout(), renderer.depth_range_layout(),
+<a href=#368 id=368 data-nosnippet>368</a>            ],
+<a href=#369 id=369 data-nosnippet>369</a>            push_constant_ranges: <span class="kw-2">&amp;</span>[],
+<a href=#370 id=370 data-nosnippet>370</a>        });
+<a href=#371 id=371 data-nosnippet>371</a>        <span class="prelude-val">Ok</span>(<span class="self">Self </span>{
+<a href=#372 id=372 data-nosnippet>372</a>            base: Base::new(<span class="kw">if </span>is_labels { <span class="string">"LabelVolume" </span>} <span class="kw">else </span>{ <span class="string">"Volume" </span>}),
+<a href=#373 id=373 data-nosnippet>373</a>            style: Style::default(),
+<a href=#374 id=374 data-nosnippet>374</a>            tiled,
+<a href=#375 id=375 data-nosnippet>375</a>            vt_bind_group_layout: vt_bgl,
+<a href=#376 id=376 data-nosnippet>376</a>            atlas_sampler,
+<a href=#377 id=377 data-nosnippet>377</a>            vt_bind_group: <span class="prelude-val">None</span>,
+<a href=#378 id=378 data-nosnippet>378</a>            vt_uniform_buffer,
+<a href=#379 id=379 data-nosnippet>379</a>            vol_uniform_buffer,
+<a href=#380 id=380 data-nosnippet>380</a>            vertex_buffer,
+<a href=#381 id=381 data-nosnippet>381</a>            index_buffer,
+<a href=#382 id=382 data-nosnippet>382</a>            mirrored_index_buffer,
+<a href=#383 id=383 data-nosnippet>383</a>            mirrored: <span class="bool-val">false</span>,
+<a href=#384 id=384 data-nosnippet>384</a>            mode,
+<a href=#385 id=385 data-nosnippet>385</a>            shader,
+<a href=#386 id=386 data-nosnippet>386</a>            pipeline_layout,
+<a href=#387 id=387 data-nosnippet>387</a>            surface_format: renderer.surface_format(),
+<a href=#388 id=388 data-nosnippet>388</a>            pipelines: HashMap::new(),
+<a href=#389 id=389 data-nosnippet>389</a>            pipeline_key: PipelineKey {
+<a href=#390 id=390 data-nosnippet>390</a>                entry: <span class="string">""</span>,
+<a href=#391 id=391 data-nosnippet>391</a>                drawing: RayDrawing::Between(BlendMode::Normal),
+<a href=#392 id=392 data-nosnippet>392</a>                interpolate: <span class="bool-val">false</span>,
+<a href=#393 id=393 data-nosnippet>393</a>                colormap_alpha: <span class="bool-val">false</span>,
+<a href=#394 id=394 data-nosnippet>394</a>            },
+<a href=#395 id=395 data-nosnippet>395</a>            depth_use: DepthUse::InOrder { tests_depth: <span class="bool-val">false </span>},
+<a href=#396 id=396 data-nosnippet>396</a>            relative_step_size: <span class="number">1.0</span>,
+<a href=#397 id=397 data-nosnippet>397</a>            filterable,
+<a href=#398 id=398 data-nosnippet>398</a>        })
+<a href=#399 id=399 data-nosnippet>399</a>    }
+<a href=#400 id=400 data-nosnippet>400</a>
+<a href=#401 id=401 data-nosnippet>401</a>    <span class="doccomment">/// Choose the pipeline for the whole volume, and build it if it doesn't exist yet.
+<a href=#402 id=402 data-nosnippet>402</a>    </span><span class="kw">fn </span>ensure_pipeline(<span class="kw-2">&amp;mut </span><span class="self">self</span>, device: <span class="kw-2">&amp;</span>wgpu::Device) {
+<a href=#403 id=403 data-nosnippet>403</a>        <span class="kw">let </span>mode = <span class="self">self</span>.style.blend_mode;
+<a href=#404 id=404 data-nosnippet>404</a>        <span class="kw">let </span>colormap_alpha = <span class="self">self</span>.mode.colormap_alpha();
+<a href=#405 id=405 data-nosnippet>405</a>        <span class="kw">let </span>see_through = <span class="self">self</span>.style.opacity &lt; <span class="number">1.0 </span>|| <span class="self">self</span>.tiled.vt.holds_colors() || colormap_alpha;
+<a href=#406 id=406 data-nosnippet>406</a>        <span class="self">self</span>.depth_use = <span class="self">self</span>.mode.depth_use(mode, see_through);
+<a href=#407 id=407 data-nosnippet>407</a>        <span class="self">self</span>.pipeline_key = PipelineKey {
+<a href=#408 id=408 data-nosnippet>408</a>            entry: <span class="self">self</span>.mode.fragment_entry(),
+<a href=#409 id=409 data-nosnippet>409</a>            drawing: <span class="kw">if </span><span class="self">self</span>.depth_use == DepthUse::Reads {
+<a href=#410 id=410 data-nosnippet>410</a>                RayDrawing::Between(mode)
+<a href=#411 id=411 data-nosnippet>411</a>            } <span class="kw">else </span>{
+<a href=#412 id=412 data-nosnippet>412</a>                RayDrawing::Whole { mode, with_depth: mode.tests_depth() &amp;&amp; <span class="self">self</span>.mode.has_depth() }
+<a href=#413 id=413 data-nosnippet>413</a>            },
+<a href=#414 id=414 data-nosnippet>414</a>            interpolate: <span class="self">self</span>.tiled.interpolate,
+<a href=#415 id=415 data-nosnippet>415</a>            colormap_alpha,
+<a href=#416 id=416 data-nosnippet>416</a>        };
+<a href=#417 id=417 data-nosnippet>417</a>        <span class="self">self</span>.build_pipeline(device, <span class="self">self</span>.pipeline_key);
+<a href=#418 id=418 data-nosnippet>418</a>    }
+<a href=#419 id=419 data-nosnippet>419</a>
+<a href=#420 id=420 data-nosnippet>420</a>    <span class="doccomment">/// The key of the pipeline for a part of what the current one draws.
+<a href=#421 id=421 data-nosnippet>421</a>    </span><span class="kw">fn </span>part_key(<span class="kw-2">&amp;</span><span class="self">self</span>, part: Part) -&gt; PipelineKey {
+<a href=#422 id=422 data-nosnippet>422</a>        PipelineKey { drawing: RayDrawing::Part(part), ..<span class="self">self</span>.pipeline_key }
+<a href=#423 id=423 data-nosnippet>423</a>    }
 <a href=#424 id=424 data-nosnippet>424</a>
-<a href=#425 id=425 data-nosnippet>425</a>    <span class="kw">fn </span>prepare(<span class="kw-2">&amp;mut </span><span class="self">self</span>, device: <span class="kw-2">&amp;</span>wgpu::Device, queue: <span class="kw-2">&amp;</span>wgpu::Queue, camera_info: <span class="kw-2">&amp;</span>CameraInfo) {
-<a href=#426 id=426 data-nosnippet>426</a>        <span class="self">self</span>.tiled.colormap.upload(device, queue);
-<a href=#427 id=427 data-nosnippet>427</a>        <span class="self">self</span>.ensure_pipeline(device);
-<a href=#428 id=428 data-nosnippet>428</a>        <span class="kw">if </span><span class="self">self</span>.tiled.prepare_clip_region(device, queue, camera_info, <span class="kw-2">&amp;</span><span class="self">self</span>.style) || <span class="self">self</span>.vt_bind_group.is_none() {
-<a href=#429 id=429 data-nosnippet>429</a>            <span class="kw">let </span><span class="kw-2">mut </span>entries = <span class="self">self</span>.tiled.bind_group_entries(<span class="kw-2">&amp;</span><span class="self">self</span>.vt_uniform_buffer);
-<a href=#430 id=430 data-nosnippet>430</a>            entries.extend([
-<a href=#431 id=431 data-nosnippet>431</a>                wgpu::BindGroupEntry { binding: <span class="number">4</span>, resource: wgpu::BindingResource::Sampler(<span class="kw-2">&amp;</span><span class="self">self</span>.atlas_sampler) },
-<a href=#432 id=432 data-nosnippet>432</a>                wgpu::BindGroupEntry { binding: <span class="number">7</span>, resource: <span class="self">self</span>.vol_uniform_buffer.as_entire_binding() },
-<a href=#433 id=433 data-nosnippet>433</a>            ]);
-<a href=#434 id=434 data-nosnippet>434</a>            <span class="self">self</span>.vt_bind_group = <span class="prelude-val">Some</span>(device.create_bind_group(<span class="kw-2">&amp;</span>wgpu::BindGroupDescriptor {
-<a href=#435 id=435 data-nosnippet>435</a>                label: <span class="prelude-val">Some</span>(<span class="string">"Volume VT Bind Group"</span>),
-<a href=#436 id=436 data-nosnippet>436</a>                layout: <span class="kw-2">&amp;</span><span class="self">self</span>.vt_bind_group_layout,
-<a href=#437 id=437 data-nosnippet>437</a>                entries: <span class="kw-2">&amp;</span>entries,
-<a href=#438 id=438 data-nosnippet>438</a>            }));
-<a href=#439 id=439 data-nosnippet>439</a>        }
-<a href=#440 id=440 data-nosnippet>440</a>
-<a href=#441 id=441 data-nosnippet>441</a>        <span class="comment">// Everything below, shader included, works in the volume's local space.
-<a href=#442 id=442 data-nosnippet>442</a>        </span><span class="kw">let </span>camera_info = <span class="kw-2">&amp;</span>camera_info.in_local_space(<span class="kw-2">&amp;</span><span class="self">self</span>.style.transform);
-<a href=#443 id=443 data-nosnippet>443</a>        <span class="comment">// A normal camera has a left-handed (det &lt; 0) view-projection, because
-<a href=#444 id=444 data-nosnippet>444</a>        // clip-space z points away from the viewer.
-<a href=#445 id=445 data-nosnippet>445</a>        </span><span class="self">self</span>.mirrored = camera_info.view_proj.as_dmat4().determinant() &gt; <span class="number">0.0</span>;
-<a href=#446 id=446 data-nosnippet>446</a>
-<a href=#447 id=447 data-nosnippet>447</a>        <span class="self">self</span>.tiled.frame_number += <span class="number">1</span>;
-<a href=#448 id=448 data-nosnippet>448</a>        <span class="self">self</span>.tiled.vt.prepare_volume(queue, <span class="self">self</span>.tiled.frame_number, camera_info);
-<a href=#449 id=449 data-nosnippet>449</a>
-<a href=#450 id=450 data-nosnippet>450</a>        <span class="kw">let </span>vt = <span class="kw-2">&amp;</span><span class="self">self</span>.tiled.vt;
-<a href=#451 id=451 data-nosnippet>451</a>        <span class="kw">let </span>vol_aabb = vt.volume_aabb();
-<a href=#452 id=452 data-nosnippet>452</a>        <span class="kw">let </span>vt_uniforms = <span class="self">self</span>.tiled.uniforms(<span class="kw-2">&amp;</span><span class="self">self</span>.style);
-<a href=#453 id=453 data-nosnippet>453</a>
-<a href=#454 id=454 data-nosnippet>454</a>        <span class="kw">let </span>(depth, height, width) = vt.levels[<span class="number">0</span>].volume_size;
-<a href=#455 id=455 data-nosnippet>455</a>        <span class="kw">let </span><span class="kw-2">mut </span>vol_uniforms = VolumeUniforms {
-<a href=#456 id=456 data-nosnippet>456</a>            vol_min: vol_aabb.min.into(),
-<a href=#457 id=457 data-nosnippet>457</a>            relative_step_size: <span class="self">self</span>.relative_step_size.max(<span class="number">0.05</span>),
-<a href=#458 id=458 data-nosnippet>458</a>            vol_max: vol_aabb.max.into(),
-<a href=#459 id=459 data-nosnippet>459</a>            density_scale: <span class="number">0.0</span>,
-<a href=#460 id=460 data-nosnippet>460</a>            camera_pos: camera_info.position.into(),
-<a href=#461 id=461 data-nosnippet>461</a>            early_exit_alpha: <span class="number">0.0</span>,
-<a href=#462 id=462 data-nosnippet>462</a>            lod0_dims: [width, height, depth],
-<a href=#463 id=463 data-nosnippet>463</a>            debug_mode: <span class="number">0</span>,
-<a href=#464 id=464 data-nosnippet>464</a>            iso_threshold: <span class="number">0.0</span>,
-<a href=#465 id=465 data-nosnippet>465</a>            attenuation: <span class="number">0.0</span>,
-<a href=#466 id=466 data-nosnippet>466</a>            opacity: <span class="self">self</span>.style.opacity,
-<a href=#467 id=467 data-nosnippet>467</a>            orthographic: (camera_info.projection_mode == <span class="kw">crate</span>::ProjectionMode::Orthographic) <span class="kw">as </span>u32,
-<a href=#468 id=468 data-nosnippet>468</a>            view_dir: (camera_info.target - camera_info.position).normalize_or_zero().into(),
-<a href=#469 id=469 data-nosnippet>469</a>            iso_colormap: <span class="number">0</span>,
-<a href=#470 id=470 data-nosnippet>470</a>            iso_color: [<span class="number">0.0</span>; <span class="number">4</span>],
-<a href=#471 id=471 data-nosnippet>471</a>            model: <span class="self">self</span>.style.transform.matrix.to_cols_array_2d(),
-<a href=#472 id=472 data-nosnippet>472</a>        };
-<a href=#473 id=473 data-nosnippet>473</a>        <span class="comment">// The shader for a mode only reads the settings of that one.
-<a href=#474 id=474 data-nosnippet>474</a>        </span><span class="kw">match </span><span class="self">self</span>.mode {
-<a href=#475 id=475 data-nosnippet>475</a>            RayMode::Image(VolumeRendering::Translucent { density_scale, early_exit_alpha, debug }) =&gt; {
-<a href=#476 id=476 data-nosnippet>476</a>                vol_uniforms.density_scale = density_scale.max(<span class="number">0.0</span>);
-<a href=#477 id=477 data-nosnippet>477</a>                vol_uniforms.early_exit_alpha = early_exit_alpha.clamp(<span class="number">0.0</span>, <span class="number">1.0</span>);
-<a href=#478 id=478 data-nosnippet>478</a>                vol_uniforms.debug_mode = debug.map_or(<span class="number">0</span>, |debug| debug <span class="kw">as </span>u32);
-<a href=#479 id=479 data-nosnippet>479</a>            }
-<a href=#480 id=480 data-nosnippet>480</a>            RayMode::Image(VolumeRendering::Mip { attenuation, .. }) =&gt; {
-<a href=#481 id=481 data-nosnippet>481</a>                vol_uniforms.attenuation = attenuation.max(<span class="number">0.0</span>);
-<a href=#482 id=482 data-nosnippet>482</a>            }
-<a href=#483 id=483 data-nosnippet>483</a>            RayMode::Image(VolumeRendering::Iso { threshold, color }) =&gt; {
-<a href=#484 id=484 data-nosnippet>484</a>                vol_uniforms.iso_threshold = threshold.clamp(<span class="number">0.0</span>, <span class="number">1.0</span>);
-<a href=#485 id=485 data-nosnippet>485</a>                <span class="kw">match </span>color {
-<a href=#486 id=486 data-nosnippet>486</a>                    SurfaceColor::Solid(rgb) =&gt; {
-<a href=#487 id=487 data-nosnippet>487</a>                        <span class="kw">let </span>[red, green, blue] = rgb.map(|channel| channel.clamp(<span class="number">0.0</span>, <span class="number">1.0</span>));
-<a href=#488 id=488 data-nosnippet>488</a>                        vol_uniforms.iso_color = [red, green, blue, <span class="number">1.0</span>];
-<a href=#489 id=489 data-nosnippet>489</a>                    }
-<a href=#490 id=490 data-nosnippet>490</a>                    SurfaceColor::Colormap | SurfaceColor::ColormapAlpha =&gt; vol_uniforms.iso_colormap = <span class="number">1</span>,
-<a href=#491 id=491 data-nosnippet>491</a>                }
-<a href=#492 id=492 data-nosnippet>492</a>            }
-<a href=#493 id=493 data-nosnippet>493</a>            RayMode::Image(VolumeRendering::Minip { .. } | VolumeRendering::Average { .. }) | RayMode::Labels =&gt; {}
-<a href=#494 id=494 data-nosnippet>494</a>        }
-<a href=#495 id=495 data-nosnippet>495</a>
-<a href=#496 id=496 data-nosnippet>496</a>        queue.write_buffer(<span class="kw-2">&amp;</span><span class="self">self</span>.vt_uniform_buffer,  <span class="number">0</span>, bytemuck::cast_slice(<span class="kw-2">&amp;</span>[vt_uniforms]));
-<a href=#497 id=497 data-nosnippet>497</a>        queue.write_buffer(<span class="kw-2">&amp;</span><span class="self">self</span>.vol_uniform_buffer, <span class="number">0</span>, bytemuck::cast_slice(<span class="kw-2">&amp;</span>[vol_uniforms]));
-<a href=#498 id=498 data-nosnippet>498</a>    }
+<a href=#425 id=425 data-nosnippet>425</a>    <span class="kw">fn </span>build_pipeline(<span class="kw-2">&amp;mut </span><span class="self">self</span>, device: <span class="kw-2">&amp;</span>wgpu::Device, key: PipelineKey) {
+<a href=#426 id=426 data-nosnippet>426</a>        <span class="kw">if </span><span class="self">self</span>.pipelines.contains_key(<span class="kw-2">&amp;</span>key) {
+<a href=#427 id=427 data-nosnippet>427</a>            <span class="kw">return</span>;
+<a href=#428 id=428 data-nosnippet>428</a>        }
+<a href=#429 id=429 data-nosnippet>429</a>        <span class="kw">let </span>PipelineKey { entry, drawing, interpolate, colormap_alpha } = key;
+<a href=#430 id=430 data-nosnippet>430</a>        <span class="kw">let </span>entry = <span class="macro">format!</span>(<span class="string">"{entry}{}"</span>, drawing.suffix());
+<a href=#431 id=431 data-nosnippet>431</a>        <span class="kw">let </span>constants = [
+<a href=#432 id=432 data-nosnippet>432</a>            (<span class="string">"LINEAR"</span>, interpolate <span class="kw">as </span>u32 <span class="kw">as </span>f64),
+<a href=#433 id=433 data-nosnippet>433</a>            (<span class="string">"FILTERABLE"</span>, <span class="self">self</span>.filterable <span class="kw">as </span>u32 <span class="kw">as </span>f64),
+<a href=#434 id=434 data-nosnippet>434</a>            (<span class="string">"ATLAS_COUNT"</span>, <span class="self">self</span>.tiled.vt.atlas_count <span class="kw">as </span>f64),
+<a href=#435 id=435 data-nosnippet>435</a>            (<span class="string">"COLORMAP_ALPHA"</span>, colormap_alpha <span class="kw">as </span>u32 <span class="kw">as </span>f64),
+<a href=#436 id=436 data-nosnippet>436</a>        ];
+<a href=#437 id=437 data-nosnippet>437</a>        <span class="kw">let </span>pipeline = device.create_render_pipeline(<span class="kw-2">&amp;</span>wgpu::RenderPipelineDescriptor {
+<a href=#438 id=438 data-nosnippet>438</a>            label: <span class="prelude-val">Some</span>(<span class="string">"Volume Render Pipeline"</span>),
+<a href=#439 id=439 data-nosnippet>439</a>            layout: <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span><span class="self">self</span>.pipeline_layout),
+<a href=#440 id=440 data-nosnippet>440</a>            vertex: wgpu::VertexState {
+<a href=#441 id=441 data-nosnippet>441</a>                module: <span class="kw-2">&amp;</span><span class="self">self</span>.shader,
+<a href=#442 id=442 data-nosnippet>442</a>                entry_point: <span class="prelude-val">Some</span>(<span class="string">"vs_main"</span>),
+<a href=#443 id=443 data-nosnippet>443</a>                buffers: <span class="kw-2">&amp;</span>[VolumeVertex::desc()],
+<a href=#444 id=444 data-nosnippet>444</a>                compilation_options: Default::default(),
+<a href=#445 id=445 data-nosnippet>445</a>            },
+<a href=#446 id=446 data-nosnippet>446</a>            fragment: <span class="prelude-val">Some</span>(wgpu::FragmentState {
+<a href=#447 id=447 data-nosnippet>447</a>                module: <span class="kw-2">&amp;</span><span class="self">self</span>.shader,
+<a href=#448 id=448 data-nosnippet>448</a>                entry_point: <span class="prelude-val">Some</span>(<span class="kw-2">&amp;</span>entry),
+<a href=#449 id=449 data-nosnippet>449</a>                targets: <span class="kw-2">&amp;</span>drawing.drawing().targets(<span class="self">self</span>.surface_format),
+<a href=#450 id=450 data-nosnippet>450</a>                compilation_options: wgpu::PipelineCompilationOptions {
+<a href=#451 id=451 data-nosnippet>451</a>                    constants: <span class="kw-2">&amp;</span>constants,
+<a href=#452 id=452 data-nosnippet>452</a>                    ..Default::default()
+<a href=#453 id=453 data-nosnippet>453</a>                },
+<a href=#454 id=454 data-nosnippet>454</a>            }),
+<a href=#455 id=455 data-nosnippet>455</a>            primitive: wgpu::PrimitiveState { cull_mode: <span class="prelude-val">Some</span>(wgpu::Face::Back), ..Default::default() },
+<a href=#456 id=456 data-nosnippet>456</a>            depth_stencil: drawing.depth_stencil(),
+<a href=#457 id=457 data-nosnippet>457</a>            multisample: wgpu::MultisampleState::default(),
+<a href=#458 id=458 data-nosnippet>458</a>            multiview: <span class="prelude-val">None</span>,
+<a href=#459 id=459 data-nosnippet>459</a>            cache: <span class="prelude-val">None</span>,
+<a href=#460 id=460 data-nosnippet>460</a>        });
+<a href=#461 id=461 data-nosnippet>461</a>        <span class="self">self</span>.pipelines.insert(key, pipeline);
+<a href=#462 id=462 data-nosnippet>462</a>    }
+<a href=#463 id=463 data-nosnippet>463</a>
+<a href=#464 id=464 data-nosnippet>464</a>    <span class="kw">fn </span>draw(<span class="kw-2">&amp;</span><span class="self">self</span>, render_pass: <span class="kw-2">&amp;mut </span>RenderPass, key: PipelineKey) {
+<a href=#465 id=465 data-nosnippet>465</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(pipeline) = <span class="self">self</span>.pipelines.get(<span class="kw-2">&amp;</span>key) <span class="kw">else </span>{ <span class="kw">return </span>};
+<a href=#466 id=466 data-nosnippet>466</a>        <span class="kw">let </span>index_buffer =
+<a href=#467 id=467 data-nosnippet>467</a>            <span class="kw">if </span><span class="self">self</span>.mirrored { <span class="kw-2">&amp;</span><span class="self">self</span>.mirrored_index_buffer } <span class="kw">else </span>{ <span class="kw-2">&amp;</span><span class="self">self</span>.index_buffer };
+<a href=#468 id=468 data-nosnippet>468</a>        render_pass.set_pipeline(pipeline);
+<a href=#469 id=469 data-nosnippet>469</a>        <span class="comment">// @group(0) is the renderer's camera bind group, bound by the renderer.
+<a href=#470 id=470 data-nosnippet>470</a>        </span>render_pass.set_bind_group(<span class="number">1</span>, <span class="self">self</span>.vt_bind_group.as_ref(), <span class="kw-2">&amp;</span>[]);
+<a href=#471 id=471 data-nosnippet>471</a>        render_pass.set_bind_group(<span class="number">2</span>, <span class="self">self</span>.tiled.colormap.bind_group(), <span class="kw-2">&amp;</span>[]);
+<a href=#472 id=472 data-nosnippet>472</a>        render_pass.set_vertex_buffer(<span class="number">0</span>, <span class="self">self</span>.vertex_buffer.slice(..));
+<a href=#473 id=473 data-nosnippet>473</a>        render_pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint16);
+<a href=#474 id=474 data-nosnippet>474</a>        render_pass.draw_indexed(<span class="number">0</span>..BOX_INDICES.len() <span class="kw">as </span>u32, <span class="number">0</span>, <span class="number">0</span>..<span class="number">1</span>);
+<a href=#475 id=475 data-nosnippet>475</a>    }
+<a href=#476 id=476 data-nosnippet>476</a>}
+<a href=#477 id=477 data-nosnippet>477</a>
+<a href=#478 id=478 data-nosnippet>478</a><span class="kw">impl </span>Visual <span class="kw">for </span>VolumeCore {
+<a href=#479 id=479 data-nosnippet>479</a>    <span class="kw">fn </span>base(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span>Base { <span class="kw-2">&amp;</span><span class="self">self</span>.base }
+<a href=#480 id=480 data-nosnippet>480</a>    <span class="kw">fn </span>base_mut(<span class="kw-2">&amp;mut </span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;mut </span>Base { <span class="kw-2">&amp;mut </span><span class="self">self</span>.base }
+<a href=#481 id=481 data-nosnippet>481</a>    <span class="kw">fn </span>stop_loading(<span class="kw-2">&amp;mut </span><span class="self">self</span>) { <span class="self">self</span>.tiled.vt.stop_loading(); }
+<a href=#482 id=482 data-nosnippet>482</a>    <span class="kw">fn </span>depth_use(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; DepthUse { <span class="self">self</span>.depth_use }
+<a href=#483 id=483 data-nosnippet>483</a>
+<a href=#484 id=484 data-nosnippet>484</a>    <span class="kw">fn </span>prepare(<span class="kw-2">&amp;mut </span><span class="self">self</span>, device: <span class="kw-2">&amp;</span>wgpu::Device, queue: <span class="kw-2">&amp;</span>wgpu::Queue, camera_info: <span class="kw-2">&amp;</span>CameraInfo) {
+<a href=#485 id=485 data-nosnippet>485</a>        <span class="self">self</span>.tiled.colormap.upload(device, queue);
+<a href=#486 id=486 data-nosnippet>486</a>        <span class="self">self</span>.ensure_pipeline(device);
+<a href=#487 id=487 data-nosnippet>487</a>        <span class="kw">if </span><span class="self">self</span>.tiled.prepare_clip_region(device, queue, camera_info, <span class="kw-2">&amp;</span><span class="self">self</span>.style) || <span class="self">self</span>.vt_bind_group.is_none() {
+<a href=#488 id=488 data-nosnippet>488</a>            <span class="kw">let </span><span class="kw-2">mut </span>entries = <span class="self">self</span>.tiled.bind_group_entries(<span class="kw-2">&amp;</span><span class="self">self</span>.vt_uniform_buffer);
+<a href=#489 id=489 data-nosnippet>489</a>            entries.extend([
+<a href=#490 id=490 data-nosnippet>490</a>                wgpu::BindGroupEntry { binding: <span class="number">4</span>, resource: wgpu::BindingResource::Sampler(<span class="kw-2">&amp;</span><span class="self">self</span>.atlas_sampler) },
+<a href=#491 id=491 data-nosnippet>491</a>                wgpu::BindGroupEntry { binding: <span class="number">7</span>, resource: <span class="self">self</span>.vol_uniform_buffer.as_entire_binding() },
+<a href=#492 id=492 data-nosnippet>492</a>            ]);
+<a href=#493 id=493 data-nosnippet>493</a>            <span class="self">self</span>.vt_bind_group = <span class="prelude-val">Some</span>(device.create_bind_group(<span class="kw-2">&amp;</span>wgpu::BindGroupDescriptor {
+<a href=#494 id=494 data-nosnippet>494</a>                label: <span class="prelude-val">Some</span>(<span class="string">"Volume VT Bind Group"</span>),
+<a href=#495 id=495 data-nosnippet>495</a>                layout: <span class="kw-2">&amp;</span><span class="self">self</span>.vt_bind_group_layout,
+<a href=#496 id=496 data-nosnippet>496</a>                entries: <span class="kw-2">&amp;</span>entries,
+<a href=#497 id=497 data-nosnippet>497</a>            }));
+<a href=#498 id=498 data-nosnippet>498</a>        }
 <a href=#499 id=499 data-nosnippet>499</a>
-<a href=#500 id=500 data-nosnippet>500</a>    <span class="kw">fn </span>render(<span class="kw-2">&amp;</span><span class="self">self</span>, render_pass: <span class="kw-2">&amp;mut </span>RenderPass) {
-<a href=#501 id=501 data-nosnippet>501</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(pipeline) = <span class="self">self</span>.pipelines.get(<span class="kw-2">&amp;</span><span class="self">self</span>.pipeline_key) <span class="kw">else </span>{ <span class="kw">return </span>};
-<a href=#502 id=502 data-nosnippet>502</a>        <span class="kw">let </span>index_buffer =
-<a href=#503 id=503 data-nosnippet>503</a>            <span class="kw">if </span><span class="self">self</span>.mirrored { <span class="kw-2">&amp;</span><span class="self">self</span>.mirrored_index_buffer } <span class="kw">else </span>{ <span class="kw-2">&amp;</span><span class="self">self</span>.index_buffer };
-<a href=#504 id=504 data-nosnippet>504</a>        render_pass.set_pipeline(pipeline);
-<a href=#505 id=505 data-nosnippet>505</a>        <span class="comment">// @group(0) is the renderer's camera bind group, bound by the renderer.
-<a href=#506 id=506 data-nosnippet>506</a>        </span>render_pass.set_bind_group(<span class="number">1</span>, <span class="self">self</span>.vt_bind_group.as_ref(), <span class="kw-2">&amp;</span>[]);
-<a href=#507 id=507 data-nosnippet>507</a>        render_pass.set_bind_group(<span class="number">2</span>, <span class="self">self</span>.tiled.colormap.bind_group(), <span class="kw-2">&amp;</span>[]);
-<a href=#508 id=508 data-nosnippet>508</a>        render_pass.set_vertex_buffer(<span class="number">0</span>, <span class="self">self</span>.vertex_buffer.slice(..));
-<a href=#509 id=509 data-nosnippet>509</a>        render_pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint16);
-<a href=#510 id=510 data-nosnippet>510</a>        render_pass.draw_indexed(<span class="number">0</span>..BOX_INDICES.len() <span class="kw">as </span>u32, <span class="number">0</span>, <span class="number">0</span>..<span class="number">1</span>);
-<a href=#511 id=511 data-nosnippet>511</a>    }
-<a href=#512 id=512 data-nosnippet>512</a>}
-<a href=#513 id=513 data-nosnippet>513</a>
-<a href=#514 id=514 data-nosnippet>514</a><span class="kw">impl </span>Styled <span class="kw">for </span>VolumeCore {
-<a href=#515 id=515 data-nosnippet>515</a>    <span class="kw">fn </span>style(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span>Style { <span class="kw-2">&amp;</span><span class="self">self</span>.style }
-<a href=#516 id=516 data-nosnippet>516</a>    <span class="kw">fn </span>style_mut(<span class="kw-2">&amp;mut </span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;mut </span>Style { <span class="kw-2">&amp;mut </span><span class="self">self</span>.style }
-<a href=#517 id=517 data-nosnippet>517</a>}
-<a href=#518 id=518 data-nosnippet>518</a>
-<a href=#519 id=519 data-nosnippet>519</a><span class="kw">impl </span>Tiled <span class="kw">for </span>VolumeCore {
-<a href=#520 id=520 data-nosnippet>520</a>    <span class="kw">fn </span>tiled(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span>TiledState { <span class="kw-2">&amp;</span><span class="self">self</span>.tiled }
-<a href=#521 id=521 data-nosnippet>521</a>    <span class="kw">fn </span>tiled_mut(<span class="kw-2">&amp;mut </span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;mut </span>TiledState { <span class="kw-2">&amp;mut </span><span class="self">self</span>.tiled }
-<a href=#522 id=522 data-nosnippet>522</a>}
-<a href=#523 id=523 data-nosnippet>523</a>
-<a href=#524 id=524 data-nosnippet>524</a><span class="comment">// ── Concrete volume visual types ────────────────────────────────────────────
-<a href=#525 id=525 data-nosnippet>525</a>
-<a href=#526 id=526 data-nosnippet>526</a></span><span class="doccomment">/// Ray marching through a volume. Its [`VolumeRendering`] says what that looks like, a
-<a href=#527 id=527 data-nosnippet>527</a>/// maximum intensity projection at first.
-<a href=#528 id=528 data-nosnippet>528</a></span><span class="kw">pub struct </span>Volume {
-<a href=#529 id=529 data-nosnippet>529</a>    core: VolumeCore,
-<a href=#530 id=530 data-nosnippet>530</a>}
-<a href=#531 id=531 data-nosnippet>531</a>
-<a href=#532 id=532 data-nosnippet>532</a><span class="kw">impl </span>Volume {
-<a href=#533 id=533 data-nosnippet>533</a>    <span class="doccomment">/// `lod_levels` go from high to low resolution. It's an error if any has a size of 0, or
-<a href=#534 id=534 data-nosnippet>534</a>    /// chunks that are too large for the device.
-<a href=#535 id=535 data-nosnippet>535</a>    </span><span class="kw">pub fn </span>new(renderer: <span class="kw-2">&amp;</span>Renderer, lod_levels: Vec&lt;LodLevelConfig&gt;, atlas: AtlasOptions) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, String&gt; {
-<a href=#536 id=536 data-nosnippet>536</a>        <span class="prelude-val">Ok</span>(<span class="self">Self </span>{ core: VolumeCore::new(renderer, lod_levels, atlas, RayMode::Image(VolumeRendering::default()))<span class="question-mark">? </span>})
-<a href=#537 id=537 data-nosnippet>537</a>    }
-<a href=#538 id=538 data-nosnippet>538</a>
-<a href=#539 id=539 data-nosnippet>539</a>    <span class="doccomment">/// Tiles stay loaded. The settings of the rendering it had before are gone.
-<a href=#540 id=540 data-nosnippet>540</a>    </span><span class="kw">pub fn </span>set_rendering(<span class="kw-2">&amp;mut </span><span class="self">self</span>, rendering: VolumeRendering) {
-<a href=#541 id=541 data-nosnippet>541</a>        <span class="self">self</span>.core.mode = RayMode::Image(rendering);
-<a href=#542 id=542 data-nosnippet>542</a>    }
-<a href=#543 id=543 data-nosnippet>543</a>
-<a href=#544 id=544 data-nosnippet>544</a>    <span class="doccomment">/// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD), at least 0.05. Smaller ones
-<a href=#545 id=545 data-nosnippet>545</a>    /// would take the GPU so long that it gets reset.
-<a href=#546 id=546 data-nosnippet>546</a>    </span><span class="kw">pub fn </span>set_relative_step_size(<span class="kw-2">&amp;mut </span><span class="self">self</span>, step: f32) {
-<a href=#547 id=547 data-nosnippet>547</a>        <span class="self">self</span>.core.relative_step_size = step;
-<a href=#548 id=548 data-nosnippet>548</a>    }
-<a href=#549 id=549 data-nosnippet>549</a>}
-<a href=#550 id=550 data-nosnippet>550</a>
-<a href=#551 id=551 data-nosnippet>551</a><span class="macro">wrap_tiled!</span>(Volume, core);
-<a href=#552 id=552 data-nosnippet>552</a>
-<a href=#553 id=553 data-nosnippet>553</a><span class="doccomment">/// 3D segmentation-mask visual: first-hit isosurface of "any nonzero label",
-<a href=#554 id=554 data-nosnippet>554</a>/// shaded via the label's binary-mask surface and colored by hashing its
-<a href=#555 id=555 data-nosnippet>555</a>/// integer ID into a categorical palette (napari's 3D-labels behavior).
-<a href=#556 id=556 data-nosnippet>556</a></span><span class="kw">pub struct </span>LabelVolume {
-<a href=#557 id=557 data-nosnippet>557</a>    core: VolumeCore,
-<a href=#558 id=558 data-nosnippet>558</a>}
-<a href=#559 id=559 data-nosnippet>559</a>
-<a href=#560 id=560 data-nosnippet>560</a><span class="kw">impl </span>LabelVolume {
-<a href=#561 id=561 data-nosnippet>561</a>    <span class="doccomment">/// `lod_levels` go from high to low resolution. It's an error if any has a size of 0, or
-<a href=#562 id=562 data-nosnippet>562</a>    /// chunks that are too large for the device.
-<a href=#563 id=563 data-nosnippet>563</a>    </span><span class="kw">pub fn </span>new(renderer: <span class="kw-2">&amp;</span>Renderer, lod_levels: Vec&lt;LodLevelConfig&gt;, atlas: AtlasOptions) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, String&gt; {
-<a href=#564 id=564 data-nosnippet>564</a>        <span class="prelude-val">Ok</span>(<span class="self">Self </span>{ core: VolumeCore::new(renderer, lod_levels, atlas, RayMode::Labels)<span class="question-mark">? </span>})
+<a href=#500 id=500 data-nosnippet>500</a>        <span class="comment">// Everything below, shader included, works in the volume's local space.
+<a href=#501 id=501 data-nosnippet>501</a>        </span><span class="kw">let </span>camera_info = <span class="kw-2">&amp;</span>camera_info.in_local_space(<span class="kw-2">&amp;</span><span class="self">self</span>.style.transform);
+<a href=#502 id=502 data-nosnippet>502</a>        <span class="comment">// A normal camera has a left-handed (det &lt; 0) view-projection, because
+<a href=#503 id=503 data-nosnippet>503</a>        // clip-space z points away from the viewer.
+<a href=#504 id=504 data-nosnippet>504</a>        </span><span class="self">self</span>.mirrored = camera_info.view_proj.as_dmat4().determinant() &gt; <span class="number">0.0</span>;
+<a href=#505 id=505 data-nosnippet>505</a>
+<a href=#506 id=506 data-nosnippet>506</a>        <span class="self">self</span>.tiled.frame_number += <span class="number">1</span>;
+<a href=#507 id=507 data-nosnippet>507</a>        <span class="self">self</span>.tiled.vt.prepare_volume(queue, <span class="self">self</span>.tiled.frame_number, camera_info);
+<a href=#508 id=508 data-nosnippet>508</a>
+<a href=#509 id=509 data-nosnippet>509</a>        <span class="kw">let </span>vt = <span class="kw-2">&amp;</span><span class="self">self</span>.tiled.vt;
+<a href=#510 id=510 data-nosnippet>510</a>        <span class="kw">let </span>vol_aabb = vt.volume_aabb();
+<a href=#511 id=511 data-nosnippet>511</a>        <span class="kw">let </span>vt_uniforms = <span class="self">self</span>.tiled.uniforms(<span class="kw-2">&amp;</span><span class="self">self</span>.style);
+<a href=#512 id=512 data-nosnippet>512</a>
+<a href=#513 id=513 data-nosnippet>513</a>        <span class="kw">let </span>(depth, height, width) = vt.levels[<span class="number">0</span>].volume_size;
+<a href=#514 id=514 data-nosnippet>514</a>        <span class="kw">let </span><span class="kw-2">mut </span>vol_uniforms = VolumeUniforms {
+<a href=#515 id=515 data-nosnippet>515</a>            vol_min: vol_aabb.min.into(),
+<a href=#516 id=516 data-nosnippet>516</a>            relative_step_size: <span class="self">self</span>.relative_step_size.max(<span class="number">0.05</span>),
+<a href=#517 id=517 data-nosnippet>517</a>            vol_max: vol_aabb.max.into(),
+<a href=#518 id=518 data-nosnippet>518</a>            density_scale: <span class="number">0.0</span>,
+<a href=#519 id=519 data-nosnippet>519</a>            camera_pos: camera_info.position.into(),
+<a href=#520 id=520 data-nosnippet>520</a>            early_exit_alpha: <span class="number">0.0</span>,
+<a href=#521 id=521 data-nosnippet>521</a>            lod0_dims: [width, height, depth],
+<a href=#522 id=522 data-nosnippet>522</a>            debug_mode: <span class="number">0</span>,
+<a href=#523 id=523 data-nosnippet>523</a>            iso_threshold: <span class="number">0.0</span>,
+<a href=#524 id=524 data-nosnippet>524</a>            attenuation: <span class="number">0.0</span>,
+<a href=#525 id=525 data-nosnippet>525</a>            opacity: <span class="self">self</span>.style.opacity,
+<a href=#526 id=526 data-nosnippet>526</a>            orthographic: (camera_info.projection_mode == <span class="kw">crate</span>::ProjectionMode::Orthographic) <span class="kw">as </span>u32,
+<a href=#527 id=527 data-nosnippet>527</a>            view_dir: (camera_info.target - camera_info.position).normalize_or_zero().into(),
+<a href=#528 id=528 data-nosnippet>528</a>            iso_colormap: <span class="number">0</span>,
+<a href=#529 id=529 data-nosnippet>529</a>            iso_color: [<span class="number">0.0</span>; <span class="number">4</span>],
+<a href=#530 id=530 data-nosnippet>530</a>            model: <span class="self">self</span>.style.transform.matrix.to_cols_array_2d(),
+<a href=#531 id=531 data-nosnippet>531</a>        };
+<a href=#532 id=532 data-nosnippet>532</a>        <span class="comment">// The shader for a mode only reads the settings of that one.
+<a href=#533 id=533 data-nosnippet>533</a>        </span><span class="kw">match </span><span class="self">self</span>.mode {
+<a href=#534 id=534 data-nosnippet>534</a>            RayMode::Image(VolumeRendering::Translucent { density_scale, early_exit_alpha, debug }) =&gt; {
+<a href=#535 id=535 data-nosnippet>535</a>                vol_uniforms.density_scale = density_scale.max(<span class="number">0.0</span>);
+<a href=#536 id=536 data-nosnippet>536</a>                vol_uniforms.early_exit_alpha = early_exit_alpha.clamp(<span class="number">0.0</span>, <span class="number">1.0</span>);
+<a href=#537 id=537 data-nosnippet>537</a>                vol_uniforms.debug_mode = debug.map_or(<span class="number">0</span>, |debug| debug <span class="kw">as </span>u32);
+<a href=#538 id=538 data-nosnippet>538</a>            }
+<a href=#539 id=539 data-nosnippet>539</a>            RayMode::Image(VolumeRendering::Mip { attenuation, .. }) =&gt; {
+<a href=#540 id=540 data-nosnippet>540</a>                vol_uniforms.attenuation = attenuation.max(<span class="number">0.0</span>);
+<a href=#541 id=541 data-nosnippet>541</a>            }
+<a href=#542 id=542 data-nosnippet>542</a>            RayMode::Image(VolumeRendering::Iso { threshold, color }) =&gt; {
+<a href=#543 id=543 data-nosnippet>543</a>                vol_uniforms.iso_threshold = threshold.clamp(<span class="number">0.0</span>, <span class="number">1.0</span>);
+<a href=#544 id=544 data-nosnippet>544</a>                <span class="kw">match </span>color {
+<a href=#545 id=545 data-nosnippet>545</a>                    SurfaceColor::Solid(rgb) =&gt; {
+<a href=#546 id=546 data-nosnippet>546</a>                        <span class="kw">let </span>[red, green, blue] = rgb.map(|channel| channel.clamp(<span class="number">0.0</span>, <span class="number">1.0</span>));
+<a href=#547 id=547 data-nosnippet>547</a>                        vol_uniforms.iso_color = [red, green, blue, <span class="number">1.0</span>];
+<a href=#548 id=548 data-nosnippet>548</a>                    }
+<a href=#549 id=549 data-nosnippet>549</a>                    SurfaceColor::Colormap | SurfaceColor::ColormapAlpha =&gt; vol_uniforms.iso_colormap = <span class="number">1</span>,
+<a href=#550 id=550 data-nosnippet>550</a>                }
+<a href=#551 id=551 data-nosnippet>551</a>            }
+<a href=#552 id=552 data-nosnippet>552</a>            RayMode::Image(VolumeRendering::Minip { .. } | VolumeRendering::Average { .. }) | RayMode::Labels =&gt; {}
+<a href=#553 id=553 data-nosnippet>553</a>        }
+<a href=#554 id=554 data-nosnippet>554</a>
+<a href=#555 id=555 data-nosnippet>555</a>        queue.write_buffer(<span class="kw-2">&amp;</span><span class="self">self</span>.vt_uniform_buffer,  <span class="number">0</span>, bytemuck::cast_slice(<span class="kw-2">&amp;</span>[vt_uniforms]));
+<a href=#556 id=556 data-nosnippet>556</a>        queue.write_buffer(<span class="kw-2">&amp;</span><span class="self">self</span>.vol_uniform_buffer, <span class="number">0</span>, bytemuck::cast_slice(<span class="kw-2">&amp;</span>[vol_uniforms]));
+<a href=#557 id=557 data-nosnippet>557</a>    }
+<a href=#558 id=558 data-nosnippet>558</a>
+<a href=#559 id=559 data-nosnippet>559</a>    <span class="kw">fn </span>render(<span class="kw-2">&amp;</span><span class="self">self</span>, render_pass: <span class="kw-2">&amp;mut </span>RenderPass) {
+<a href=#560 id=560 data-nosnippet>560</a>        <span class="self">self</span>.draw(render_pass, <span class="self">self</span>.pipeline_key);
+<a href=#561 id=561 data-nosnippet>561</a>    }
+<a href=#562 id=562 data-nosnippet>562</a>
+<a href=#563 id=563 data-nosnippet>563</a>    <span class="kw">fn </span>prepare_part(<span class="kw-2">&amp;mut </span><span class="self">self</span>, device: <span class="kw-2">&amp;</span>wgpu::Device, part: Part) {
+<a href=#564 id=564 data-nosnippet>564</a>        <span class="kw">if </span>part.may_show(<span class="self">self</span>.style.opacity) { <span class="self">self</span>.build_pipeline(device, <span class="self">self</span>.part_key(part)); }
 <a href=#565 id=565 data-nosnippet>565</a>    }
 <a href=#566 id=566 data-nosnippet>566</a>
-<a href=#567 id=567 data-nosnippet>567</a>    <span class="doccomment">/// See [`Volume::set_relative_step_size`].
-<a href=#568 id=568 data-nosnippet>568</a>    </span><span class="kw">pub fn </span>set_relative_step_size(<span class="kw-2">&amp;mut </span><span class="self">self</span>, step: f32) {
-<a href=#569 id=569 data-nosnippet>569</a>        <span class="self">self</span>.core.relative_step_size = step;
-<a href=#570 id=570 data-nosnippet>570</a>    }
-<a href=#571 id=571 data-nosnippet>571</a>}
-<a href=#572 id=572 data-nosnippet>572</a>
-<a href=#573 id=573 data-nosnippet>573</a><span class="macro">wrap_tiled!</span>(LabelVolume, core);
-<a href=#574 id=574 data-nosnippet>574</a><span class="kw">impl </span>LabelColors <span class="kw">for </span>LabelVolume {}
-<a href=#575 id=575 data-nosnippet>575</a>
-<a href=#576 id=576 data-nosnippet>576</a><span class="attr">#[cfg(test)]
-<a href=#577 id=577 data-nosnippet>577</a></span><span class="kw">mod </span>tests {
-<a href=#578 id=578 data-nosnippet>578</a>    <span class="kw">use </span>std::collections::{HashMap, HashSet};
-<a href=#579 id=579 data-nosnippet>579</a>
-<a href=#580 id=580 data-nosnippet>580</a>    <span class="doccomment">/// Safari 26 refuses a pipeline that sets an override its entry point doesn't use.
-<a href=#581 id=581 data-nosnippet>581</a>    </span><span class="attr">#[test]
-<a href=#582 id=582 data-nosnippet>582</a>    </span><span class="kw">fn </span>every_entry_point_uses_every_override() {
-<a href=#583 id=583 data-nosnippet>583</a>        <span class="kw">let </span>source: String = <span class="macro">include_str!</span>(<span class="string">"../shaders/volume_raymarch.wgsl"</span>)
-<a href=#584 id=584 data-nosnippet>584</a>            .lines()
-<a href=#585 id=585 data-nosnippet>585</a>            .map(|line| line.split(<span class="string">"//"</span>).next().unwrap().to_owned() + <span class="string">"\n"</span>)
-<a href=#586 id=586 data-nosnippet>586</a>            .collect();
-<a href=#587 id=587 data-nosnippet>587</a>        <span class="kw">let </span>words = |text: <span class="kw-2">&amp;</span>str| -&gt; HashSet&lt;String&gt; {
-<a href=#588 id=588 data-nosnippet>588</a>            text.split(|c: char| !c.is_alphanumeric() &amp;&amp; c != <span class="string">'_'</span>).map(str::to_owned).collect()
-<a href=#589 id=589 data-nosnippet>589</a>        };
-<a href=#590 id=590 data-nosnippet>590</a>        <span class="kw">let </span>overrides: Vec&lt;<span class="kw-2">&amp;</span>str&gt; =
-<a href=#591 id=591 data-nosnippet>591</a>            source.split(<span class="string">"\noverride "</span>).skip(<span class="number">1</span>).map(|rest| rest.split(<span class="string">':'</span>).next().unwrap()).collect();
-<a href=#592 id=592 data-nosnippet>592</a>        <span class="macro">assert_eq!</span>(overrides.len(), <span class="number">4</span>);
-<a href=#593 id=593 data-nosnippet>593</a>        <span class="kw">let </span>functions: HashMap&lt;<span class="kw-2">&amp;</span>str, HashSet&lt;String&gt;&gt; = source
-<a href=#594 id=594 data-nosnippet>594</a>            .split(<span class="string">"\nfn "</span>)
-<a href=#595 id=595 data-nosnippet>595</a>            .skip(<span class="number">1</span>)
-<a href=#596 id=596 data-nosnippet>596</a>            .map(|rest| (rest.split(<span class="string">'('</span>).next().unwrap(), words(rest.split(<span class="string">"\n}"</span>).next().unwrap())))
-<a href=#597 id=597 data-nosnippet>597</a>            .collect();
-<a href=#598 id=598 data-nosnippet>598</a>
-<a href=#599 id=599 data-nosnippet>599</a>        <span class="kw">let </span>entries: Vec&lt;<span class="kw-2">&amp;</span>str&gt; = functions.keys().copied().filter(|name| name.starts_with(<span class="string">"fs_"</span>)).collect();
-<a href=#600 id=600 data-nosnippet>600</a>        <span class="macro">assert!</span>(entries.len() &gt; <span class="number">10</span>);
-<a href=#601 id=601 data-nosnippet>601</a>        <span class="kw">for </span>entry <span class="kw">in </span>entries {
-<a href=#602 id=602 data-nosnippet>602</a>            <span class="kw">let </span>(<span class="kw-2">mut </span>used, <span class="kw-2">mut </span>reached, <span class="kw-2">mut </span>next) = (HashSet::new(), HashSet::new(), <span class="macro">vec!</span>[entry]);
-<a href=#603 id=603 data-nosnippet>603</a>            <span class="kw">while let </span><span class="prelude-val">Some</span>(name) = next.pop() {
-<a href=#604 id=604 data-nosnippet>604</a>                <span class="kw">if </span>!reached.insert(name) { <span class="kw">continue</span>; }
-<a href=#605 id=605 data-nosnippet>605</a>                used.extend(<span class="kw-2">&amp;</span>functions[name]);
-<a href=#606 id=606 data-nosnippet>606</a>                next.extend(functions.keys().filter(|other| functions[name].contains(<span class="kw-2">**</span>other)));
-<a href=#607 id=607 data-nosnippet>607</a>            }
-<a href=#608 id=608 data-nosnippet>608</a>            <span class="kw">for </span>name <span class="kw">in </span><span class="kw-2">&amp;</span>overrides {
-<a href=#609 id=609 data-nosnippet>609</a>                <span class="macro">assert!</span>(used.contains(<span class="kw-2">&amp;</span>name.to_string()), <span class="string">"{entry} doesn't use {name}"</span>);
-<a href=#610 id=610 data-nosnippet>610</a>            }
-<a href=#611 id=611 data-nosnippet>611</a>        }
-<a href=#612 id=612 data-nosnippet>612</a>    }
-<a href=#613 id=613 data-nosnippet>613</a>}
+<a href=#567 id=567 data-nosnippet>567</a>    <span class="kw">fn </span>render_part(<span class="kw-2">&amp;</span><span class="self">self</span>, render_pass: <span class="kw-2">&amp;mut </span>RenderPass, part: Part) {
+<a href=#568 id=568 data-nosnippet>568</a>        <span class="kw">if </span>part.may_show(<span class="self">self</span>.style.opacity) { <span class="self">self</span>.draw(render_pass, <span class="self">self</span>.part_key(part)); }
+<a href=#569 id=569 data-nosnippet>569</a>    }
+<a href=#570 id=570 data-nosnippet>570</a>}
+<a href=#571 id=571 data-nosnippet>571</a>
+<a href=#572 id=572 data-nosnippet>572</a><span class="kw">impl </span>Styled <span class="kw">for </span>VolumeCore {
+<a href=#573 id=573 data-nosnippet>573</a>    <span class="kw">fn </span>style(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span>Style { <span class="kw-2">&amp;</span><span class="self">self</span>.style }
+<a href=#574 id=574 data-nosnippet>574</a>    <span class="kw">fn </span>style_mut(<span class="kw-2">&amp;mut </span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;mut </span>Style { <span class="kw-2">&amp;mut </span><span class="self">self</span>.style }
+<a href=#575 id=575 data-nosnippet>575</a>}
+<a href=#576 id=576 data-nosnippet>576</a>
+<a href=#577 id=577 data-nosnippet>577</a><span class="kw">impl </span>Tiled <span class="kw">for </span>VolumeCore {
+<a href=#578 id=578 data-nosnippet>578</a>    <span class="kw">fn </span>tiled(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;</span>TiledState { <span class="kw-2">&amp;</span><span class="self">self</span>.tiled }
+<a href=#579 id=579 data-nosnippet>579</a>    <span class="kw">fn </span>tiled_mut(<span class="kw-2">&amp;mut </span><span class="self">self</span>) -&gt; <span class="kw-2">&amp;mut </span>TiledState { <span class="kw-2">&amp;mut </span><span class="self">self</span>.tiled }
+<a href=#580 id=580 data-nosnippet>580</a>}
+<a href=#581 id=581 data-nosnippet>581</a>
+<a href=#582 id=582 data-nosnippet>582</a><span class="comment">// ── Concrete volume visual types ────────────────────────────────────────────
+<a href=#583 id=583 data-nosnippet>583</a>
+<a href=#584 id=584 data-nosnippet>584</a></span><span class="doccomment">/// Ray marching through a volume. Its [`VolumeRendering`] says what that looks like, a
+<a href=#585 id=585 data-nosnippet>585</a>/// maximum intensity projection at first.
+<a href=#586 id=586 data-nosnippet>586</a></span><span class="kw">pub struct </span>Volume {
+<a href=#587 id=587 data-nosnippet>587</a>    core: VolumeCore,
+<a href=#588 id=588 data-nosnippet>588</a>}
+<a href=#589 id=589 data-nosnippet>589</a>
+<a href=#590 id=590 data-nosnippet>590</a><span class="kw">impl </span>Volume {
+<a href=#591 id=591 data-nosnippet>591</a>    <span class="doccomment">/// `lod_levels` go from high to low resolution. It's an error if any has a size of 0, or
+<a href=#592 id=592 data-nosnippet>592</a>    /// chunks that are too large for the device.
+<a href=#593 id=593 data-nosnippet>593</a>    </span><span class="kw">pub fn </span>new(renderer: <span class="kw-2">&amp;</span>Renderer, lod_levels: Vec&lt;LodLevelConfig&gt;, atlas: AtlasOptions) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, String&gt; {
+<a href=#594 id=594 data-nosnippet>594</a>        <span class="prelude-val">Ok</span>(<span class="self">Self </span>{ core: VolumeCore::new(renderer, lod_levels, atlas, RayMode::Image(VolumeRendering::default()))<span class="question-mark">? </span>})
+<a href=#595 id=595 data-nosnippet>595</a>    }
+<a href=#596 id=596 data-nosnippet>596</a>
+<a href=#597 id=597 data-nosnippet>597</a>    <span class="doccomment">/// Tiles stay loaded. The settings of the rendering it had before are gone.
+<a href=#598 id=598 data-nosnippet>598</a>    </span><span class="kw">pub fn </span>set_rendering(<span class="kw-2">&amp;mut </span><span class="self">self</span>, rendering: VolumeRendering) {
+<a href=#599 id=599 data-nosnippet>599</a>        <span class="self">self</span>.core.mode = RayMode::Image(rendering);
+<a href=#600 id=600 data-nosnippet>600</a>    }
+<a href=#601 id=601 data-nosnippet>601</a>
+<a href=#602 id=602 data-nosnippet>602</a>    <span class="doccomment">/// Step size in LOD-0 voxels (1.0 = Nyquist at finest LOD), at least 0.05. Smaller ones
+<a href=#603 id=603 data-nosnippet>603</a>    /// would take the GPU so long that it gets reset.
+<a href=#604 id=604 data-nosnippet>604</a>    </span><span class="kw">pub fn </span>set_relative_step_size(<span class="kw-2">&amp;mut </span><span class="self">self</span>, step: f32) {
+<a href=#605 id=605 data-nosnippet>605</a>        <span class="self">self</span>.core.relative_step_size = step;
+<a href=#606 id=606 data-nosnippet>606</a>    }
+<a href=#607 id=607 data-nosnippet>607</a>}
+<a href=#608 id=608 data-nosnippet>608</a>
+<a href=#609 id=609 data-nosnippet>609</a><span class="macro">wrap_tiled!</span>(Volume, core);
+<a href=#610 id=610 data-nosnippet>610</a>
+<a href=#611 id=611 data-nosnippet>611</a><span class="doccomment">/// 3D segmentation-mask visual: first-hit isosurface of "any nonzero label",
+<a href=#612 id=612 data-nosnippet>612</a>/// shaded via the label's binary-mask surface and colored by hashing its
+<a href=#613 id=613 data-nosnippet>613</a>/// integer ID into a categorical palette (napari's 3D-labels behavior).
+<a href=#614 id=614 data-nosnippet>614</a></span><span class="kw">pub struct </span>LabelVolume {
+<a href=#615 id=615 data-nosnippet>615</a>    core: VolumeCore,
+<a href=#616 id=616 data-nosnippet>616</a>}
+<a href=#617 id=617 data-nosnippet>617</a>
+<a href=#618 id=618 data-nosnippet>618</a><span class="kw">impl </span>LabelVolume {
+<a href=#619 id=619 data-nosnippet>619</a>    <span class="doccomment">/// `lod_levels` go from high to low resolution. It's an error if any has a size of 0, or
+<a href=#620 id=620 data-nosnippet>620</a>    /// chunks that are too large for the device.
+<a href=#621 id=621 data-nosnippet>621</a>    </span><span class="kw">pub fn </span>new(renderer: <span class="kw-2">&amp;</span>Renderer, lod_levels: Vec&lt;LodLevelConfig&gt;, atlas: AtlasOptions) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, String&gt; {
+<a href=#622 id=622 data-nosnippet>622</a>        <span class="prelude-val">Ok</span>(<span class="self">Self </span>{ core: VolumeCore::new(renderer, lod_levels, atlas, RayMode::Labels)<span class="question-mark">? </span>})
+<a href=#623 id=623 data-nosnippet>623</a>    }
+<a href=#624 id=624 data-nosnippet>624</a>
+<a href=#625 id=625 data-nosnippet>625</a>    <span class="doccomment">/// See [`Volume::set_relative_step_size`].
+<a href=#626 id=626 data-nosnippet>626</a>    </span><span class="kw">pub fn </span>set_relative_step_size(<span class="kw-2">&amp;mut </span><span class="self">self</span>, step: f32) {
+<a href=#627 id=627 data-nosnippet>627</a>        <span class="self">self</span>.core.relative_step_size = step;
+<a href=#628 id=628 data-nosnippet>628</a>    }
+<a href=#629 id=629 data-nosnippet>629</a>}
+<a href=#630 id=630 data-nosnippet>630</a>
+<a href=#631 id=631 data-nosnippet>631</a><span class="macro">wrap_tiled!</span>(LabelVolume, core);
+<a href=#632 id=632 data-nosnippet>632</a><span class="kw">impl </span>LabelColors <span class="kw">for </span>LabelVolume {}
+<a href=#633 id=633 data-nosnippet>633</a>
+<a href=#634 id=634 data-nosnippet>634</a><span class="attr">#[cfg(test)]
+<a href=#635 id=635 data-nosnippet>635</a></span><span class="kw">mod </span>tests {
+<a href=#636 id=636 data-nosnippet>636</a>    <span class="kw">use </span>std::collections::{HashMap, HashSet};
+<a href=#637 id=637 data-nosnippet>637</a>
+<a href=#638 id=638 data-nosnippet>638</a>    <span class="doccomment">/// Safari 26 refuses a pipeline that sets an override its entry point doesn't use.
+<a href=#639 id=639 data-nosnippet>639</a>    </span><span class="attr">#[test]
+<a href=#640 id=640 data-nosnippet>640</a>    </span><span class="kw">fn </span>every_entry_point_uses_every_override() {
+<a href=#641 id=641 data-nosnippet>641</a>        <span class="kw">let </span>source: String = <span class="macro">include_str!</span>(<span class="string">"../shaders/volume_raymarch.wgsl"</span>)
+<a href=#642 id=642 data-nosnippet>642</a>            .lines()
+<a href=#643 id=643 data-nosnippet>643</a>            .map(|line| line.split(<span class="string">"//"</span>).next().unwrap().to_owned() + <span class="string">"\n"</span>)
+<a href=#644 id=644 data-nosnippet>644</a>            .collect();
+<a href=#645 id=645 data-nosnippet>645</a>        <span class="kw">let </span>words = |text: <span class="kw-2">&amp;</span>str| -&gt; HashSet&lt;String&gt; {
+<a href=#646 id=646 data-nosnippet>646</a>            text.split(|c: char| !c.is_alphanumeric() &amp;&amp; c != <span class="string">'_'</span>).map(str::to_owned).collect()
+<a href=#647 id=647 data-nosnippet>647</a>        };
+<a href=#648 id=648 data-nosnippet>648</a>        <span class="kw">let </span>overrides: Vec&lt;<span class="kw-2">&amp;</span>str&gt; =
+<a href=#649 id=649 data-nosnippet>649</a>            source.split(<span class="string">"\noverride "</span>).skip(<span class="number">1</span>).map(|rest| rest.split(<span class="string">':'</span>).next().unwrap()).collect();
+<a href=#650 id=650 data-nosnippet>650</a>        <span class="macro">assert_eq!</span>(overrides.len(), <span class="number">4</span>);
+<a href=#651 id=651 data-nosnippet>651</a>        <span class="kw">let </span>functions: HashMap&lt;<span class="kw-2">&amp;</span>str, HashSet&lt;String&gt;&gt; = source
+<a href=#652 id=652 data-nosnippet>652</a>            .split(<span class="string">"\nfn "</span>)
+<a href=#653 id=653 data-nosnippet>653</a>            .skip(<span class="number">1</span>)
+<a href=#654 id=654 data-nosnippet>654</a>            .map(|rest| (rest.split(<span class="string">'('</span>).next().unwrap(), words(rest.split(<span class="string">"\n}"</span>).next().unwrap())))
+<a href=#655 id=655 data-nosnippet>655</a>            .collect();
+<a href=#656 id=656 data-nosnippet>656</a>
+<a href=#657 id=657 data-nosnippet>657</a>        <span class="kw">let </span>entries: Vec&lt;<span class="kw-2">&amp;</span>str&gt; = functions.keys().copied().filter(|name| name.starts_with(<span class="string">"fs_"</span>)).collect();
+<a href=#658 id=658 data-nosnippet>658</a>        <span class="macro">assert!</span>(entries.len() &gt; <span class="number">10</span>);
+<a href=#659 id=659 data-nosnippet>659</a>        <span class="kw">for </span>entry <span class="kw">in </span>entries {
+<a href=#660 id=660 data-nosnippet>660</a>            <span class="kw">let </span>(<span class="kw-2">mut </span>used, <span class="kw-2">mut </span>reached, <span class="kw-2">mut </span>next) = (HashSet::new(), HashSet::new(), <span class="macro">vec!</span>[entry]);
+<a href=#661 id=661 data-nosnippet>661</a>            <span class="kw">while let </span><span class="prelude-val">Some</span>(name) = next.pop() {
+<a href=#662 id=662 data-nosnippet>662</a>                <span class="kw">if </span>!reached.insert(name) { <span class="kw">continue</span>; }
+<a href=#663 id=663 data-nosnippet>663</a>                used.extend(<span class="kw-2">&amp;</span>functions[name]);
+<a href=#664 id=664 data-nosnippet>664</a>                next.extend(functions.keys().filter(|other| functions[name].contains(<span class="kw-2">**</span>other)));
+<a href=#665 id=665 data-nosnippet>665</a>            }
+<a href=#666 id=666 data-nosnippet>666</a>            <span class="kw">for </span>name <span class="kw">in </span><span class="kw-2">&amp;</span>overrides {
+<a href=#667 id=667 data-nosnippet>667</a>                <span class="macro">assert!</span>(used.contains(<span class="kw-2">&amp;</span>name.to_string()), <span class="string">"{entry} doesn't use {name}"</span>);
+<a href=#668 id=668 data-nosnippet>668</a>            }
+<a href=#669 id=669 data-nosnippet>669</a>        }
+<a href=#670 id=670 data-nosnippet>670</a>    }
+<a href=#671 id=671 data-nosnippet>671</a>}
 </code></pre></div></section></main></body></html>

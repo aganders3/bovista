@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-85907c0f.js";
+            window.path_to_searchindex_js = "searchindex-1355e154.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -217,11 +217,28 @@ viewer = napari.Viewer()
 layer.blending = 'translucent'
 </code></pre>
 <p>It looks the same over a black background. Over anything else, dark parts are see-through.</p>
+<h3 id="translucent-layers-in-3d"><a class="header" href="#translucent-layers-in-3d">Translucent layers in 3D</a></h3>
+<p>In 3D, a layer with <code>translucent</code> blending hides those behind it that are above it in the layer list, however see-through it is. That’s also so in vispy. To see all of them, whatever their order:</p>
+<pre><code class="language-python">napari_bovista.set_transparency(viewer, 'peeled', layers=8)
+</code></pre>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Mode</th><th></th></tr>
+</thead>
+<tbody>
+<tr><td><code>'in_order'</code></td><td>As in vispy. The default</td></tr>
+<tr><td><code>'weighted'</code></td><td>An average of their colors, in which what’s near counts for more. Fast, but it’s hard to tell what’s in front</td></tr>
+<tr><td><code>'peeled'</code></td><td>Blends the nearest <code>layers</code> surfaces at each pixel, 4 by default and at most 32, from back to front. What’s behind those is left out. It’s exact, but draws the layers that many times, which is slow for labels and volumes</td></tr>
+</tbody>
+</table>
+</div>
+<p>These also sort the points, triangles and so on within a layer. They’re also in the <em>View</em> menu, under <em>Blend Translucent Layers (Bovista)</em> in napari’s window and <em>Blend translucent layers</em> in the web page. Layers with other blending, such as <code>translucent_no_depth</code>, which images start out with, stay in their place in the layer list. They also keep the ones below from being sorted with the ones above, so put those images first. <a href="./04-visuals.html#see-through-surfaces">Visual System</a> has the details.</p>
 <h3 id="differences-from-vispy"><a class="header" href="#differences-from-vispy">Differences from vispy</a></h3>
 <ul>
 <li><code>translucent</code> and <code>additive</code> volume rendering are the same: brighter is denser, or for RGBA, alpha is the opacity of a voxel.</li>
 <li>Those two and <code>average</code> show what’s inside the volume at its depth, if the layer’s blending is <code>translucent</code>. So does a <code>mip</code> or <code>attenuated_mip</code> with a see-through colormap. Images start out as <code>translucent_no_depth</code>, which draws layers strictly in order.</li>
-<li>Only the depth of the nearest object counts. What’s seen through a see-through one isn’t covered by the volume between the two.</li>
+<li>Only the depth of the nearest object counts. What’s seen through a see-through one isn’t covered by the volume between the two, unless they’re <a href="#translucent-layers-in-3d">peeled</a>.</li>
 <li>Attenuated MIP is approximate.</li>
 <li>Plane depiction shows a single slice, whatever the plane’s thickness.</li>
 <li>Labels have one rendering in 3D.</li>
@@ -254,6 +271,8 @@ fails to load gives a warning, and is tried again once you come back to its slic
 <tr><td><code>overlays/</code></td><td>Adapters from overlay models to bovista visuals</td></tr>
 <tr><td><code>visuals.py</code>, <code>text.py</code></td><td>Lines, markers, triangles and text for both kinds of adapters</td></tr>
 <tr><td><code>colormaps.py</code></td><td><code>see_through()</code></td></tr>
+<tr><td><code>transparency.py</code></td><td><code>set_transparency()</code></td></tr>
+<tr><td><code>menu.py</code></td><td>The choice of that in napari’s View menu</td></tr>
 <tr><td><code>canvas.py</code>, <code>viewbox.py</code></td><td>What napari’s Qt code expects from a canvas, and the parts of it in grid mode</td></tr>
 <tr><td><code>widget.py</code></td><td>The Qt widget and the <code>bovista.Viewer</code> in it</td></tr>
 <tr><td><code>camera.py</code>, <code>events.py</code></td><td>Camera and input, much the same as in napari-pygfx</td></tr>

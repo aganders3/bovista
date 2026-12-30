@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-85907c0f.js";
+            window.path_to_searchindex_js = "searchindex-1355e154.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -228,6 +228,30 @@
 </table>
 </div>
 <p>Visuals are drawn in the order they were added, with one exception. Translucent and average volumes fill space, so other visuals can be inside them. With <code>Normal</code> or <code>Additive</code> blending, they are moved to after the visuals that write depth, and only the part of the volume in front of those covers them. The same goes for a MIP with <code>Normal</code> blending and <code>colormap_alpha</code>, which makes it as opaque as its colormap says. Visuals that don’t write depth, such as those with a <code>...NoDepth</code> blend mode, keep their place, and nothing is moved past them. A visual says which kind it is with <code>Visual::depth_use</code>.</p>
+<h3 id="see-through-surfaces"><a class="header" href="#see-through-surfaces">See-through surfaces</a></h3>
+<p>With <code>Normal</code> blending, a see-through visual that’s drawn first hides those behind it that come later. <code>Scene::set_transparency</code> changes that, for all visuals with that blend mode except volumes that fill space:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th><code>Transparency</code></th><th>See-through surfaces behind each other</th><th>Cost</th></tr>
+</thead>
+<tbody>
+<tr><td><code>InOrder</code></td><td>As above. The default</td><td></td></tr>
+<tr><td><code>Weighted</code></td><td>Their average color, in which those near the camera count for more: weighted, blended order-independent transparency (<a href="https://jcgt.org/published/0002/02/09/">McGuire and Bavoil, 2013</a>). How much of the background shows is exact, but not which surface is in front</td><td>One more pass, however many there are</td></tr>
+<tr><td><code>Peeled { layers }</code></td><td>Blended from back to front, exactly, for the nearest <code>layers</code> (4 by default, up to 32) at each pixel: depth peeling. Those behind them are left out</td><td>Draws all of them once per layer, and each layer takes the memory of a canvas and its depth</td></tr>
+</tbody>
+</table>
+</div>
+<p>What’s opaque hides what’s behind it as ever, also if only part of a visual is. So a visual that’s opaque all over doesn’t need a layer. Some details:</p>
+<ul>
+<li>An object that’s closed shows its far side too, which takes another layer. Edges that are antialiased take one as well.</li>
+<li><code>LabelVolume</code> and those <code>Volume</code> renderings that show one place along each ray count as one surface each. Marching those rays is what costs most, so <code>Peeled</code> takes about as many times longer as it has layers.</li>
+<li>Volumes that fill space are drawn between the layers with <code>Peeled</code>, so each surface is covered by what’s in front of it. With the others, that only goes for the nearest.</li>
+<li>Of surfaces at the very same depth, <code>Peeled</code> only shows the last.</li>
+<li>What’s drawn strictly in order still keeps its place. Visuals before it aren’t sorted with those after it, and hide them.</li>
+<li><code>Custom</code> visuals count as opaque unless it’s <code>InOrder</code>, so they’re drawn before the see-through ones.</li>
+<li><code>Points</code> and <code>Lines</code> are opaque.</li>
+</ul>
 <h2 id="cutting"><a class="header" href="#cutting">Cutting</a></h2>
 <p><code>Styled::set_clip_region</code> shows only the part of a visual that’s inside a <code>ClipRegion</code>. That’s any convex shape, which can be open to infinity:</p>
 <div class="table-wrapper">
@@ -283,7 +307,7 @@
 </div>
 <p>What a <code>Volume</code> looks like is a <code>VolumeRendering</code>: <code>Translucent</code>, <code>Mip</code>, <code>Minip</code>, <code>Average</code> or <code>Iso</code>. Each has only the settings that apply to it, and <code>Volume::set_rendering</code> switches between them without loading tiles again. The camera can be inside a volume. <code>Image</code>, <code>Labels</code> and the volume visuals share the virtual texture system; see <a href="./virtual-textures.html">Virtual Textures</a>.</p>
 <h2 id="adding-a-new-visual-type"><a class="header" href="#adding-a-new-visual-type">Adding a New Visual Type</a></h2>
-<p>For a single shader, <code>Custom</code> may be enough. Otherwise, implement the <code>Visual</code> trait in Rust, with a <code>Base</code> in your struct. Implement <code>Styled</code> too, with a <code>Style</code>, if it has a transform, opacity or blend mode. A scene takes shared visuals: <code>scene.add(share(visual))</code>, with <code>share</code> from <code>bovista::scene</code>. A <code>Renderer</code> has the device, surface format and camera bind group layout to make its pipeline with. <code>bovista-core/src/visuals/primitives.rs</code>, which <code>Points</code>, <code>Lines</code> and <code>Custom</code> share, is the simplest example; <code>bovista-core/src/visuals/image.rs</code> shows per-frame GPU updates. All visuals share the camera bind group (<code>@group(0)</code>), which <code>Renderer</code> sets once per frame before iterating the scene.</p>
+<p>For a single shader, <code>Custom</code> may be enough. Otherwise, implement the <code>Visual</code> trait in Rust, with a <code>Base</code> in your struct. Implement <code>Styled</code> too, with a <code>Style</code>, if it has a transform, opacity or blend mode. A scene takes shared visuals: <code>scene.add(share(visual))</code>, with <code>share</code> from <code>bovista::scene</code>. A <code>Renderer</code> has the device, surface format and camera bind group layout to make its pipeline with. <code>bovista-core/src/visuals/primitives.rs</code>, which <code>Points</code>, <code>Lines</code> and <code>Custom</code> share, is the simplest example; <code>bovista-core/src/visuals/image.rs</code> shows per-frame GPU updates. All visuals share the camera bind group (<code>@group(0)</code>), which <code>Renderer</code> sets in each pass. For <code>Weighted</code> and <code>Peeled</code>, also implement <code>Visual::prepare_part</code> and <code>render_part</code>; without them, all of the visual counts as opaque.</p>
 
                     </main>
 
