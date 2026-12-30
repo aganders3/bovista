@@ -438,8 +438,9 @@ impl VirtualTextureData {
         let max_cols   = (max_dim / tile_w).max(1);
         let max_rows   = (max_dim / tile_h).max(1);
         let max_layers = (max_dim / tile_d).max(1);
-        let effective_per_atlas =
-            capacity_per_atlas.min((max_cols * max_rows * max_layers) as usize);
+        // In 64 bits, which even tiles of one voxel can't exceed.
+        let most = u64::from(max_cols) * u64::from(max_rows) * u64::from(max_layers);
+        let effective_per_atlas = (capacity_per_atlas as u64).min(most) as usize;
 
         // Distribute slots evenly across the three axes of each atlas.
         let cbrt_cap = (effective_per_atlas as f64).cbrt().ceil() as u32;
