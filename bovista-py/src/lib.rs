@@ -129,6 +129,9 @@ impl From<PyTransparency> for Transparency {
 }
 
 /// Python wrapper for the Viewer (combines window, renderer, camera, scene)
+///
+/// Other Python threads go on while it waits for the GPU. Use a viewer from one thread: while
+/// it's waiting, using it from another is a RuntimeError. Visuals can be used from any.
 #[pyclass(name = "Viewer")]
 pub struct PyViewer {
     renderer: Option<Renderer>,
@@ -167,6 +170,35 @@ fn check_canvas_size(device: &wgpu::Device, width: u32, height: u32) -> PyResult
         return Err(value_error(format!("can't draw {width} x {height} pixels, only up to {largest} along a side")));
     }
     Ok(())
+}
+
+/// Wait for a buffer of `stride` bytes per row, and return the first `row_bytes` of each.
+fn read_rows(
+    device: &wgpu::Device, buffer: &wgpu::Buffer, row_bytes: usize, stride: usize, swap_red_blue: bool,
+) -> PyResult<Vec<u8>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| {
+        let _ = tx.send(result);
+    });
+    // Not PollType::Wait, which on Metal only checks every millisecond.
+    let mapped = loop {
+        device.poll(wgpu::PollType::Poll).map_err(runtime_error)?;
+        match rx.recv_timeout(std::time::Duration::from_micros(50)) {
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            result => break result,
+        }
+    };
+    mapped.map_err(runtime_error)?.map_err(runtime_error)?;
+
+    let mapped = buffer.slice(..).get_mapped_range();
+    let mut pixels = Vec::with_capacity(mapped.len() / stride * row_bytes);
+    for row in mapped.chunks_exact(stride) {
+        pixels.extend_from_slice(&row[..row_bytes]);
+    }
+    if swap_red_blue {
+        pixels.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+    }
+    Ok(pixels)
 }
 
 /// Call `f` with a visual.
@@ -533,21 +565,23 @@ impl PyViewer {
 
     /// Render a single frame (for use with external event loops like Qt/Tk)
     /// Must call initialize_with_window() first
-    fn render_frame(&mut self) -> PyResult<()> {
-        self.prepare()?;
-
+    fn render_frame(&mut self, py: Python<'_>) -> PyResult<()> {
+        let device = self.initialized_renderer()?.device();
         let (Some(surface), Some(config)) = (&self.surface, &self.config) else {
             return Err(runtime_error("No surface available. Call initialize_with_window() first."));
         };
-        let output = match surface.get_current_texture() {
+        // This may wait for the screen. Not between preparing and drawing, or other threads
+        // could change visuals there.
+        let output = py.allow_threads(|| match surface.get_current_texture() {
             // The window changed under us; reconfigure and try once more.
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
-                surface.configure(self.initialized_renderer()?.device(), config);
+                surface.configure(device, config);
                 surface.get_current_texture()
             }
             other => other,
-        }
+        })
         .map_err(|e| runtime_error(format!("Failed to get surface texture: {e}")))?;
+        self.prepare()?;
         let view = output.texture.create_view(&wgpu::TextureViewDescriptor::default());
         self.draw_to(&view)?;
         output.present();
@@ -602,28 +636,7 @@ impl PyViewer {
             size,
         );
         queue.submit([encoder.finish()]);
-        let (tx, rx) = std::sync::mpsc::channel();
-        staging.slice(..).map_async(wgpu::MapMode::Read, move |result| {
-            let _ = tx.send(result);
-        });
-        // Not PollType::Wait, which on Metal only checks every millisecond.
-        let mapped = loop {
-            device.poll(wgpu::PollType::Poll).map_err(runtime_error)?;
-            match rx.recv_timeout(std::time::Duration::from_micros(50)) {
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                result => break result,
-            }
-        };
-        mapped.map_err(runtime_error)?.map_err(runtime_error)?;
-
-        let mapped = staging.slice(..).get_mapped_range();
-        let mut pixels = Vec::with_capacity(row_bytes * self.height as usize);
-        for row in mapped.chunks_exact(stride) {
-            pixels.extend_from_slice(&row[..row_bytes]);
-        }
-        if swap_red_blue {
-            pixels.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
-        }
+        let pixels = py.allow_threads(|| read_rows(device, &staging, row_bytes, stride, swap_red_blue))?;
         PyArray1::from_vec_bound(py, pixels)
             .reshape([self.height as usize, self.width as usize, 4])
     }
