@@ -267,6 +267,14 @@ fn uv_at(s: RaySetup, t: f32) -> vec3f {
     return clamp((s.ray_origin + s.ray_dir * t - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
 }
 
+// Distance along the ray between samples, given how many voxels the volume has. Levels can be
+// coarser along some axes only, so it depends on the direction.
+fn step_in(s: RaySetup, voxels: vec3f) -> f32 {
+    // At least a few float increments, so that t advances however far away
+    // the camera is.
+    return max(vol.relative_step_size / length(s.ray_dir / s.vol_extent * voxels), s.t_exit * 5e-7);
+}
+
 fn setup_ray(exit_pos: vec3f) -> RaySetup {
     var s: RaySetup;
     // Never so. Safari 26 refuses pipelines that set an override their entry point
@@ -322,10 +330,7 @@ fn setup_ray(exit_pos: vec3f) -> RaySetup {
     s.t_exit  = t_exit;
     s.vol_extent = vol.vol_max - vol.vol_min;
 
-    let voxel_world = s.vol_extent / vec3f(vol.lod0_dims);
-    // At least a few float increments, so that t advances however far away
-    // the camera is.
-    s.step_size = max(vol.relative_step_size / length(s.ray_dir / voxel_world), t_exit * 5e-7);
+    s.step_size = step_in(s, vec3f(vol.lod0_dims));
     s.t_start = s.t_enter + 0.5 * min(s.step_size, s.t_exit - s.t_enter);
     return s;
 }
@@ -397,7 +402,7 @@ struct Run {
     count: i32,
     // Where the first sample is along the ray.
     t: f32,
-    // Distance along the ray between samples: `step_size`, scaled to the LOD.
+    // Distance along the ray between samples, which is `step_size` in LOD 0.
     advance: f32,
     // Position of the first sample in the atlas, and the step to the next one.
     start: vec3f,
@@ -430,7 +435,7 @@ fn start_run(s: RaySetup, t: f32, linear: bool) -> Run {
 
     let info = vt.lods[tile.lod];
     run.lod = tile.lod;
-    run.advance = s.step_size * vt.lods[0].uv_to_voxel.x / info.uv_to_voxel.x;
+    run.advance = step_in(s, info.uv_to_voxel);
     run.count = i32(max(ceil(min(dt, s.t_exit - t) / run.advance), 1.0));
     run.start = vol_uv * info.uv_to_voxel - vec3f(tile.low) + vec3f(tile.origin);
     run.delta = duv_dt * info.uv_to_voxel * run.advance;

@@ -364,6 +364,34 @@ def test_only_what_changed_is_rebuilt(viewer, monkeypatch):
     assert updates == ['points', 'points']
 
 
+@pytest.mark.parametrize('count', [3, 25, 8000])
+def test_text_fits_in_a_texture(viewer, count):
+    from napari_bovista.text import MAX_ATLAS, make_font, render_strings, text_size
+
+    strings, font = [f'label number {i}' for i in range(count)], make_font(300 if count < 8000 else 20)
+    image, sizes, boxes = render_strings(strings, font)
+    height, width = image.shape[:2]
+    assert max(height, width) <= MAX_ATLAS
+    np.testing.assert_allclose(sizes, [text_size(string, font) for string in strings], atol=3)  # as large as ever
+    assert boxes.min() >= 0
+    assert (boxes[:, :2] + boxes[:, 2:]).max() <= 1
+    for left, top, w, h in (boxes[[0, -1]] * [width, height, width, height]).astype(int):
+        assert image[top : top + h, left : left + w].max() > 200
+
+
+def test_large_text_keeps_its_size(viewer, monkeypatch):
+    def width_of_text():
+        columns = np.flatnonzero(lit(viewer).any(axis=0))
+        return columns[-1] - columns[0]
+
+    points = viewer.add_points([[20, 30]], size=0.01, text={'string': {'constant': 'abc'}, 'color': 'white', 'size': 40})
+    expected = width_of_text()
+    monkeypatch.setattr('napari_bovista.text.MAX_ATLAS', 64)
+    points.text.size = 40.01
+    canvas_of(viewer).layer_to_visual[points]._visuals._atlases.clear()
+    assert abs(width_of_text() - expected) <= 4
+
+
 def test_unique_edges():
     from napari_bovista.layers.surface import _unique_edges
 
