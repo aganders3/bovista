@@ -5,7 +5,7 @@ use crate::visuals::image::SlicePlane;
 use crate::visuals::atlas::AtlasAllocator;
 use crate::visuals::page_table::{PageTable, MAX_TIMEPOINT};
 use crate::visuals::tile_border::{padded_tile, value_range, LowFaces, NEIGHBORS};
-use glam::{DVec3, DVec4, Vec3};
+use glam::{BVec3, DVec3, DVec4, Vec3};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -1165,6 +1165,7 @@ impl VirtualTextureData {
         self.levels.len() - 1
     }
 
+    /// Where a tile is, or for the last one along an axis, what it stands for.
     fn compute_tile_aabb(&self, lod_level: usize, tile_pos: (u32, u32, u32)) -> AABB {
         let level = &self.levels[lod_level];
         let (tz, ty, tx) = tile_pos;
@@ -1188,7 +1189,17 @@ impl VirtualTextureData {
             actual_size_y as f32 * voxel_y,
             actual_size_z as f32 * voxel_z,
         );
-        AABB::new(min, max)
+        // Coarser levels are often rounded down, so their last tiles stand for everything
+        // that's left. See also `child_tiles`.
+        let lod0 = &self.levels[0];
+        let end = Vec3::new(
+            lod0.volume_size.2 as f32 * lod0.voxel_size.2 + lod0.translation.2,
+            lod0.volume_size.1 as f32 * lod0.voxel_size.1 + lod0.translation.1,
+            lod0.volume_size.0 as f32 * lod0.voxel_size.0 + lod0.translation.0,
+        );
+        let (grid_z, grid_y, grid_x) = level.grid_size();
+        let is_last = BVec3::new(tx + 1 == grid_x, ty + 1 == grid_y, tz + 1 == grid_z);
+        AABB::new(min, Vec3::select(is_last, max.max(end), max))
     }
 
     /// Whether any of a tile, or of the voxels next to it, may be on screen and in the clip region.

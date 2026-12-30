@@ -27,6 +27,7 @@ use numpy::{
 };
 use pyo3::prelude::*;
 use std::borrow::Cow;
+use std::sync::{Arc, LazyLock, Mutex};
 
 /// Converts between enums with the same variants.
 macro_rules! same_variants {
@@ -131,7 +132,6 @@ impl From<PyTransparency> for Transparency {
 #[pyclass(name = "Viewer")]
 pub struct PyViewer {
     renderer: Option<Renderer>,
-    instance: Option<wgpu::Instance>,
     surface: Option<wgpu::Surface<'static>>,
     config: Option<wgpu::SurfaceConfiguration>,
     depth_texture: Option<wgpu::TextureView>,
@@ -140,7 +140,15 @@ pub struct PyViewer {
     background: wgpu::Color,
     width: u32,
     height: u32,
+    /// The first error of the GPU since `check_gpu`. The others tend to be due to it.
+    gpu_error: Arc<Mutex<Option<String>>>,
 }
+
+/// One for all viewers. With one each, wgpu panics if a visual of another viewer is drawn,
+/// instead of saying what's wrong.
+static INSTANCE: LazyLock<wgpu::Instance> = LazyLock::new(|| {
+    wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: wgpu::Backends::PRIMARY, ..Default::default() })
+});
 
 /// Texture format of the offscreen render target.
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -151,6 +159,14 @@ fn runtime_error(message: impl std::fmt::Display) -> PyErr {
 
 fn value_error(message: impl std::fmt::Display) -> PyErr {
     pyo3::exceptions::PyValueError::new_err(message.to_string())
+}
+
+fn check_canvas_size(device: &wgpu::Device, width: u32, height: u32) -> PyResult<()> {
+    let largest = device.limits().max_texture_dimension_2d;
+    if width.max(height) > largest {
+        return Err(value_error(format!("can't draw {width} x {height} pixels, only up to {largest} along a side")));
+    }
+    Ok(())
 }
 
 /// Call `f` with a visual.
@@ -165,6 +181,11 @@ impl PyViewer {
         })
     }
 
+    /// Raise what went wrong on the GPU since the last call.
+    fn check_gpu(&self) -> PyResult<()> {
+        self.gpu_error.lock().unwrap().take().map_or(Ok(()), |error| Err(runtime_error(error)))
+    }
+
     /// Request a device from `adapter` and set up everything that doesn't
     /// depend on having a window.
     fn initialize_device(
@@ -174,16 +195,28 @@ impl PyViewer {
         width: u32,
         height: u32,
     ) -> PyResult<()> {
+        let limits = adapter.limits();
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("Bovista Device"),
             required_features: adapter.features() & bovista_core::visuals::OPTIONAL_FEATURES,
-            required_limits: wgpu::Limits::default(),
+            required_limits: wgpu::Limits {
+                max_buffer_size: limits.max_buffer_size,
+                ..wgpu::Limits::default().using_resolution(limits)
+            },
             memory_hints: Default::default(),
             trace: wgpu::Trace::Off,
         }))
         .map_err(|e| runtime_error(format!("Failed to create device: {e}")))?;
+        check_canvas_size(&device, width, height)?;
+        // Without this, wgpu panics.
+        let first_error = self.gpu_error.clone();
+        device.on_uncaptured_error(Box::new(move |error| {
+            first_error.lock().unwrap().get_or_insert_with(|| error.to_string());
+        }));
         let renderer = pollster::block_on(Renderer::new(device, queue, format));
-        self.depth_texture = Some(renderer.create_depth_texture(width, height));
+        let depth_texture = renderer.create_depth_texture(width, height);
+        self.check_gpu()?;
+        self.depth_texture = Some(depth_texture);
         self.renderer = Some(renderer);
         self.camera.update_aspect_ratio(width as f32 / height as f32);
         self.width = width;
@@ -195,7 +228,7 @@ impl PyViewer {
     fn draw_to(&self, view: &wgpu::TextureView) -> PyResult<()> {
         let depth = self.depth_texture.as_ref().ok_or_else(|| runtime_error("Depth texture not created"))?;
         self.initialized_renderer()?.render(&self.scene, view, depth, self.background);
-        Ok(())
+        self.check_gpu()
     }
 }
 
@@ -206,7 +239,6 @@ impl PyViewer {
     fn new(width: u32, height: u32) -> PyResult<Self> {
         Ok(Self {
             renderer: None,
-            instance: None,
             surface: None,
             config: None,
             depth_texture: None,
@@ -215,6 +247,7 @@ impl PyViewer {
             background: wgpu::Color::BLACK,
             width,
             height,
+            gpu_error: Arc::default(),
         })
     }
 
@@ -228,12 +261,6 @@ impl PyViewer {
         use raw_window_handle::{
             RawDisplayHandle, RawWindowHandle, HasDisplayHandle, HasWindowHandle,
         };
-
-        // Create instance first
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::PRIMARY,
-            ..Default::default()
-        });
 
         // Create platform-specific raw window handle
         #[cfg(target_os = "macos")]
@@ -304,11 +331,11 @@ impl PyViewer {
         };
 
         // Create surface from the raw handle
-        let surface = instance.create_surface(handles)
+        let surface = INSTANCE.create_surface(handles)
             .map_err(|e| runtime_error(format!("Failed to create surface: {e}")))?;
 
         // Request adapter with the surface
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        let adapter = pollster::block_on(INSTANCE.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: Some(&surface),
             force_fallback_adapter: false,
@@ -338,8 +365,8 @@ impl PyViewer {
         };
 
         surface.configure(self.initialized_renderer()?.device(), &config);
+        self.check_gpu()?;
 
-        self.instance = Some(instance);
         self.surface = Some(surface);
         self.config = Some(config);
 
@@ -348,19 +375,13 @@ impl PyViewer {
 
     /// Initialize without a window. Draw with `render_to_array()`.
     fn initialize_offscreen(&mut self, width: u32, height: u32) -> PyResult<()> {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::PRIMARY,
-            ..Default::default()
-        });
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        let adapter = pollster::block_on(INSTANCE.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: None,
             force_fallback_adapter: false,
         }))
         .map_err(|e| runtime_error(format!("Failed to find GPU adapter: {e}")))?;
-        self.initialize_device(&adapter, OFFSCREEN_FORMAT, width.max(1), height.max(1))?;
-        self.instance = Some(instance);
-        Ok(())
+        self.initialize_device(&adapter, OFFSCREEN_FORMAT, width.max(1), height.max(1))
     }
 
     /// Set the color the canvas is cleared to, as display (sRGB) values in 0..1.
@@ -507,7 +528,7 @@ impl PyViewer {
         renderer.update_camera(&self.camera);
         let camera_info = bovista_core::visual::CameraInfo::new(&self.camera, self.width, self.height);
         self.scene.prepare(renderer.device(), renderer.queue(), &camera_info);
-        Ok(())
+        self.check_gpu()
     }
 
     /// Render a single frame (for use with external event loops like Qt/Tk)
@@ -613,12 +634,15 @@ impl PyViewer {
             return Ok(());
         }
         let renderer = self.renderer.as_ref().ok_or_else(|| runtime_error("Viewer not initialized"))?;
+        check_canvas_size(renderer.device(), width, height)?;
         if let (Some(surface), Some(config)) = (&self.surface, &mut self.config) {
             config.width = width;
             config.height = height;
             surface.configure(renderer.device(), config);
         }
-        self.depth_texture = Some(renderer.create_depth_texture(width, height));
+        let depth_texture = renderer.create_depth_texture(width, height);
+        self.check_gpu()?;
+        self.depth_texture = Some(depth_texture);
         self.camera.update_aspect_ratio(width as f32 / height as f32);
         self.width = width;
         self.height = height;
@@ -973,6 +997,7 @@ fn tiled<T: Tiled + 'static>(
     let levels = levels.iter().map(PyLevelMetadata::to_lod_level_config).collect();
     let visual = create(viewer.initialized_renderer()?, levels, AtlasOptions { max_tiles, count, format });
     let visual = visual.map_err(value_error)?;
+    viewer.check_gpu()?; // such as an atlas that there's no memory for
     let loader = visual.loader();
     let visual = share(visual);
     let class = styled(&visual).add_subclass(PyTiledVisual { visual: visual.clone(), loader });

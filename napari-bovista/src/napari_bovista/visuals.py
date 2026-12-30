@@ -134,17 +134,18 @@ class VisualSet:
         unique, index = np.unique(strings, return_inverse=True)
         key = (font.key(), unique.tolist())
         if name not in self._atlases or self._atlases[name][0] != key:
-            image, boxes = render_strings(key[1], font)
-            self._atlases[name] = key, boxes, image.shape[:2]
+            image, sizes, boxes = render_strings(key[1], font)
+            self._atlases[name] = key, sizes, boxes
             visual.set_texture(image)
-        _, boxes, (h, w) = self._atlases[name]
-        boxes = boxes[index.ravel()]
+        _, sizes, boxes = self._atlases[name]
+        index = index.ravel()
+        sizes = sizes[index]
         shift = {'left': 0, 'top': 0, 'center': 0.5, 'right': 1, 'bottom': 1}
-        offset = -boxes[:, 2:] * [shift[align[0]], shift[align[1]]]
+        offset = -sizes * [shift[align[0]], shift[align[1]]]
         visual.set_data(
             to_f32(anchors),
-            to_f32(np.hstack([offset, boxes[:, 2:]])),
-            to_f32(boxes / [w, h, w, h]),
+            to_f32(np.hstack([offset, sizes])),
+            to_f32(boxes[index]),
             rgba(color, n),
             to_f32(np.full(n, np.radians(rotation))),
         )

@@ -318,6 +318,38 @@ def test_mistakes_are_errors(viewer):
         bv.Custom.new(viewer, 'not a shader', b'', bv.VertexBufferLayout(12, [(0, 'Float32x3', 0)]), 'triangle_list')
 
 
+def test_errors_of_the_gpu_can_be_caught(viewer):
+    first, visual = mesh(viewer), mesh(viewer)
+    viewer.add(first)
+    viewer.add(visual)
+    visual.set_texture(np.zeros((1, 100_000, 4), np.uint8))
+    with pytest.raises(RuntimeError, match='100000'):
+        viewer.render_to_array()
+    visual.set_texture(None)  # it still works
+    assert color_at(viewer) == [255, 0, 0, 255]
+
+
+def test_canvases_can_be_too_large(viewer):
+    viewer.add(markers(viewer))
+    with pytest.raises(ValueError, match='100000'):
+        viewer.resize(100_000, 64)
+    assert color_at(viewer) == [255, 0, 0, 255]
+    with pytest.raises(ValueError, match='100000'):
+        bv.Viewer(8, 8).initialize_offscreen(100_000, 64)
+
+
+def test_visuals_belong_to_one_viewer(viewer):
+    other = bv.Viewer(SIZE, SIZE)
+    other.initialize_offscreen(SIZE, SIZE)
+    other.set_camera((16, 16, 80), (16, 16, 16), (0, 1, 0), 1, 200, ortho_height=64)
+    other.add(markers(viewer))
+    with pytest.raises(RuntimeError, match='[Dd]evice'):
+        other.render_to_array()
+    other.clear_visuals()
+    other.add(markers(other))
+    assert color_at(other)[:3] != [0, 0, 0]
+
+
 def test_a_viewer_has_to_be_initialized():
     viewer = bv.Viewer(8, 8)
     for draw in (viewer.prepare, viewer.render_frame, viewer.render_to_array):

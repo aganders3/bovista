@@ -5,7 +5,7 @@
 
 mod common;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 use bovista::visual::CameraInfo;
@@ -439,7 +439,7 @@ fn prefetching_stays_within_the_timepoints() {
         let mut image = image(&r, pyramid(64, 1, 16), 100, 8.0);
         image.set_prefetch(lookahead, count);
         image.prepare(r.device(), r.queue(), &camera);
-        let times: std::collections::BTreeSet<u32> = keys(&image.wanted_handle()).iter().map(|key| key.t).collect();
+        let times: BTreeSet<u32> = keys(&image.wanted_handle()).iter().map(|key| key.t).collect();
         assert_eq!(times, (0..expected).collect(), "{lookahead} of {count}");
     }
 }
@@ -474,6 +474,49 @@ fn levels_can_have_chunks_of_different_sizes() {
                 volume.set_interpolation(interpolate);
                 check_brightness(&r, volume, &levels, bias);
             }
+        }
+    }
+}
+
+#[test]
+fn everything_shows_if_levels_are_rounded_down() {
+    let Some(r) = renderer() else { return };
+    // 63 voxels, 31, 15 and 7, so the last ones have none of their own in the coarser levels
+    let levels = pyramid(63, 4, 16);
+    let camera = view_of(63, 63);
+    for bias in [0.0, -1.0, -2.0, -3.0] {
+        for i in 0..63 {
+            let mut image = image(&r, levels.clone(), 200, i as f32 + 0.5);
+            image.set_lod_bias(bias);
+            image.prepare(r.device(), r.queue(), &camera);
+            let visible: BTreeSet<_> = image.visible_spatial_keys().iter().map(|key| key.lod_level).collect();
+            assert_eq!(visible, BTreeSet::from([-bias as usize, 3]), "slice {i}");
+        }
+    }
+}
+
+#[test]
+fn volumes_show_every_voxel_of_levels_that_are_coarser_along_some_axes() {
+    let Some(r) = renderer() else { return };
+    let mut levels = pyramid(64, 2, 16);
+    (levels[1].volume_size.0, levels[1].voxel_size.0) = (64, 1.0); // like z often is
+    for bias in [0.0, -1.0] {
+        for bright in 16..32 {
+            let mut volume = Volume::new(&r, levels.clone(), AtlasOptions::new(200)).unwrap();
+            volume.set_lod_bias(bias);
+            let (pending, wanted) = (volume.pending_chunks(), volume.wanted_handle());
+            for _ in 0..20 {
+                volume.prepare(r.device(), r.queue(), &view_of(64, 64));
+                for key in keys(&wanted) {
+                    let plane = |z| half::f16::from_f32(if key.z * 16 + z == bright { 1.0 } else { 0.0 });
+                    let data = (0..16).flat_map(|z| plane(z).to_le_bytes().repeat(16 * 16)).collect();
+                    push_tile(&pending, &wanted, key, TileData { data, ..tile(16) });
+                }
+            }
+            let finest = volume.visible_spatial_keys().iter().map(|key| key.lod_level).min();
+            assert_eq!(finest, Some(-bias as usize));
+            let [color] = drawn(&r, share(volume), [[20, 20]]);
+            assert!(color[0] > 250, "bias {bias}, plane {bright}: {color:?}");
         }
     }
 }
