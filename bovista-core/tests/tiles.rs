@@ -409,7 +409,9 @@ fn label_surfaces_have_their_color_at_any_depth() {
         r.update_camera(&camera);
         scene.prepare(r.device(), r.queue(), &view);
         r.render(&scene, &color, &depth, wgpu::Color::TRANSPARENT);
-        let black: Vec<u32> = (0..PIXELS).filter(|&y| pixel(&r, &texture, PIXELS / 2, y)[0] < 100).collect();
+        let pixels = pixels(&r, &texture);
+        let is_black = |y: &u32| pixels[(y * PIXELS + PIXELS / 2) as usize][0] < 100;
+        let black: Vec<u32> = (0..PIXELS).filter(is_black).collect();
         assert!(black.is_empty(), "offset {translation}: rows {black:?} don't have the color of the label");
     }
 }
