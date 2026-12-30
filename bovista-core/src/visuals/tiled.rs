@@ -315,6 +315,12 @@ macro_rules! wrap_tiled {
             }
             fn stop_loading(&mut self) { self.$inner.stop_loading(); }
             fn render(&self, render_pass: &mut wgpu::RenderPass) { self.$inner.render(render_pass); }
+            fn prepare_parts(&mut self, device: &wgpu::Device, parts: &[$crate::transparency::Part]) {
+                self.$inner.prepare_parts(device, parts);
+            }
+            fn render_part(&self, render_pass: &mut wgpu::RenderPass, part: $crate::transparency::Part) {
+                self.$inner.render_part(render_pass, part);
+            }
             fn depth_use(&self) -> $crate::visual::DepthUse { self.$inner.depth_use() }
         }
         impl $crate::visual::Styled for $ty {

@@ -22,11 +22,15 @@ def install() -> None:
 
     from napari_bovista.canvas import BovistaCanvas
     from napari_bovista.layers import create_bovista_layer
+    from napari_bovista.menu import add_menu
 
     original_init = qt_viewer.QtViewer.__init__
 
     @functools.wraps(original_init)
     def __init__(self: Any, *args: Any, canvas_class: Any = None, **kwargs: Any) -> None:
+        # not in install(), as napari's application, which has the menus, is made with its window
+        if (remove_menu := add_menu()) is not None:
+            _undo.append(remove_menu)
         original_init(self, *args, canvas_class=canvas_class or BovistaCanvas, **kwargs)
 
     qt_viewer.QtViewer.__init__ = __init__

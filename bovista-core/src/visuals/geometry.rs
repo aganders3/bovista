@@ -7,8 +7,9 @@
 
 use crate::renderer::Renderer;
 use crate::visual::{Base, BlendMode, CameraInfo, DepthUse, Style, Styled, Visual};
+use crate::transparency::{can_be_opaque, with_parts, Drawing, Part};
 use crate::visuals::clip_region::{ClipSpace, ClipSpans};
-use crate::visuals::gpu_structs::{blend_state, depth_state, ClipUniforms};
+use crate::visuals::gpu_structs::ClipUniforms;
 use crate::visuals::tiled::{uniform_buffer, UNIFORM_BINDING};
 use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
@@ -251,6 +252,7 @@ impl UploadBuffer {
 struct Kind {
     vertex_entry: &'static str,
     layout: wgpu::VertexBufferLayout<'static>,
+    /// The function `surface_...` in the shader adds it too, for when it gives the depth.
     depth_bias: wgpu::DepthBiasState,
 }
 
@@ -263,7 +265,7 @@ struct GeometryCore {
     layout: wgpu::BindGroupLayout,
     pipeline_layout: wgpu::PipelineLayout,
     surface_format: wgpu::TextureFormat,
-    pipelines: HashMap<(BlendMode, &'static str), wgpu::RenderPipeline>,
+    pipelines: HashMap<(Drawing, &'static str), wgpu::RenderPipeline>,
     uniform_buffer: wgpu::Buffer,
     sampler: wgpu::Sampler,
     /// RGBA8 texture data (width, height, bytes) to upload.
@@ -271,6 +273,8 @@ struct GeometryCore {
     texture: Option<wgpu::TextureView>,
     clip_spans: ClipSpans,
     bind_group: Option<wgpu::BindGroup>,
+    /// At slot 2, which these don't use, but which the one after it needs.
+    empty_bind_group: wgpu::BindGroup,
 
     fragment_entry: &'static str,
     light: Option<[f32; 3]>,
@@ -287,7 +291,21 @@ impl GeometryCore {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Geometry Shader"),
             source: wgpu::ShaderSource::Wgsl(
-                concat!(include_str!("../shaders/clip_span.wgsl"), include_str!("../shaders/geometry.wgsl")).into(),
+                with_parts(
+                    concat!(
+                        include_str!("../shaders/surfaces.wgsl"),
+                        include_str!("../shaders/clip_span.wgsl"),
+                        include_str!("../shaders/geometry.wgsl"),
+                    ),
+                    &[
+                        ("marker", "MarkerOutput"),
+                        ("marker_spherical", "MarkerOutput"),
+                        ("segment", "SegmentOutput"),
+                        ("mesh", "MeshOutput"),
+                        ("sprite", "SpriteOutput"),
+                    ],
+                )
+                .into(),
             ),
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -327,9 +345,20 @@ impl GeometryCore {
                 },
             ],
         });
+        let empty_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Empty Bind Group Layout"),
+            entries: &[],
+        });
+        let empty_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Empty Bind Group"),
+            layout: &empty_layout,
+            entries: &[],
+        });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Geometry Pipeline Layout"),
-            bind_group_layouts: &[renderer.camera_bind_group_layout(), &layout],
+            bind_group_layouts: &[
+                renderer.camera_bind_group_layout(), &layout, &empty_layout, renderer.depth_range_layout(),
+            ],
             push_constant_ranges: &[],
         });
         let uniform_buffer = uniform_buffer::<GeometryUniforms>(device, "Geometry Uniform Buffer");
@@ -355,6 +384,7 @@ impl GeometryCore {
             texture: None,
             clip_spans: ClipSpans::new(device),
             bind_group: None,
+            empty_bind_group,
             fragment_entry,
             light: None,
             size_limits: [0.0, f32::MAX],
@@ -382,7 +412,7 @@ impl GeometryCore {
         if self.upload_texture(device, queue) || has_new_spans {
             self.create_bind_group(device);
         }
-        self.ensure_pipeline(device);
+        self.ensure_pipeline(device, self.whole());
 
         let orthographic = camera.projection_mode == crate::ProjectionMode::Orthographic;
         let uniforms = GeometryUniforms {
@@ -478,8 +508,12 @@ impl GeometryCore {
         }));
     }
 
-    fn ensure_pipeline(&mut self, device: &wgpu::Device) {
-        let key = (self.style.blend_mode, self.fragment_entry);
+    fn whole(&self) -> Drawing {
+        Drawing::Whole(self.style.blend_mode)
+    }
+
+    fn ensure_pipeline(&mut self, device: &wgpu::Device, drawing: Drawing) {
+        let key = (drawing, self.fragment_entry);
         if self.pipelines.contains_key(&key) {
             return;
         }
@@ -494,18 +528,17 @@ impl GeometryCore {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &self.shader,
-                entry_point: Some(self.fragment_entry),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: self.surface_format,
-                    blend: Some(blend_state(self.style.blend_mode)),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
+                entry_point: Some(&format!("{}{}", self.fragment_entry, drawing.suffix())),
+                targets: &drawing.targets(self.surface_format),
                 compilation_options: Default::default(),
             }),
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: Some(wgpu::DepthStencilState {
-                bias: self.kind.depth_bias,
-                ..depth_state(self.style.blend_mode)
+                bias: match drawing {
+                    Drawing::Whole(_) => self.kind.depth_bias,
+                    Drawing::Part(_) => wgpu::DepthBiasState::default(),
+                },
+                ..drawing.depth_state()
             }),
             multisample: wgpu::MultisampleState::default(),
             multiview: None,
@@ -515,21 +548,22 @@ impl GeometryCore {
     }
 
     /// Bind everything but the data. Returns false if there's nothing to draw with.
-    fn bind(&self, render_pass: &mut RenderPass) -> bool {
+    fn bind(&self, render_pass: &mut RenderPass, drawing: Drawing) -> bool {
         let (Some(pipeline), Some(bind_group)) =
-            (self.pipelines.get(&(self.style.blend_mode, self.fragment_entry)), &self.bind_group)
+            (self.pipelines.get(&(drawing, self.fragment_entry)), &self.bind_group)
         else {
             return false;
         };
         render_pass.set_pipeline(pipeline);
         render_pass.set_bind_group(1, bind_group, &[]);
+        render_pass.set_bind_group(2, &self.empty_bind_group, &[]);
         true
     }
 
     /// Draw a rectangle for each instance.
-    fn draw_instances(&self, render_pass: &mut RenderPass, instances: &UploadBuffer) {
+    fn draw_instances(&self, render_pass: &mut RenderPass, drawing: Drawing, instances: &UploadBuffer) {
         if let Some(buffer) = instances.buffer.as_ref().filter(|_| instances.count > 0) {
-            if self.bind(render_pass) {
+            if self.bind(render_pass, drawing) {
                 render_pass.set_vertex_buffer(0, buffer.slice(..));
                 render_pass.draw(0..6, 0..instances.count);
             }
@@ -554,7 +588,15 @@ macro_rules! impl_geometry {
                 $(self.$buffer.upload(device, queue);)+
                 self.core.prepare(device, queue, camera_info);
             }
-            fn render(&self, render_pass: &mut RenderPass) { self.draw(render_pass); }
+            fn render(&self, render_pass: &mut RenderPass) { self.draw(render_pass, self.core.whole()); }
+            fn prepare_parts(&mut self, device: &wgpu::Device, parts: &[Part]) {
+                for &part in parts { self.core.ensure_pipeline(device, Drawing::Part(part)); }
+            }
+            fn render_part(&self, render_pass: &mut RenderPass, part: Part) {
+                if part != Part::Opaque || can_be_opaque(self.core.style.opacity) {
+                    self.draw(render_pass, Drawing::Part(part));
+                }
+            }
             fn depth_use(&self) -> DepthUse { DepthUse::of(self.core.style.blend_mode) }
         }
         impl Styled for $ty {
@@ -614,8 +656,8 @@ impl Markers {
         self.core.fragment_entry = if enabled { "fs_marker_spherical" } else { "fs_marker" };
     }
 
-    fn draw(&self, render_pass: &mut RenderPass) {
-        self.core.draw_instances(render_pass, &self.markers);
+    fn draw(&self, render_pass: &mut RenderPass, drawing: Drawing) {
+        self.core.draw_instances(render_pass, drawing, &self.markers);
     }
 }
 
@@ -658,8 +700,8 @@ impl Segments {
         self.core.size_limits = [pixels.max(0.0); 2];
     }
 
-    fn draw(&self, render_pass: &mut RenderPass) {
-        self.core.draw_instances(render_pass, &self.segments);
+    fn draw(&self, render_pass: &mut RenderPass, drawing: Drawing) {
+        self.core.draw_instances(render_pass, drawing, &self.segments);
     }
 }
 
@@ -718,12 +760,12 @@ impl Mesh {
         self.core.set_texture(texture)
     }
 
-    fn draw(&self, render_pass: &mut RenderPass) {
+    fn draw(&self, render_pass: &mut RenderPass, drawing: Drawing) {
         if self.indices.count == 0 || self.vertices.count == 0 {
             return;
         }
         if let (Some(vertices), Some(indices)) = (&self.vertices.buffer, &self.indices.buffer) {
-            if self.core.bind(render_pass) {
+            if self.core.bind(render_pass, drawing) {
                 render_pass.set_vertex_buffer(0, vertices.slice(..));
                 render_pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
                 render_pass.draw_indexed(0..self.indices.count, 0, 0..1);
@@ -772,8 +814,8 @@ impl Sprites {
         self.core.set_texture(texture)
     }
 
-    fn draw(&self, render_pass: &mut RenderPass) {
-        self.core.draw_instances(render_pass, &self.sprites);
+    fn draw(&self, render_pass: &mut RenderPass, drawing: Drawing) {
+        self.core.draw_instances(render_pass, drawing, &self.sprites);
     }
 }
 

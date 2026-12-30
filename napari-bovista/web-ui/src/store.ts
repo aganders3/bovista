@@ -31,6 +31,8 @@ export interface ViewerState {
   size: [number, number] | null;
   ndisplay: 2 | 3;
   grid: boolean;
+  /** How see-through layers behind each other are drawn, in 3D. Only `peeled` has layers. */
+  transparency: { mode: 'in_order' | 'weighted' | 'peeled'; layers?: number };
   zoom: number;
   overlays: Record<string, boolean>;
   cursor: string;

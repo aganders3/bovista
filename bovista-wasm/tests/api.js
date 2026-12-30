@@ -334,6 +334,28 @@ tests['a volume takes every rendering'] = async () => {
   fails(() => volume.setRendering({ type: 'other' }), 'an unknown rendering');
 };
 
+tests['see-through surfaces are sorted'] = async () => {
+  for (const [z, color] of [[20, [1, 0, 0, 0.5]], [10, [0, 1, 0, 0.5]]]) { // the nearest first
+    const mesh = new Mesh(viewer);
+    const corners = new Float32Array([0, 0, z, 32, 0, z, 0, 32, z, 32, 32, z]);
+    mesh.setData(corners, new Uint32Array([0, 1, 2, 1, 3, 2]), new Float32Array([...color, ...color, ...color, ...color]));
+    mesh.addTo(viewer);
+  }
+  const greenWith = async (transparency) => {
+    viewer.setTransparency(transparency);
+    return (await colorAt(CENTER))[1];
+  };
+  equal(await greenWith({ type: 'inOrder' }), 0, 'in order, green');
+  for (const transparency of [{ type: 'peeled' }, { type: 'peeled', layers: 2 }]) {
+    equal(Math.abs((await greenWith(transparency)) - 64) <= 2, true, 'peeled, green as 64');
+  }
+  equal(await greenWith({ type: 'peeled', layers: 1 }), 0, 'with one layer, green');
+  equal((await greenWith({ type: 'weighted' })) > 5, true, 'weighted, some green');
+  fails(() => viewer.setTransparency({ type: 'weighted', layers: 2 }), 'layers without peeling');
+  fails(() => viewer.setTransparency({ type: 'other' }), 'an unknown transparency');
+  viewer.setTransparency({ type: 'inOrder' });
+};
+
 tests['mistakes are errors'] = async () => {
   const level = (volume, chunk) => [new LevelMetadata(volume, chunk, [1, 1, 1], 1, [0, 0, 0])];
   for (const Class of [Image, Labels, Volume, LabelVolume]) {

@@ -47,11 +47,27 @@ layer.blending = 'translucent'
 
 It looks the same over a black background. Over anything else, dark parts are see-through.
 
+### Translucent layers in 3D
+
+In 3D, a layer with `translucent` blending hides those behind it that are above it in the layer list, however see-through it is. That's also so in vispy. To see all of them, whatever their order:
+
+```python
+napari_bovista.set_transparency(viewer, 'peeled', layers=8)
+```
+
+| Mode | |
+| --- | --- |
+| `'in_order'` | As in vispy. The default |
+| `'weighted'` | An average of their colors, in which what's near counts for more. Fast, but it's hard to tell what's in front |
+| `'peeled'` | Blends the nearest `layers` surfaces at each pixel, 4 by default and at most 32, from back to front. What's behind those is left out. It's exact, but draws the layers that many times, which is slow for labels and volumes |
+
+These also sort the points, triangles and so on within a layer. They're also in the *View* menu, under *Blend Translucent Layers*, in napari's window and in the web page. Layers with other blending, such as `translucent_no_depth`, which images start out with, stay in their place in the layer list. They also keep the ones below from being sorted with the ones above, so put those images first. [Visual System](./04-visuals.md#see-through-surfaces) has the details.
+
 ### Differences from vispy
 
 - `translucent` and `additive` volume rendering are the same: brighter is denser, or for RGBA, alpha is the opacity of a voxel.
 - Those two and `average` show what's inside the volume at its depth, if the layer's blending is `translucent`. So does a `mip` or `attenuated_mip` with a see-through colormap. Images start out as `translucent_no_depth`, which draws layers strictly in order.
-- Only the depth of the nearest object counts. What's seen through a see-through one isn't covered by the volume between the two.
+- Only the depth of the nearest object counts. What's seen through a see-through one isn't covered by the volume between the two, unless they're [peeled](#translucent-layers-in-3d).
 - Attenuated MIP is approximate.
 - Plane depiction shows a single slice, whatever the plane's thickness.
 - Labels have one rendering in 3D.
@@ -82,6 +98,8 @@ it's missing for the current view, and the layer's adapter supplies them:
 | `overlays/` | Adapters from overlay models to bovista visuals |
 | `visuals.py`, `text.py` | Lines, markers, triangles and text for both kinds of adapters |
 | `colormaps.py` | `see_through()` |
+| `transparency.py` | `set_transparency()` |
+| `menu.py` | The choice of that in napari's View menu |
 | `canvas.py`, `viewbox.py` | What napari's Qt code expects from a canvas, and the parts of it in grid mode |
 | `widget.py` | The Qt widget and the `bovista.Viewer` in it |
 | `camera.py`, `events.py` | Camera and input, much the same as in napari-pygfx |

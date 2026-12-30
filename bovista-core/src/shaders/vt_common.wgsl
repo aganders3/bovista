@@ -1,14 +1,5 @@
 // What virtual_tile.wgsl (slices) and volume_raymarch.wgsl (volumes) have in common.
-// It's put before either of them.
-
-// ── Group 0: camera ──────────────────────────────────────────────────────────
-
-struct CameraUniforms {
-    view_proj: mat4x4<f32>,
-}
-
-@group(0) @binding(0)
-var<uniform> camera: CameraUniforms;
+// It's put before either of them, after surfaces.wgsl, which has the camera.
 
 // ── Group 1: virtual texture resources ───────────────────────────────────────
 //

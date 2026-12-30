@@ -82,6 +82,7 @@ pub mod camera;
 pub mod packing;
 pub mod renderer;
 pub mod scene;
+pub mod transparency;
 pub mod visual;
 pub mod visuals;
 
@@ -89,6 +90,7 @@ pub use camera::{Camera, FrustumPlanes, ProjectionMode};
 pub use renderer::{CameraUniforms, Renderer};
 pub use packing::TileLoader;
 pub use scene::{Scene, Viewport};
+pub use transparency::Transparency;
 pub use visual::{BlendMode, DepthUse, Styled, Transform, VertexAttribute, VertexBufferLayout, VertexFormat, Visual};
 pub use visuals::{
     AtlasOptions, ClipRegion, ClipSpace, Custom, Geometry, Image, LabelColors, LabelVolume, Labels, Lines, LodLevelConfig, Markers,

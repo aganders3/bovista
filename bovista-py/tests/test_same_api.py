@@ -65,7 +65,8 @@ CAMERA_IN_VIEWER = {
     'projection_mode': 'get_camera_projection_mode', 'ortho_height': 'get_camera_ortho_height',
     'update_aspect_ratio': 'resize',
 }
-SCENE_IN_VIEWER = {'add': 'add', 'add_in_viewport': 'add', 'remove': 'remove', 'clear': 'clear_visuals', 'len': 'visual_count'}
+SCENE_IN_VIEWER = {'add': 'add', 'add_in_viewport': 'add', 'remove': 'remove', 'clear': 'clear_visuals', 'len': 'visual_count',
+                   'set_transparency': 'set_transparency'}
 CAMERA_ONLY_RUST = {'new', 'view_matrix', 'projection_matrix', 'view_projection_matrix', 'frustum_planes'}  # math
 SCENE_ONLY_RUST = {'new', 'is_empty', 'iter', 'prepare'}
 
@@ -172,6 +173,16 @@ def test_renderings_are_the_same(types):
     debug = re.search(r"debug\?: (.*)\|", union)[1]
     assert {name.lower() for name in re.findall(r"'(\w+)'", debug)} == {
         name.lower() for name in vars(bv.VolumeDebug) if name[0].isupper()}
+
+
+def test_transparencies_are_the_same(types):
+    union = re.search(r'^export type Transparency =(.*?);\n(?:\n|/|export)', types, re.S | re.M)[1]
+    javascript = {
+        kind[0].upper() + kind[1:]: set(re.findall(r'(\w+)\?:', settings))
+        for kind, settings in re.findall(r"type: '(\w+)'(.*?)(?=type: '|\Z)", union, re.S)
+    }
+    names = [name for name in vars(bv.Transparency) if name[0].isupper()]
+    assert javascript == {name: set(inspect.signature(getattr(bv.Transparency, name)).parameters) for name in names}
 
 
 @pytest.mark.parametrize('name', [*TILED, *GEOMETRY, 'Points', 'Lines', 'Custom', 'ClipRegion'])

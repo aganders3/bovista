@@ -125,6 +125,7 @@ function ViewMenu() {
   const isVisible = useStore((s) => s.viewer!.overlays);
   const overlays = useStore((s) => s.catalog.overlays);
   const renders = useStore((s) => s.renders);
+  const in3D = useStore((s) => s.viewer!.ndisplay === 3);
   return (
     <Menu>
       <MenuTrigger asChild><Button size="small">View</Button></MenuTrigger>
@@ -140,6 +141,12 @@ function ViewMenu() {
             {label}
           </MenuCheckbox>
         ))}
+        {in3D && (
+          <>
+            <MenuSeparator />
+            <TransparencyChoice />
+          </>
+        )}
         {renders.length > 1 && (
           <>
             <MenuSeparator />
@@ -148,6 +155,33 @@ function ViewMenu() {
         )}
       </MenuContent>
     </Menu>
+  );
+}
+
+const PEELED_LAYERS = [2, 4, 8, 16];
+
+function TransparencyChoice() {
+  const { mode, layers } = useStore((s) => s.viewer!.transparency);
+  // Python can set any number
+  const counts = layers && !PEELED_LAYERS.includes(layers) ? [...PEELED_LAYERS, layers].sort((a, b) => a - b) : PEELED_LAYERS;
+  return (
+    <>
+      <MenuLabel>Blend translucent layers</MenuLabel>
+      <MenuCheckbox checked={mode === 'in_order'} onCheckedChange={() => command('transparency', { mode: 'in_order' })}>
+        In layer order
+      </MenuCheckbox>
+      <MenuCheckbox checked={mode === 'weighted'} onCheckedChange={() => command('transparency', { mode: 'weighted' })}>
+        Weighted by depth (approximate)
+      </MenuCheckbox>
+      {counts.map((count) => (
+        <MenuCheckbox
+          key={count} checked={mode === 'peeled' && layers === count}
+          onCheckedChange={() => command('transparency', { mode: 'peeled', layers: count })}
+        >
+          Sorted, nearest {count} surfaces
+        </MenuCheckbox>
+      ))}
+    </>
   );
 }
 

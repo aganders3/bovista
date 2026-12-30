@@ -11,6 +11,7 @@ import pytest
 from conftest import SIZE, decode, socket_url
 from napari.components import ViewerModel
 
+from napari_bovista.transparency import set_transparency
 from napari_bovista.web import remote
 from napari_bovista.web.session import Session
 
@@ -511,6 +512,22 @@ def test_new_layers_keep_the_units(show):
         page.command('new_layer', kind=kind)
         assert viewer.layers.extent.units == viewer.layers[0].units
         np.testing.assert_array_equal(viewer.layers[-1].scale, (2, 1, 1))
+
+
+def test_transparency(show, qtbot):
+    viewer, other = ViewerModel(ndisplay=3), ViewerModel()
+    page, other_page = show(viewer), show(other)
+    assert page.next_frame(qtbot)['scene']['transparency'] == {'type': 'inOrder'}
+    assert page.state['transparency'] == {'mode': 'in_order'}
+    page.command('transparency', mode='peeled', layers=8)
+    assert page.next_frame(qtbot)['scene']['transparency'] == {'type': 'peeled', 'layers': 8}
+    assert page.state['transparency'] == {'mode': 'peeled', 'layers': 8}
+    set_transparency(viewer, 'weighted')  # from Python
+    assert page.next_frame(qtbot)['scene']['transparency'] == {'type': 'weighted'}
+    assert page.state['transparency'] == {'mode': 'weighted'}
+    with pytest.raises(ValueError, match='from 1 to 32'):
+        page.command('transparency', mode='peeled', layers=1000)
+    assert other_page.frames[-1]['scene']['transparency'] == {'type': 'inOrder'}
 
 
 def test_labels_commands(show):

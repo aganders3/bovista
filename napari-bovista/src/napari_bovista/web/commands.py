@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from napari_bovista.transparency import set_transparency
 from napari_bovista.web import controls
 
 if TYPE_CHECKING:
@@ -64,6 +65,9 @@ class Commands:
 
     def do_overlay(self, name: str, visible: bool) -> None:
         overlay(self.viewer, name).visible = visible
+
+    def do_transparency(self, mode: str, layers: int | None = None) -> None:
+        set_transparency(self.viewer, mode, layers)
 
     def do_step(self, axis: int, value: int) -> None:
         self.viewer.dims.set_current_step(axis, value)

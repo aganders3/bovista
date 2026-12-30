@@ -11,6 +11,7 @@ import pytest
 from conftest import SIZE, decode, socket_url
 from napari.components import ViewerModel
 
+from napari_bovista.transparency import set_transparency
 from napari_bovista.web.session import PageSession, Session
 from napari_bovista.web.spectator import SpectatorSession
 
@@ -180,6 +181,14 @@ def test_sees_what_changes(viewer, show, qtbot):
     assert page.state['active'] is None  # its settings are not for them
     viewer.layers.remove('dots')
     assert len(page.last(qtbot)['visuals']) == 1
+
+
+def test_transparency_is_the_viewers(viewer, show, qtbot):
+    page = show(viewer, SpectatorSession)
+    set_transparency(viewer, 'peeled', layers=3)
+    assert page.last(qtbot)['transparency'] == {'type': 'peeled', 'layers': 3}
+    with pytest.raises(AttributeError):
+        page.session.receive({'type': 'command', 'name': 'transparency', 'arguments': {'mode': 'weighted'}})
 
 
 def test_mouse_does_not_reach_the_layers(viewer, show, qtbot):

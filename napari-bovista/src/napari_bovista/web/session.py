@@ -18,6 +18,7 @@ from napari.utils.notifications import notification_manager, show_error
 from qtpy import QtCore, QtGui
 
 from napari_bovista.canvas import BovistaCanvas
+from napari_bovista.transparency import transparency_of
 from napari_bovista.web import commands, controls
 from napari_bovista.web.widgets import RemoteWidget, VideoWidget
 
@@ -144,7 +145,7 @@ class PageSession:
         self._state_timer = self._make_timer(self._send_state)
         self._emitters = [
             viewer.dims.events, viewer.scene.camera.events, viewer.canvas.grid.events, viewer.layers.events,
-            viewer.layers.selection.events,
+            viewer.layers.selection.events, transparency_of(viewer).changed,
         ]
         for name in commands.VIEWER_OVERLAYS:
             if (overlay := commands.overlay(viewer, name)) is not None:
@@ -241,6 +242,7 @@ class PageSession:
             'size': None,
             'ndisplay': dims.ndisplay,
             'grid': viewer.canvas.grid.enabled,
+            'transparency': transparency_of(viewer).describe(),
             'zoom': float(viewer.scene.camera.zoom),
             'overlays': {
                 name: bool(overlay.visible) for name in commands.VIEWER_OVERLAYS

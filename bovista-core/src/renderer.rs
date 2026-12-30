@@ -6,10 +6,12 @@
 //! - Providing shared GPU resources (bind group layouts)
 //! - Coordinating render passes and frame presentation
 
+use crate::scene::Wave;
+use crate::transparency::{depth_only, Compositor, Part, Textures, Transparency};
 use crate::visuals::gpu_structs::depth_range_layout;
-use crate::{Camera, Scene};
+use crate::{Camera, ProjectionMode, Scene};
 use bytemuck::{Pod, Zeroable};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 /// GPU-compatible camera uniform buffer structure.
 ///
@@ -21,6 +23,10 @@ use std::sync::Mutex;
 pub struct CameraUniforms {
     /// Combined view-projection matrix (projection * view)
     pub view_proj: [[f32; 4]; 4],
+    /// Nearest and farthest distance in view if in perspective, else 1 and 1, which is what
+    /// turns depths into distances
+    pub distances: [f32; 2],
+    pub _pad: [f32; 2],
 }
 
 /// The main renderer manages GPU resources and coordinates scene rendering.
@@ -63,16 +69,12 @@ pub struct Renderer {
     depth_range_layout: wgpu::BindGroupLayout,
     /// Single texels with the depth of the near and of the far plane.
     near_and_far: [wgpu::TextureView; 2],
-    scratch: Mutex<Option<Scratch>>,
+    textures: Mutex<Textures>,
+    compositor: OnceLock<Compositor>,
 }
 
-/// Color and depth textures to draw visuals to that write depth, to get their depth before
-/// they are drawn to the canvas. Only exists once needed.
-struct Scratch {
-    size: wgpu::Extent3d,
-    color: wgpu::TextureView,
-    depth: wgpu::TextureView,
-}
+/// Where to draw, and what to clear it to first.
+type Color<'a> = (&'a wgpu::TextureView, Option<wgpu::Color>);
 
 impl Renderer {
     pub async fn new(
@@ -133,7 +135,8 @@ impl Renderer {
         Self {
             depth_range_layout: depth_range_layout(&device),
             near_and_far,
-            scratch: Mutex::new(None),
+            textures: Mutex::default(),
+            compositor: OnceLock::new(),
             device,
             queue,
             camera_uniform_buffer,
@@ -146,6 +149,11 @@ impl Renderer {
     pub fn update_camera(&self, camera: &Camera) {
         let uniforms = CameraUniforms {
             view_proj: camera.view_projection_matrix().to_cols_array_2d(),
+            distances: match camera.projection_mode {
+                ProjectionMode::Perspective => [camera.near, camera.far],
+                ProjectionMode::Orthographic => [1.0, 1.0],
+            },
+            _pad: [0.0; 2],
         };
         self.queue.write_buffer(
             &self.camera_uniform_buffer,
@@ -178,7 +186,8 @@ impl Renderer {
     /// Visuals that read depth ([`DepthUse::Reads`]) take passes of their own, because a
     /// depth buffer can't be written and read in the same one. Such a visual fills space,
     /// so other visuals can be in it. If those are see-through, it takes two passes: one
-    /// for what's behind them, before they are drawn, and one for what's in front.
+    /// for what's behind them, before they are drawn, and one for what's in front. If they're
+    /// peeled ([`Transparency::Peeled`]), it takes one behind each layer.
     ///
     /// `depth_view` has to be of a texture made by
     /// [`create_depth_texture`](Self::create_depth_texture).
@@ -202,10 +211,23 @@ impl Renderer {
         let mut pending: Vec<usize> = Vec::new();
         // All that wrote depth so far.
         let mut solids: Vec<usize> = Vec::new();
+        let transparency = scene.transparency();
+        let mut textures = self.textures.lock().unwrap();
+        textures.keep(depth_view.texture().size(), transparency);
 
-        for wave in scene.plan() {
-            pending.extend(wave.in_order);
+        let mut waves = scene.plan().into_iter().peekable();
+        while let Some(wave) = waves.next() {
+            pending.extend(&wave.in_order);
             solids.extend(&wave.solids);
+            if transparency != Transparency::InOrder && !wave.see_through.is_empty() {
+                if clear.is_some() || !pending.is_empty() {
+                    self.draw(&mut encoder, scene, &pending, view, depth_view, clear.take());
+                    pending.clear();
+                }
+                let is_last = waves.peek().is_none();
+                self.draw_sorted(&mut encoder, scene, &wave, view, depth_view, &mut textures, is_last);
+                continue;
+            }
             if wave.readers.is_empty() {
                 pending.extend(wave.solids);
                 continue;
@@ -214,23 +236,16 @@ impl Renderer {
             let [near, far] = &self.near_and_far;
             let canvas_depth = depth_only(depth_view);
             let mut nearest = if solids.is_empty() { far } else { &canvas_depth };
-            let mut scratch = self.scratch.lock().unwrap();
-            let scratch_depth;
-            if wave.see_through {
+            if !wave.see_through.is_empty() {
                 self.draw(&mut encoder, scene, &pending, view, depth_view, clear.take());
                 pending.clear();
 
-                let size = depth_view.texture().size();
-                if scratch.as_ref().is_none_or(|s| s.size != size) {
-                    *scratch = Some(self.create_scratch(size));
-                }
-                let scratch = scratch.as_ref().unwrap();
+                let scratch = textures.scratch(&self.device, self.surface_format);
                 self.draw(
-                    &mut encoder, scene, &solids, &scratch.color, &scratch.depth,
+                    &mut encoder, scene, &solids, &scratch.color.view, &scratch.depth.view,
                     Some(wgpu::Color::TRANSPARENT),
                 );
-                scratch_depth = depth_only(&scratch.depth);
-                nearest = &scratch_depth;
+                nearest = &scratch.depth.readable;
                 // Up to what was there already: what's behind that is covered by it.
                 self.draw_between(&mut encoder, scene, &wave.readers, view, [nearest, &canvas_depth]);
             }
@@ -249,6 +264,155 @@ impl Renderer {
         self.queue.submit(std::iter::once(encoder.finish()));
     }
 
+    /// Draw a wave except for what's `in_order`, with its see-through visuals sorted as the
+    /// scene's [`Transparency`] says. Those that read depth are drawn around them.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_sorted(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        scene: &Scene,
+        wave: &Wave,
+        view: &wgpu::TextureView,
+        depth_view: &wgpu::TextureView,
+        textures: &mut Textures,
+        is_last: bool,
+    ) {
+        let [near, far] = &self.near_and_far;
+        let everywhere = [near, far];
+        let transparent = Some(wgpu::Color::TRANSPARENT);
+        let compositor = self.compositor.get_or_init(|| Compositor::new(&self.device, self.surface_format));
+        {
+            let mut pass = self.begin_pass(encoder, &[(view, None)], Some((depth_view, false)), everywhere);
+            scene.draw(&wave.solids, Some(Part::Opaque), &mut pass);
+        }
+        // What's behind this is covered.
+        let canvas_depth = depth_only(depth_view);
+
+        let nearest = match scene.transparency() {
+            Transparency::InOrder => return,
+            Transparency::Weighted => {
+                let nearest = (!is_last || !wave.readers.is_empty()).then(|| {
+                    let scratch = textures.scratch(&self.device, self.surface_format);
+                    let target = [(&scratch.color.view, transparent)];
+                    let mut pass = self.begin_pass(encoder, &target, Some((&scratch.depth.view, true)), everywhere);
+                    self.composite(&mut pass, &compositor.depth, [&canvas_depth; 2]);
+                    pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                    scene.draw(&wave.see_through, None, &mut pass);
+                    scratch.depth.readable.clone()
+                });
+                if let Some(nearest) = &nearest {
+                    self.draw_between(encoder, scene, &wave.readers, view, [nearest, &canvas_depth]);
+                }
+
+                let sums = textures.sums(&self.device);
+                let targets = [(&sums.colors.view, transparent), (&sums.revealed.view, Some(wgpu::Color::WHITE))];
+                {
+                    let mut pass = self.begin_pass(encoder, &targets, Some((depth_view, false)), everywhere);
+                    scene.draw(&wave.see_through, Some(Part::Weighted), &mut pass);
+                }
+                let mut pass = self.begin_pass(encoder, &[(view, None)], None, everywhere);
+                self.composite(&mut pass, &compositor.weighted, [&sums.colors.readable, &sums.revealed.readable]);
+                nearest
+            }
+            Transparency::Peeled { layers } => {
+                let layers = textures.layers(&self.device, self.surface_format, layers as usize);
+                let mut last = near;
+                for layer in layers {
+                    let target = [(&layer.color.view, transparent)];
+                    let mut pass = self.begin_pass(encoder, &target, Some((&layer.depth.view, true)), [last, far]);
+                    // Where there's nothing left, a layer is as far away as what covers it.
+                    self.composite(&mut pass, &compositor.depth, [&canvas_depth; 2]);
+                    pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                    scene.draw(&wave.see_through, Some(Part::Peeled), &mut pass);
+                    last = &layer.depth.readable;
+                }
+                let mut behind = &canvas_depth;
+                for layer in layers.iter().rev() {
+                    self.draw_between(encoder, scene, &wave.readers, view, [&layer.depth.readable, behind]);
+                    let mut pass = self.begin_pass(encoder, &[(view, None)], None, everywhere);
+                    self.composite(&mut pass, &compositor.layer, [&layer.color.readable; 2]);
+                    behind = &layer.depth.readable;
+                }
+                Some(behind.clone())
+            }
+        };
+
+        if let Some(nearest) = nearest {
+            self.draw_between(encoder, scene, &wave.readers, view, [near, &nearest]);
+            if !is_last {
+                // Later waves can't be sorted with this one, so they're hidden by it, as if
+                // it had been drawn in order.
+                let mut pass = self.begin_pass(encoder, &[(view, None)], Some((depth_view, false)), everywhere);
+                self.composite(&mut pass, &compositor.depth, [&nearest; 2]);
+            }
+        }
+    }
+
+    /// A bind group of two textures: the depth range for visuals, or what to composite.
+    fn bind_textures(&self, textures: [&wgpu::TextureView; 2]) -> wgpu::BindGroup {
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Depth Range Bind Group"),
+            layout: &self.depth_range_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(textures[0]) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(textures[1]) },
+            ],
+        })
+    }
+
+    /// Cover the canvas with textures. This replaces the camera's bind group.
+    fn composite(&self, pass: &mut wgpu::RenderPass, pipeline: &wgpu::RenderPipeline, textures: [&wgpu::TextureView; 2]) {
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &self.bind_textures(textures), &[]);
+        pass.draw(0..3, 0..1);
+    }
+
+    /// A pass with all that visuals need. `depth` is where to test and write depth, and
+    /// whether to clear it first.
+    fn begin_pass<'a>(
+        &self,
+        encoder: &'a mut wgpu::CommandEncoder,
+        colors: &[Color],
+        depth: Option<(&wgpu::TextureView, bool)>,
+        depth_range: [&wgpu::TextureView; 2],
+    ) -> wgpu::RenderPass<'a> {
+        let attachments: Vec<_> = colors
+            .iter()
+            .map(|&(view, clear)| {
+                Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: clear.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })
+            })
+            .collect();
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Render Pass"),
+            color_attachments: &attachments,
+            depth_stencil_attachment: depth.map(|(view, clear)| wgpu::RenderPassDepthStencilAttachment {
+                view,
+                depth_ops: Some(wgpu::Operations {
+                    load: if clear { wgpu::LoadOp::Clear(1.0) } else { wgpu::LoadOp::Load },
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: Some(wgpu::Operations {
+                    load: if clear { wgpu::LoadOp::Clear(0) } else { wgpu::LoadOp::Load }, // lowest priority
+                    store: wgpu::StoreOp::Store,
+                }),
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        // Set these once. No visual overrides them.
+        pass.set_bind_group(0, &self.camera_bind_group, &[]);
+        pass.set_bind_group(3, &self.bind_textures(depth_range), &[]);
+        pass
+    }
+
     /// A pass that tests and writes depth. With `clear`, it starts from that color and
     /// without anything in the depth buffer.
     fn draw(
@@ -260,38 +424,14 @@ impl Renderer {
         depth_view: &wgpu::TextureView,
         clear: Option<wgpu::Color>,
     ) {
-        let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Render Pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view,
-                resolve_target: None,
-                depth_slice: None,
-                ops: wgpu::Operations {
-                    load: clear.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: depth_view,
-                depth_ops: Some(wgpu::Operations {
-                    load: clear.map_or(wgpu::LoadOp::Load, |_| wgpu::LoadOp::Clear(1.0)),
-                    store: wgpu::StoreOp::Store,
-                }),
-                stencil_ops: Some(wgpu::Operations {
-                    load: clear.map_or(wgpu::LoadOp::Load, |_| wgpu::LoadOp::Clear(0)), // lowest priority
-                    store: wgpu::StoreOp::Store,
-                }),
-            }),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-        });
-
-        // Set the camera bind group once. No visual overrides slot 0.
-        render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
-        scene.draw(visuals, &mut render_pass);
+        let [near, far] = &self.near_and_far;
+        let depth = Some((depth_view, clear.is_some()));
+        let mut pass = self.begin_pass(encoder, &[(view, clear)], depth, [near, far]);
+        scene.draw(visuals, None, &mut pass);
     }
 
-    /// A pass for visuals that read depth, which draws their parts between two depths.
+    /// A pass for visuals that read depth, if there are any, which draws their parts between
+    /// two depths.
     fn draw_between(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -300,47 +440,11 @@ impl Renderer {
         view: &wgpu::TextureView,
         depths: [&wgpu::TextureView; 2],
     ) {
-        let depth_range = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Depth Range Bind Group"),
-            layout: &self.depth_range_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(depths[0]) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(depths[1]) },
-            ],
-        });
-        let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Depth Reading Render Pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view,
-                resolve_target: None,
-                depth_slice: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-        });
-        render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
-        render_pass.set_bind_group(3, &depth_range, &[]);
-        scene.draw(visuals, &mut render_pass);
-    }
-
-    fn create_scratch(&self, size: wgpu::Extent3d) -> Scratch {
-        let color = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Scratch Color Texture"),
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: self.surface_format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
-        Scratch {
-            size,
-            color: color.create_view(&wgpu::TextureViewDescriptor::default()),
-            depth: self.create_depth_texture(size.width, size.height),
+        if visuals.is_empty() {
+            return;
         }
+        let mut pass = self.begin_pass(encoder, &[(view, None)], None, depths);
+        scene.draw(visuals, None, &mut pass);
     }
 
     pub fn device(&self) -> &wgpu::Device {
@@ -358,12 +462,10 @@ impl Renderer {
     pub fn camera_bind_group_layout(&self) -> &wgpu::BindGroupLayout {
         &self.camera_bind_group_layout
     }
-}
 
-/// What shaders can read of a texture with depth and stencil.
-fn depth_only(view: &wgpu::TextureView) -> wgpu::TextureView {
-    view.texture().create_view(&wgpu::TextureViewDescriptor {
-        aspect: wgpu::TextureAspect::DepthOnly,
-        ..Default::default()
-    })
+    /// Layout of the bind group at slot 3, for visuals that read depth and for
+    /// [`Part::Peeled`].
+    pub fn depth_range_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.depth_range_layout
+    }
 }

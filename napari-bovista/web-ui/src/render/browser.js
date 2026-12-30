@@ -54,6 +54,7 @@ function draw(canvas, fail, { operations: list, scene }) {
     viewer.resize(width, height);
   }
   viewer.setBackgroundColor(...scene.background);
+  if (scene.transparency) viewer.setTransparency(scene.transparency);
   if (scene.camera) {
     const { args, ortho_height, fov_y, mirrored, aspect_ratio } = scene.camera;
     viewer.setCamera(...args, ortho_height, fov_y, mirrored, aspect_ratio);
