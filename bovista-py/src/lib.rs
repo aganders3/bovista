@@ -96,6 +96,10 @@ pub enum PyTransparency {
 
 #[pymethods]
 impl PyTransparency {
+    /// The most `layers` that `Peeled` has. More count as this many.
+    #[classattr]
+    const MAX_LAYERS: u32 = Transparency::MAX_LAYERS;
+
     fn __repr__(&self) -> String {
         match self {
             Self::InOrder {} => "Transparency.InOrder()".to_owned(),

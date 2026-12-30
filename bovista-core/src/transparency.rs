@@ -5,11 +5,11 @@
 //! fragments that are opaque are drawn first, with depth, as ever. Only the others, in front
 //! of those, are special.
 //!
-//! The renderer draws them in the passes of its `draw_sorted`. A visual has a pipeline for
+//! The renderer draws them in its `draw_weighted` and `draw_peeled`. A visual has a pipeline for
 //! each [`Part`] of itself that it's asked for.
 
 use crate::visual::BlendMode;
-use crate::visuals::gpu_structs::{blend_state, depth_range_layout, depth_state};
+use crate::visuals::gpu_structs::{blend_state, depth_state, DEPTH_FORMAT};
 
 /// What becomes of see-through surfaces that are behind each other. That's visuals with
 /// [`BlendMode::Normal`], except those that fill space.
@@ -57,6 +57,16 @@ pub enum Part {
     /// Of the others, the nearest that's behind the depth in bind group 3, to a layer.
     Peeled,
 }
+
+impl Part {
+    /// Whether a visual with this opacity can have any such fragments.
+    pub(crate) fn may_show(self, opacity: f32) -> bool {
+        self != Self::Opaque || opacity >= OPAQUE
+    }
+}
+
+/// What's at least this opaque hides what's behind it. The rest rounds to that.
+const OPAQUE: f32 = 0.998;
 
 const SUM_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const REVEALED_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
@@ -111,15 +121,10 @@ impl Drawing {
     }
 }
 
-/// Whether anything can be as opaque as [`Part::Opaque`] asks for, with this opacity.
-pub(crate) fn can_be_opaque(opacity: f32) -> bool {
-    opacity >= 0.998 // OPAQUE in surfaces.wgsl
-}
-
-/// `source`, with an entry point for each part of the surfaces in it. Each is the name of a
+/// `surfaces.wgsl` and `source`, with an entry point for each part of the surfaces in it. Each is the name of a
 /// function without `surface_`, and the type of what that takes, which has a `clip_position`.
 pub(crate) fn with_parts(source: &str, surfaces: &[(&str, &str)]) -> String {
-    let mut source = source.to_owned();
+    let mut source = format!("const OPAQUE = {OPAQUE};\n{}{source}", include_str!("shaders/surfaces.wgsl"));
     for (name, input) in surfaces {
         source += &format!(
             "
@@ -200,7 +205,7 @@ pub(crate) struct Textures {
 }
 
 impl Textures {
-    /// Forget those that don't fit `size`, or that `transparency` doesn't need.
+    /// Forget those that don't fit `size`, or that drawing with `transparency` doesn't need.
     pub fn keep(&mut self, size: wgpu::Extent3d, transparency: Transparency) {
         if self.size != size {
             *self = Self { size, ..Self::default() };
@@ -217,7 +222,7 @@ impl Textures {
     fn layer(device: &wgpu::Device, size: wgpu::Extent3d, surface_format: wgpu::TextureFormat) -> Layer {
         Layer {
             color: Target::new(device, "Layer Color Texture", size, surface_format),
-            depth: Target::new(device, "Layer Depth Texture", size, depth_state(BlendMode::Normal).format),
+            depth: Target::new(device, "Layer Depth Texture", size, DEPTH_FORMAT),
         }
     }
 
@@ -242,8 +247,8 @@ impl Textures {
     }
 }
 
-/// Pipelines that put textures on the canvas. They need a bind group with two textures of
-/// the layout of [`depth_range_layout`], at slot 0.
+/// Pipelines that put textures on the canvas. They need a bind group with two textures at
+/// slot 1, and leave the camera at slot 0 for visuals that are drawn after them.
 pub(crate) struct Compositor {
     /// Blends the first texture, a layer.
     pub layer: wgpu::RenderPipeline,
@@ -254,14 +259,19 @@ pub(crate) struct Compositor {
 }
 
 impl Compositor {
-    pub fn new(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        surface_format: wgpu::TextureFormat,
+        camera_layout: &wgpu::BindGroupLayout,
+        textures_layout: &wgpu::BindGroupLayout,
+    ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Composite Shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/composite.wgsl").into()),
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Composite Pipeline Layout"),
-            bind_group_layouts: &[&depth_range_layout(device)],
+            bind_group_layouts: &[camera_layout, textures_layout],
             push_constant_ranges: &[],
         });
         let pipeline = |entry, write_mask, depth_stencil| {

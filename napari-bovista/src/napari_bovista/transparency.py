@@ -10,7 +10,7 @@ from napari.utils.events import EventEmitter
 if TYPE_CHECKING:
     from napari.components import ViewerModel
 
-MAX_LAYERS = 32  # bovista's limit
+PEELED_LAYERS = (2, 4, 8, 16)  # to choose from in menus
 
 
 class TransparencySetting:
@@ -38,9 +38,27 @@ class TransparencySetting:
 _settings: dict[int, TransparencySetting] = {}
 
 
-def transparency_of(viewer: ViewerModel) -> TransparencySetting:
-    while (wrapped := getattr(viewer, '__wrapped__', None)) is not None:  # plugins can get a proxy
+def unwrapped(viewer: Any) -> Any:
+    """The viewer itself: plugins can get a proxy."""
+    while (wrapped := getattr(viewer, '__wrapped__', None)) is not None:
         viewer = wrapped
+    return viewer
+
+
+def choices(layers_in_use: int | None = None) -> list[tuple[str, dict[str, Any]]]:
+    """Labels for menus, and what they're for, as the arguments of :func:`set_transparency`."""
+    return [
+        ('In layer order', {'mode': 'in_order'}),
+        ('Weighted average (approximate)', {'mode': 'weighted'}),
+        *(
+            (f'Sorted, nearest {layers} surfaces', {'mode': 'peeled', 'layers': layers})
+            for layers in sorted({*PEELED_LAYERS, layers_in_use or PEELED_LAYERS[0]})
+        ),
+    ]
+
+
+def transparency_of(viewer: ViewerModel) -> TransparencySetting:
+    viewer = unwrapped(viewer)
     key = id(viewer)
     if key not in _settings:
         _settings[key] = TransparencySetting()
@@ -69,8 +87,9 @@ def set_transparency(viewer: ViewerModel, mode: str, layers: int | None = None) 
 
     if layers is not None and mode != 'peeled':
         raise ValueError(f"only 'peeled' has layers, not {mode!r}")
-    if layers is not None and not 1 <= layers <= MAX_LAYERS:
-        raise ValueError(f'layers must be from 1 to {MAX_LAYERS}, not {layers}')
+    limit = bovista.Transparency.MAX_LAYERS
+    if layers is not None and not 1 <= layers <= limit:
+        raise ValueError(f'layers must be from 1 to {limit}, not {layers}')
     match mode:
         case 'in_order':
             value = bovista.Transparency.InOrder()

@@ -25,9 +25,8 @@ struct WithDepth {
     @builtin(frag_depth) depth: f32,
 }
 
-// What's at least this opaque hides what's behind it. The rest rounds to that.
-const OPAQUE = 0.998;
-// And what's less opaque than this isn't there.
+// What's less opaque than this isn't there. What's at least OPAQUE, from transparency.rs, hides
+// what's behind it.
 const INVISIBLE = 0.002;
 // Depths closer than this are the same, as a depth buffer rounds them.
 const SAME_DEPTH = 1e-7;

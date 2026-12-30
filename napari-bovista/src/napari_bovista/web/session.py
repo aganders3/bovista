@@ -18,7 +18,7 @@ from napari.utils.notifications import notification_manager, show_error
 from qtpy import QtCore, QtGui
 
 from napari_bovista.canvas import BovistaCanvas
-from napari_bovista.transparency import transparency_of
+from napari_bovista.transparency import choices, transparency_of
 from napari_bovista.web import commands, controls
 from napari_bovista.web.widgets import RemoteWidget, VideoWidget
 
@@ -238,11 +238,15 @@ class PageSession:
     def _state(self) -> dict[str, Any]:
         viewer = self.viewer
         dims, layers = viewer.dims, viewer.layers
+        transparency = transparency_of(viewer).describe()
         return {
             'size': None,
             'ndisplay': dims.ndisplay,
             'grid': viewer.canvas.grid.enabled,
-            'transparency': transparency_of(viewer).describe(),
+            'transparencies': [
+                {'label': label, 'setting': setting, 'chosen': setting == transparency}
+                for label, setting in choices(transparency.get('layers'))
+            ],
             'zoom': float(viewer.scene.camera.zoom),
             'overlays': {
                 name: bool(overlay.visible) for name in commands.VIEWER_OVERLAYS

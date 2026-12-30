@@ -515,16 +515,19 @@ def test_new_layers_keep_the_units(show):
 
 
 def test_transparency(show, qtbot):
+    def chosen(page):
+        return [choice['setting'] for choice in page.state['transparencies'] if choice['chosen']]
+
     viewer, other = ViewerModel(ndisplay=3), ViewerModel()
     page, other_page = show(viewer), show(other)
     assert page.next_frame(qtbot)['scene']['transparency'] == {'type': 'inOrder'}
-    assert page.state['transparency'] == {'mode': 'in_order'}
-    page.command('transparency', mode='peeled', layers=8)
-    assert page.next_frame(qtbot)['scene']['transparency'] == {'type': 'peeled', 'layers': 8}
-    assert page.state['transparency'] == {'mode': 'peeled', 'layers': 8}
+    assert chosen(page) == [{'mode': 'in_order'}]
+    page.command('transparency', mode='peeled', layers=5)
+    assert page.next_frame(qtbot)['scene']['transparency'] == {'type': 'peeled', 'layers': 5}
+    assert chosen(page) == [{'mode': 'peeled', 'layers': 5}]
     set_transparency(viewer, 'weighted')  # from Python
     assert page.next_frame(qtbot)['scene']['transparency'] == {'type': 'weighted'}
-    assert page.state['transparency'] == {'mode': 'weighted'}
+    assert chosen(page) == [{'mode': 'weighted'}]
     with pytest.raises(ValueError, match='from 1 to 32'):
         page.command('transparency', mode='peeled', layers=1000)
     assert other_page.frames[-1]['scene']['transparency'] == {'type': 'inOrder'}

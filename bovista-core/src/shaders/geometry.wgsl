@@ -73,9 +73,14 @@ fn quad_corner(index: u32) -> vec2f {
 }
 
 // The functions surface_... give what the fragment entry points return and a depth, for
-// those that transparency.rs adds. A pipeline's depth bias doesn't change depths that come
-// from a shader, so they include the one that the visual has in geometry.rs. This is its unit.
-const DEPTH_STEP = 1.0 / 16777216.0;
+// those that transparency.rs adds.
+
+// What the pipeline's depth bias would make of a depth. geometry.rs puts the constants before
+// this file. Call it before any discard.
+fn biased_depth(depth: f32) -> f32 {
+    let slope = max(abs(dpdx(depth)), abs(dpdy(depth)));
+    return clamp(depth + DEPTH_BIAS / 16777216.0 + DEPTH_BIAS_SLOPE * slope, 0.0, 1.0);
+}
 
 // Outside of the view, so the primitive is dropped.
 const NOWHERE = vec4f(2.0, 2.0, 2.0, 1.0);
@@ -449,8 +454,7 @@ fn fs_mesh(in: MeshOutput) -> @location(0) vec4f {
 
 fn surface_mesh(in: MeshOutput) -> WithDepth {
     var color = in.color * textureSample(mesh_texture, mesh_sampler, in.uv);
-    let slope = max(abs(dpdx(in.clip_position.z)), abs(dpdy(in.clip_position.z)));
-    let depth = clamp(in.clip_position.z + 4.0 * DEPTH_STEP + 2.0 * slope, 0.0, 1.0);
+    let depth = biased_depth(in.clip_position.z);
     if color.a <= 0.0 { discard; }
     if geometry.clip.has_texture != 0u {
         if is_outside_region(in.in_clip_space, geometry.view_proj) { discard; }
@@ -520,7 +524,7 @@ fn fs_sprite(in: SpriteOutput) -> @location(0) vec4f {
 fn surface_sprite(in: SpriteOutput) -> WithDepth {
     // The texture has premultiplied alpha, so that its edges filter correctly.
     let texel = textureSample(mesh_texture, mesh_sampler, in.uv);
+    let depth = biased_depth(in.clip_position.z);
     if texel.a <= 0.0 { discard; }
-    let depth = clamp(in.clip_position.z - 8.0 * DEPTH_STEP, 0.0, 1.0);
     return WithDepth(shade(vec4f(texel.rgb / texel.a, texel.a) * in.color), depth);
 }

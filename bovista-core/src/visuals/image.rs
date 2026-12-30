@@ -1,6 +1,6 @@
 use crate::renderer::Renderer;
 use crate::visual::{Base, CameraInfo, DepthUse, Style, Styled, Visual};
-use crate::transparency::{can_be_opaque, with_parts, Drawing, Part};
+use crate::transparency::{with_parts, Drawing, Part};
 use crate::visuals::gpu_structs::{compute_plane_aabb_intersection, TileVertex, VTUniforms};
 use crate::visuals::tiled::{uniform_buffer, AtlasOptions, Tiled, TiledState};
 use crate::visuals::virtual_texture::LodLevelConfig;
@@ -125,7 +125,7 @@ pub struct Image {
 
     // Virtual-texture pipeline resources. Pipelines differ only in blend and
     // depth state; the one for the blend mode is built on first use, in prepare, and those
-    // for parts in prepare_parts.
+    // for parts in prepare_part.
     vt_shader: wgpu::ShaderModule,
     vt_pipeline_layout: wgpu::PipelineLayout,
     surface_format: wgpu::TextureFormat,
@@ -165,7 +165,6 @@ impl Image {
             source: wgpu::ShaderSource::Wgsl(
                 with_parts(
                     concat!(
-                        include_str!("../shaders/surfaces.wgsl"),
                         include_str!("../shaders/clip_span.wgsl"),
                         include_str!("../shaders/vt_common.wgsl"),
                         include_str!("../shaders/virtual_tile.wgsl"),
@@ -307,14 +306,12 @@ impl Visual for Image {
         self.draw(render_pass, Drawing::Whole(self.style.blend_mode));
     }
 
-    fn prepare_parts(&mut self, device: &wgpu::Device, parts: &[Part]) {
-        for &part in parts { self.ensure_pipeline(device, Drawing::Part(part)); }
+    fn prepare_part(&mut self, device: &wgpu::Device, part: Part) {
+        if part.may_show(self.style.opacity) { self.ensure_pipeline(device, Drawing::Part(part)); }
     }
 
     fn render_part(&self, render_pass: &mut RenderPass, part: Part) {
-        if part != Part::Opaque || can_be_opaque(self.style.opacity) {
-            self.draw(render_pass, Drawing::Part(part));
-        }
+        if part.may_show(self.style.opacity) { self.draw(render_pass, Drawing::Part(part)); }
     }
 
     fn depth_use(&self) -> DepthUse {

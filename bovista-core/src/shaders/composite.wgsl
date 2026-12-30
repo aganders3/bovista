@@ -1,7 +1,7 @@
 // Puts textures as large as the canvas on it. See transparency.rs.
 
-@group(0) @binding(0) var first: texture_2d<f32>;
-@group(0) @binding(1) var second: texture_2d<f32>;
+@group(1) @binding(0) var first: texture_2d<f32>;
+@group(1) @binding(1) var second: texture_2d<f32>;
 
 // One triangle that covers everything.
 @vertex
@@ -20,7 +20,6 @@ fn fs_layer(@builtin(position) position: vec4f) -> @location(0) vec4f {
 fn fs_weighted(@builtin(position) position: vec4f) -> @location(0) vec4f {
     let sum = textureLoad(first, vec2u(position.xy), 0);
     let alpha = 1.0 - textureLoad(second, vec2u(position.xy), 0).r;
-    if sum.a <= 0.0 || alpha <= 0.0 { discard; }
     return vec4f(sum.rgb / max(sum.a, 1e-7), 1.0) * alpha;
 }
 

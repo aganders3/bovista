@@ -181,7 +181,7 @@ def test_transparencies_are_the_same(types):
         kind[0].upper() + kind[1:]: set(re.findall(r'(\w+)\?:', settings))
         for kind, settings in re.findall(r"type: '(\w+)'(.*?)(?=type: '|\Z)", union, re.S)
     }
-    names = [name for name in vars(bv.Transparency) if name[0].isupper()]
+    names = [name for name in vars(bv.Transparency) if name[0].isupper() and not name.isupper()]
     assert javascript == {name: set(inspect.signature(getattr(bv.Transparency, name)).parameters) for name in names}
 
 

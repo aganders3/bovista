@@ -158,27 +158,14 @@ function ViewMenu() {
   );
 }
 
-const PEELED_LAYERS = [2, 4, 8, 16];
-
 function TransparencyChoice() {
-  const { mode, layers } = useStore((s) => s.viewer!.transparency);
-  // Python can set any number
-  const counts = layers && !PEELED_LAYERS.includes(layers) ? [...PEELED_LAYERS, layers].sort((a, b) => a - b) : PEELED_LAYERS;
+  const transparencies = useStore((s) => s.viewer!.transparencies);
   return (
     <>
       <MenuLabel>Blend translucent layers</MenuLabel>
-      <MenuCheckbox checked={mode === 'in_order'} onCheckedChange={() => command('transparency', { mode: 'in_order' })}>
-        In layer order
-      </MenuCheckbox>
-      <MenuCheckbox checked={mode === 'weighted'} onCheckedChange={() => command('transparency', { mode: 'weighted' })}>
-        Weighted by depth (approximate)
-      </MenuCheckbox>
-      {counts.map((count) => (
-        <MenuCheckbox
-          key={count} checked={mode === 'peeled' && layers === count}
-          onCheckedChange={() => command('transparency', { mode: 'peeled', layers: count })}
-        >
-          Sorted, nearest {count} surfaces
+      {transparencies.map(({ label, setting, chosen }) => (
+        <MenuCheckbox key={label} checked={chosen} onCheckedChange={() => command('transparency', setting)}>
+          {label}
         </MenuCheckbox>
       ))}
     </>

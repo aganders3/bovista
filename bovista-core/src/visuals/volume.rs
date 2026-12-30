@@ -1,6 +1,6 @@
 use crate::renderer::Renderer;
 use crate::visual::{Base, BlendMode, CameraInfo, DepthUse, Style, Styled, Visual};
-use crate::transparency::{can_be_opaque, with_parts, Drawing, Part};
+use crate::transparency::{with_parts, Drawing, Part};
 use crate::visuals::gpu_structs::{VolumeUniforms, VolumeVertex, VTUniforms};
 use crate::visuals::tiled::{
     uniform_buffer, wrap_tiled, AtlasOptions, LabelColors, Tiled, TiledState, UNIFORM_BINDING,
@@ -136,7 +136,7 @@ impl RayMode {
             BlendMode::Normal | BlendMode::Opaque if self.has_depth() => {
                 DepthUse::Writes { see_through: see_through && blend_mode == BlendMode::Normal }
             }
-            _ => DepthUse::InOrder,
+            _ => DepthUse::InOrder { tests_depth: blend_mode.tests_depth() },
         }
     }
 
@@ -157,9 +157,54 @@ impl RayMode {
     }
 }
 
-/// Fragment entry point in two parts, what it's for, whether to interpolate, and whether
-/// the colormap's alpha counts.
-type PipelineKey = ((&'static str, &'static str), Drawing, bool, bool);
+/// What a pipeline of a volume is for.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+enum RayDrawing {
+    /// All of it between two depths, in a pass without a depth buffer.
+    Between(BlendMode),
+    /// All of it. Opaque volumes without a depth of their own count as being where their box
+    /// ends: hidden by all that's in it, and they hide nothing.
+    Whole { mode: BlendMode, with_depth: bool },
+    Part(Part),
+}
+
+impl RayDrawing {
+    fn drawing(self) -> Drawing {
+        match self {
+            Self::Between(mode) | Self::Whole { mode, .. } => Drawing::Whole(mode),
+            Self::Part(part) => Drawing::Part(part),
+        }
+    }
+
+    /// The end of the name of the fragment entry point.
+    fn suffix(self) -> &'static str {
+        match self {
+            Self::Between(_) => "_between",
+            Self::Whole { with_depth: true, .. } => "_depth",
+            Self::Whole { .. } | Self::Part(_) => self.drawing().suffix(),
+        }
+    }
+
+    fn depth_stencil(self) -> Option<wgpu::DepthStencilState> {
+        let mut state = self.drawing().depth_state();
+        match self {
+            Self::Between(_) => return None,
+            Self::Whole { with_depth, .. } => state.depth_write_enabled &= with_depth,
+            Self::Part(_) => {}
+        }
+        Some(state)
+    }
+}
+
+/// Everything that pipelines of a volume differ in.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+struct PipelineKey {
+    /// The name of the fragment entry point, up to what `drawing` adds.
+    entry: &'static str,
+    drawing: RayDrawing,
+    interpolate: bool,
+    colormap_alpha: bool,
+}
 
 // ── Box geometry shared by all volume types ─────────────────────────────────
 
@@ -298,7 +343,6 @@ impl VolumeCore {
         // ── Shader and layout; pipelines are built on first use ──────────────────────────────────────────
         let shader_source = if tiled.vt.holds_colors() {
             concat!(
-                include_str!("../shaders/surfaces.wgsl"),
                 include_str!("../shaders/clip_span.wgsl"),
                 include_str!("../shaders/vt_common.wgsl"),
                 include_str!("../shaders/volume_rgba.wgsl"),
@@ -306,7 +350,6 @@ impl VolumeCore {
             )
         } else {
             concat!(
-                include_str!("../shaders/surfaces.wgsl"),
                 include_str!("../shaders/clip_span.wgsl"),
                 include_str!("../shaders/vt_common.wgsl"),
                 include_str!("../shaders/volume_scalar.wgsl"),
@@ -343,8 +386,13 @@ impl VolumeCore {
             pipeline_layout,
             surface_format: renderer.surface_format(),
             pipelines: HashMap::new(),
-            pipeline_key: (("", ""), Drawing::Whole(BlendMode::Normal), false, false),
-            depth_use: DepthUse::InOrder,
+            pipeline_key: PipelineKey {
+                entry: "",
+                drawing: RayDrawing::Between(BlendMode::Normal),
+                interpolate: false,
+                colormap_alpha: false,
+            },
+            depth_use: DepthUse::InOrder { tests_depth: false },
             relative_step_size: 1.0,
             filterable,
         })
@@ -352,40 +400,34 @@ impl VolumeCore {
 
     /// Choose the pipeline for the whole volume, and build it if it doesn't exist yet.
     fn ensure_pipeline(&mut self, device: &wgpu::Device) {
-        let drawing = Drawing::Whole(self.style.blend_mode);
-        let mut depth_stencil = drawing.depth_state();
-        let uses_depth = depth_stencil.depth_compare != wgpu::CompareFunction::Always;
-        let with_depth = uses_depth && self.mode.has_depth();
-        // Opaque volumes without a depth of their own count as being where their box ends:
-        // hidden by all that's in it, and they hide nothing.
-        depth_stencil.depth_write_enabled &= with_depth;
+        let mode = self.style.blend_mode;
         let colormap_alpha = self.mode.colormap_alpha();
         let see_through = self.style.opacity < 1.0 || self.tiled.vt.holds_colors() || colormap_alpha;
-        self.depth_use = self.mode.depth_use(self.style.blend_mode, see_through);
-        let reads_depth = self.depth_use == DepthUse::Reads;
-        let depth = match self.depth_use {
-            DepthUse::Reads => "_between",
-            _ if with_depth => "_depth",
-            _ => "",
+        self.depth_use = self.mode.depth_use(mode, see_through);
+        self.pipeline_key = PipelineKey {
+            entry: self.mode.fragment_entry(),
+            drawing: if self.depth_use == DepthUse::Reads {
+                RayDrawing::Between(mode)
+            } else {
+                RayDrawing::Whole { mode, with_depth: mode.tests_depth() && self.mode.has_depth() }
+            },
+            interpolate: self.tiled.interpolate,
+            colormap_alpha,
         };
-        self.pipeline_key = ((self.mode.fragment_entry(), depth), drawing, self.tiled.interpolate, colormap_alpha);
-        // What reads depth is drawn in a pass without a depth buffer.
-        self.build_pipeline(device, self.pipeline_key, (!reads_depth).then_some(depth_stencil));
+        self.build_pipeline(device, self.pipeline_key);
     }
 
     /// The key of the pipeline for a part of what the current one draws.
     fn part_key(&self, part: Part) -> PipelineKey {
-        let ((entry, _), _, interpolate, colormap_alpha) = self.pipeline_key;
-        let drawing = Drawing::Part(part);
-        ((entry, drawing.suffix()), drawing, interpolate, colormap_alpha)
+        PipelineKey { drawing: RayDrawing::Part(part), ..self.pipeline_key }
     }
 
-    fn build_pipeline(&mut self, device: &wgpu::Device, key: PipelineKey, depth_stencil: Option<wgpu::DepthStencilState>) {
+    fn build_pipeline(&mut self, device: &wgpu::Device, key: PipelineKey) {
         if self.pipelines.contains_key(&key) {
             return;
         }
-        let (entry, drawing, interpolate, colormap_alpha) = key;
-        let entry = format!("{}{}", entry.0, entry.1);
+        let PipelineKey { entry, drawing, interpolate, colormap_alpha } = key;
+        let entry = format!("{entry}{}", drawing.suffix());
         let constants = [
             ("LINEAR", interpolate as u32 as f64),
             ("FILTERABLE", self.filterable as u32 as f64),
@@ -404,14 +446,14 @@ impl VolumeCore {
             fragment: Some(wgpu::FragmentState {
                 module: &self.shader,
                 entry_point: Some(&entry),
-                targets: &drawing.targets(self.surface_format),
+                targets: &drawing.drawing().targets(self.surface_format),
                 compilation_options: wgpu::PipelineCompilationOptions {
                     constants: &constants,
                     ..Default::default()
                 },
             }),
             primitive: wgpu::PrimitiveState { cull_mode: Some(wgpu::Face::Back), ..Default::default() },
-            depth_stencil,
+            depth_stencil: drawing.depth_stencil(),
             multisample: wgpu::MultisampleState::default(),
             multiview: None,
             cache: None,
@@ -518,16 +560,12 @@ impl Visual for VolumeCore {
         self.draw(render_pass, self.pipeline_key);
     }
 
-    fn prepare_parts(&mut self, device: &wgpu::Device, parts: &[Part]) {
-        for &part in parts {
-            self.build_pipeline(device, self.part_key(part), Some(Drawing::Part(part).depth_state()));
-        }
+    fn prepare_part(&mut self, device: &wgpu::Device, part: Part) {
+        if part.may_show(self.style.opacity) { self.build_pipeline(device, self.part_key(part)); }
     }
 
     fn render_part(&self, render_pass: &mut RenderPass, part: Part) {
-        if part != Part::Opaque || can_be_opaque(self.style.opacity) {
-            self.draw(render_pass, self.part_key(part));
-        }
+        if part.may_show(self.style.opacity) { self.draw(render_pass, self.part_key(part)); }
     }
 }
 

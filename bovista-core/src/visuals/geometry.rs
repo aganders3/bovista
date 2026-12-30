@@ -7,7 +7,7 @@
 
 use crate::renderer::Renderer;
 use crate::visual::{Base, BlendMode, CameraInfo, DepthUse, Style, Styled, Visual};
-use crate::transparency::{can_be_opaque, with_parts, Drawing, Part};
+use crate::transparency::{with_parts, Drawing, Part};
 use crate::visuals::clip_region::{ClipSpace, ClipSpans};
 use crate::visuals::gpu_structs::ClipUniforms;
 use crate::visuals::tiled::{uniform_buffer, UNIFORM_BINDING};
@@ -252,7 +252,7 @@ impl UploadBuffer {
 struct Kind {
     vertex_entry: &'static str,
     layout: wgpu::VertexBufferLayout<'static>,
-    /// The function `surface_...` in the shader adds it too, for when it gives the depth.
+    /// Shaders get this too, for `biased_depth`: it doesn't change depths that come from them.
     depth_bias: wgpu::DepthBiasState,
 }
 
@@ -288,15 +288,16 @@ const WHITE_TEXEL: (u32, u32, [u8; 4]) = (1, 1, [255; 4]);
 impl GeometryCore {
     fn new(renderer: &Renderer, name: &str, kind: Kind, fragment_entry: &'static str) -> Self {
         let device = renderer.device();
+        let wgpu::DepthBiasState { constant, slope_scale, .. } = kind.depth_bias;
+        let source = format!(
+            "const DEPTH_BIAS = {:?};\nconst DEPTH_BIAS_SLOPE = {slope_scale:?};\n{}{}",
+            constant as f32, include_str!("../shaders/clip_span.wgsl"), include_str!("../shaders/geometry.wgsl"),
+        );
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Geometry Shader"),
             source: wgpu::ShaderSource::Wgsl(
                 with_parts(
-                    concat!(
-                        include_str!("../shaders/surfaces.wgsl"),
-                        include_str!("../shaders/clip_span.wgsl"),
-                        include_str!("../shaders/geometry.wgsl"),
-                    ),
+                    &source,
                     &[
                         ("marker", "MarkerOutput"),
                         ("marker_spherical", "MarkerOutput"),
@@ -589,13 +590,11 @@ macro_rules! impl_geometry {
                 self.core.prepare(device, queue, camera_info);
             }
             fn render(&self, render_pass: &mut RenderPass) { self.draw(render_pass, self.core.whole()); }
-            fn prepare_parts(&mut self, device: &wgpu::Device, parts: &[Part]) {
-                for &part in parts { self.core.ensure_pipeline(device, Drawing::Part(part)); }
+            fn prepare_part(&mut self, device: &wgpu::Device, part: Part) {
+                if part.may_show(self.core.style.opacity) { self.core.ensure_pipeline(device, Drawing::Part(part)); }
             }
             fn render_part(&self, render_pass: &mut RenderPass, part: Part) {
-                if part != Part::Opaque || can_be_opaque(self.core.style.opacity) {
-                    self.draw(render_pass, Drawing::Part(part));
-                }
+                if part.may_show(self.core.style.opacity) { self.draw(render_pass, Drawing::Part(part)); }
             }
             fn depth_use(&self) -> DepthUse { DepthUse::of(self.core.style.blend_mode) }
         }

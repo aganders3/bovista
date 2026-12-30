@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from qtpy import QtWidgets
 
+from napari_bovista.transparency import unwrapped
 from napari_bovista.web.server import WebServer, serve
 
 if TYPE_CHECKING:
@@ -27,7 +28,7 @@ class BrowserPanel(QtWidgets.QWidget):
 
     def __init__(self, napari_viewer: napari.Viewer) -> None:
         super().__init__()
-        self._viewer = getattr(napari_viewer, '__wrapped__', napari_viewer)  # plugins can get a proxy
+        self._viewer = unwrapped(napari_viewer)
 
         self._open_button = QtWidgets.QPushButton('Open in browser')
         self._open_button.clicked.connect(self._open)

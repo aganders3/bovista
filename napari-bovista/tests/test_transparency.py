@@ -5,12 +5,11 @@ import itertools
 
 import numpy as np
 import pytest
-from conftest import CANVAS, canvas_of, shoot
+from conftest import CANVAS, MIDDLE, canvas_of, look_along_z, shoot
 
 import napari_bovista
 from napari_bovista.transparency import _settings, transparency_of
 
-MIDDLE = CANVAS[0] // 2, CANVAS[1] // 2
 RED, GREEN, BLUE = np.eye(3)
 # nearest first: (z, color, opacity)
 SHEETS = [(32, RED, 0.5), (20, GREEN, 0.4), (8, BLUE, 0.7)]
@@ -22,9 +21,8 @@ def viewer(viewer_3d):
 
 
 def look(viewer, perspective=0):
-    camera = viewer.scene.camera
-    camera.angles, camera.center, camera.zoom, camera.perspective = (0, 0, 0), (20, 20, 20), 4, perspective
-    return shoot(viewer)
+    viewer.scene.camera.perspective = perspective
+    return look_along_z(viewer)
 
 
 def add_sheet(viewer, z, color, opacity, blending='translucent', slope=0):
@@ -308,7 +306,7 @@ def test_settings_go_with_the_viewer():
 def transparency_actions(viewer):
     """By title, with their checkmarks up to date."""
     menus = {action.text().replace('&', ''): action.menu() for action in viewer.window.view_menu.actions()}
-    menu = menus['Blend Translucent Layers']
+    menu = menus['Blend Translucent Layers (Bovista)']
     viewer.window.view_menu.aboutToShow.emit()
     menu.aboutToShow.emit()
     return {action.text(): action for action in menu.actions()}
@@ -322,7 +320,7 @@ def test_menu(viewer):
     setting = transparency_of(viewer)
     assert checked(viewer) == ['In Layer Order']
     for title, expected in {
-        'Weighted by Depth (Approximate)': {'mode': 'weighted'},
+        'Weighted Average (Approximate)': {'mode': 'weighted'},
         'Sorted, Nearest 8 Surfaces': {'mode': 'peeled', 'layers': 8},
         'In Layer Order': {'mode': 'in_order'},
     }.items():
@@ -335,7 +333,7 @@ def test_menu_shows_what_python_sets(viewer):
     napari_bovista.set_transparency(viewer, 'peeled', layers=4)
     assert checked(viewer) == ['Sorted, Nearest 4 Surfaces']
     napari_bovista.set_transparency(viewer, 'peeled', layers=5)
-    assert checked(viewer) == ['Sorted, Other Number of Surfaces…']
+    assert checked(viewer) == ['Sorted, Other Number…']
 
 
 @pytest.mark.parametrize(('answer', 'expected'), [
@@ -343,7 +341,7 @@ def test_menu_shows_what_python_sets(viewer):
 ])
 def test_menu_asks_for_other_numbers(viewer, monkeypatch, answer, expected):
     monkeypatch.setattr('napari_bovista.menu.QInputDialog.getInt', lambda *args: answer)
-    transparency_actions(viewer)['Sorted, Other Number of Surfaces…'].trigger()
+    transparency_actions(viewer)['Sorted, Other Number…'].trigger()
     assert transparency_of(viewer).describe() == expected
 
 
@@ -352,8 +350,8 @@ def test_menu_is_only_there_while_installed(make_viewer):
         return [action.text().replace('&', '') for action in viewer.window.view_menu.actions()]
 
     first, second = make_viewer(), make_viewer()
-    assert titles(first).count('Blend Translucent Layers') == titles(second).count('Blend Translucent Layers') == 1
+    assert titles(first).count('Blend Translucent Layers (Bovista)') == titles(second).count('Blend Translucent Layers (Bovista)') == 1
     napari_bovista.uninstall()
-    assert 'Blend Translucent Layers' not in titles(first)
+    assert 'Blend Translucent Layers (Bovista)' not in titles(first)
     napari_bovista.install()
-    assert titles(make_viewer()).count('Blend Translucent Layers') == 1
+    assert titles(make_viewer()).count('Blend Translucent Layers (Bovista)') == 1
