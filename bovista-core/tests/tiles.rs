@@ -365,6 +365,56 @@ fn labels_have_the_same_color_in_slices_and_volumes() {
 }
 
 #[test]
+fn label_surfaces_have_their_color_at_any_depth() {
+    const PIXELS: u32 = 64;
+    let Some(r) = renderer() else { return };
+    // Seen along an axis, the search for the surface ends right between two voxels. With
+    // offsets such as these, rounding may put that in either.
+    for translation in [0.0, -1.2, -1.4] {
+        let voxel_size = 2.8 / 64.0;
+        let mut levels = pyramid(64, 1, 16);
+        levels[0].voxel_size = (voxel_size, voxel_size, voxel_size);
+        levels[0].translation = (translation, translation, translation);
+        let mut labels = LabelVolume::new(&r, levels, AtlasOptions::new(64)).unwrap();
+        labels.set_label_table(&[0, 0, 0, 0, 255, 255, 255, 255]);
+
+        let mut camera = Camera::new(1.0);
+        camera.target = Vec3::splat(translation + 1.4);
+        camera.position = camera.target - Vec3::X * 5.0;
+        (camera.near, camera.far) = (0.1, 20.0);
+        camera.projection_mode = ProjectionMode::Orthographic;
+        camera.ortho_height = 2.8;
+        let view = CameraInfo::new(&camera, PIXELS, PIXELS);
+
+        // Stairs: each row of voxels starts one further away.
+        let (pending, wanted) = (labels.pending_chunks(), labels.wanted_handle());
+        for _ in 0..20 {
+            labels.prepare(r.device(), r.queue(), &view);
+            for key in keys(&wanted) {
+                let mut data = Vec::new();
+                for _z in 0..16 {
+                    for y in key.y * 16..(key.y + 1) * 16 {
+                        for x in key.x * 16..(key.x + 1) * 16 {
+                            data.extend(half::f16::from_f32(f32::from(u8::from(x >= y))).to_le_bytes());
+                        }
+                    }
+                }
+                push_tile(&pending, &wanted, key, TileData { data, ..tile(16) });
+            }
+        }
+
+        let (texture, color, depth) = canvas(&r, PIXELS);
+        let mut scene = Scene::new();
+        scene.add(share(labels));
+        r.update_camera(&camera);
+        scene.prepare(r.device(), r.queue(), &view);
+        r.render(&scene, &color, &depth, wgpu::Color::TRANSPARENT);
+        let black: Vec<u32> = (0..PIXELS).filter(|&y| pixel(&r, &texture, PIXELS / 2, y)[0] < 100).collect();
+        assert!(black.is_empty(), "offset {translation}: rows {black:?} don't have the color of the label");
+    }
+}
+
+#[test]
 fn slices_seen_edge_on_fit_in_the_atlas() {
     let Some(r) = renderer() else { return };
     // Within the plane, so that all of it is at the same distance from its nearest point.

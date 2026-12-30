@@ -983,6 +983,8 @@ fn iso(in: VertexOutput, labels: bool) -> vec4f {
     var t = s.t_start;
     var t_prev = s.t_enter;
     var hit_t = -1.0;
+    // The sample that `hit_t` is of.
+    var surface: Sample;
 
     // Last sample before the run.
     var t_before = s.t_enter;
@@ -1006,6 +1008,7 @@ fn iso(in: VertexOutput, labels: bool) -> vec4f {
             }
             if hit < run.count {
                 hit_t = run.t + run.advance * f32(hit);
+                surface = Sample(sample_run(run, hit, linear), run.lod);
                 t_prev = select(hit_t - run.advance, t_before, hit == 0);
             }
         }
@@ -1020,14 +1023,23 @@ fn iso(in: VertexOutput, labels: bool) -> vec4f {
     // invisible and we avoid 8 page-table walks per probe. 3 halvings = 1/8
     // of the coarse step, which at step_size = 1 LOD-0 voxel is well below
     // the visible pixel.
-    let level = select(vol.iso_threshold, 0.5, labels);
+    //
+    // This keeps the sample that was found to be inside, for its color. Along an axis, the
+    // surface ends up right between two voxels, where rounding may differ the next time:
+    // reading it again could give the voxel outside.
     var lo = t_prev;
     var hi = hit_t;
     for (var i = 0; i < 3; i++) {
         let mid = 0.5 * (lo + hi);
         let p   = s.ray_origin + s.ray_dir * mid;
         let uv  = clamp((p - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
-        if sample_field(uv, labels) >= level { hi = mid; } else { lo = mid; }
+        let probe = sample_at(uv, linear);
+        if probe.lod >= 0 && is_inside(probe.voxel, labels) {
+            hi = mid;
+            surface = probe;
+        } else {
+            lo = mid;
+        }
     }
     let surface_t  = hi;
     let surface_p  = s.ray_origin + s.ray_dir * surface_t;
@@ -1042,9 +1054,7 @@ fn iso(in: VertexOutput, labels: bool) -> vec4f {
     // sobel_gradient uses napari's `-i` formulation, so the result IS the
     // outward-pointing normal (= −∇f, pointing from high-density interior
     // toward low-density exterior) — used directly without another flip.
-    let surface_center = sample_at(surface_uv, linear);
-    let lod_i = max(surface_center.lod, 0);
-    let voxel = lod_voxel_size_uv(lod_i);
+    let voxel = lod_voxel_size_uv(surface.lod);
     let grad = sobel_gradient(surface_uv, voxel, labels);
     let glen = length(grad);
     let normal = select(vec3f(0.0, 0.0, 1.0), grad / glen, glen > 1e-6);
@@ -1060,14 +1070,14 @@ fn iso(in: VertexOutput, labels: bool) -> vec4f {
     var ambient = 0.2;
     var specular = 0.3;
     if labels {
-        let id = u32(round(max(value(surface_center.voxel), 0.0)));
+        let id = u32(round(max(value(surface.voxel), 0.0)));
         if vt.color_mode == 2u { base = lookup_label(id); } else { base = hashed_label(id); }
         base.a = 1.0;
         ambient = 0.3;
         // No highlights on table colors: they'd wash out a color key.
         specular = select(0.2, 0.0, vt.color_mode == 2u);
     } else {
-        base = surface_color(surface_voxel(surface_center.voxel, surface_uv, voxel));
+        base = surface_color(surface_voxel(surface.voxel, surface_uv, voxel));
     }
     let color = (ambient + 0.7 * ndotl) * base.rgb + specular * spec * base.a;
     return encode_output(vec4f(color, base.a) * vol.opacity);

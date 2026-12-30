@@ -293,7 +293,7 @@ dependencies = [
 
 [[package]]
 name = "bovista"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "bytemuck",
  "env_logger",
@@ -312,7 +312,7 @@ dependencies = [
 
 [[package]]
 name = "bovista-py"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "bovista",
  "numpy",
@@ -324,7 +324,7 @@ dependencies = [
 
 [[package]]
 name = "bovista-wasm"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "bovista",
  "console_error_panic_hook",
