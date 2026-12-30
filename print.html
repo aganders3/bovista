@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-4e9d7306.js";
+            window.path_to_searchindex_js = "searchindex-aa8cf020.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -1073,7 +1073,7 @@ const viewer = await Viewer.new('canvas');  // the id of a &lt;canvas&gt;
 <li><strong>Only for the canvas:</strong> there’s no <code>prepare()</code>, <code>render_to_array()</code> or drawing offscreen.</li>
 <li><strong><code>Custom.new()</code></strong> is async too, as browsers only say later whether a shader is right.</li>
 <li><strong>One thread:</strong> use visuals from the thread that made them.</li>
-<li><strong>Memory:</strong> call <code>free()</code> on what you don’t need anymore, as WebAssembly memory isn’t always garbage collected.</li>
+<li><strong>Memory:</strong> call <code>free()</code> on what you don’t need anymore, as WebAssembly memory isn’t always garbage collected. A tiled visual that isn’t in a viewer anymore then also gives back its GPU memory, which can be gigabytes.</li>
 </ul>
 <h2 id="viewer-1"><a class="header" href="#viewer-1"><code>Viewer</code></a></h2>
 <pre><code class="language-javascript">// Camera
@@ -1105,6 +1105,7 @@ viewer.clearVisuals();
 viewer.setBackgroundColor(r, g, b);  // 0–1
 viewer.renderFrame();                // from requestAnimationFrame
 viewer.resize(width, height);        // when the canvas changes size
+viewer.takeError();                  // the GPU's first error since the last call, like 'Out of Memory', or undefined
 </code></pre>
 <h2 id="levelmetadata-1"><a class="header" href="#levelmetadata-1"><code>LevelMetadata</code></a></h2>
 <pre><code class="language-javascript">const level = new LevelMetadata(
