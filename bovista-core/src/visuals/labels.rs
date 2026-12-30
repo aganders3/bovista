@@ -4,11 +4,10 @@
 //! page table, slice geometry, LOD walk, nearest sampling, blend modes,
 //! timepoints, prefetch. The *only* differences are:
 //!
-//!   * the fragment shader runs in `ColorMode::LabelHash` — it reads the atlas
-//!     sample as an integer ID, treats 0 as transparent background, and hashes
-//!     every other ID to a stable colormap coordinate (see `virtual_tile.wgsl`);
-//!   * label data is packed into the R16Float atlas *by magnitude* (exact to
-//!     2048), not normalized — [`TileLoader`](crate::packing::TileLoader) does that;
+//!   * the atlas holds integers, so IDs stay exact, and the shader has
+//!     `slice_labels.wgsl` for them;
+//!   * in `ColorMode::LabelHash`, 0 is transparent background, and every other ID
+//!     is hashed to a colormap entry (see `vt_common.wgsl`);
 //!   * the default palette is categorical.
 
 use crate::renderer::Renderer;

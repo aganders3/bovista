@@ -69,6 +69,7 @@ image = bv.Image(viewer, levels, max_tiles=2000)
 | `r32float` | 4 | `uint16` and `float32`, exactly. Slower to interpolate on some GPUs |
 | `rgba8unorm` | 4 | `uint8` colors |
 | `rgba16float` | 8 | `float32` colors, rounded to half floats |
+| `r8uint`, `r16uint` (default for labels), `r32uint` | 1, 2, 4 | Labels up to 255, 65,535 and 4,294,967,295 |
 
 In a `Volume`, each tile also has a border of one voxel for interpolation, which takes 5% more for 64³ tiles. The page table comes on top of that: see [Limits](#limits).
 

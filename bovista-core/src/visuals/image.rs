@@ -156,23 +156,24 @@ impl Image {
         let vt_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("VT Bind Group Layout"),
             // Read with textureLoad only, and R32Float isn't filterable.
-            entries: &TiledState::layout_entries(false),
+            entries: &tiled.layout_entries(false),
         });
         let vt_uniform_buffer = uniform_buffer::<VTUniforms>(device, "VT Uniform Buffer");
 
+        let vt_source = [
+            include_str!("../shaders/clip_span.wgsl"),
+            include_str!("../shaders/vt_common.wgsl"),
+            if is_labels {
+                include_str!("../shaders/slice_labels.wgsl")
+            } else {
+                include_str!("../shaders/slice_values.wgsl")
+            },
+            include_str!("../shaders/virtual_tile.wgsl"),
+        ]
+        .concat();
         let vt_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("VT Shader"),
-            source: wgpu::ShaderSource::Wgsl(
-                with_parts(
-                    concat!(
-                        include_str!("../shaders/clip_span.wgsl"),
-                        include_str!("../shaders/vt_common.wgsl"),
-                        include_str!("../shaders/virtual_tile.wgsl"),
-                    ),
-                    &[("image", "VertexOutput")],
-                )
-                .into(),
-            ),
+            source: wgpu::ShaderSource::Wgsl(with_parts(&vt_source, &[("image", "VertexOutput")]).into()),
         });
         let vt_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("VT Pipeline Layout"),

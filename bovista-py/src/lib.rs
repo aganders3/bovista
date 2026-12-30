@@ -852,11 +852,13 @@ fn styled<T: Styled + 'static>(visual: &Shared<T>) -> PyClassInitializer<PyStyle
 ///
 /// - "r16float", the default, takes all but colors.
 /// - "r32float" holds uint16 and float32 data exactly, at twice the memory.
-/// - "r16unorm" holds uint16 data exactly at no extra memory. Where the device or visual
-///   doesn't support it, it means r32float.
-/// - "r8unorm" holds uint8 data exactly at half the memory. For labels, it means r16float.
+/// - "r16unorm" holds uint16 data exactly at no extra memory. Where the device doesn't
+///   support it, it means r32float.
+/// - "r8unorm" holds uint8 data exactly at half the memory.
 /// - "rgba8unorm" and "rgba16float" hold colors: the contrast limits and the colormap then
-///   apply to each channel. Labels can't be colors.
+///   apply to each channel.
+/// - "r8uint", "r16uint" and "r32uint" are for labels, which can't have any other. They
+///   start with r16uint, which holds IDs up to 65535.
 #[pyclass(name = "TiledVisual", extends = PyStyledVisual, subclass)]
 pub struct PyTiledVisual {
     visual: Shared<dyn Tiled>,
@@ -933,8 +935,7 @@ impl PyTiledVisual {
     }
 
     /// Provide uint8 tile data, shaped (z, y, x). In an r16float atlas, the full u8 range
-    /// maps to [0, 1], except for labels, whose IDs stay what they are. An r8unorm one
-    /// stores it as is.
+    /// maps to [0, 1]. An r8unorm one and those of labels store it as is.
     fn set_chunk_data_u8(
         &self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, data: PyReadonlyArray3<u8>,
     ) -> PyResult<()> {
@@ -943,8 +944,8 @@ impl PyTiledVisual {
     }
 
     /// Provide uint16 tile data, shaped (z, y, x). In an r16float atlas, the full u16 range
-    /// maps to [0, 1], except for labels, whose IDs stay what they are up to 2048. Others
-    /// store it as is, so that contrast limits are in the data's units.
+    /// maps to [0, 1]. Others store it as is, so that contrast limits are in the data's
+    /// units. It's a ValueError if a label doesn't fit in the atlas.
     fn set_chunk_data_u16(
         &self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, data: PyReadonlyArray3<u16>,
     ) -> PyResult<()> {
@@ -952,8 +953,17 @@ impl PyTiledVisual {
         self.loader.push_u16(key, tile_shape(data.shape()), &values(&data)).map_err(value_error)
     }
 
+    /// Provide uint32 tile data for labels, shaped (z, y, x). It's a ValueError if one
+    /// doesn't fit in the atlas; r32uint ones hold all.
+    fn set_chunk_data_u32(
+        &self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, data: PyReadonlyArray3<u32>,
+    ) -> PyResult<()> {
+        let key = TileKey { lod_level, t, z, y, x };
+        self.loader.push_u32(key, tile_shape(data.shape()), &values(&data)).map_err(value_error)
+    }
+
     /// Provide float32 tile data, shaped (z, y, x) and stored as is (rounded to half floats
-    /// in an r16float atlas): contrast limits are in the data's units.
+    /// in an r16float atlas): contrast limits are in the data's units. Labels don't take it.
     fn set_chunk_data_f32(
         &self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, data: PyReadonlyArray3<f32>,
     ) -> PyResult<()> {
@@ -1073,7 +1083,7 @@ pub struct PyLabels(Shared<Labels>);
 #[pymethods]
 impl PyLabels {
     #[new]
-    #[pyo3(signature = (viewer, levels, max_tiles, atlas_count = 1, atlas_format = "r16float"))]
+    #[pyo3(signature = (viewer, levels, max_tiles, atlas_count = 1, atlas_format = "r16uint"))]
     fn new(
         viewer: &PyViewer, levels: Vec<PyLevelMetadata>, max_tiles: usize, atlas_count: usize, atlas_format: &str,
     ) -> PyResult<PyClassInitializer<Self>> {
@@ -1243,7 +1253,7 @@ pub struct PyLabelVolume(Shared<LabelVolume>);
 #[pymethods]
 impl PyLabelVolume {
     #[new]
-    #[pyo3(signature = (viewer, levels, max_tiles, atlas_count = 1, atlas_format = "r16float"))]
+    #[pyo3(signature = (viewer, levels, max_tiles, atlas_count = 1, atlas_format = "r16uint"))]
     fn new(
         viewer: &PyViewer, levels: Vec<PyLevelMetadata>, max_tiles: usize, atlas_count: usize, atlas_format: &str,
     ) -> PyResult<PyClassInitializer<Self>> {

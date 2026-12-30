@@ -107,13 +107,57 @@ pub fn padded_tile<'a>(
     slot
 }
 
+/// What the voxels of a tile are between, for the shader to skip those that can't show.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum ValueRange {
+    /// See [`value_range`].
+    Values(f32, f32),
+    /// The lowest and highest label.
+    Ids(u32, u32),
+}
+
+impl ValueRange {
+    /// For tiles nobody asked for the range of: they're never skipped.
+    pub const ANY: Self = Self::Values(f32::MIN, f32::MAX);
+
+    pub fn of(bytes: &[u8], format: wgpu::TextureFormat) -> Self {
+        let ids = |(low, high)| Self::Ids(low, high);
+        match format {
+            wgpu::TextureFormat::R8Uint => ids(extremes(bytes, |[id]: [u8; 1]| id.into(), u32::MAX, 0)),
+            wgpu::TextureFormat::R16Uint => ids(extremes(bytes, |id| u16::from_le_bytes(id).into(), u32::MAX, 0)),
+            wgpu::TextureFormat::R32Uint => ids(extremes(bytes, u32::from_le_bytes, u32::MAX, 0)),
+            _ => {
+                let (low, high) = value_range(bytes, format);
+                Self::Values(low, high)
+            }
+        }
+    }
+
+    /// That of both together. They have to be of the same kind.
+    pub fn joined(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Values(low, high), Self::Values(a, b)) => Self::Values(low.min(a), high.max(b)),
+            (Self::Ids(low, high), Self::Ids(a, b)) => Self::Ids(low.min(a), high.max(b)),
+            _ => unreachable!("an atlas has one format"),
+        }
+    }
+
+    /// As in the page table.
+    pub fn to_bits(self) -> [u32; 2] {
+        match self {
+            Self::Values(low, high) => [low.to_bits(), high.to_bits()],
+            Self::Ids(low, high) => [low, high],
+        }
+    }
+}
+
 /// The lowest and highest of some voxels, as the shader reads them. NaNs don't
 /// count; if there's nothing else, the first is higher than the second.
 ///
 /// For colors, it's about their luminance times alpha, also after blending any of
 /// them, or those of two tiles whose ranges were joined. The first is higher than the
 /// second if there's no color at all.
-pub fn value_range(bytes: &[u8], format: wgpu::TextureFormat) -> (f32, f32) {
+fn value_range(bytes: &[u8], format: wgpu::TextureFormat) -> (f32, f32) {
     // Shaders can't count on infinities.
     let finite = |v: f32| v.clamp(f32::MIN, f32::MAX);
     match format {
@@ -274,6 +318,16 @@ mod tests {
         let u16s: Vec<u8> = [0u16, 65535].iter().flat_map(|v| v.to_le_bytes()).collect();
         assert_eq!(value_range(&u16s, TextureFormat::R16Unorm), (0.0, 1.0));
         assert_eq!(value_range(&[51, 255, 102], TextureFormat::R8Unorm), (0.2, 1.0));
+    }
+
+    #[test]
+    fn label_ranges_are_exact() {
+        let u32s: Vec<u8> = [16_777_217u32, u32::MAX].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let range = ValueRange::of(&u32s, TextureFormat::R32Uint);
+        assert_eq!(range, ValueRange::Ids(16_777_217, u32::MAX));
+        assert_eq!(range.to_bits(), [16_777_217, u32::MAX]);
+        assert_eq!(ValueRange::of(&[1, 2, 0, 1], TextureFormat::R16Uint), ValueRange::Ids(256, 513));
+        assert_eq!(ValueRange::of(&[7, 3], TextureFormat::R8Uint), ValueRange::Ids(3, 7));
     }
 
     #[test]

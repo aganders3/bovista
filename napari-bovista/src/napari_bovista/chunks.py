@@ -49,6 +49,11 @@ def _atlas_format(dtype: Any) -> str:
     return _ATLAS_FORMATS.get(np.dtype(dtype), 'r32float')
 
 
+def _label_format(dtype: Any) -> str:
+    """For the indices that napari makes of labels. Those that are floats are integers too."""
+    return {1: 'r8uint', 2: 'r16uint'}.get(np.dtype(dtype).itemsize, 'r32uint')
+
+
 def _color_format(dtype: Any) -> str:
     return 'rgba8unorm' if dtype in (bool, np.uint8) else 'rgba16float'
 
@@ -102,12 +107,12 @@ class SliceSource:
     Coarser levels are strided views of it, which cost nothing to make. They
     bound the number of chunks in view for arrays larger than the canvas, and
     skip the same voxels that nearest-neighbour sampling would. With ``channels``,
-    the last axis of the data holds colors.
+    the last axis of the data holds colors. With ``labels``, it holds their indices.
     """
 
     in_memory = True
 
-    def __init__(self, data: np.ndarray, ndisplay: int, *, channels: bool = False) -> None:
+    def __init__(self, data: np.ndarray, ndisplay: int, *, channels: bool = False, labels: bool = False) -> None:
         data = np.asarray(data)
         self.data = _reshape_to_3d(data, channels)
         full = self.data.shape[:3]
@@ -129,7 +134,7 @@ class SliceSource:
                 for level, st in zip(self._levels, strides, strict=True)
             ),
             tile=tile,
-            atlas_format=(_color_format if channels else _atlas_format)(data.dtype),
+            atlas_format=(_color_format if channels else _label_format if labels else _atlas_format)(data.dtype),
         )
 
     def read(self, level: int, z: int, y: int, x: int) -> np.ndarray:
@@ -211,7 +216,7 @@ class PyramidSource:
     read in blocks that do line up, so that nothing is decompressed for each chunk again.
     ``group`` tells which chunks to read together.
 
-    ``convert`` turns raw loaded data into the values to draw. Instances are
+    ``convert`` turns raw loaded labels into the indices to draw. Instances are
     immutable snapshots, so chunks can be read from any thread while the layer
     moves on to another slice.
     """
@@ -235,6 +240,13 @@ class PyramidSource:
         self._level_indices = (
             list(range(len(layer.data)))[:MAX_LEVELS] if locked is None else [locked]
         )
+        dtype = np.dtype(layer.dtype)
+        if self._channels:
+            atlas_format = _color_format(dtype)
+        elif convert is not None:
+            atlas_format = _label_format(convert(np.zeros(1, dtype)).dtype)
+        else:
+            atlas_format = _atlas_format(dtype)
         shapes = [
             _pad_to_3d((int(layer.level_shapes[i][d]) for d in self._displayed), 1)
             for i in self._level_indices
@@ -246,11 +258,11 @@ class PyramidSource:
                 for shape in shapes
             ),
             tile=_tile_for(shapes[0], state._slice_input.ndisplay),
-            atlas_format=(_color_format if self._channels else _atlas_format)(np.dtype(layer.dtype)),
+            atlas_format=atlas_format,
         )
         self._blocks = _BlockCache()
         self._block_shapes = [
-            self._block_shape(layer.data[i], shape, np.dtype(layer.dtype).itemsize)
+            self._block_shape(layer.data[i], shape, dtype.itemsize)
             for i, shape in zip(self._level_indices, shapes, strict=True)
         ]
         self.position = tuple(

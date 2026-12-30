@@ -8,11 +8,14 @@
 // indexes them at runtime. This lets a single visual hold up to
 // MAX_ATLAS_COUNT × per-resource-cap of voxel data — Chrome's ~2 GiB cap
 // otherwise limits one atlas regardless of how much VRAM the GPU has.
+//
+// Atlas has f32 texels, or u32 for labels, whose IDs have to stay exact. The files that go
+// with this one define it.
 
-@group(1) @binding(0) var atlas0: texture_3d<f32>;
-@group(1) @binding(1) var atlas1: texture_3d<f32>;
-@group(1) @binding(2) var atlas2: texture_3d<f32>;
-@group(1) @binding(3) var atlas3: texture_3d<f32>;
+@group(1) @binding(0) var atlas0: Atlas;
+@group(1) @binding(1) var atlas1: Atlas;
+@group(1) @binding(2) var atlas2: Atlas;
+@group(1) @binding(3) var atlas3: Atlas;
 @group(1) @binding(5) var page_table: texture_2d_array<u32>;
 
 // The structs match VTLodInfo and VTUniforms in gpu_structs.rs.
@@ -96,6 +99,13 @@ fn encode_srgb(c: vec4f) -> vec4f {
                  c.a);
 }
 
+// Final output color. Colormaps hold linear light by default and get encoded
+// here; with vt.display_colors they are display values already.
+fn to_display(c: vec4f) -> vec4f {
+    if vt.display_colors != 0u { return c; }
+    return encode_srgb(c);
+}
+
 // Colormap coordinate that puts 0 and 1 on the centers of the first and last
 // of the 256 entries, so the full range of the map is reachable exactly.
 fn lut_coord(x: f32) -> f32 {
@@ -117,6 +127,18 @@ fn hashed_label(id: u32) -> vec4f {
     h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
     h = (h >> 22u) ^ h;
     return textureLoad(colormap, vec2u(h >> 24u, 0u), 0);
+}
+
+// Whether label `id` isn't background: with a table, that's what has no color there.
+fn is_label(id: u32) -> bool {
+    if vt.color_mode == 2u { return lookup_label(id).a > 0.0; }
+    return id != 0u;
+}
+
+// Color of label `id`, with straight alpha.
+fn label_color(id: u32) -> vec4f {
+    if vt.color_mode == 2u { return lookup_label(id); }
+    return vec4f(hashed_label(id).rgb, f32(id != 0u));
 }
 
 // Page-table entry of tile `tc`, or 0 if it isn't resident at the displayed t.

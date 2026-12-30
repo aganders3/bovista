@@ -156,8 +156,7 @@ impl RayMode {
             Self::Image(Mip { .. }) => "fs_mip",
             Self::Image(Minip { .. }) => "fs_minip",
             Self::Image(Average { .. }) => "fs_average",
-            Self::Image(Iso { .. }) => "fs_iso",
-            Self::Labels => "fs_label_iso",
+            Self::Image(Iso { .. }) | Self::Labels => "fs_iso",
         }
     }
 }
@@ -285,14 +284,15 @@ impl VolumeCore {
         // Grayscale with proportional alpha
         let gray = (0..=255u8).flat_map(|v| [v, v, v, v]).collect();
         let tiled = TiledState::new(device, lod_levels, atlas, is_labels, true, gray)?;
-        let filterable = tiled.vt.atlas_format != wgpu::TextureFormat::R32Float
-            || device.features().contains(wgpu::Features::FLOAT32_FILTERABLE);
+        let filterable = !is_labels
+            && (tiled.vt.atlas_format != wgpu::TextureFormat::R32Float
+                || device.features().contains(wgpu::Features::FLOAT32_FILTERABLE));
 
         let vt_uniform_buffer = uniform_buffer::<VTUniforms>(device, "Volume VT Uniform Buffer");
         let vol_uniform_buffer = uniform_buffer::<VolumeUniforms>(device, "Volume Vol Uniform Buffer");
 
         // ── Group 1: what all tiled visuals have, atlas_sampler (4) and vol_uniforms (7) ──
-        let mut layout_entries = TiledState::layout_entries(filterable);
+        let mut layout_entries = tiled.layout_entries(filterable);
         layout_entries.extend([
             wgpu::BindGroupLayoutEntry {
                 binding: 4,
@@ -348,24 +348,23 @@ impl VolumeCore {
         });
 
         // ── Shader and layout; pipelines are built on first use ──────────────────────────────────────────
-        let shader_source = if tiled.vt.holds_colors() {
-            concat!(
-                include_str!("../shaders/clip_span.wgsl"),
-                include_str!("../shaders/vt_common.wgsl"),
-                include_str!("../shaders/volume_rgba.wgsl"),
-                include_str!("../shaders/volume_raymarch.wgsl"),
-            )
+        let voxels = if is_labels {
+            include_str!("../shaders/volume_labels.wgsl")
+        } else if tiled.vt.holds_colors() {
+            concat!(include_str!("../shaders/volume_values.wgsl"), include_str!("../shaders/volume_rgba.wgsl"))
         } else {
-            concat!(
-                include_str!("../shaders/clip_span.wgsl"),
-                include_str!("../shaders/vt_common.wgsl"),
-                include_str!("../shaders/volume_scalar.wgsl"),
-                include_str!("../shaders/volume_raymarch.wgsl"),
-            )
+            concat!(include_str!("../shaders/volume_values.wgsl"), include_str!("../shaders/volume_scalar.wgsl"))
         };
+        let shader_source = [
+            include_str!("../shaders/clip_span.wgsl"),
+            include_str!("../shaders/vt_common.wgsl"),
+            voxels,
+            include_str!("../shaders/volume_raymarch.wgsl"),
+        ]
+        .concat();
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Volume Ray March Shader"),
-            source: wgpu::ShaderSource::Wgsl(with_parts(shader_source, &[]).into()),
+            source: wgpu::ShaderSource::Wgsl(with_parts(&shader_source, &[]).into()),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Volume Pipeline Layout"),
@@ -417,7 +416,7 @@ impl VolumeCore {
             } else {
                 RayDrawing::Whole { mode, with_depth: mode.tests_depth() && self.mode.has_depth() }
             },
-            interpolate: self.tiled.interpolate,
+            interpolate: self.tiled.interpolate && self.mode != RayMode::Labels,
             colormap_alpha,
         };
         self.build_pipeline(device, self.pipeline_key);
@@ -650,7 +649,9 @@ mod tests {
     /// Safari 26 refuses a pipeline that sets an override its entry point doesn't use.
     #[test]
     fn every_entry_point_uses_every_override() {
-        let source: String = include_str!("../shaders/volume_raymarch.wgsl")
+        let source: String = concat!(
+            include_str!("../shaders/volume_values.wgsl"), include_str!("../shaders/volume_raymarch.wgsl"),
+        )
             .lines()
             .map(|line| line.split("//").next().unwrap().to_owned() + "\n")
             .collect();

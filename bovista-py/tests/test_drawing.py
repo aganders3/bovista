@@ -136,6 +136,26 @@ def test_labels(viewer, cls):
     assert red == blue == 0
 
 
+@pytest.mark.parametrize('cls', [bv.Labels, bv.LabelVolume])
+def test_labels_are_exact_or_refused(viewer, cls):
+    colors = []
+    for label in (2**24, 2**24 + 1, 2**32 - 1):
+        visual = cls(viewer, make_levels(), max_tiles=50, atlas_format='r32uint')
+        viewer.add(visual)
+        fill(viewer, visual, label, 'set_chunk_data_u32', np.uint32)
+        colors.append(tuple(color_at(viewer)))
+        viewer.remove(visual)
+    assert len(set(colors)) == 3
+
+    tile = np.full((16, 16, 16), 65535, np.uint32)
+    visual = cls(viewer, make_levels(), max_tiles=50)
+    visual.set_chunk_data_u32(0, 0, 0, 0, 0, tile)
+    with pytest.raises(ValueError, match='65536.*r32uint'):
+        visual.set_chunk_data_u32(0, 0, 0, 0, 0, tile + 1)
+    with pytest.raises(ValueError, match='labels'):
+        cls(viewer, make_levels(), max_tiles=50, atlas_format='r16float')
+
+
 @pytest.mark.parametrize(('atlas_format', 'push', 'dtype', 'value', 'shape'), [
     ('r8unorm', 'set_chunk_data_u8', np.uint8, 255, (16, 16, 16)),
     ('r16float', 'set_chunk_data_u16', np.uint16, 65535, (16, 16, 16)),

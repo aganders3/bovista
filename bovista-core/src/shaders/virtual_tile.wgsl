@@ -14,9 +14,11 @@
 //   3 — depths to draw between (only for fs_image_peeled)
 //
 // surfaces.wgsl and vt_common.wgsl, which are put before this file, declare all of them.
+// What voxels look like is in slice_values.wgsl and slice_labels.wgsl, one of which is
+// put before it too.
 
 // Exact texel fetch: `texel` is an integer position in the atlas texture.
-fn load_atlas(atlas_id: u32, texel: vec3u) -> vec4f {
+fn load_atlas(atlas_id: u32, texel: vec3u) -> Texel {
     switch atlas_id {
         case 1u: { return textureLoad(atlas1, texel, 0); }
         case 2u: { return textureLoad(atlas2, texel, 0); }
@@ -50,20 +52,13 @@ fn vs_main(input: VertexInput) -> VertexOutput {
 
 // ── Fragment stage ────────────────────────────────────────────────────────────
 
-// Final output color. Colormaps hold linear light by default and get encoded
-// here; with vt.display_colors they are display values already.
-fn encode_output(c: vec4f) -> vec4f {
-    if vt.display_colors != 0u { return c; }
-    return encode_srgb(c);
-}
-
 // Contents of a voxel, given the page-table entry of its tile and its position in it.
-fn load_voxel(entry: vec4u, in_tile: vec3u) -> vec4f {
+fn load_voxel(entry: vec4u, in_tile: vec3u) -> Texel {
     return load_atlas(atlas_of(entry), slot_of(entry) * vt.slot_dims + in_tile);
 }
 
 struct Sample {
-    texel: vec4f,
+    texel: Texel,
     // -1 if nothing is resident.
     lod: i32,
 }
@@ -74,7 +69,7 @@ fn try_lod(vol_uv: vec3f, lod: i32) -> Sample {
     let voxel = min(vec3u(max(vol_uv, vec3f(0.0)) * info.uv_to_voxel), info.volume_dims - vec3u(1u));
     let tc = voxel / info.tile_dims;
     let entry = page_entry(tc, lod);
-    if entry.r == 0u { return Sample(vec4f(0.0), -1); }
+    if entry.r == 0u { return Sample(Texel(), -1); }
     return Sample(load_voxel(entry, voxel - tc * info.tile_dims), lod);
 }
 
@@ -99,54 +94,7 @@ fn sample_vvt(vol_uv: vec3f) -> Sample {
         let r = try_lod(vol_uv, lod);
         if r.lod >= 0 { return r; }
     }
-    return Sample(vec4f(0.0), -1);
-}
-
-// What to blend for a voxel: a premultiplied color in Rgba mode, and just the value,
-// in x, otherwise.
-fn decode(texel: vec4f) -> vec4f {
-    if vt.color_mode != 3u { return vec4f(texel.r, 0.0, 0.0, 0.0); }
-    return vec4f(texel.rgb * texel.a, texel.a);
-}
-
-// Position in the colormap of a value.
-fn normalised(value: f32) -> f32 {
-    return clamp((value - vt.contrast_min) / (vt.contrast_max - vt.contrast_min), 0.0, 1.0);
-}
-fn sample_colormap(position: f32) -> vec4f {
-    return textureSampleLevel(colormap, colormap_sampler, vec2f(lut_coord(position), 0.5), 0.0);
-}
-
-// Trilinear blend of the voxels of `lod` around `vol_uv`. Tiles have no borders
-// in the atlas, so each voxel is looked up. The ones that aren't resident are
-// left out; `fallback` is for when none is.
-fn sample_linear(vol_uv: vec3f, lod: i32, fallback: vec4f) -> vec4f {
-    let info = vt.lods[lod];
-    let last = info.volume_dims - vec3u(1u);
-    let p = clamp(vol_uv * info.uv_to_voxel - 0.5, vec3f(0.0), vec3f(last));
-    let low = vec3u(p);
-    let high = min(low + vec3u(1u), last);
-    let fraction = p - vec3f(low);
-    let low_tile = low / info.tile_dims;
-    let low_entry = page_entry(low_tile, lod);
-
-    var sum = vec4f(0.0);
-    var total = 0.0;
-    for (var i = 0u; i < 8u; i++) {
-        let up = vec3<bool>((i & 1u) != 0u, (i & 2u) != 0u, (i & 4u) != 0u);
-        let w = select(1.0 - fraction, fraction, up);
-        let weight = w.x * w.y * w.z;
-        if weight <= 0.0 { continue; }
-        let voxel = select(low, high, up);
-        let tile = voxel / info.tile_dims;
-        var entry = low_entry;
-        if any(tile != low_tile) { entry = page_entry(tile, lod); }
-        if entry.r == 0u { continue; }
-        sum += weight * decode(load_voxel(entry, voxel - tile * info.tile_dims));
-        total += weight;
-    }
-    if total <= 0.0 { return fallback; }
-    return sum / total;
+    return Sample(Texel(), -1);
 }
 
 @fragment
@@ -164,74 +112,5 @@ fn image_color(input: VertexOutput) -> vec4f {
     }
     if vt.clip.has_texture != 0u && is_outside_region(input.in_clip_space, camera.view_proj) { discard; }
 
-    let result  = sample_vvt(input.vol_uv);
-    let raw     = result.texel.r;
-    let lod_idx = result.lod;   // -1 if nothing resident
-
-    // LabelHash: raw is an integer segmentation ID (exact in f16 up to 2048).
-    // ID 0 is transparent background (also covers the not-resident case, where
-    // raw == 0), so loading holes and background read through to layers below.
-    if vt.color_mode == 1u {
-        let id = u32(round(max(raw, 0.0)));
-        if id == 0u {
-            return vec4f(0.0, 0.0, 0.0, 0.0);
-        }
-        let lcolor = hashed_label(id);
-        let a = vt.opacity;
-        return vec4f(encode_output(vec4f(lcolor.rgb * a, 1.0)).rgb, a);
-    }
-
-    // LabelTable: raw is an index into the colormap; alpha 0 is background.
-    if vt.color_mode == 2u {
-        if lod_idx < 0 { return vec4f(0.0); }
-        let lcolor = lookup_label(u32(round(max(raw, 0.0))));
-        let a = lcolor.a * vt.opacity;
-        return vec4f(encode_output(vec4f(lcolor.rgb * a, 1.0)).rgb, a);
-    }
-
-    // Labels are done; the other modes can blend neighboring voxels.
-    var value = vec4f(0.0);
-    if lod_idx >= 0 {
-        value = decode(result.texel);
-        if vt.interpolate != 0u { value = sample_linear(input.vol_uv, lod_idx, value); }
-    }
-
-    // Rgba: each channel goes through the contrast limits, and through that channel of
-    // the colormap. Colors are display values, so there's nothing to encode.
-    if vt.color_mode == 3u {
-        if value.a <= 0.0 { return vec4f(0.0); }
-        let rgb = value.rgb / value.a;
-        let mapped = vec3f(sample_colormap(normalised(rgb.r)).r,
-                           sample_colormap(normalised(rgb.g)).g,
-                           sample_colormap(normalised(rgb.b)).b);
-        return vec4f(mapped * value.a, value.a) * vt.opacity;
-    }
-
-    // Nothing resident here yet: leave the pixel alone (debug mode tints it).
-    if lod_idx < 0 && vt.debug_mode == 0u { return vec4f(0.0); }
-
-    let adjusted = normalised(value.x);
-    let color    = sample_colormap(adjusted);
-
-    var out: vec4f;
-    if vt.debug_mode != 0u {
-        // Compute LOD tint: green (LOD 0) → yellow → red (coarsest).
-        // lod_t = 0 at LOD 0, 1 at the coarsest loaded LOD.
-        let max_lod = f32(vt.lod_count) - 1.0;
-        let lod_t   = select(0.5, f32(lod_idx) / max(max_lod, 1.0), lod_idx >= 0);
-        let tint    = vec3f(clamp(lod_t * 2.0, 0.0, 1.0),
-                            clamp(2.0 - lod_t * 2.0, 0.0, 1.0),
-                            select(0.0, 1.0, lod_idx < 0));  // blue if not found
-        // Show image data through the tint: tint provides hue, image provides brightness.
-        out = vec4f(tint * (0.3 + 0.7 * adjusted), 1.0);
-    } else {
-        out = color;
-    }
-
-    // Premultiplied output (one convention for both Normal and Additive blend),
-    // scaled by per-visual opacity. Premultiply rgb in linear space and encode;
-    // scale alpha separately (alpha is not sRGB-encoded).
-    let a = out.a * vt.opacity;
-    let premul_rgb = encode_output(vec4f(out.rgb * out.a * vt.opacity, 1.0)).rgb;
-    return vec4f(premul_rgb, a);
+    return voxel_color(sample_vvt(input.vol_uv), input.vol_uv);
 }

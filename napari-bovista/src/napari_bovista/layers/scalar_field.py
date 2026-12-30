@@ -112,7 +112,8 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         layer = self.layer
         if not layer.multiscale:
             self._source = SliceSource(
-                self._slice_values(), layer._slice_input.ndisplay, channels=getattr(layer, 'rgb', False)
+                self._slice_values(), layer._slice_input.ndisplay,
+                channels=getattr(layer, 'rgb', False), labels=self._convert_chunk() is not None,
             )
             self._slice_id = self._new_slice_id()
             return
@@ -161,7 +162,7 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
             )
             for level in geometry.levels
         ]
-        chunk_bytes = int(np.prod(geometry.tile)) * voxel_bytes(gpu, class_name, geometry.atlas_format)
+        chunk_bytes = int(np.prod(geometry.tile)) * voxel_bytes(gpu, geometry.atlas_format)
         limit = CHUNK_BUDGET_BYTES // chunk_bytes
         useful = geometry.tile_count
         if geometry.tile[0] == 1:
@@ -200,10 +201,12 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         """Hand over a chunk. Also called from worker threads."""
         level, _, z, y, x = key
         data = source.read(level, z, y, x)
-        if source.geometry.atlas_format == 'r8unorm':
+        if source.geometry.atlas_format in ('r8unorm', 'r8uint'):
             visual.set_chunk_data_u8(*key, np.ascontiguousarray(data, dtype=np.uint8))
-        elif source.geometry.atlas_format == 'r16unorm':
+        elif source.geometry.atlas_format in ('r16unorm', 'r16uint'):
             visual.set_chunk_data_u16(*key, np.ascontiguousarray(data, dtype=np.uint16))
+        elif source.geometry.atlas_format == 'r32uint':
+            visual.set_chunk_data_u32(*key, np.ascontiguousarray(data, dtype=np.uint32))
         else:
             visual.set_chunk_data_f32(*key, np.ascontiguousarray(data, dtype=np.float32))
 

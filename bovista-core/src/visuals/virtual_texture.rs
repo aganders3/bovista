@@ -4,7 +4,7 @@ use crate::visuals::gpu_structs::{TileData, TileKey, VTLodInfo, AABB, VTUniforms
 use crate::visuals::image::SlicePlane;
 use crate::visuals::atlas::AtlasAllocator;
 use crate::visuals::page_table::{PageTable, MAX_TIMEPOINT};
-use crate::visuals::tile_border::{padded_tile, value_range, LowFaces, NEIGHBORS};
+use crate::visuals::tile_border::{padded_tile, LowFaces, ValueRange, NEIGHBORS};
 use glam::{BVec3, DVec3, DVec4, Vec3};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -213,8 +213,8 @@ pub struct VirtualTextureData {
     /// `R16Float` (2 bytes/voxel) or `R32Float` (exact for u16 and for
     /// integers up to 2^24, at twice the memory), or `R16Unorm` (2 bytes/voxel,
     /// exact for u16; see `supported_format`), or `R8Unorm` (1 byte/voxel, exact for
-    /// u8). `Rgba8Unorm` and `Rgba16Float` hold
-    /// colors with straight alpha.
+    /// u8). `Rgba8Unorm` and `Rgba16Float` hold colors with straight alpha, and `R8Uint`,
+    /// `R16Uint` and `R32Uint` the IDs of labels.
     pub atlas_format: wgpu::TextureFormat,
     pub atlas_cols: u32,
     pub atlas_rows: u32,
@@ -309,14 +309,11 @@ pub struct VirtualTextureData {
 
 /// See [`VirtualTextureData::tile_info`].
 struct TileInfo {
-    /// Lowest and highest value, including the apron.
-    range: (f32, f32),
+    /// Of its voxels, including the apron.
+    range: ValueRange,
     /// The voxels that go in the aprons of the tiles before this one.
     low_faces: Option<LowFaces>,
 }
-
-/// The range of tiles nobody asked for the range of: they're never skipped.
-const ANY_VALUE: (f32, f32) = (f32::MIN, f32::MAX);
 
 /// Browsers only free textures when they collect garbage, which doesn't take the size of the
 /// atlas into account: without this, a few of them fill the GPU's memory. Elsewhere, wgpu
@@ -392,7 +389,10 @@ impl VirtualTextureData {
         // shaders may write to them.
         let can_store = matches!(
             format,
-            wgpu::TextureFormat::R32Float | wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba16Float
+            wgpu::TextureFormat::R32Float
+                | wgpu::TextureFormat::R32Uint
+                | wgpu::TextureFormat::Rgba8Unorm
+                | wgpu::TextureFormat::Rgba16Float
         )
             || device.features().contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES);
         if for_volume && cfg!(target_vendor = "apple") && can_store {
@@ -730,13 +730,13 @@ impl VirtualTextureData {
         }
         let low_faces = (self.apron > 0).then(|| LowFaces::new(data));
         // With an apron, the range is set once that's filled in.
-        let range = if self.apron > 0 { ANY_VALUE } else { value_range(&data.data, data.format) };
+        let range = if self.apron > 0 { ValueRange::ANY } else { ValueRange::of(&data.data, data.format) };
         self.tile_info.insert(key, TileInfo { range, low_faces });
     }
 
     fn write_page_table_entry(&mut self, queue: &Queue, key: TileKey) {
         let Some(&(atlas_id, slot)) = self.slot_map.get(&key) else { return };
-        let range = self.tile_info.get(&key).map_or(ANY_VALUE, |info| info.range);
+        let range = self.tile_info.get(&key).map_or(ValueRange::ANY, |info| info.range);
         let TileKey { lod_level, t, z, y, x } = key;
         self.page_table.update(queue, lod_level, z, y, x, atlas_id, t, self.slot_position(slot), range);
         self.last_written_slot.insert(key.spatial(), (atlas_id, slot));
@@ -764,8 +764,8 @@ impl VirtualTextureData {
             );
             let Some(info) = self.tile_info.get_mut(&before) else { continue };
             let bytes = LowFaces::block(data, shape);
-            let range = value_range(&bytes, data.format);
-            info.range = (info.range.0.min(range.0), info.range.1.max(range.1));
+            let range = ValueRange::of(&bytes, data.format);
+            info.range = info.range.joined(range);
             let mut origin = self.slot_origin(slot);
             let tile_size = self.levels[key.lod_level].tile_size;
             origin.z += dz * tile_size.0;
@@ -860,7 +860,7 @@ impl VirtualTextureData {
             };
             let bytes = padded_tile(data, self.slot_size, next);
             if let Some(info) = self.tile_info.get_mut(&key) {
-                info.range = value_range(&bytes, data.format);
+                info.range = ValueRange::of(&bytes, data.format);
             }
             self.write_block(queue, atlas_id, origin, &bytes, (tile_d + 1, tile_h + 1, tile_w + 1));
             return;
