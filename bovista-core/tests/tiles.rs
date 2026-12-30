@@ -522,6 +522,17 @@ fn volumes_show_every_voxel_of_levels_that_are_coarser_along_some_axes() {
 }
 
 #[test]
+fn images_can_be_tiny() {
+    let Some(r) = renderer() else { return };
+    // An atlas could have more tiles of this size than fit in 32 bits.
+    for size in [1, 2, 4] {
+        let mut image = image(&r, pyramid(size, 1, size), 1, 0.5);
+        image.prepare(r.device(), r.queue(), &view_of(size, 64));
+        assert_eq!(keys(&image.wanted_handle()).len(), 1, "{size}");
+    }
+}
+
+#[test]
 fn unusable_levels_are_refused() {
     let Some(r) = renderer() else { return };
     let check = |change: fn(&mut LodLevelConfig)| {
