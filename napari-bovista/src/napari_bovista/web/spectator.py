@@ -18,7 +18,9 @@ if TYPE_CHECKING:
 
     from napari_bovista.events import MouseEvent
 
-MAX_PIXELS = 8192  # of a page's width and height, as those come from strangers
+# These come from strangers.
+MAX_SIDE = 8192  # pixels of a page's width and height
+MAX_VIDEO_PIXELS = 3840 * 2160  # in all, if they're drawn here
 
 
 class _OwnCanvas:
@@ -125,12 +127,14 @@ class SpectatorCanvas(BovistaCanvas):
         """The cursor is for the viewer's tools."""
 
 
-def _room(message: dict[str, Any]) -> dict[str, Any]:
+def _room(message: dict[str, Any], render: str) -> dict[str, Any]:
     """A page's size, within reason."""
     if not math.isfinite(message['ratio']):
         raise ValueError('Not a number')
-    width, height = (min(max(int(message[name]), 1), MAX_PIXELS) for name in ('width', 'height'))
-    ratio = min(max(float(message['ratio']), 0.1), MAX_PIXELS / max(width, height))
+    width, height = (min(max(int(message[name]), 1), MAX_SIDE) for name in ('width', 'height'))
+    ratio = min(max(float(message['ratio']), 0.1), MAX_SIDE / max(width, height))
+    if render == 'server':
+        ratio = min(ratio, math.sqrt(MAX_VIDEO_PIXELS / (width * height)))
     return {'width': width, 'height': height, 'ratio': ratio}
 
 
@@ -140,7 +144,8 @@ class SpectatorSession(PageSession):
     def __init__(
         self, viewer: ViewerModel, send: Callable[[Any], None], size: dict[str, Any], render: str = 'browser'
     ) -> None:
-        size = _room(size)
+        self._render = render
+        size = _room(size, render)
         shape = size['height'], size['width']
         self.view = View(viewer, shape)
         super().__init__(self.view, send)
@@ -150,6 +155,10 @@ class SpectatorSession(PageSession):
     def close(self) -> None:
         super().close()
         self.view.close()
+
+    def set_share(self, share: float) -> None:
+        """How much of the viewer's time may go to drawing for this page."""
+        self.canvas.native.max_share = share
 
     def _report(self, message: str) -> None:
         self._send({'type': 'notice', 'severity': 'error', 'message': message})
@@ -164,7 +173,7 @@ class SpectatorSession(PageSession):
         super().receive(message)
 
     def _receive_resize(self, message: dict) -> None:
-        size = _room(message)
+        size = _room(message, self._render)
         self.canvas.native.set_pixel_ratio(size['ratio'])
         self.view.resize((size['height'], size['width']))
         self.canvas.size = size['height'], size['width']

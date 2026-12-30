@@ -68,13 +68,31 @@ export function useInput(ref: RefObject<HTMLCanvasElement | null>) {
       });
     };
 
+    // A mouse button has the bit of the same index in `buttons`.
+    const BITS = [1, 4, 2, 8, 16];
+    let held = 0; // the buttons that napari has as pressed, as in `buttons`
+    /** Release what isn't held any more, as browsers don't always say so when it happens. */
+    const releaseOthers = (event: MouseEvent, buttons = event.buttons) => {
+      BITS.forEach((bit, button) => {
+        if (!(held & bit) || buttons & bit) return;
+        held &= ~bit;
+        sendMouse(event, 'release', { button, buttons: held });
+      });
+    };
+
     // One finger is the mouse, two move and zoom the camera. As the second comes a
     // little later, the first only presses once it moves or lifts.
     const fingers = new Map<number, PointerEvent>();
     let press: PointerEvent | undefined; // what napari hasn't heard of yet
+    let tap: PointerEvent | undefined; // the last one, which another makes a double click
     let isPinching = false; // until all fingers are gone
+    let isTouch = false; // browsers make mouse events of those too
     const sendPress = () => {
-      if (press) sendMouse(press, 'press');
+      if (!press) return;
+      const isSecond = tap && press.timeStamp - tap.timeStamp < 400
+        && Math.hypot(press.clientX - tap.clientX, press.clientY - tap.clientY) < 30;
+      sendMouse(press, isSecond ? 'double_click' : 'press');
+      tap = isSecond ? undefined : press;
       press = undefined;
     };
     const measure = () => {
@@ -88,10 +106,8 @@ export function useInput(ref: RefObject<HTMLCanvasElement | null>) {
     canvas.addEventListener('pointerdown', (event) => {
       canvas.focus();
       canvas.setPointerCapture(event.pointerId);
-      if (event.pointerType !== 'touch') {
-        sendMouse(event, 'press');
-        return;
-      }
+      isTouch = event.pointerType === 'touch';
+      if (!isTouch) return; // mousedown comes next
       fingers.set(event.pointerId, event);
       if (fingers.size === 1) {
         press = event;
@@ -102,6 +118,7 @@ export function useInput(ref: RefObject<HTMLCanvasElement | null>) {
       }
     }, options);
     canvas.addEventListener('pointermove', (event) => {
+      if (event.pointerType !== 'touch') releaseOthers(event);
       if (!isPinching) {
         if (getStore().isViewOnly && !event.buttons) return; // there it only drags
         if (press && Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) < 5) return;
@@ -120,7 +137,23 @@ export function useInput(ref: RefObject<HTMLCanvasElement | null>) {
         fingers.set(event.pointerId, event);
       }
     }, options);
+    // Unlike the pointer's, these come for each button, and know what a double click is.
+    canvas.addEventListener('mousedown', (event) => {
+      if (isTouch) return;
+      const bit = BITS[event.button];
+      releaseOthers(event, event.buttons & ~bit); // this one too, if its release got lost
+      held |= bit;
+      // like Qt, the second press is the double click
+      sendMouse(event, event.detail && event.detail % 2 === 0 ? 'double_click' : 'press', { buttons: held });
+    }, options);
+    canvas.addEventListener('mouseup', (event) => {
+      if (!isTouch) releaseOthers(event, event.buttons & ~BITS[event.button]);
+    }, options);
     const lift = (event: PointerEvent) => {
+      if (event.pointerType !== 'touch') {
+        if (event.type === 'pointercancel') releaseOthers(event, 0);
+        return;
+      }
       fingers.delete(event.pointerId);
       if (!isPinching) {
         sendPress();
@@ -132,7 +165,6 @@ export function useInput(ref: RefObject<HTMLCanvasElement | null>) {
     canvas.addEventListener('pointerup', lift, options);
     canvas.addEventListener('pointercancel', lift, options);
     canvas.addEventListener('pointerleave', () => !getStore().isViewOnly && send({ type: 'leave' }), options);
-    canvas.addEventListener('dblclick', (event) => sendMouse(event, 'double_click'), options);
     canvas.addEventListener('contextmenu', (event) => event.preventDefault(), options);
     canvas.addEventListener('wheel', (event) => {
       event.preventDefault();

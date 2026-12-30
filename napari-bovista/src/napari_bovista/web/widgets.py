@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import math
+import time
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -30,6 +32,8 @@ class PageWidget(CanvasWidget):
     can_draw_to_screen = False
     max_unanswered = 1
     """How many messages can be on their way before the page has answered."""
+    max_share = 1.0
+    """How much of the thread's time drawing may take. After each frame, it rests for the others."""
 
     def __init__(
         self, *args: Any, send: Callable[[bytes | None], None], ratio: float, report: Callable[[str], None]
@@ -39,6 +43,7 @@ class PageWidget(CanvasWidget):
         self._report = report
         self._needs_frame = False
         self._unanswered = 0
+        self._rests_until = 0.0
         self._error = ''
         super().__init__(*args)
         self._timer = QtCore.QTimer(self)
@@ -63,11 +68,12 @@ class PageWidget(CanvasWidget):
 
     def _continue(self) -> None:
         if self._unanswered < self.max_unanswered:
-            self._timer.start(0)
+            self._timer.start(max(0, math.ceil(1000 * (self._rests_until - time.perf_counter()))))
 
     def _send_next(self) -> None:
         if self._unanswered >= self.max_unanswered:
             return
+        start = time.perf_counter()
         try:
             message = self._next_message()
         except Exception as e:  # PyQt would end the process
@@ -76,6 +82,10 @@ class PageWidget(CanvasWidget):
                 self._error = str(e)
                 self._report(f"Couldn't draw the picture: {e}")
             message = None  # the controls still work, and can have the browser draw instead
+        end = time.perf_counter()
+        self._rests_until = end + (end - start) * (1 / self.max_share - 1)
+        if self._timer.isActive():  # there's more already, which has to wait for that too
+            self._continue()
         if message is not None:
             self._unanswered += 1
         self._send(message)

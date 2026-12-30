@@ -18,6 +18,8 @@ it happens. Kept in step with the same module in napari-pygfx.
 
 from __future__ import annotations
 
+import math
+import sys
 from collections.abc import Callable
 from timeit import default_timer
 from typing import Any
@@ -249,7 +251,8 @@ class QtEventTranslator:
     Mirrors vispy's ``BaseCanvasBackend`` state machine:
 
     * a press starts a drag (``press_event``) unless one is already active;
-    * moves are throttled to 100 Hz and carry the drag's button;
+    * moves are throttled to 100 Hz and carry the drag's button. Unlike with vispy, the last
+      one always arrives: soon after, or before whatever comes next;
     * a release of the drag's button ends the drag;
     * when no button is held, moves break the ``last_event`` chain so
       memory doesn't grow while hovering.
@@ -270,9 +273,18 @@ class QtEventTranslator:
         self.press_event: MouseEvent | None = None
         self.last_event: MouseEvent | None = None
         self._last_move_time = 0.0
+        self._skipped_move: dict[str, Any] | None = None
+        self._move_timer = QtCore.QTimer()
+        self._move_timer.setSingleShot(True)
+        self._move_timer.timeout.connect(self._on_move_timer)
+
+    def close(self) -> None:
+        self._move_timer.stop()
+        self._skipped_move = None
 
     # -- mouse ---------------------------------------------------------
     def _common(self, ev: Any) -> dict[str, Any]:
+        self._catch_up()
         return {
             'native': ev,
             'pos': _event_pos(ev),
@@ -291,12 +303,32 @@ class QtEventTranslator:
         self.last_event = event
         return event
 
-    def mouse_move(self, ev: Any, *, force: bool = False) -> MouseEvent | None:
-        now = default_timer()
-        if not force and now - self._last_move_time < self.MOVE_THROTTLE_S:
+    def mouse_move(self, ev: Any) -> MouseEvent | None:
+        wait = self.MOVE_THROTTLE_S - (default_timer() - self._last_move_time)
+        if wait > 0:
+            self._skipped_move = None  # this one is newer
+            # Qt's own event doesn't last
+            self._skipped_move = self._common(ev) | {'native': None}
+            if not self._move_timer.isActive():
+                self._move_timer.start(math.ceil(1000 * wait))
             return None
-        self._last_move_time = now
-        kw = self._common(ev)
+        self._skipped_move = None
+        return self._move(self._common(ev))
+
+    def _catch_up(self) -> None:
+        """Deliver the last move, if that was too soon after the one before."""
+        if self._skipped_move is not None:
+            kw, self._skipped_move = self._skipped_move, None
+            self._move(kw)
+
+    def _on_move_timer(self) -> None:
+        try:
+            self._catch_up()
+        except Exception:  # noqa: BLE001 - whatever a tool raises; PyQt could end the process
+            sys.excepthook(*sys.exc_info())
+
+    def _move(self, kw: dict[str, Any]) -> MouseEvent:
+        self._last_move_time = default_timer()
         if self.press_event is None:
             if self.last_event is not None:
                 self.last_event._forget_last_event()
@@ -336,6 +368,7 @@ class QtEventTranslator:
         ``canvas._scene_canvas._backend._keyEvent(canvas._scene_canvas.events.key_press, qevent)``;
         exposing it here means neither needs patching.
         """
+        self._catch_up()
         event = emitter(
             native=ev,
             key=qt_key(ev),

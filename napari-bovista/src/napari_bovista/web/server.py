@@ -9,6 +9,7 @@ import logging
 import secrets
 import tempfile
 import threading
+import time
 import urllib.parse
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -30,6 +31,11 @@ if TYPE_CHECKING:
 STATIC = Path(__file__).parent / 'static'
 RENDERS = ('browser', 'server')
 MAX_SPECTATORS = 20
+SPECTATORS_SHARE = 0.5
+"""How much of the viewer's time may go to drawing for all of them together."""
+# What one can send, far more than a mouse does. Pages that send more are cut off.
+MAX_MESSAGES_PER_SECOND = 500
+MAX_MESSAGE_BYTES = 2**20
 _PING_SECONDS = 20
 
 logger = logging.getLogger(__name__)
@@ -66,6 +72,9 @@ class _Socket(_Access, tornado.websocket.WebSocketHandler):
 
     is_over = False
     """Whether what it still sends doesn't count."""
+    _second = 0
+    _message_count = 0
+    """How many it has sent in that second."""
 
     async def get(self, *args: Any, **kwargs: Any) -> None:
         if not self._is_allowed():
@@ -88,12 +97,23 @@ class _Socket(_Access, tornado.websocket.WebSocketHandler):
     def on_message(self, message: str | bytes) -> None:
         if self.is_over:
             return
+        if self.is_view and self._is_too_much(message):
+            logger.warning('Cut off a spectator that sent too much')
+            self.end()
+            self.on_close()  # it may never answer that
+            return
         message = json.loads(message)
         if message['type'] == 'console_interrupt' and not self.is_view:  # the viewer's thread is busy with what to interrupt
             if self._server.console is not None:
                 self._server.console.interrupt()
             return
         self._server._received.emit(self, message)
+
+    def _is_too_much(self, message: str | bytes) -> bool:
+        second = int(time.monotonic())
+        self._message_count = self._message_count + 1 if second == self._second else 1
+        self._second = second
+        return self._message_count > MAX_MESSAGES_PER_SECOND or len(message) > MAX_MESSAGE_BYTES
 
     def on_close(self) -> None:
         self._server._received.emit(self, {'type': 'closed'})
@@ -333,6 +353,8 @@ class WebServer(QtCore.QObject):
         self._count_spectators()
 
     def _count_spectators(self) -> None:
+        for spectator in self.spectators.values():
+            spectator.set_share(SPECTATORS_SHARE / len(self.spectators))
         if self.session is not None:
             self.session.set_spectators(len(self.spectators))
 
