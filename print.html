@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-4e9d7306.js";
+            window.path_to_searchindex_js = "searchindex-85907c0f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -481,7 +481,7 @@ viewer = napari.Viewer()
 <tr><td>Text on points and shapes, track IDs</td><td>yes</td></tr>
 <tr><td>Overlays (scale bar, axes, color bar, bounding box, drawing tools, …)</td><td>yes</td></tr>
 <tr><td>Grid mode</td><td>yes</td></tr>
-<tr><td>Clipping planes</td><td>yes, up to 8 per layer</td></tr>
+<tr><td>Clipping planes</td><td>yes, up to 32 per layer; chunks behind them aren’t loaded</td></tr>
 <tr><td>Interpolation</td><td>nearest and linear; napari’s other filters are drawn as linear</td></tr>
 </tbody>
 </table>
@@ -572,7 +572,7 @@ as textures.</p>
 <tr><th>Trait</th><th>Methods for</th><th>Visuals</th></tr>
 </thead>
 <tbody>
-<tr><td><code>Styled</code></td><td>Transform, opacity, blend mode, clip planes</td><td>All but <code>Points</code>, <code>Lines</code> and <code>Custom</code></td></tr>
+<tr><td><code>Styled</code></td><td>Transform, opacity, blend mode, clip region</td><td>All but <code>Points</code>, <code>Lines</code> and <code>Custom</code></td></tr>
 <tr><td><code>Tiled</code></td><td>Loading tiles, contrast, colormap, level of detail, timepoints</td><td><code>Image</code>, <code>Labels</code>, <code>Volume</code>, <code>LabelVolume</code></td></tr>
 <tr><td><code>Sliced</code></td><td>The slice plane</td><td><code>Image</code>, <code>Labels</code></td></tr>
 <tr><td><code>LabelColors</code></td><td>The colors of IDs</td><td><code>Labels</code>, <code>LabelVolume</code></td></tr>
@@ -597,6 +597,38 @@ as textures.</p>
 </table>
 </div>
 <p>Visuals are drawn in the order they were added, with one exception. Translucent and average volumes fill space, so other visuals can be inside them. With <code>Normal</code> or <code>Additive</code> blending, they are moved to after the visuals that write depth, and only the part of the volume in front of those covers them. The same goes for a MIP with <code>Normal</code> blending and <code>colormap_alpha</code>, which makes it as opaque as its colormap says. Visuals that don’t write depth, such as those with a <code>...NoDepth</code> blend mode, keep their place, and nothing is moved past them. A visual says which kind it is with <code>Visual::depth_use</code>.</p>
+<h2 id="cutting"><a class="header" href="#cutting">Cutting</a></h2>
+<p><code>Styled::set_clip_region</code> shows only the part of a visual that’s inside a <code>ClipRegion</code>. That’s any convex shape, which can be open to infinity:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th>Inside</th></tr>
+</thead>
+<tbody>
+<tr><td><code>planes</code></td><td>What’s in front of up to 32 planes</td></tr>
+<tr><td><code>slab</code></td><td>What’s between two parallel planes</td></tr>
+<tr><td><code>cuboid</code></td><td>A box along the axes</td></tr>
+<tr><td><code>sphere</code></td><td>A sphere, made of triangles</td></tr>
+<tr><td><code>mesh</code></td><td>Any other closed convex mesh</td></tr>
+<tr><td><code>a.intersect(&amp;b)</code></td><td>What’s in both</td></tr>
+</tbody>
+</table>
+</div>
+<p>The region is in one of two spaces:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th></th><th><code>ClipSpace::World</code></th><th><code>ClipSpace::Data</code></th></tr>
+</thead>
+<tbody>
+<tr><td>If the visual’s transform changes</td><td>The region stays, and the visual moves through it</td><td>It moves along with the visual</td></tr>
+<tr><td>Geometry in screen space</td><td>Not cut, as it isn’t in the world</td><td>Cut too</td></tr>
+</tbody>
+</table>
+</div>
+<p>A visual has one region. To combine one in its data with one in the world, take the first to world space with <code>transformed</code>, and again whenever the visual moves.</p>
+<p>Tiles outside of the region aren’t loaded. Markers and sprites aren’t cut, but shown or hidden as a whole, by their position.</p>
+<p>Shaders test up to 32 planes one by one. The surface of a region with more faces is drawn to a texture first, with where each pixel’s ray enters and leaves it, so how many there are makes next to no difference to the speed. That takes 8 bytes per pixel for each visual that has such a region. The texture is only drawn again if the camera, region or viewport changes, or the transform of a visual with a region in its data. Regions with more than 32 faces have to be closed.</p>
 <h2 id="built-in-visual-types"><a class="header" href="#built-in-visual-types">Built-in Visual Types</a></h2>
 <div class="table-wrapper">
 <table>
@@ -849,8 +881,21 @@ image.set_blend_mode(bv.BlendMode.Additive)       # see Visual System for all of
 image.set_transform(matrix)                       # 4x4 row-major, data (x, y, z) -&gt; world
 image.set_display_colors(True)                    # colormap holds display (sRGB) values, not linear light
 image.set_interpolation(True)                     # blend neighboring voxels (labels never do)
-image.set_clip_planes([[position, normal]])       # up to 8, (x, y, z) before the transform; shows the normal's side
+image.set_clip_region(region)                     # only show what's in a bv.ClipRegion; None for everything
 </code></pre>
+<p>A <code>bv.ClipRegion</code> is a convex shape, which can be open to infinity. Tiles outside of it aren’t loaded, and any number of visuals can share one:</p>
+<pre><code class="language-python">region = bv.ClipRegion.planes([[position, normal]])               # the normal's side of each plane, up to 32
+region = bv.ClipRegion.slab(position, normal, thickness=5)        # a thick slice
+region = bv.ClipRegion.box((0, 0, 0), (100, 50, 20))              # two opposite corners
+region = bv.ClipRegion.sphere(center, radius=20)
+region = region &amp; bv.ClipRegion.planes([[center, normal]])        # what's in both: half a sphere
+region.contains((16, 16, 16))                                     # whether a point is inside
+</code></pre>
+<p>It’s in world space, so it stays where it is if the visual has a transform. To have it move along with the visual, say that it’s in the space of its data, before the transform. A visual has one region, so to combine both kinds, take the one in the data to world space first:</p>
+<pre><code class="language-python">image.set_clip_region(region, space='data')
+image.set_clip_region(region.transformed(matrix) &amp; bv.ClipRegion.sphere(center, radius=20))
+</code></pre>
+<p><code>bv.ClipRegion.mesh(vertices, faces)</code> makes one of any other convex mesh, from a float32 array of shape (n, 3) and a uint32 one of (m, 3). It has to be closed, with triangles that share their vertices, or it’s a <code>ValueError</code>. For the convex hull of some points, SciPy has the faces: <code>ConvexHull(points).simplices.astype('u4')</code>.</p>
 <p>Diagnostics:</p>
 <pre><code class="language-python">image.set_debug_mode(True)                        # LOD tint visualization
 loaded, visible = image.get_stats()               # tile counts
@@ -898,7 +943,7 @@ volume.set_rendering(bv.Iso(threshold=0.3, color=bv.SurfaceColor.Solid(1.0, 0.5,
 <p>A solid color is taken like those of a colormap: as linear light, unless <code>set_display_colors</code> is on.</p>
 <p><code>debug</code> shows how a translucent volume is drawn: <code>bv.VolumeDebug.LodTint</code>, <code>.Atlas</code> (the raw atlas) or <code>.Steps</code> (a heatmap of steps per ray).</p>
 <p>For the surfaces of labels, there’s <code>bv.LabelVolume</code>. It has no renderings, but the methods for IDs and colors that <code>Labels</code> has.</p>
-<p>Opacity, blending, transforms, clip planes, interpolation, statistics and tile loading are the same as for <code>Image</code>.</p>
+<p>Opacity, blending, transforms, clip regions, interpolation, statistics and tile loading are the same as for <code>Image</code>.</p>
 <h2 id="points-lines"><a class="header" href="#points-lines"><code>Points</code>, <code>Lines</code></a></h2>
 <p>A point cloud, and wireframes. Both are one pixel wide and opaque, and can’t be changed once they’re made. For more than that, there are <code>Markers</code> and <code>Segments</code>.</p>
 <pre><code class="language-python">points = bv.Points.from_numpy(viewer, positions, colors)
@@ -945,8 +990,8 @@ sprites.set_data(
 )
 </code></pre>
 <p>The symbols are <code>disc</code>, <code>arrow</code>, <code>ring</code>, <code>clobber</code>, <code>square</code>, <code>diamond</code>, <code>vbar</code>, <code>hbar</code>, <code>cross</code>, <code>tailed_arrow</code>, <code>x</code>, <code>triangle_up</code>, <code>triangle_down</code> and <code>star</code>.</p>
-<p>Transforms move markers, but don’t change their size. Clip planes cut segments and meshes, but show or hide markers and sprites as a whole, by their position.</p>
-<p>Consecutive segments that share a point are joined without overlapping, so translucent paths have an even opacity. All of these have <code>set_transform</code>, <code>set_opacity</code>, <code>set_blend_mode</code>, <code>set_clip_planes</code>, and <code>set_screen_space(True)</code>, which takes positions as pixels from the top left corner of the viewport instead of world coordinates.</p>
+<p>Transforms move markers, but don’t change their size. Clip regions cut segments and meshes, but show or hide markers and sprites as a whole, by their position.</p>
+<p>Consecutive segments that share a point are joined without overlapping, so translucent paths have an even opacity. All of these have <code>set_transform</code>, <code>set_opacity</code>, <code>set_blend_mode</code>, <code>set_clip_region</code>, and <code>set_screen_space(True)</code>, which takes positions as pixels from the top left corner of the viewport instead of world coordinates. Clip regions have no effect in screen space.</p>
 <h2 id="custom"><a class="header" href="#custom"><code>Custom</code></a></h2>
 <p><code>Custom</code> runs a user-defined WGSL shader. It must expose <code>vs_main</code> / <code>fs_main</code> entry points and declare the camera uniforms at <code>@group(0) @binding(0)</code>.</p>
 <pre><code class="language-python">shader = """
@@ -1073,7 +1118,7 @@ const viewer = await Viewer.new('canvas');  // the id of a &lt;canvas&gt;
 <li><strong>Only for the canvas:</strong> there’s no <code>prepare()</code>, <code>render_to_array()</code> or drawing offscreen.</li>
 <li><strong><code>Custom.new()</code></strong> is async too, as browsers only say later whether a shader is right.</li>
 <li><strong>One thread:</strong> use visuals from the thread that made them.</li>
-<li><strong>Memory:</strong> call <code>free()</code> on what you don’t need anymore, as WebAssembly memory isn’t always garbage collected.</li>
+<li><strong>Memory:</strong> call <code>free()</code> on what you don’t need anymore, as WebAssembly memory isn’t always garbage collected. A tiled visual that isn’t in a viewer anymore then also gives back its GPU memory, which can be gigabytes.</li>
 </ul>
 <h2 id="viewer-1"><a class="header" href="#viewer-1"><code>Viewer</code></a></h2>
 <pre><code class="language-javascript">// Camera
@@ -1105,6 +1150,7 @@ viewer.clearVisuals();
 viewer.setBackgroundColor(r, g, b);  // 0–1
 viewer.renderFrame();                // from requestAnimationFrame
 viewer.resize(width, height);        // when the canvas changes size
+viewer.takeError();                  // the GPU's first error since the last call, like 'Out of Memory', or undefined
 </code></pre>
 <h2 id="levelmetadata-1"><a class="header" href="#levelmetadata-1"><code>LevelMetadata</code></a></h2>
 <pre><code class="language-javascript">const level = new LevelMetadata(
@@ -1143,13 +1189,23 @@ image.setInterpolation(true);         // blend neighboring voxels; labels never 
 image.setOpacity(opacity);
 image.setBlendMode(BlendMode.Additive);
 image.setTransform(matrix);           // Float32Array of 16, row-major
-image.setClipPlanes(planes);          // Float32Array, 6 per plane: a position and a normal
+image.setClipRegion(region);          // only show what's in a ClipRegion; clearClipRegion() for everything
 image.setLodBias(bias);               // higher for finer levels
 image.setDesiredTimepoint(t);
 image.setPrefetch(lookahead, tCount); // also load the next timepoints, of so many in all
 image.setMaxTilesPerFrame(n);         // uploads; 16 if not set
 image.getStats();                     // [loaded, visible] tiles
 image.pendingCount();                 // tiles to upload; if not 0, draw another frame
+</code></pre>
+<p>A <code>ClipRegion</code> is a convex shape, which can be open to infinity. Visuals can share one. It’s in world space, unless it’s set with <code>setClipRegion(region, 'data')</code>, which has it move along with the visual. See <a href="#cutting">Visual System</a>.</p>
+<pre><code class="language-javascript">ClipRegion.planes(planes);                             // Float32Array, 6 per plane: a position and a normal, whose side is inside; up to 32
+ClipRegion.slab(position, normal, thickness);          // a thick slice
+ClipRegion.box([0, 0, 0], [100, 50, 20]);              // two opposite corners
+ClipRegion.sphere(center, radius);
+ClipRegion.mesh(vertices, faces);                      // Float32Array and Uint32Array, 3 per vertex and triangle; closed and convex
+region.intersect(other);                               // what's in both
+region.transformed(matrix);                            // from the data to the world, for the transform of a visual
+region.contains([x, y, z]);
 </code></pre>
 <p>Volumes also have <code>setRelativeStepSize(step)</code>, where larger is faster and coarser, from 0.05. <code>Image</code> and <code>Labels</code> have <code>setDebugMode(true)</code>, which tints tiles by level.</p>
 <h3 id="what-a-volume-looks-like"><a class="header" href="#what-a-volume-looks-like">What a volume looks like</a></h3>
@@ -1206,7 +1262,7 @@ requestAnimationFrame(frame);
 </div>
 <p><a href="#atlas-formats">Atlas formats</a> has more about them. It’s an error if a tile’s length doesn’t match its shape.</p>
 <h2 id="geometry"><a class="header" href="#geometry">Geometry</a></h2>
-<p>Colors are 0–1. All but <code>Points</code> and <code>Lines</code> have an alpha, and <code>setTransform</code>, <code>setOpacity</code>, <code>setBlendMode</code>, <code>setClipPlanes</code> and <code>setScreenSpace(true)</code>, which takes positions as pixels from the top left. Their data can be replaced at any time with <code>setData</code>. The arrays are <code>Float32Array</code>, except as noted.</p>
+<p>Colors are 0–1. All but <code>Points</code> and <code>Lines</code> have an alpha, and <code>setTransform</code>, <code>setOpacity</code>, <code>setBlendMode</code>, <code>setClipRegion</code> and <code>setScreenSpace(true)</code>, which takes positions as pixels from the top left, where clip regions in world space have no effect. Their data can be replaced at any time with <code>setData</code>. The arrays are <code>Float32Array</code>, except as noted.</p>
 <pre><code class="language-javascript">const points = new Points(viewer, positions, colors);     // 3 numbers per point in both
 Points.testCube(viewer, size);
 

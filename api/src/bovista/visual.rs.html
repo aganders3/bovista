@@ -3,7 +3,7 @@
 <a href=#3 id=3 data-nosnippet>3</a>//! This module defines the [`Visual`] trait that all renderable objects must implement,
 <a href=#4 id=4 data-nosnippet>4</a>//! along with utilities for defining custom vertex layouts.
 <a href=#5 id=5 data-nosnippet>5</a>
-<a href=#6 id=6 data-nosnippet>6</a></span><span class="kw">use </span><span class="kw">crate</span>::visuals::gpu_structs::ClipPlanes;
+<a href=#6 id=6 data-nosnippet>6</a></span><span class="kw">use </span><span class="kw">crate</span>::visuals::clip_region::{ClipRegion, ClipSpace};
 <a href=#7 id=7 data-nosnippet>7</a><span class="kw">use </span>glam::Mat4;
 <a href=#8 id=8 data-nosnippet>8</a><span class="kw">use </span>wgpu::RenderPass;
 <a href=#9 id=9 data-nosnippet>9</a>
@@ -373,7 +373,7 @@
 <a href=#373 id=373 data-nosnippet>373</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) transform: Transform,
 <a href=#374 id=374 data-nosnippet>374</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) blend_mode: BlendMode,
 <a href=#375 id=375 data-nosnippet>375</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) opacity: f32,
-<a href=#376 id=376 data-nosnippet>376</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) clip_planes: ClipPlanes,
+<a href=#376 id=376 data-nosnippet>376</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) clip_region: <span class="prelude-ty">Option</span>&lt;(ClipRegion, ClipSpace)&gt;,
 <a href=#377 id=377 data-nosnippet>377</a>}
 <a href=#378 id=378 data-nosnippet>378</a>
 <a href=#379 id=379 data-nosnippet>379</a><span class="kw">impl </span>Default <span class="kw">for </span>Style {
@@ -382,7 +382,7 @@
 <a href=#382 id=382 data-nosnippet>382</a>            transform: Transform::identity(),
 <a href=#383 id=383 data-nosnippet>383</a>            blend_mode: BlendMode::Normal,
 <a href=#384 id=384 data-nosnippet>384</a>            opacity: <span class="number">1.0</span>,
-<a href=#385 id=385 data-nosnippet>385</a>            clip_planes: ClipPlanes::default(),
+<a href=#385 id=385 data-nosnippet>385</a>            clip_region: <span class="prelude-val">None</span>,
 <a href=#386 id=386 data-nosnippet>386</a>        }
 <a href=#387 id=387 data-nosnippet>387</a>    }
 <a href=#388 id=388 data-nosnippet>388</a>}
@@ -418,11 +418,17 @@
 <a href=#418 id=418 data-nosnippet>418</a>        <span class="self">self</span>.style().opacity
 <a href=#419 id=419 data-nosnippet>419</a>    }
 <a href=#420 id=420 data-nosnippet>420</a>
-<a href=#421 id=421 data-nosnippet>421</a>    <span class="doccomment">/// Hide what's behind any of these planes, which are in the space of the visual's
-<a href=#422 id=422 data-nosnippet>422</a>    /// data, before the transform. Images, volumes, lines and surfaces are cut; markers
-<a href=#423 id=423 data-nosnippet>423</a>    /// and sprites are shown if their position is.
-<a href=#424 id=424 data-nosnippet>424</a>    </span><span class="kw">fn </span>set_clip_planes(<span class="kw-2">&amp;mut </span><span class="self">self</span>, planes: ClipPlanes) {
-<a href=#425 id=425 data-nosnippet>425</a>        <span class="self">self</span>.style_mut().clip_planes = planes;
-<a href=#426 id=426 data-nosnippet>426</a>    }
-<a href=#427 id=427 data-nosnippet>427</a>}
+<a href=#421 id=421 data-nosnippet>421</a>    <span class="doccomment">/// Only show what's inside a region, instead of the one before. Tiles outside of it aren't
+<a href=#422 id=422 data-nosnippet>422</a>    /// loaded. Images, volumes, lines and surfaces are cut; markers and sprites are shown if
+<a href=#423 id=423 data-nosnippet>423</a>    /// their position is inside. Regions in world space have no effect on geometry in screen
+<a href=#424 id=424 data-nosnippet>424</a>    /// space.
+<a href=#425 id=425 data-nosnippet>425</a>    </span><span class="kw">fn </span>set_clip_region(<span class="kw-2">&amp;mut </span><span class="self">self</span>, region: ClipRegion, space: ClipSpace) {
+<a href=#426 id=426 data-nosnippet>426</a>        <span class="self">self</span>.style_mut().clip_region = <span class="prelude-val">Some</span>((region, space));
+<a href=#427 id=427 data-nosnippet>427</a>    }
+<a href=#428 id=428 data-nosnippet>428</a>
+<a href=#429 id=429 data-nosnippet>429</a>    <span class="doccomment">/// Show everything again.
+<a href=#430 id=430 data-nosnippet>430</a>    </span><span class="kw">fn </span>clear_clip_region(<span class="kw-2">&amp;mut </span><span class="self">self</span>) {
+<a href=#431 id=431 data-nosnippet>431</a>        <span class="self">self</span>.style_mut().clip_region = <span class="prelude-val">None</span>;
+<a href=#432 id=432 data-nosnippet>432</a>    }
+<a href=#433 id=433 data-nosnippet>433</a>}
 </code></pre></div></section></main></body></html>

@@ -35,6 +35,154 @@ export const BlendMode = Object.freeze({
 });
 
 /**
+ * A convex shape for `setClipRegion`, which can be open to infinity. Any number of visuals
+ * can have the same one. All coordinates are [x, y, z].
+ */
+export class ClipRegion {
+    static __wrap(ptr) {
+        const obj = Object.create(ClipRegion.prototype);
+        obj.__wbg_ptr = ptr;
+        ClipRegionFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        ClipRegionFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_clipregion_free(ptr, 0);
+    }
+    /**
+     * A box along the axes, between two opposite corners.
+     * @param {Float32Array} min
+     * @param {Float32Array} max
+     * @returns {ClipRegion}
+     */
+    static box(min, max) {
+        const ptr0 = passArrayF32ToWasm0(min, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArrayF32ToWasm0(max, wasm.__wbindgen_malloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ret = wasm.clipregion_box(ptr0, len0, ptr1, len1);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ClipRegion.__wrap(ret[0]);
+    }
+    /**
+     * Whether a point is inside, in the coordinates of the region.
+     * @param {Float32Array} point
+     * @returns {boolean}
+     */
+    contains(point) {
+        const ptr0 = passArrayF32ToWasm0(point, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.clipregion_contains(this.__wbg_ptr, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] !== 0;
+    }
+    /**
+     * What's in both. It's an error if that has more than 32 planes and neither is closed.
+     * @param {ClipRegion} other
+     * @returns {ClipRegion}
+     */
+    intersect(other) {
+        _assertClass(other, ClipRegion);
+        const ret = wasm.clipregion_intersect(this.__wbg_ptr, other.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ClipRegion.__wrap(ret[0]);
+    }
+    /**
+     * The inside of a closed convex mesh: three values per vertex, and three indices of
+     * vertices per triangle, in any order. It's an error if the mesh has holes or dents.
+     * @param {Float32Array} vertices
+     * @param {Uint32Array} faces
+     * @returns {ClipRegion}
+     */
+    static mesh(vertices, faces) {
+        const ptr0 = passArrayF32ToWasm0(vertices, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArray32ToWasm0(faces, wasm.__wbindgen_malloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ret = wasm.clipregion_mesh(ptr0, len0, ptr1, len1);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ClipRegion.__wrap(ret[0]);
+    }
+    /**
+     * What's in front of all planes, up to 32. There are six values for each: a position and
+     * a normal. The side that the normal points to is inside.
+     * @param {Float32Array} planes
+     * @returns {ClipRegion}
+     */
+    static planes(planes) {
+        const ptr0 = passArrayF32ToWasm0(planes, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.clipregion_planes(ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ClipRegion.__wrap(ret[0]);
+    }
+    /**
+     * What's within half of `thickness` from a plane.
+     * @param {Float32Array} position
+     * @param {Float32Array} normal
+     * @param {number} thickness
+     * @returns {ClipRegion}
+     */
+    static slab(position, normal, thickness) {
+        const ptr0 = passArrayF32ToWasm0(position, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArrayF32ToWasm0(normal, wasm.__wbindgen_malloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ret = wasm.clipregion_slab(ptr0, len0, ptr1, len1, thickness);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ClipRegion.__wrap(ret[0]);
+    }
+    /**
+     * @param {Float32Array} center
+     * @param {number} radius
+     * @returns {ClipRegion}
+     */
+    static sphere(center, radius) {
+        const ptr0 = passArrayF32ToWasm0(center, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.clipregion_sphere(ptr0, len0, radius);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ClipRegion.__wrap(ret[0]);
+    }
+    /**
+     * Where a transform takes the region, as for `setTransform`: from the space of a visual's
+     * data to world space, given that of the visual.
+     * @param {Float32Array} matrix
+     * @returns {ClipRegion}
+     */
+    transformed(matrix) {
+        const ptr0 = passArrayF32ToWasm0(matrix, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.clipregion_transformed(this.__wbg_ptr, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ClipRegion.__wrap(ret[0]);
+    }
+}
+if (Symbol.dispose) ClipRegion.prototype[Symbol.dispose] = ClipRegion.prototype.free;
+
+/**
  * Vertices drawn by a shader of your own.
  */
 export class Custom {
@@ -137,6 +285,15 @@ export class Image {
         var ptr0 = isLikeNone(viewport) ? 0 : passArray32ToWasm0(viewport, wasm.__wbindgen_malloc);
         var len0 = WASM_VECTOR_LEN;
         const ret = wasm.jsimage_addTo(this.__wbg_ptr, viewer.__wbg_ptr, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Show everything again.
+     */
+    clearClipRegion() {
+        const ret = wasm.jsimage_clearClipRegion(this.__wbg_ptr);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -331,15 +488,19 @@ export class Image {
         }
     }
     /**
-     * Hide what's behind any of these planes (at most 8). `planes` holds
-     * six values for each: a position and a normal, as (x, y, z) before the
-     * transform. The side that the normal points to stays visible.
-     * @param {Float32Array} planes
+     * Only show what's inside of `region`. `space` is 'world', where the region
+     * stays if the visual has another transform and which it is if not given, or
+     * 'data', where it's before the transform and moves along. Tiles outside of it
+     * aren't loaded. Markers and sprites are shown if their position is inside.
+     * Regions in 'world' do nothing to what's in screen space.
+     * @param {ClipRegion} region
+     * @param {'world' | 'data'} space
      */
-    setClipPlanes(planes) {
-        const ptr0 = passArrayF32ToWasm0(planes, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsimage_setClipPlanes(this.__wbg_ptr, ptr0, len0);
+    setClipRegion(region, space) {
+        _assertClass(region, ClipRegion);
+        var ptr0 = isLikeNone(space) ? 0 : passStringToWasm0(space, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        var len0 = WASM_VECTOR_LEN;
+        const ret = wasm.jsimage_setClipRegion(this.__wbg_ptr, region.__wbg_ptr, ptr0, len0);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -580,6 +741,15 @@ export class LabelVolume {
         }
     }
     /**
+     * Show everything again.
+     */
+    clearClipRegion() {
+        const ret = wasm.jslabelvolume_clearClipRegion(this.__wbg_ptr);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * Returns [loaded, visible] tile counts.
      * @returns {Uint32Array}
      */
@@ -769,15 +939,19 @@ export class LabelVolume {
         }
     }
     /**
-     * Hide what's behind any of these planes (at most 8). `planes` holds
-     * six values for each: a position and a normal, as (x, y, z) before the
-     * transform. The side that the normal points to stays visible.
-     * @param {Float32Array} planes
+     * Only show what's inside of `region`. `space` is 'world', where the region
+     * stays if the visual has another transform and which it is if not given, or
+     * 'data', where it's before the transform and moves along. Tiles outside of it
+     * aren't loaded. Markers and sprites are shown if their position is inside.
+     * Regions in 'world' do nothing to what's in screen space.
+     * @param {ClipRegion} region
+     * @param {'world' | 'data'} space
      */
-    setClipPlanes(planes) {
-        const ptr0 = passArrayF32ToWasm0(planes, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jslabelvolume_setClipPlanes(this.__wbg_ptr, ptr0, len0);
+    setClipRegion(region, space) {
+        _assertClass(region, ClipRegion);
+        var ptr0 = isLikeNone(space) ? 0 : passStringToWasm0(space, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        var len0 = WASM_VECTOR_LEN;
+        const ret = wasm.jslabelvolume_setClipRegion(this.__wbg_ptr, region.__wbg_ptr, ptr0, len0);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -976,6 +1150,15 @@ export class Labels {
         }
     }
     /**
+     * Show everything again.
+     */
+    clearClipRegion() {
+        const ret = wasm.jslabels_clearClipRegion(this.__wbg_ptr);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * Returns [loaded, visible] tile counts.
      * @returns {Uint32Array}
      */
@@ -1165,15 +1348,19 @@ export class Labels {
         }
     }
     /**
-     * Hide what's behind any of these planes (at most 8). `planes` holds
-     * six values for each: a position and a normal, as (x, y, z) before the
-     * transform. The side that the normal points to stays visible.
-     * @param {Float32Array} planes
+     * Only show what's inside of `region`. `space` is 'world', where the region
+     * stays if the visual has another transform and which it is if not given, or
+     * 'data', where it's before the transform and moves along. Tiles outside of it
+     * aren't loaded. Markers and sprites are shown if their position is inside.
+     * Regions in 'world' do nothing to what's in screen space.
+     * @param {ClipRegion} region
+     * @param {'world' | 'data'} space
      */
-    setClipPlanes(planes) {
-        const ptr0 = passArrayF32ToWasm0(planes, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jslabels_setClipPlanes(this.__wbg_ptr, ptr0, len0);
+    setClipRegion(region, space) {
+        _assertClass(region, ClipRegion);
+        var ptr0 = isLikeNone(space) ? 0 : passStringToWasm0(space, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        var len0 = WASM_VECTOR_LEN;
+        const ret = wasm.jslabels_setClipRegion(this.__wbg_ptr, region.__wbg_ptr, ptr0, len0);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -1639,6 +1826,15 @@ export class Markers {
         }
     }
     /**
+     * Show everything again.
+     */
+    clearClipRegion() {
+        const ret = wasm.jsmarkers_clearClipRegion(this.__wbg_ptr);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * @param {Viewer} viewer
      */
     constructor(viewer) {
@@ -1681,15 +1877,19 @@ export class Markers {
         }
     }
     /**
-     * Hide what's behind any of these planes (at most 8). `planes` holds
-     * six values for each: a position and a normal, as (x, y, z) before the
-     * transform. The side that the normal points to stays visible.
-     * @param {Float32Array} planes
+     * Only show what's inside of `region`. `space` is 'world', where the region
+     * stays if the visual has another transform and which it is if not given, or
+     * 'data', where it's before the transform and moves along. Tiles outside of it
+     * aren't loaded. Markers and sprites are shown if their position is inside.
+     * Regions in 'world' do nothing to what's in screen space.
+     * @param {ClipRegion} region
+     * @param {'world' | 'data'} space
      */
-    setClipPlanes(planes) {
-        const ptr0 = passArrayF32ToWasm0(planes, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsmarkers_setClipPlanes(this.__wbg_ptr, ptr0, len0);
+    setClipRegion(region, space) {
+        _assertClass(region, ClipRegion);
+        var ptr0 = isLikeNone(space) ? 0 : passStringToWasm0(space, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        var len0 = WASM_VECTOR_LEN;
+        const ret = wasm.jsmarkers_setClipRegion(this.__wbg_ptr, region.__wbg_ptr, ptr0, len0);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -1821,6 +2021,15 @@ export class Mesh {
         }
     }
     /**
+     * Show everything again.
+     */
+    clearClipRegion() {
+        const ret = wasm.jsmesh_clearClipRegion(this.__wbg_ptr);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * @param {Viewer} viewer
      */
     constructor(viewer) {
@@ -1853,15 +2062,19 @@ export class Mesh {
         }
     }
     /**
-     * Hide what's behind any of these planes (at most 8). `planes` holds
-     * six values for each: a position and a normal, as (x, y, z) before the
-     * transform. The side that the normal points to stays visible.
-     * @param {Float32Array} planes
+     * Only show what's inside of `region`. `space` is 'world', where the region
+     * stays if the visual has another transform and which it is if not given, or
+     * 'data', where it's before the transform and moves along. Tiles outside of it
+     * aren't loaded. Markers and sprites are shown if their position is inside.
+     * Regions in 'world' do nothing to what's in screen space.
+     * @param {ClipRegion} region
+     * @param {'world' | 'data'} space
      */
-    setClipPlanes(planes) {
-        const ptr0 = passArrayF32ToWasm0(planes, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsmesh_setClipPlanes(this.__wbg_ptr, ptr0, len0);
+    setClipRegion(region, space) {
+        _assertClass(region, ClipRegion);
+        var ptr0 = isLikeNone(space) ? 0 : passStringToWasm0(space, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        var len0 = WASM_VECTOR_LEN;
+        const ret = wasm.jsmesh_setClipRegion(this.__wbg_ptr, region.__wbg_ptr, ptr0, len0);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -2084,6 +2297,15 @@ export class Segments {
         }
     }
     /**
+     * Show everything again.
+     */
+    clearClipRegion() {
+        const ret = wasm.jssegments_clearClipRegion(this.__wbg_ptr);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * @param {Viewer} viewer
      */
     constructor(viewer) {
@@ -2116,15 +2338,19 @@ export class Segments {
         }
     }
     /**
-     * Hide what's behind any of these planes (at most 8). `planes` holds
-     * six values for each: a position and a normal, as (x, y, z) before the
-     * transform. The side that the normal points to stays visible.
-     * @param {Float32Array} planes
+     * Only show what's inside of `region`. `space` is 'world', where the region
+     * stays if the visual has another transform and which it is if not given, or
+     * 'data', where it's before the transform and moves along. Tiles outside of it
+     * aren't loaded. Markers and sprites are shown if their position is inside.
+     * Regions in 'world' do nothing to what's in screen space.
+     * @param {ClipRegion} region
+     * @param {'world' | 'data'} space
      */
-    setClipPlanes(planes) {
-        const ptr0 = passArrayF32ToWasm0(planes, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jssegments_setClipPlanes(this.__wbg_ptr, ptr0, len0);
+    setClipRegion(region, space) {
+        _assertClass(region, ClipRegion);
+        var ptr0 = isLikeNone(space) ? 0 : passStringToWasm0(space, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        var len0 = WASM_VECTOR_LEN;
+        const ret = wasm.jssegments_setClipRegion(this.__wbg_ptr, region.__wbg_ptr, ptr0, len0);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -2228,6 +2454,15 @@ export class Sprites {
         }
     }
     /**
+     * Show everything again.
+     */
+    clearClipRegion() {
+        const ret = wasm.jssprites_clearClipRegion(this.__wbg_ptr);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * @param {Viewer} viewer
      */
     constructor(viewer) {
@@ -2260,15 +2495,19 @@ export class Sprites {
         }
     }
     /**
-     * Hide what's behind any of these planes (at most 8). `planes` holds
-     * six values for each: a position and a normal, as (x, y, z) before the
-     * transform. The side that the normal points to stays visible.
-     * @param {Float32Array} planes
+     * Only show what's inside of `region`. `space` is 'world', where the region
+     * stays if the visual has another transform and which it is if not given, or
+     * 'data', where it's before the transform and moves along. Tiles outside of it
+     * aren't loaded. Markers and sprites are shown if their position is inside.
+     * Regions in 'world' do nothing to what's in screen space.
+     * @param {ClipRegion} region
+     * @param {'world' | 'data'} space
      */
-    setClipPlanes(planes) {
-        const ptr0 = passArrayF32ToWasm0(planes, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jssprites_setClipPlanes(this.__wbg_ptr, ptr0, len0);
+    setClipRegion(region, space) {
+        _assertClass(region, ClipRegion);
+        var ptr0 = isLikeNone(space) ? 0 : passStringToWasm0(space, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        var len0 = WASM_VECTOR_LEN;
+        const ret = wasm.jssprites_setClipRegion(this.__wbg_ptr, region.__wbg_ptr, ptr0, len0);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -2584,6 +2823,20 @@ export class Viewer {
         wasm.jsviewer_setCameraUp(this.__wbg_ptr, x, y, z);
     }
     /**
+     * The first error of the GPU since the last call, if any, such as "Out of Memory" for
+     * a visual with too many tiles. What it's about isn't drawn.
+     * @returns {string | undefined}
+     */
+    takeError() {
+        const ret = wasm.jsviewer_takeError(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]).slice();
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
      * How many visuals there are, counting each viewport of one.
      * @returns {number}
      */
@@ -2627,6 +2880,15 @@ export class Volume {
         var ptr0 = isLikeNone(viewport) ? 0 : passArray32ToWasm0(viewport, wasm.__wbindgen_malloc);
         var len0 = WASM_VECTOR_LEN;
         const ret = wasm.jsvolume_addTo(this.__wbg_ptr, viewer.__wbg_ptr, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Show everything again.
+     */
+    clearClipRegion() {
+        const ret = wasm.jsvolume_clearClipRegion(this.__wbg_ptr);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -2821,15 +3083,19 @@ export class Volume {
         }
     }
     /**
-     * Hide what's behind any of these planes (at most 8). `planes` holds
-     * six values for each: a position and a normal, as (x, y, z) before the
-     * transform. The side that the normal points to stays visible.
-     * @param {Float32Array} planes
+     * Only show what's inside of `region`. `space` is 'world', where the region
+     * stays if the visual has another transform and which it is if not given, or
+     * 'data', where it's before the transform and moves along. Tiles outside of it
+     * aren't loaded. Markers and sprites are shown if their position is inside.
+     * Regions in 'world' do nothing to what's in screen space.
+     * @param {ClipRegion} region
+     * @param {'world' | 'data'} space
      */
-    setClipPlanes(planes) {
-        const ptr0 = passArrayF32ToWasm0(planes, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsvolume_setClipPlanes(this.__wbg_ptr, ptr0, len0);
+    setClipRegion(region, space) {
+        _assertClass(region, ClipRegion);
+        var ptr0 = isLikeNone(space) ? 0 : passStringToWasm0(space, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        var len0 = WASM_VECTOR_LEN;
+        const ret = wasm.jsvolume_setClipRegion(this.__wbg_ptr, region.__wbg_ptr, ptr0, len0);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -3103,6 +3369,9 @@ function __wbg_get_imports() {
             const ret = Custom.__wrap(arg0);
             return ret;
         },
+        __wbg_destroy_8a3f7d0f7c49852f: function(arg0) {
+            arg0.destroy();
+        },
         __wbg_document_3540635616a18455: function(arg0) {
             const ret = arg0.document;
             return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
@@ -3130,6 +3399,13 @@ function __wbg_get_imports() {
             } finally {
                 wasm.__wbindgen_free(deferred0_0, deferred0_1, 1);
             }
+        },
+        __wbg_error_beb038df66a14956: function(arg0) {
+            const ret = arg0.error;
+            return ret;
+        },
+        __wbg_error_f085d7e62279b703: function(arg0) {
+            console.error(arg0);
         },
         __wbg_features_139b41635cafee99: function(arg0) {
             const ret = arg0.features;
@@ -3864,6 +4140,9 @@ function __wbg_get_imports() {
         __wbg_set_offset_f07a73165707eb4c: function(arg0, arg1) {
             arg0.offset = arg1;
         },
+        __wbg_set_onuncapturederror_22c87f0c852e46ca: function(arg0, arg1) {
+            arg0.onuncapturederror = arg1;
+        },
         __wbg_set_operation_845ee9de4c1808be: function(arg0, arg1) {
             arg0.operation = __wbindgen_enum_GpuBlendOperation[arg1];
         },
@@ -4082,6 +4361,10 @@ function __wbg_get_imports() {
         __wbg_unmap_50b3be4aaf23fa39: function(arg0) {
             arg0.unmap();
         },
+        __wbg_valueOf_b63066c353d826b6: function(arg0) {
+            const ret = arg0.valueOf();
+            return ret;
+        },
         __wbg_viewer_new: function(arg0) {
             const ret = Viewer.__wrap(arg0);
             return ret;
@@ -4097,21 +4380,26 @@ function __wbg_get_imports() {
             arg0.writeTexture(arg1, arg2, arg3, arg4);
         }, arguments); },
         __wbindgen_cast_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 180, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 206, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue__core_37adf5fa73ae8b92___result__Result_____wasm_bindgen_a0c3c95190c59f21___JsError___true_);
             return ret;
         },
-        __wbindgen_cast_0000000000000002: function(arg0) {
+        __wbindgen_cast_0000000000000002: function(arg0, arg1) {
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("GPUUncapturedErrorEvent")], shim_idx: 180, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue______true_);
+            return ret;
+        },
+        __wbindgen_cast_0000000000000003: function(arg0) {
             // Cast intrinsic for `F64 -> Externref`.
             const ret = arg0;
             return ret;
         },
-        __wbindgen_cast_0000000000000003: function(arg0, arg1) {
+        __wbindgen_cast_0000000000000004: function(arg0, arg1) {
             // Cast intrinsic for `Ref(Slice(U8)) -> NamedExternref("Uint8Array")`.
             const ret = getArrayU8FromWasm0(arg0, arg1);
             return ret;
         },
-        __wbindgen_cast_0000000000000004: function(arg0, arg1) {
+        __wbindgen_cast_0000000000000005: function(arg0, arg1) {
             // Cast intrinsic for `Ref(String) -> Externref`.
             const ret = getStringFromWasm0(arg0, arg1);
             return ret;
@@ -4130,6 +4418,10 @@ function __wbg_get_imports() {
         __proto__: null,
         "./bovista_bg.js": import0,
     };
+}
+
+function wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue______true_(arg0, arg1, arg2) {
+    wasm.wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue______true_(arg0, arg1, arg2);
 }
 
 function wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue__core_37adf5fa73ae8b92___result__Result_____wasm_bindgen_a0c3c95190c59f21___JsError___true_(arg0, arg1, arg2) {
@@ -4220,6 +4512,9 @@ const __wbindgen_enum_GpuVertexFormat = ["uint8", "uint8x2", "uint8x4", "sint8",
 
 
 const __wbindgen_enum_GpuVertexStepMode = ["vertex", "instance"];
+const ClipRegionFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_clipregion_free(ptr, 1));
 const CustomFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_custom_free(ptr, 1));

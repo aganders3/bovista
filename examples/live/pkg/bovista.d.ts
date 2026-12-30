@@ -80,6 +80,48 @@ export enum BlendMode {
 }
 
 /**
+ * A convex shape for `setClipRegion`, which can be open to infinity. Any number of visuals
+ * can have the same one. All coordinates are [x, y, z].
+ */
+export class ClipRegion {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * A box along the axes, between two opposite corners.
+     */
+    static box(min: Float32Array, max: Float32Array): ClipRegion;
+    /**
+     * Whether a point is inside, in the coordinates of the region.
+     */
+    contains(point: Float32Array): boolean;
+    /**
+     * What's in both. It's an error if that has more than 32 planes and neither is closed.
+     */
+    intersect(other: ClipRegion): ClipRegion;
+    /**
+     * The inside of a closed convex mesh: three values per vertex, and three indices of
+     * vertices per triangle, in any order. It's an error if the mesh has holes or dents.
+     */
+    static mesh(vertices: Float32Array, faces: Uint32Array): ClipRegion;
+    /**
+     * What's in front of all planes, up to 32. There are six values for each: a position and
+     * a normal. The side that the normal points to is inside.
+     */
+    static planes(planes: Float32Array): ClipRegion;
+    /**
+     * What's within half of `thickness` from a plane.
+     */
+    static slab(position: Float32Array, normal: Float32Array, thickness: number): ClipRegion;
+    static sphere(center: Float32Array, radius: number): ClipRegion;
+    /**
+     * Where a transform takes the region, as for `setTransform`: from the space of a visual's
+     * data to world space, given that of the visual.
+     */
+    transformed(matrix: Float32Array): ClipRegion;
+}
+
+/**
  * Vertices drawn by a shader of your own.
  */
 export class Custom {
@@ -118,6 +160,10 @@ export class Image {
      * `[x, y, width, height]` (pixels from the top left).
      */
     addTo(viewer: Viewer, viewport?: Uint32Array | null): void;
+    /**
+     * Show everything again.
+     */
+    clearClipRegion(): void;
     /**
      * Returns [loaded, visible] tile counts.
      */
@@ -183,11 +229,13 @@ export class Image {
      */
     setChunkDataU8(lod: number, t: number, z: number, y: number, x: number, data: Uint8Array, z_shape: number, y_shape: number, x_shape: number): void;
     /**
-     * Hide what's behind any of these planes (at most 8). `planes` holds
-     * six values for each: a position and a normal, as (x, y, z) before the
-     * transform. The side that the normal points to stays visible.
+     * Only show what's inside of `region`. `space` is 'world', where the region
+     * stays if the visual has another transform and which it is if not given, or
+     * 'data', where it's before the transform and moves along. Tiles outside of it
+     * aren't loaded. Markers and sprites are shown if their position is inside.
+     * Regions in 'world' do nothing to what's in screen space.
      */
-    setClipPlanes(planes: Float32Array): void;
+    setClipRegion(region: ClipRegion, space: 'world' | 'data'): void;
     /**
      * Set a colormap LUT (Uint8Array of 1024 bytes: 256 RGBA entries, values 0-255).
      * Pass a zero-length array to reset to grayscale, or to many colors for labels.
@@ -283,6 +331,10 @@ export class LabelVolume {
      */
     addTo(viewer: Viewer, viewport?: Uint32Array | null): void;
     /**
+     * Show everything again.
+     */
+    clearClipRegion(): void;
+    /**
      * Returns [loaded, visible] tile counts.
      */
     getStats(): Uint32Array;
@@ -347,11 +399,13 @@ export class LabelVolume {
      */
     setChunkDataU8(lod: number, t: number, z: number, y: number, x: number, data: Uint8Array, z_shape: number, y_shape: number, x_shape: number): void;
     /**
-     * Hide what's behind any of these planes (at most 8). `planes` holds
-     * six values for each: a position and a normal, as (x, y, z) before the
-     * transform. The side that the normal points to stays visible.
+     * Only show what's inside of `region`. `space` is 'world', where the region
+     * stays if the visual has another transform and which it is if not given, or
+     * 'data', where it's before the transform and moves along. Tiles outside of it
+     * aren't loaded. Markers and sprites are shown if their position is inside.
+     * Regions in 'world' do nothing to what's in screen space.
      */
-    setClipPlanes(planes: Float32Array): void;
+    setClipRegion(region: ClipRegion, space: 'world' | 'data'): void;
     /**
      * Set a colormap LUT (Uint8Array of 1024 bytes: 256 RGBA entries, values 0-255).
      * Pass a zero-length array to reset to grayscale, or to many colors for labels.
@@ -435,6 +489,10 @@ export class Labels {
      */
     addTo(viewer: Viewer, viewport?: Uint32Array | null): void;
     /**
+     * Show everything again.
+     */
+    clearClipRegion(): void;
+    /**
      * Returns [loaded, visible] tile counts.
      */
     getStats(): Uint32Array;
@@ -499,11 +557,13 @@ export class Labels {
      */
     setChunkDataU8(lod: number, t: number, z: number, y: number, x: number, data: Uint8Array, z_shape: number, y_shape: number, x_shape: number): void;
     /**
-     * Hide what's behind any of these planes (at most 8). `planes` holds
-     * six values for each: a position and a normal, as (x, y, z) before the
-     * transform. The side that the normal points to stays visible.
+     * Only show what's inside of `region`. `space` is 'world', where the region
+     * stays if the visual has another transform and which it is if not given, or
+     * 'data', where it's before the transform and moves along. Tiles outside of it
+     * aren't loaded. Markers and sprites are shown if their position is inside.
+     * Regions in 'world' do nothing to what's in screen space.
      */
-    setClipPlanes(planes: Float32Array): void;
+    setClipRegion(region: ClipRegion, space: 'world' | 'data'): void;
     /**
      * Set a colormap LUT (Uint8Array of 1024 bytes: 256 RGBA entries, values 0-255).
      * Pass a zero-length array to reset to grayscale, or to many colors for labels.
@@ -685,6 +745,10 @@ export class Markers {
      * `[x, y, width, height]` (pixels from the top left).
      */
     addTo(viewer: Viewer, viewport?: Uint32Array | null): void;
+    /**
+     * Show everything again.
+     */
+    clearClipRegion(): void;
     constructor(viewer: Viewer);
     /**
      * Remove this from the scene, and from all of its viewports, and return whether
@@ -701,11 +765,13 @@ export class Markers {
      */
     setBlendMode(mode: BlendMode): void;
     /**
-     * Hide what's behind any of these planes (at most 8). `planes` holds
-     * six values for each: a position and a normal, as (x, y, z) before the
-     * transform. The side that the normal points to stays visible.
+     * Only show what's inside of `region`. `space` is 'world', where the region
+     * stays if the visual has another transform and which it is if not given, or
+     * 'data', where it's before the transform and moves along. Tiles outside of it
+     * aren't loaded. Markers and sprites are shown if their position is inside.
+     * Regions in 'world' do nothing to what's in screen space.
      */
-    setClipPlanes(planes: Float32Array): void;
+    setClipRegion(region: ClipRegion, space: 'world' | 'data'): void;
     /**
      * Replace all markers. Per marker: `centers` has 3 values, `sizes`
      * (diameters) and `edge_widths` one each, in world units, the colors 4,
@@ -751,6 +817,10 @@ export class Mesh {
      * `[x, y, width, height]` (pixels from the top left).
      */
     addTo(viewer: Viewer, viewport?: Uint32Array | null): void;
+    /**
+     * Show everything again.
+     */
+    clearClipRegion(): void;
     constructor(viewer: Viewer);
     /**
      * Remove this from the scene, and from all of its viewports, and return whether
@@ -763,11 +833,13 @@ export class Mesh {
      */
     setBlendMode(mode: BlendMode): void;
     /**
-     * Hide what's behind any of these planes (at most 8). `planes` holds
-     * six values for each: a position and a normal, as (x, y, z) before the
-     * transform. The side that the normal points to stays visible.
+     * Only show what's inside of `region`. `space` is 'world', where the region
+     * stays if the visual has another transform and which it is if not given, or
+     * 'data', where it's before the transform and moves along. Tiles outside of it
+     * aren't loaded. Markers and sprites are shown if their position is inside.
+     * Regions in 'world' do nothing to what's in screen space.
      */
-    setClipPlanes(planes: Float32Array): void;
+    setClipRegion(region: ClipRegion, space: 'world' | 'data'): void;
     /**
      * Replace the mesh. Per vertex: 3 values in `vertices`, 4 in `colors`
      * (multiplied with the texture), 3 in `normals` (only used with a light)
@@ -853,6 +925,10 @@ export class Segments {
      * `[x, y, width, height]` (pixels from the top left).
      */
     addTo(viewer: Viewer, viewport?: Uint32Array | null): void;
+    /**
+     * Show everything again.
+     */
+    clearClipRegion(): void;
     constructor(viewer: Viewer);
     /**
      * Remove this from the scene, and from all of its viewports, and return whether
@@ -865,11 +941,13 @@ export class Segments {
      */
     setBlendMode(mode: BlendMode): void;
     /**
-     * Hide what's behind any of these planes (at most 8). `planes` holds
-     * six values for each: a position and a normal, as (x, y, z) before the
-     * transform. The side that the normal points to stays visible.
+     * Only show what's inside of `region`. `space` is 'world', where the region
+     * stays if the visual has another transform and which it is if not given, or
+     * 'data', where it's before the transform and moves along. Tiles outside of it
+     * aren't loaded. Markers and sprites are shown if their position is inside.
+     * Regions in 'world' do nothing to what's in screen space.
      */
-    setClipPlanes(planes: Float32Array): void;
+    setClipRegion(region: ClipRegion, space: 'world' | 'data'): void;
     /**
      * Replace all segments. Per segment, the ends have 3 values and their
      * colors 4. Colors are interpolated between the ends.
@@ -906,6 +984,10 @@ export class Sprites {
      * `[x, y, width, height]` (pixels from the top left).
      */
     addTo(viewer: Viewer, viewport?: Uint32Array | null): void;
+    /**
+     * Show everything again.
+     */
+    clearClipRegion(): void;
     constructor(viewer: Viewer);
     /**
      * Remove this from the scene, and from all of its viewports, and return whether
@@ -918,11 +1000,13 @@ export class Sprites {
      */
     setBlendMode(mode: BlendMode): void;
     /**
-     * Hide what's behind any of these planes (at most 8). `planes` holds
-     * six values for each: a position and a normal, as (x, y, z) before the
-     * transform. The side that the normal points to stays visible.
+     * Only show what's inside of `region`. `space` is 'world', where the region
+     * stays if the visual has another transform and which it is if not given, or
+     * 'data', where it's before the transform and moves along. Tiles outside of it
+     * aren't loaded. Markers and sprites are shown if their position is inside.
+     * Regions in 'world' do nothing to what's in screen space.
      */
-    setClipPlanes(planes: Float32Array): void;
+    setClipRegion(region: ClipRegion, space: 'world' | 'data'): void;
     /**
      * Replace all sprites. Per sprite: `anchors` has 3 values, `rects` (left,
      * top, width, height in pixels relative to the anchor, y down), `uvs`
@@ -1054,6 +1138,11 @@ export class Viewer {
      */
     setCameraUp(x: number, y: number, z: number): void;
     /**
+     * The first error of the GPU since the last call, if any, such as "Out of Memory" for
+     * a visual with too many tiles. What it's about isn't drawn.
+     */
+    takeError(): string | undefined;
+    /**
      * How many visuals there are, counting each viewport of one.
      */
     visualCount(): number;
@@ -1075,6 +1164,10 @@ export class Volume {
      * `[x, y, width, height]` (pixels from the top left).
      */
     addTo(viewer: Viewer, viewport?: Uint32Array | null): void;
+    /**
+     * Show everything again.
+     */
+    clearClipRegion(): void;
     /**
      * Returns [loaded, visible] tile counts.
      */
@@ -1140,11 +1233,13 @@ export class Volume {
      */
     setChunkDataU8(lod: number, t: number, z: number, y: number, x: number, data: Uint8Array, z_shape: number, y_shape: number, x_shape: number): void;
     /**
-     * Hide what's behind any of these planes (at most 8). `planes` holds
-     * six values for each: a position and a normal, as (x, y, z) before the
-     * transform. The side that the normal points to stays visible.
+     * Only show what's inside of `region`. `space` is 'world', where the region
+     * stays if the visual has another transform and which it is if not given, or
+     * 'data', where it's before the transform and moves along. Tiles outside of it
+     * aren't loaded. Markers and sprites are shown if their position is inside.
+     * Regions in 'world' do nothing to what's in screen space.
      */
-    setClipPlanes(planes: Float32Array): void;
+    setClipRegion(region: ClipRegion, space: 'world' | 'data'): void;
     /**
      * Set a colormap LUT (Uint8Array of 1024 bytes: 256 RGBA entries, values 0-255).
      * Pass a zero-length array to reset to grayscale, or to many colors for labels.
@@ -1215,6 +1310,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly __wbg_clipregion_free: (a: number, b: number) => void;
     readonly __wbg_custom_free: (a: number, b: number) => void;
     readonly __wbg_image_free: (a: number, b: number) => void;
     readonly __wbg_labels_free: (a: number, b: number) => void;
@@ -1229,10 +1325,19 @@ export interface InitOutput {
     readonly __wbg_vertexbufferlayout_free: (a: number, b: number) => void;
     readonly __wbg_viewer_free: (a: number, b: number) => void;
     readonly __wbg_volume_free: (a: number, b: number) => void;
+    readonly clipregion_box: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly clipregion_contains: (a: number, b: number, c: number) => [number, number, number];
+    readonly clipregion_intersect: (a: number, b: number) => [number, number, number];
+    readonly clipregion_mesh: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly clipregion_planes: (a: number, b: number) => [number, number, number];
+    readonly clipregion_slab: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly clipregion_sphere: (a: number, b: number, c: number) => [number, number, number];
+    readonly clipregion_transformed: (a: number, b: number, c: number) => [number, number, number];
     readonly jscustom_addTo: (a: number, b: number, c: number, d: number) => [number, number];
     readonly jscustom_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly jscustom_removeFrom: (a: number, b: number) => number;
     readonly jsimage_addTo: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly jsimage_clearClipRegion: (a: number) => [number, number];
     readonly jsimage_getStats: (a: number) => [number, number, number, number];
     readonly jsimage_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
     readonly jsimage_pendingCount: (a: number) => number;
@@ -1243,7 +1348,7 @@ export interface InitOutput {
     readonly jsimage_setChunkDataRgbaF32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
     readonly jsimage_setChunkDataU16: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
     readonly jsimage_setChunkDataU8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
-    readonly jsimage_setClipPlanes: (a: number, b: number, c: number) => [number, number];
+    readonly jsimage_setClipRegion: (a: number, b: number, c: number, d: number) => [number, number];
     readonly jsimage_setColormap: (a: number, b: number, c: number) => [number, number];
     readonly jsimage_setContrast: (a: number, b: number, c: number) => [number, number];
     readonly jsimage_setDebugMode: (a: number, b: number) => [number, number];
@@ -1262,6 +1367,7 @@ export interface InitOutput {
     readonly jsimage_setTransform: (a: number, b: number, c: number) => [number, number];
     readonly jsimage_wantedKeys: (a: number) => [number, number];
     readonly jslabels_addTo: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly jslabels_clearClipRegion: (a: number) => [number, number];
     readonly jslabels_getStats: (a: number) => [number, number, number, number];
     readonly jslabels_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
     readonly jslabels_pendingCount: (a: number) => number;
@@ -1272,7 +1378,7 @@ export interface InitOutput {
     readonly jslabels_setChunkDataRgbaF32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
     readonly jslabels_setChunkDataU16: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
     readonly jslabels_setChunkDataU8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
-    readonly jslabels_setClipPlanes: (a: number, b: number, c: number) => [number, number];
+    readonly jslabels_setClipRegion: (a: number, b: number, c: number, d: number) => [number, number];
     readonly jslabels_setColormap: (a: number, b: number, c: number) => [number, number];
     readonly jslabels_setContrast: (a: number, b: number, c: number) => [number, number];
     readonly jslabels_setDebugMode: (a: number, b: number) => [number, number];
@@ -1293,6 +1399,7 @@ export interface InitOutput {
     readonly jslabels_setTransform: (a: number, b: number, c: number) => [number, number];
     readonly jslabels_wantedKeys: (a: number) => [number, number];
     readonly jslabelvolume_addTo: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly jslabelvolume_clearClipRegion: (a: number) => [number, number];
     readonly jslabelvolume_getStats: (a: number) => [number, number, number, number];
     readonly jslabelvolume_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
     readonly jslabelvolume_pendingCount: (a: number) => number;
@@ -1303,7 +1410,7 @@ export interface InitOutput {
     readonly jslabelvolume_setChunkDataRgbaF32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
     readonly jslabelvolume_setChunkDataU16: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
     readonly jslabelvolume_setChunkDataU8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
-    readonly jslabelvolume_setClipPlanes: (a: number, b: number, c: number) => [number, number];
+    readonly jslabelvolume_setClipRegion: (a: number, b: number, c: number, d: number) => [number, number];
     readonly jslabelvolume_setColormap: (a: number, b: number, c: number) => [number, number];
     readonly jslabelvolume_setContrast: (a: number, b: number, c: number) => [number, number];
     readonly jslabelvolume_setDesiredTimepoint: (a: number, b: number) => [number, number];
@@ -1330,11 +1437,12 @@ export interface InitOutput {
     readonly jslines_removeFrom: (a: number, b: number) => number;
     readonly jslines_testCube: (a: number) => number;
     readonly jsmarkers_addTo: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly jsmarkers_clearClipRegion: (a: number) => [number, number];
     readonly jsmarkers_new: (a: number) => number;
     readonly jsmarkers_removeFrom: (a: number, b: number) => number;
     readonly jsmarkers_setAntialias: (a: number, b: number) => [number, number];
     readonly jsmarkers_setBlendMode: (a: number, b: number) => [number, number];
-    readonly jsmarkers_setClipPlanes: (a: number, b: number, c: number) => [number, number];
+    readonly jsmarkers_setClipRegion: (a: number, b: number, c: number, d: number) => [number, number];
     readonly jsmarkers_setData: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => [number, number];
     readonly jsmarkers_setOpacity: (a: number, b: number) => [number, number];
     readonly jsmarkers_setScreenSpace: (a: number, b: number) => [number, number];
@@ -1343,10 +1451,11 @@ export interface InitOutput {
     readonly jsmarkers_setTransform: (a: number, b: number, c: number) => [number, number];
     readonly jsmarkers_symbols: () => [number, number];
     readonly jsmesh_addTo: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly jsmesh_clearClipRegion: (a: number) => [number, number];
     readonly jsmesh_new: (a: number) => number;
     readonly jsmesh_removeFrom: (a: number, b: number) => number;
     readonly jsmesh_setBlendMode: (a: number, b: number) => [number, number];
-    readonly jsmesh_setClipPlanes: (a: number, b: number, c: number) => [number, number];
+    readonly jsmesh_setClipRegion: (a: number, b: number, c: number, d: number) => [number, number];
     readonly jsmesh_setData: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
     readonly jsmesh_setLight: (a: number, b: number, c: number) => [number, number];
     readonly jsmesh_setOpacity: (a: number, b: number) => [number, number];
@@ -1358,20 +1467,22 @@ export interface InitOutput {
     readonly jspoints_removeFrom: (a: number, b: number) => number;
     readonly jspoints_testCube: (a: number, b: number) => number;
     readonly jssegments_addTo: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly jssegments_clearClipRegion: (a: number) => [number, number];
     readonly jssegments_new: (a: number) => number;
     readonly jssegments_removeFrom: (a: number, b: number) => number;
     readonly jssegments_setBlendMode: (a: number, b: number) => [number, number];
-    readonly jssegments_setClipPlanes: (a: number, b: number, c: number) => [number, number];
+    readonly jssegments_setClipRegion: (a: number, b: number, c: number, d: number) => [number, number];
     readonly jssegments_setData: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
     readonly jssegments_setOpacity: (a: number, b: number) => [number, number];
     readonly jssegments_setScreenSpace: (a: number, b: number) => [number, number];
     readonly jssegments_setTransform: (a: number, b: number, c: number) => [number, number];
     readonly jssegments_setWidth: (a: number, b: number) => [number, number];
     readonly jssprites_addTo: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly jssprites_clearClipRegion: (a: number) => [number, number];
     readonly jssprites_new: (a: number) => number;
     readonly jssprites_removeFrom: (a: number, b: number) => number;
     readonly jssprites_setBlendMode: (a: number, b: number) => [number, number];
-    readonly jssprites_setClipPlanes: (a: number, b: number, c: number) => [number, number];
+    readonly jssprites_setClipRegion: (a: number, b: number, c: number, d: number) => [number, number];
     readonly jssprites_setData: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
     readonly jssprites_setOpacity: (a: number, b: number) => [number, number];
     readonly jssprites_setScreenSpace: (a: number, b: number) => [number, number];
@@ -1396,9 +1507,11 @@ export interface InitOutput {
     readonly jsviewer_setCameraProjectionMode: (a: number, b: number) => void;
     readonly jsviewer_setCameraTarget: (a: number, b: number, c: number, d: number) => void;
     readonly jsviewer_setCameraUp: (a: number, b: number, c: number, d: number) => void;
+    readonly jsviewer_takeError: (a: number) => [number, number];
     readonly jsviewer_visualCount: (a: number) => number;
     readonly jsviewer_zoomCamera: (a: number, b: number) => void;
     readonly jsvolume_addTo: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly jsvolume_clearClipRegion: (a: number) => [number, number];
     readonly jsvolume_getStats: (a: number) => [number, number, number, number];
     readonly jsvolume_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
     readonly jsvolume_pendingCount: (a: number) => number;
@@ -1409,7 +1522,7 @@ export interface InitOutput {
     readonly jsvolume_setChunkDataRgbaF32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
     readonly jsvolume_setChunkDataU16: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
     readonly jsvolume_setChunkDataU8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
-    readonly jsvolume_setClipPlanes: (a: number, b: number, c: number) => [number, number];
+    readonly jsvolume_setClipRegion: (a: number, b: number, c: number, d: number) => [number, number];
     readonly jsvolume_setColormap: (a: number, b: number, c: number) => [number, number];
     readonly jsvolume_setContrast: (a: number, b: number, c: number) => [number, number];
     readonly jsvolume_setDesiredTimepoint: (a: number, b: number) => [number, number];
@@ -1425,6 +1538,7 @@ export interface InitOutput {
     readonly jsvolume_wantedKeys: (a: number) => [number, number];
     readonly wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue__core_37adf5fa73ae8b92___result__Result_____wasm_bindgen_a0c3c95190c59f21___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___js_sys_7a185c957018bf71___Function_fn_wasm_bindgen_a0c3c95190c59f21___JsValue_____wasm_bindgen_a0c3c95190c59f21___sys__Undefined___js_sys_7a185c957018bf71___Function_fn_wasm_bindgen_a0c3c95190c59f21___JsValue_____wasm_bindgen_a0c3c95190c59f21___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
+    readonly wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue______true_: (a: number, b: number, c: any) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_exn_store: (a: number) => void;

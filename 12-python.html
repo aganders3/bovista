@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-4e9d7306.js";
+            window.path_to_searchindex_js = "searchindex-85907c0f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -286,8 +286,21 @@ image.set_blend_mode(bv.BlendMode.Additive)       # see Visual System for all of
 image.set_transform(matrix)                       # 4x4 row-major, data (x, y, z) -&gt; world
 image.set_display_colors(True)                    # colormap holds display (sRGB) values, not linear light
 image.set_interpolation(True)                     # blend neighboring voxels (labels never do)
-image.set_clip_planes([[position, normal]])       # up to 8, (x, y, z) before the transform; shows the normal's side
+image.set_clip_region(region)                     # only show what's in a bv.ClipRegion; None for everything
 </code></pre>
+<p>A <code>bv.ClipRegion</code> is a convex shape, which can be open to infinity. Tiles outside of it aren’t loaded, and any number of visuals can share one:</p>
+<pre><code class="language-python">region = bv.ClipRegion.planes([[position, normal]])               # the normal's side of each plane, up to 32
+region = bv.ClipRegion.slab(position, normal, thickness=5)        # a thick slice
+region = bv.ClipRegion.box((0, 0, 0), (100, 50, 20))              # two opposite corners
+region = bv.ClipRegion.sphere(center, radius=20)
+region = region &amp; bv.ClipRegion.planes([[center, normal]])        # what's in both: half a sphere
+region.contains((16, 16, 16))                                     # whether a point is inside
+</code></pre>
+<p>It’s in world space, so it stays where it is if the visual has a transform. To have it move along with the visual, say that it’s in the space of its data, before the transform. A visual has one region, so to combine both kinds, take the one in the data to world space first:</p>
+<pre><code class="language-python">image.set_clip_region(region, space='data')
+image.set_clip_region(region.transformed(matrix) &amp; bv.ClipRegion.sphere(center, radius=20))
+</code></pre>
+<p><code>bv.ClipRegion.mesh(vertices, faces)</code> makes one of any other convex mesh, from a float32 array of shape (n, 3) and a uint32 one of (m, 3). It has to be closed, with triangles that share their vertices, or it’s a <code>ValueError</code>. For the convex hull of some points, SciPy has the faces: <code>ConvexHull(points).simplices.astype('u4')</code>.</p>
 <p>Diagnostics:</p>
 <pre><code class="language-python">image.set_debug_mode(True)                        # LOD tint visualization
 loaded, visible = image.get_stats()               # tile counts
@@ -335,7 +348,7 @@ volume.set_rendering(bv.Iso(threshold=0.3, color=bv.SurfaceColor.Solid(1.0, 0.5,
 <p>A solid color is taken like those of a colormap: as linear light, unless <code>set_display_colors</code> is on.</p>
 <p><code>debug</code> shows how a translucent volume is drawn: <code>bv.VolumeDebug.LodTint</code>, <code>.Atlas</code> (the raw atlas) or <code>.Steps</code> (a heatmap of steps per ray).</p>
 <p>For the surfaces of labels, there’s <code>bv.LabelVolume</code>. It has no renderings, but the methods for IDs and colors that <code>Labels</code> has.</p>
-<p>Opacity, blending, transforms, clip planes, interpolation, statistics and tile loading are the same as for <code>Image</code>.</p>
+<p>Opacity, blending, transforms, clip regions, interpolation, statistics and tile loading are the same as for <code>Image</code>.</p>
 <h2 id="points-lines"><a class="header" href="#points-lines"><code>Points</code>, <code>Lines</code></a></h2>
 <p>A point cloud, and wireframes. Both are one pixel wide and opaque, and can’t be changed once they’re made. For more than that, there are <code>Markers</code> and <code>Segments</code>.</p>
 <pre><code class="language-python">points = bv.Points.from_numpy(viewer, positions, colors)
@@ -382,8 +395,8 @@ sprites.set_data(
 )
 </code></pre>
 <p>The symbols are <code>disc</code>, <code>arrow</code>, <code>ring</code>, <code>clobber</code>, <code>square</code>, <code>diamond</code>, <code>vbar</code>, <code>hbar</code>, <code>cross</code>, <code>tailed_arrow</code>, <code>x</code>, <code>triangle_up</code>, <code>triangle_down</code> and <code>star</code>.</p>
-<p>Transforms move markers, but don’t change their size. Clip planes cut segments and meshes, but show or hide markers and sprites as a whole, by their position.</p>
-<p>Consecutive segments that share a point are joined without overlapping, so translucent paths have an even opacity. All of these have <code>set_transform</code>, <code>set_opacity</code>, <code>set_blend_mode</code>, <code>set_clip_planes</code>, and <code>set_screen_space(True)</code>, which takes positions as pixels from the top left corner of the viewport instead of world coordinates.</p>
+<p>Transforms move markers, but don’t change their size. Clip regions cut segments and meshes, but show or hide markers and sprites as a whole, by their position.</p>
+<p>Consecutive segments that share a point are joined without overlapping, so translucent paths have an even opacity. All of these have <code>set_transform</code>, <code>set_opacity</code>, <code>set_blend_mode</code>, <code>set_clip_region</code>, and <code>set_screen_space(True)</code>, which takes positions as pixels from the top left corner of the viewport instead of world coordinates. Clip regions have no effect in screen space.</p>
 <h2 id="custom"><a class="header" href="#custom"><code>Custom</code></a></h2>
 <p><code>Custom</code> runs a user-defined WGSL shader. It must expose <code>vs_main</code> / <code>fs_main</code> entry points and declare the camera uniforms at <code>@group(0) @binding(0)</code>.</p>
 <pre><code class="language-python">shader = """

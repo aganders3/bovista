@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["OPTIONAL_FEATURES"],"mod":["atlas","custom","geometry","gpu_structs","image","label_colors","labels","lines","page_table","points","primitives","tiled","virtual_texture","volume"]};
+window.SIDEBAR_ITEMS = {"constant":["OPTIONAL_FEATURES"],"mod":["atlas","clip_region","custom","geometry","gpu_structs","image","label_colors","labels","lines","page_table","points","primitives","tiled","virtual_texture","volume"]};
