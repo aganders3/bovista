@@ -1,6 +1,6 @@
 use crate::renderer::Renderer;
 use crate::visual::{Base, BlendMode, CameraInfo, DepthUse, Style, Styled, Visual};
-use crate::transparency::{with_parts, Drawing, Part};
+use crate::transparency::{with_parts, Drawing, Part, Transparency};
 use crate::visuals::gpu_structs::{VolumeUniforms, VolumeVertex, VTUniforms};
 use crate::visuals::tiled::{
     uniform_buffer, wrap_tiled, AtlasOptions, LabelColors, Tiled, TiledState, UNIFORM_BINDING,
@@ -122,6 +122,11 @@ impl RayMode {
         }
     }
 
+    /// Whether there can be more surfaces behind the first.
+    fn has_inner_surfaces(self) -> bool {
+        matches!(self, Self::Image(VolumeRendering::Iso { .. }) | Self::Labels)
+    }
+
     /// What to do with depth. The other modes could stop at what's in front of them
     /// too, but they paint opaque pixels: all that's in the volume would get lost
     /// behind the slightest noise. Unless the colormap's alpha counts.
@@ -165,14 +170,16 @@ enum RayDrawing {
     /// All of it. Opaque volumes without a depth of their own count as being where their box
     /// ends: hidden by all that's in it, and they hide nothing.
     Whole { mode: BlendMode, with_depth: bool },
-    Part(Part),
+    /// The next surface behind the depth in bind group 3, as a [`Part::Peeled`] with those
+    /// that are opaque too.
+    NextSurface,
 }
 
 impl RayDrawing {
     fn drawing(self) -> Drawing {
         match self {
             Self::Between(mode) | Self::Whole { mode, .. } => Drawing::Whole(mode),
-            Self::Part(part) => Drawing::Part(part),
+            Self::NextSurface => Drawing::Part(Part::Peeled),
         }
     }
 
@@ -181,7 +188,7 @@ impl RayDrawing {
         match self {
             Self::Between(_) => "_between",
             Self::Whole { with_depth: true, .. } => "_depth",
-            Self::Whole { .. } | Self::Part(_) => self.drawing().suffix(),
+            Self::Whole { .. } | Self::NextSurface => self.drawing().suffix(),
         }
     }
 
@@ -190,7 +197,7 @@ impl RayDrawing {
         match self {
             Self::Between(_) => return None,
             Self::Whole { with_depth, .. } => state.depth_write_enabled &= with_depth,
-            Self::Part(_) => {}
+            Self::NextSurface => {}
         }
         Some(state)
     }
@@ -356,10 +363,9 @@ impl VolumeCore {
                 include_str!("../shaders/volume_raymarch.wgsl"),
             )
         };
-        let surfaces = ["mip", "attenuated_mip", "minip", "iso", "label_iso"].map(|name| (name, "VertexOutput"));
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Volume Ray March Shader"),
-            source: wgpu::ShaderSource::Wgsl(with_parts(shader_source, &surfaces).into()),
+            source: wgpu::ShaderSource::Wgsl(with_parts(shader_source, &[]).into()),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Volume Pipeline Layout"),
@@ -417,9 +423,9 @@ impl VolumeCore {
         self.build_pipeline(device, self.pipeline_key);
     }
 
-    /// The key of the pipeline for a part of what the current one draws.
-    fn part_key(&self, part: Part) -> PipelineKey {
-        PipelineKey { drawing: RayDrawing::Part(part), ..self.pipeline_key }
+    /// The key of the pipeline for surfaces behind the first.
+    fn next_surface_key(&self) -> PipelineKey {
+        PipelineKey { drawing: RayDrawing::NextSurface, ..self.pipeline_key }
     }
 
     fn build_pipeline(&mut self, device: &wgpu::Device, key: PipelineKey) {
@@ -560,12 +566,18 @@ impl Visual for VolumeCore {
         self.draw(render_pass, self.pipeline_key);
     }
 
+    /// Marching rays takes longest of all. To get to the surfaces behind the first, each ray
+    /// goes on from where it was instead.
+    fn is_drawn_once(&self, transparency: Transparency) -> bool {
+        !(self.mode.has_inner_surfaces() && matches!(transparency, Transparency::Peeled { inner_surfaces: true, .. }))
+    }
+
     fn prepare_part(&mut self, device: &wgpu::Device, part: Part) {
-        if part.may_show(self.style.opacity) { self.build_pipeline(device, self.part_key(part)); }
+        if part == Part::Peeled { self.build_pipeline(device, self.next_surface_key()); }
     }
 
     fn render_part(&self, render_pass: &mut RenderPass, part: Part) {
-        if part.may_show(self.style.opacity) { self.draw(render_pass, self.part_key(part)); }
+        if part == Part::Peeled { self.draw(render_pass, self.next_surface_key()); }
     }
 }
 

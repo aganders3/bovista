@@ -39,6 +39,10 @@ macro_rules! same_variants {
     };
 }
 
+fn python_bool(value: bool) -> &'static str {
+    if value { "True" } else { "False" }
+}
+
 /// Python wrapper for ProjectionMode enum
 #[pyclass(name = "ProjectionMode", eq, eq_int)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,8 +81,8 @@ same_variants!(PyBlendMode => BlendMode: Normal, Additive, NormalNoDepth, Opaque
     AdditiveNoDepth, OpaqueNoDepth);
 
 /// What becomes of see-through surfaces that are behind each other: `Transparency.InOrder()`,
-/// `Transparency.Weighted()` or `Transparency.Peeled(layers=4)`. That's visuals with
-/// `BlendMode.Normal`, except volumes that fill space.
+/// `Transparency.Weighted()` or `Transparency.Peeled(layers=4, inner_surfaces=False)`. That's
+/// visuals with `BlendMode.Normal`, except volumes that fill space.
 #[pyclass(name = "Transparency", eq)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum PyTransparency {
@@ -89,9 +93,11 @@ pub enum PyTransparency {
     /// many there are, but only approximate.
     Weighted {},
     /// The nearest `layers` (default 4, at most 32) at each pixel are blended from back to
-    /// front, which is exact. Those behind them are left out. Draws everything once per layer.
-    #[pyo3(constructor = (layers=Transparency::DEFAULT_LAYERS))]
-    Peeled { layers: u32 },
+    /// front, which is exact. Those behind them are left out. Draws everything but volumes once
+    /// per layer. With `inner_surfaces`, labels and isosurfaces also show their own surfaces
+    /// behind the first, each of which takes a layer.
+    #[pyo3(constructor = (layers=Transparency::DEFAULT_LAYERS, inner_surfaces=false))]
+    Peeled { layers: u32, inner_surfaces: bool },
 }
 
 #[pymethods]
@@ -104,7 +110,9 @@ impl PyTransparency {
         match self {
             Self::InOrder {} => "Transparency.InOrder()".to_owned(),
             Self::Weighted {} => "Transparency.Weighted()".to_owned(),
-            Self::Peeled { layers } => format!("Transparency.Peeled(layers={layers})"),
+            Self::Peeled { layers, inner_surfaces } => {
+                format!("Transparency.Peeled(layers={layers}, inner_surfaces={})", python_bool(*inner_surfaces))
+            }
         }
     }
 }
@@ -114,7 +122,7 @@ impl From<PyTransparency> for Transparency {
         match transparency {
             PyTransparency::InOrder {} => Self::InOrder,
             PyTransparency::Weighted {} => Self::Weighted,
-            PyTransparency::Peeled { layers } => Self::Peeled { layers },
+            PyTransparency::Peeled { layers, inner_surfaces } => Self::Peeled { layers, inner_surfaces },
         }
     }
 }
@@ -1098,17 +1106,16 @@ pub enum PyVolumeRendering {
 #[pymethods]
 impl PyVolumeRendering {
     fn __repr__(&self) -> String {
-        let python_bool = |value: &bool| if *value { "True" } else { "False" };
         match self {
             Self::Translucent { density_scale, early_exit_alpha, debug } => {
                 let debug = debug.map_or("None".to_owned(), |debug| format!("VolumeDebug.{debug:?}"));
                 format!("Translucent(density_scale={density_scale}, early_exit_alpha={early_exit_alpha}, debug={debug})")
             }
             Self::Mip { attenuation, colormap_alpha } => {
-                format!("Mip(attenuation={attenuation}, colormap_alpha={})", python_bool(colormap_alpha))
+                format!("Mip(attenuation={attenuation}, colormap_alpha={})", python_bool(*colormap_alpha))
             }
-            Self::Minip { colormap_alpha } => format!("Minip(colormap_alpha={})", python_bool(colormap_alpha)),
-            Self::Average { colormap_alpha } => format!("Average(colormap_alpha={})", python_bool(colormap_alpha)),
+            Self::Minip { colormap_alpha } => format!("Minip(colormap_alpha={})", python_bool(*colormap_alpha)),
+            Self::Average { colormap_alpha } => format!("Average(colormap_alpha={})", python_bool(*colormap_alpha)),
             Self::Iso { threshold, color } => format!("Iso(threshold={threshold}, color={})", color.__repr__()),
         }
     }

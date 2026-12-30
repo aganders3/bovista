@@ -6,7 +6,8 @@
 //! of those, are special.
 //!
 //! The renderer draws them in its `draw_weighted` and `draw_peeled`. A visual has a pipeline for
-//! each [`Part`] of itself that it's asked for.
+//! each [`Part`] of itself that it's asked for. For one that takes long to draw, the renderer
+//! draws the parts itself, from a picture of all of it.
 
 use crate::visual::BlendMode;
 use crate::visuals::gpu_structs::{blend_state, depth_state, DEPTH_FORMAT};
@@ -24,11 +25,15 @@ pub enum Transparency {
     /// it's hard to see what's in front.
     Weighted,
     /// Depth peeling: the nearest `layers` surfaces at each pixel are blended from back to
-    /// front, which is exact. Those behind them are left out. Draws everything once per layer,
-    /// each of which also takes the memory of a canvas and its depth.
+    /// front, which is exact. Those behind them are left out. Draws everything but volumes once
+    /// per layer, each of which also takes the memory of a canvas and its depth.
     Peeled {
         /// From 1 to [`Transparency::MAX_LAYERS`]. Counts as the nearest if it isn't.
         layers: u32,
+        /// Whether labels and isosurfaces also show their own surfaces behind the first, each
+        /// of which takes a layer. There's one wherever a ray gets into a label, from outside or
+        /// from another label, or into what's inside an isosurface, but not where it gets out.
+        inner_surfaces: bool,
     },
 }
 
@@ -202,21 +207,25 @@ pub(crate) struct Textures {
     scratch: Option<Layer>,
     layers: Vec<Layer>,
     sums: Option<Sums>,
+    /// Of what is drawn only once.
+    pictures: Vec<Layer>,
 }
 
 impl Textures {
-    /// Forget those that don't fit `size`, or that drawing with `transparency` doesn't need.
-    pub fn keep(&mut self, size: wgpu::Extent3d, transparency: Transparency) {
+    /// Forget those that don't fit `size`, or that drawing with `transparency` and this many
+    /// pictures doesn't need.
+    pub fn keep(&mut self, size: wgpu::Extent3d, transparency: Transparency, pictures: usize) {
         if self.size != size {
             *self = Self { size, ..Self::default() };
         }
         match transparency {
-            Transparency::Peeled { layers } => self.layers.truncate(layers as usize),
+            Transparency::Peeled { layers, .. } => self.layers.truncate(layers as usize),
             _ => self.layers.clear(),
         }
         if transparency != Transparency::Weighted {
             self.sums = None;
         }
+        self.pictures.truncate(pictures);
     }
 
     fn layer(device: &wgpu::Device, size: wgpu::Extent3d, surface_format: wgpu::TextureFormat) -> Layer {
@@ -238,6 +247,13 @@ impl Textures {
         &self.layers[..count]
     }
 
+    pub fn picture(&mut self, device: &wgpu::Device, surface_format: wgpu::TextureFormat, index: usize) -> &Layer {
+        while self.pictures.len() <= index {
+            self.pictures.push(Self::layer(device, self.size, surface_format));
+        }
+        &self.pictures[index]
+    }
+
     pub fn sums(&mut self, device: &wgpu::Device) -> &Sums {
         let size = self.size;
         self.sums.get_or_insert_with(|| Sums {
@@ -248,7 +264,7 @@ impl Textures {
 }
 
 /// Pipelines that put textures on the canvas. They need a bind group with two textures at
-/// slot 1, and leave the camera at slot 0 for visuals that are drawn after them.
+/// slot 1, `empty` at slot 2, and what the renderer puts at slots 0 and 3 for all visuals.
 pub(crate) struct Compositor {
     /// Blends the first texture, a layer.
     pub layer: wgpu::RenderPipeline,
@@ -256,6 +272,12 @@ pub(crate) struct Compositor {
     pub weighted: wgpu::RenderPipeline,
     /// Copies the depth in the first texture, in a pass that also has a color.
     pub depth: wgpu::RenderPipeline,
+    /// The same with the depth in the second texture, where that's nearer than what's there.
+    pub nearer: wgpu::RenderPipeline,
+    opaque: wgpu::RenderPipeline,
+    weighted_part: wgpu::RenderPipeline,
+    peeled: wgpu::RenderPipeline,
+    pub empty: wgpu::BindGroup,
 }
 
 impl Compositor {
@@ -267,14 +289,25 @@ impl Compositor {
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Composite Shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/composite.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                with_parts(include_str!("shaders/composite.wgsl"), &[("picture", "Covered")]).into(),
+            ),
+        });
+        let empty_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Empty Bind Group Layout"),
+            entries: &[],
+        });
+        let empty = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Empty Bind Group"),
+            layout: &empty_layout,
+            entries: &[],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Composite Pipeline Layout"),
-            bind_group_layouts: &[camera_layout, textures_layout],
+            bind_group_layouts: &[camera_layout, textures_layout, &empty_layout, textures_layout],
             push_constant_ranges: &[],
         });
-        let pipeline = |entry, write_mask, depth_stencil| {
+        let pipeline = |entry: &str, targets: &[Option<wgpu::ColorTargetState>], depth_stencil| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("Composite Pipeline"),
                 layout: Some(&layout),
@@ -287,11 +320,7 @@ impl Compositor {
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
                     entry_point: Some(entry),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: surface_format,
-                        blend: Some(blend_state(BlendMode::Normal)),
-                        write_mask,
-                    })],
+                    targets,
                     compilation_options: Default::default(),
                 }),
                 primitive: wgpu::PrimitiveState::default(),
@@ -301,14 +330,33 @@ impl Compositor {
                 cache: None,
             })
         };
-        let copy = wgpu::DepthStencilState {
-            depth_compare: wgpu::CompareFunction::Always,
-            ..depth_state(BlendMode::Normal)
+        let blended = Drawing::Whole(BlendMode::Normal).targets(surface_format);
+        let mut nothing = blended.clone();
+        for target in nothing.iter_mut().flatten() { target.write_mask = wgpu::ColorWrites::empty(); }
+        let copy = |depth_compare| Some(wgpu::DepthStencilState { depth_compare, ..depth_state(BlendMode::Normal) });
+        let part = |part| {
+            let drawing = Drawing::Part(part);
+            let entry = format!("fs_picture{}", drawing.suffix());
+            pipeline(&entry, &drawing.targets(surface_format), Some(drawing.depth_state()))
         };
         Self {
-            layer: pipeline("fs_layer", wgpu::ColorWrites::ALL, None),
-            weighted: pipeline("fs_weighted", wgpu::ColorWrites::ALL, None),
-            depth: pipeline("fs_depth", wgpu::ColorWrites::empty(), Some(copy)),
+            layer: pipeline("fs_layer", &blended, None),
+            weighted: pipeline("fs_weighted", &blended, None),
+            depth: pipeline("fs_depth", &nothing, copy(wgpu::CompareFunction::Always)),
+            nearer: pipeline("fs_second_depth", &nothing, copy(wgpu::CompareFunction::Less)),
+            opaque: part(Part::Opaque),
+            weighted_part: part(Part::Weighted),
+            peeled: part(Part::Peeled),
+            empty,
+        }
+    }
+
+    /// Draws this part of what's in a picture: a color, and its depth.
+    pub fn part(&self, part: Part) -> &wgpu::RenderPipeline {
+        match part {
+            Part::Opaque => &self.opaque,
+            Part::Weighted => &self.weighted_part,
+            Part::Peeled => &self.peeled,
         }
     }
 }

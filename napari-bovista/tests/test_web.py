@@ -523,8 +523,8 @@ def test_transparency(show, qtbot):
     assert page.next_frame(qtbot)['scene']['transparency'] == {'type': 'inOrder'}
     assert chosen(page) == [{'mode': 'in_order'}]
     page.command('transparency', mode='peeled', layers=5)
-    assert page.next_frame(qtbot)['scene']['transparency'] == {'type': 'peeled', 'layers': 5}
-    assert chosen(page) == [{'mode': 'peeled', 'layers': 5}]
+    assert page.next_frame(qtbot)['scene']['transparency'] == {'type': 'peeled', 'layers': 5, 'innerSurfaces': False}
+    assert chosen(page) == [{'mode': 'peeled', 'layers': 5, 'inner_surfaces': False}]
     set_transparency(viewer, 'weighted')  # from Python
     assert page.next_frame(qtbot)['scene']['transparency'] == {'type': 'weighted'}
     assert chosen(page) == [{'mode': 'weighted'}]

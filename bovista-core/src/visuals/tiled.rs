@@ -322,6 +322,9 @@ macro_rules! wrap_tiled {
                 self.$inner.render_part(render_pass, part);
             }
             fn depth_use(&self) -> $crate::visual::DepthUse { self.$inner.depth_use() }
+            fn is_drawn_once(&self, transparency: $crate::Transparency) -> bool {
+                self.$inner.is_drawn_once(transparency)
+            }
         }
         impl $crate::visual::Styled for $ty {
             fn style(&self) -> &$crate::visual::Style { self.$inner.style() }

@@ -84,8 +84,8 @@ def _transparency(transparency: Any) -> dict[str, Any]:
             return {'type': 'inOrder'}
         case bv.Transparency.Weighted():
             return {'type': 'weighted'}
-        case bv.Transparency.Peeled(layers=layers):
-            return {'type': 'peeled', 'layers': layers}
+        case bv.Transparency.Peeled(layers=layers, inner_surfaces=inner_surfaces):
+            return {'type': 'peeled', 'layers': layers, 'innerSurfaces': inner_surfaces}
     raise TypeError(f"can't send {transparency!r}")
 
 

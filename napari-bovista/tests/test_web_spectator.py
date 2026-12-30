@@ -186,7 +186,7 @@ def test_sees_what_changes(viewer, show, qtbot):
 def test_transparency_is_the_viewers(viewer, show, qtbot):
     page = show(viewer, SpectatorSession)
     set_transparency(viewer, 'peeled', layers=3)
-    assert page.last(qtbot)['transparency'] == {'type': 'peeled', 'layers': 3}
+    assert page.last(qtbot)['transparency'] == {'type': 'peeled', 'layers': 3, 'innerSurfaces': False}
     with pytest.raises(AttributeError):
         page.session.receive({'type': 'command', 'name': 'transparency', 'arguments': {'mode': 'weighted'}})
 

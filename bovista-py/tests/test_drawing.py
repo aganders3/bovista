@@ -398,4 +398,4 @@ def test_simple_visuals_count_as_opaque(viewer, transparency):
 
 def test_transparencies_compare_by_value():
     assert bv.Transparency.Peeled(layers=4) == bv.Transparency.Peeled() != bv.Transparency.Weighted()
-    assert repr(bv.Transparency.Peeled(8)) == 'Transparency.Peeled(layers=8)'
+    assert repr(bv.Transparency.Peeled(8)) == 'Transparency.Peeled(layers=8, inner_surfaces=False)'

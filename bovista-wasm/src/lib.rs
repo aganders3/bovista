@@ -1025,7 +1025,8 @@ const TRANSPARENCY_TYPE: &str = r#"
  * - `weighted`: Their average color, in which what's near the camera counts for more. Fast,
  *   however many there are, but only approximate.
  * - `peeled`: The nearest `layers` at each pixel are blended from back to front, which is
- *   exact. Those behind them are left out. Draws everything once per layer.
+ *   exact. Those behind them are left out. Draws everything but volumes once per
+ *   layer.
  */
 export type Transparency =
     | { type: 'inOrder' }
@@ -1034,6 +1035,11 @@ export type Transparency =
         type: 'peeled',
         /** By default 4, at most 32. */
         layers?: number,
+        /**
+         * Whether labels and isosurfaces also show their own surfaces behind the first, each of
+         * which takes a layer. By default false.
+         */
+        innerSurfaces?: boolean,
     };
 "#;
 
@@ -1078,8 +1084,8 @@ impl Settings {
         Ok(self.take(name, "a number", JsValue::as_f64)?.map_or(default, |value| value as f32))
     }
 
-    fn colormap_alpha(&mut self) -> Result<bool, JsValue> {
-        Ok(self.take("colormapAlpha", "true or false", JsValue::as_bool)?.unwrap_or(false))
+    fn flag(&mut self, name: &str) -> Result<bool, JsValue> {
+        Ok(self.take(name, "true or false", JsValue::as_bool)?.unwrap_or(false))
     }
 
     fn surface_color(&mut self) -> Result<SurfaceColor, JsValue> {
@@ -1119,10 +1125,10 @@ impl Settings {
             },
             "mip" => VolumeRendering::Mip {
                 attenuation: self.number("attenuation", 0.0)?,
-                colormap_alpha: self.colormap_alpha()?,
+                colormap_alpha: self.flag("colormapAlpha")?,
             },
-            "minip" => VolumeRendering::Minip { colormap_alpha: self.colormap_alpha()? },
-            "average" => VolumeRendering::Average { colormap_alpha: self.colormap_alpha()? },
+            "minip" => VolumeRendering::Minip { colormap_alpha: self.flag("colormapAlpha")? },
+            "average" => VolumeRendering::Average { colormap_alpha: self.flag("colormapAlpha")? },
             "iso" => VolumeRendering::Iso {
                 threshold: self.number("threshold", VolumeRendering::DEFAULT_ISO_THRESHOLD)?,
                 color: self.surface_color()?,
@@ -1140,6 +1146,7 @@ impl Settings {
             "weighted" => Transparency::Weighted,
             "peeled" => Transparency::Peeled {
                 layers: self.number("layers", Transparency::DEFAULT_LAYERS as f32)? as u32,
+                inner_surfaces: self.flag("innerSurfaces")?,
             },
             other => return Err(js_error(format!(
                 "a transparency's type must be 'inOrder', 'weighted' or 'peeled', not '{other}'"

@@ -349,12 +349,9 @@ fn setup_ray_between(in: VertexOutput) -> RaySetup {
         s.hit = false;
         return s;
     }
-    // Clip coordinates change linearly along the ray.
-    let start = camera.view_proj * (vol.model * vec4f(s.ray_origin, 1.0));
-    let change = camera.view_proj * (vol.model * vec4f(s.ray_dir, 0.0));
-    if from_depth > 0.0 { s.t_enter = max(s.t_enter, t_at_depth(from_depth, start, change)); }
+    if from_depth > 0.0 { s.t_enter = max(s.t_enter, t_of(s, from_depth)); }
     let end = s.t_exit;
-    if to_depth < 1.0 { s.t_exit = min(end, t_at_depth(to_depth, start, change)); }
+    if to_depth < 1.0 { s.t_exit = min(end, t_of(s, to_depth)); }
 
     s.hit = s.t_exit > s.t_enter;
     s.t_start = s.t_enter + 0.5 * min(s.step_size, s.t_exit - s.t_enter);
@@ -377,7 +374,11 @@ fn rest(front: vec4f, both: vec4f) -> vec4f {
     return clamp((both - front) / max(1.0 - front.a, 1e-3), vec4f(0.0), vec4f(1.0));
 }
 
-fn t_at_depth(depth: f32, start: vec4f, change: vec4f) -> f32 {
+// How far along the ray it gets to a depth.
+fn t_of(s: RaySetup, depth: f32) -> f32 {
+    // Clip coordinates change linearly along the ray.
+    let start = camera.view_proj * (vol.model * vec4f(s.ray_origin, 1.0));
+    let change = camera.view_proj * (vol.model * vec4f(s.ray_dir, 0.0));
     let speed = change.z - depth * change.w;
     return (depth * start.w - start.z) / select(speed, 1e-20, abs(speed) < 1e-20);
 }
@@ -630,10 +631,6 @@ fn fs_mip(in: VertexOutput) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_mip_depth(in: VertexOutput) -> WithDepth {
-    return surface_mip(in);
-}
-
-fn surface_mip(in: VertexOutput) -> WithDepth {
     return with_depth(mip(in, true));
 }
 
@@ -694,10 +691,6 @@ fn fs_attenuated_mip(in: VertexOutput) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_attenuated_mip_depth(in: VertexOutput) -> WithDepth {
-    return surface_attenuated_mip(in);
-}
-
-fn surface_attenuated_mip(in: VertexOutput) -> WithDepth {
     return with_depth(attenuated_mip(in));
 }
 
@@ -796,10 +789,6 @@ fn fs_minip(in: VertexOutput) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_minip_depth(in: VertexOutput) -> WithDepth {
-    return surface_minip(in);
-}
-
-fn surface_minip(in: VertexOutput) -> WithDepth {
     return with_depth(minip(in, true));
 }
 
@@ -907,11 +896,12 @@ fn is_outside(run: Run, labels: bool) -> bool {
     return highest_normalised(run) < vol.iso_threshold;
 }
 
-/// What the surface is a level of: the normalised value, or 1 in labels and 0 outside. It's
-/// 0 too where nothing is resident.
-fn sample_field(vol_uv: vec3f, labels: bool) -> f32 {
+/// What the surface is a level of: the normalised value, or 1 in labels and 0 outside. If
+/// `only` isn't 0, all other labels count as outside. It's 0 too where nothing is resident.
+fn sample_field(vol_uv: vec3f, labels: bool, only: f32) -> f32 {
     let found = sample_at(vol_uv, LINEAR && !labels);
     if found.lod < 0 { return 0.0; }
+    if labels && only != 0.0 { return select(0.0, 1.0, value(found.voxel) == only); }
     if labels { return select(0.0, 1.0, is_label(value(found.voxel))); }
     return contrast_normalise(value(found.voxel));
 }
@@ -930,14 +920,14 @@ fn lod_voxel_size_uv(lod_i: i32) -> vec3f {
 /// than a 6-tap central-difference stencil — at the cost of ~4× page-table
 /// walks per hit pixel, but still ~3× cheaper than the previous manual-
 /// trilinear approach. Ported from napari's `calculateGradient` GLSL.
-fn sobel_gradient(loc: vec3f, step: vec3f, labels: bool) -> vec3f {
+fn sobel_gradient(loc: vec3f, step: vec3f, labels: bool, only: f32) -> vec3f {
     var G = vec3f(0.0);
     for (var i = -1; i <= 1; i++) {
         for (var j = -1; j <= 1; j++) {
             for (var k = -1; k <= 1; k++) {
                 if (i == 0 && j == 0 && k == 0) { continue; }
                 let sample_loc = loc + vec3f(f32(i), f32(j), f32(k)) * step;
-                let val = sample_field(sample_loc, labels);
+                let val = sample_field(sample_loc, labels, only);
                 let on_axis_x = f32(j == 0 && k == 0);
                 let face_x    = f32(j == 0 || k == 0);
                 let wx = f32(-i) * (1.0 + face_x + 2.0 * on_axis_x);
@@ -961,11 +951,12 @@ fn fs_iso(in: VertexOutput) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_iso_depth(in: VertexOutput) -> WithDepth {
-    return surface_iso(in);
+    return with_depth(iso(in, false));
 }
 
-fn surface_iso(in: VertexOutput) -> WithDepth {
-    return with_depth(iso(in, false));
+@fragment
+fn fs_iso_peeled(in: VertexOutput) -> WithDepth {
+    return next_iso(in, false);
 }
 
 @fragment
@@ -975,18 +966,34 @@ fn fs_label_iso(in: VertexOutput) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_label_iso_depth(in: VertexOutput) -> WithDepth {
-    return surface_label_iso(in);
-}
-
-fn surface_label_iso(in: VertexOutput) -> WithDepth {
     return with_depth(iso(in, true));
 }
 
+@fragment
+fn fs_label_iso_peeled(in: VertexOutput) -> WithDepth {
+    return next_iso(in, true);
+}
+
+struct Hit {
+    // Negative if there is none.
+    t: f32,
+    // Its sample.
+    surface: Sample,
+    // Where the sample before it is, and the region that's in.
+    t_prev: f32,
+    outside: f32,
+}
+
 fn iso(in: VertexOutput, labels: bool) -> vec4f {
-    let linear = LINEAR && !labels;
     let s = setup_ray(in.local_pos);
     if !s.hit { discard; return vec4f(0.0); }
+    let hit = first_surface(s, labels);
+    if hit.t < 0.0 { discard; return vec4f(0.0); }
+    return shade(s, hit, labels);
+}
 
+fn first_surface(s: RaySetup, labels: bool) -> Hit {
+    let linear = LINEAR && !labels;
     var t = s.t_start;
     var t_prev = s.t_enter;
     var hit_t = -1.0;
@@ -1022,7 +1029,99 @@ fn iso(in: VertexOutput, labels: bool) -> vec4f {
         if run.resident { t_before = t - run.advance; }
     }
 
-    if hit_t < 0.0 { discard; }
+    return Hit(hit_t, surface, t_prev, 0.0);
+}
+
+// What part of a volume a voxel is in: its label, or 1 inside of an isosurface. 0 is outside.
+fn region_of(voxel: Voxel, labels: bool) -> f32 {
+    if !is_inside(voxel, labels) { return 0.0; }
+    return select(1.0, value(voxel), labels);
+}
+
+// The first surface behind depth_from: where the ray gets into another region, unless that's
+// the outside.
+fn next_iso(in: VertexOutput, labels: bool) -> WithDepth {
+    let s = setup_ray_between(in);
+    if !s.hit { discard; return WithDepth(); }
+    let last = load_depth(depth_from, in.clip_position.xy);
+    let hit = next_surface(s, last, labels);
+    if hit.t < 0.0 { discard; return WithDepth(); }
+    var surface = with_depth(shade(s, hit, labels));
+    // Rounding must not have it found again.
+    surface.depth = max(surface.depth, last + 2.0 * SAME_DEPTH);
+    return surface;
+}
+
+// Rays that only just touch voxels get out of a region and into it again at every corner of
+// its stairs. So they're only out of it after this many steps.
+const GAP = 3.0;
+
+fn next_surface(s: RaySetup, last: f32, labels: bool) -> Hit {
+    let linear = LINEAR && !labels;
+    var t = s.t_start;
+    // The last sample, and the region that's in.
+    var t_prev = s.t_enter;
+    var region = 0.0;
+    // The last region but the outside, and where the ray was last in it.
+    var inside = 0.0;
+    var t_inside = s.t_enter;
+    if s.t_enter > whole.t_enter {
+        // `last` is rounded, so look a little behind it for what it's the surface of. If that's
+        // the outside, it may be just a corner.
+        let t_near = t_of(s, last + 5.0 * SAME_DEPTH);
+        t = max(s.t_enter + 0.25 * s.step_size, t_near);
+        t_prev = t;
+        region = region_at(s, t, labels);
+        inside = region;
+        if inside == 0.0 { inside = region_at(s, t_near, labels); }
+    }
+
+    while t < s.t_exit {
+        let run = start_run(s, t, linear);
+        t += run.advance * f32(run.count);
+        if !run.resident { continue; }
+        // If it's the same everywhere, its ends will do.
+        let is_uniform = is_outside(run, labels) || (labels && run.range.x == run.range.y);
+        let count = select(run.count, 1, is_uniform);
+        for (var i = 0; i < count; i += 4) {
+            var four: array<Voxel, 4>;
+            if i + 3 < count {
+                let v = sample_four(run, i, linear);
+                four = array(v.a, v.b, v.c, v.d);
+            } else {
+                for (var j = 0; i + j < count; j++) { four[j] = sample_run(run, i + j, linear); }
+            }
+            for (var j = 0; j < 4 && i + j < count; j++) {
+                let t_here = run.t + run.advance * f32(i + j);
+                let here = region_of(four[j], labels);
+                if here != 0.0 {
+                    if here != inside || t_here - t_inside > GAP * run.advance {
+                        return Hit(t_here, Sample(four[j], run.lod), t_prev, region);
+                    }
+                    t_inside = t_here;
+                }
+                region = here;
+                t_prev = t_here;
+            }
+        }
+        if is_uniform {
+            t_prev = t - run.advance;
+            if region != 0.0 { t_inside = t_prev; }
+        }
+    }
+    return Hit(-1.0, Sample(), 0.0, 0.0);
+}
+
+fn region_at(s: RaySetup, t: f32, labels: bool) -> f32 {
+    let uv = clamp((s.ray_origin + s.ray_dir * t - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
+    let found = sample_at(uv, LINEAR && !labels);
+    if found.lod < 0 { return 0.0; }
+    return region_of(found.voxel, labels);
+}
+
+fn shade(s: RaySetup, hit: Hit, labels: bool) -> vec4f {
+    let linear = LINEAR && !labels;
+    var surface = hit.surface;
 
     // Bisection refining the surface t-position. Nearest sampling means we
     // converge to the voxel boundary where the value crosses the threshold,
@@ -1034,14 +1133,14 @@ fn iso(in: VertexOutput, labels: bool) -> vec4f {
     // This keeps the sample that was found to be inside, for its color. Along an axis, the
     // surface ends up right between two voxels, where rounding may differ the next time:
     // reading it again could give the voxel outside.
-    var lo = t_prev;
-    var hi = hit_t;
+    var lo = hit.t_prev;
+    var hi = hit.t;
     for (var i = 0; i < 3; i++) {
         let mid = 0.5 * (lo + hi);
         let p   = s.ray_origin + s.ray_dir * mid;
         let uv  = clamp((p - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
         let probe = sample_at(uv, linear);
-        if probe.lod >= 0 && is_inside(probe.voxel, labels) {
+        if probe.lod >= 0 && is_inside(probe.voxel, labels) && region_of(probe.voxel, labels) != hit.outside {
             hi = mid;
             surface = probe;
         } else {
@@ -1062,7 +1161,7 @@ fn iso(in: VertexOutput, labels: bool) -> vec4f {
     // outward-pointing normal (= −∇f, pointing from high-density interior
     // toward low-density exterior) — used directly without another flip.
     let voxel = lod_voxel_size_uv(surface.lod);
-    let grad = sobel_gradient(surface_uv, voxel, labels);
+    let grad = sobel_gradient(surface_uv, voxel, labels, select(0.0, value(surface.voxel), hit.outside != 0.0));
     let glen = length(grad);
     let normal = select(vec3f(0.0, 0.0, 1.0), grad / glen, glen > 1e-6);
 
