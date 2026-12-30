@@ -133,28 +133,27 @@ class RemoteVisual:
             raise AttributeError(name)
         if name.startswith('set_chunk_data_'):
             return functools.partial(self._supply, name)
+        return functools.partial(self._set, name)
 
-        def setter(*args: Any) -> None:
-            args = [_plain(a) for a in args]
-            state, fingerprint = _SAME_STATE.get(name, name), (name, _fingerprint(args))
-            if self._state.get(state) != fingerprint:
-                self._state[state] = fingerprint
-                self._viewer._record('call', self._id, name, args)
-
-        return setter
+    def _set(self, name: str, *args: Any) -> None:
+        args = [_plain(a) for a in args]
+        state, fingerprint = _SAME_STATE.get(name, name), (name, _fingerprint(args))
+        if self._state.get(state) != fingerprint:
+            self._state[state] = fingerprint
+            self._viewer._record('call', self._id, name, args)
 
     def set_transform(self, matrix: Any) -> None:
-        self.__getattr__('set_transform')(np.asarray(matrix, np.float32).ravel())
+        self._set('set_transform', np.asarray(matrix, np.float32).ravel())
 
     def set_rendering(self, rendering: Any) -> None:
-        self.__getattr__('set_rendering')(_rendering(rendering))
+        self._set('set_rendering', _rendering(rendering))
 
     def set_clip_planes(self, planes: Any) -> None:
-        self.__getattr__('set_clip_planes')(np.asarray(planes, np.float32).ravel())
+        self._set('set_clip_planes', np.asarray(planes, np.float32).ravel())
 
     def set_desired_timepoint(self, timepoint: int) -> None:
         self._timepoint = int(timepoint)
-        self.__getattr__('set_desired_timepoint')(timepoint)
+        self._set('set_desired_timepoint', timepoint)
 
     # -- chunks ------------------------------------------------------------------
     def _supply(self, method: str, *args: Any) -> None:

@@ -48,18 +48,16 @@ export function changeRender(render: Render) {
 
 const counted = { frames: 0, bytes: 0 };
 let queue = Promise.resolve(); // so that messages are shown in order
-let hasStopped = false;
 
 function onFrame(buffer: ArrayBuffer) {
   queue = queue.then(async () => {
-    if (hasStopped) return; // without an answer, so Python stops too
+    if (getStore().problem) return; // without an answer, so Python stops too
     let answer: Record<string, unknown> = { failed: true };
     try {
       answer = await renderer!.show(decode(buffer));
     } catch (error) {
       fail(error);
       if ((error as { isFinal?: boolean }).isFinal) {
-        hasStopped = true;
         stop("The picture can't be shown", (error as Error).message, { isDrawing: true });
         return;
       }
@@ -144,15 +142,12 @@ function onMessage(message: Record<string, any>) {
       location.reload();
       break;
     case 'failed':
-      hasStopped = true;
       stop("napari can't be shown", rest.message);
       break;
     case 'full':
-      hasStopped = true;
       stop('Too many people are watching', 'Try again when someone has left.');
       break;
     case 'replaced':
-      hasStopped = true;
       stop('napari is open in another page', 'It can only be in one at a time.');
   }
 }

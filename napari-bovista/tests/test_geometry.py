@@ -334,3 +334,39 @@ def test_tracks_show_nothing_when_they_begin(viewer):
     assert shoot(viewer).max() == 0
     viewer.dims.set_point(0, 2)
     assert shoot(viewer).max() > 30
+
+
+def test_only_what_changed_is_rebuilt(viewer, monkeypatch):
+    from napari.settings import get_settings
+
+    picture = viewer.add_image(np.zeros((40, 60)), units='um')
+    points = viewer.add_points([[20, 30]], size=5, units='um', text={'string': 'a'})
+    shoot(viewer)
+    image, markers = (canvas_of(viewer).layer_to_visual[layer] for layer in (picture, points))
+    updates = []
+    monkeypatch.setattr(image, '_update_source', lambda: updates.append('image'))
+    monkeypatch.setattr(markers, '_update_data', lambda gpu: updates.append('points') or [])
+
+    viewer.add_shapes([[[0, 0], [5, 5]]], units='um')  # has the same units
+    shoot(viewer)
+    assert updates == []
+    points.units = 'nm'
+    shoot(viewer)
+    assert updates == ['points']
+
+    appearance = get_settings().appearance
+    original = appearance.font_size
+    try:
+        appearance.font_size = 20  # only text may use it
+        shoot(viewer)
+    finally:
+        appearance.font_size = original
+    assert updates == ['points', 'points']
+
+
+def test_unique_edges():
+    from napari_bovista.layers.surface import _unique_edges
+
+    faces = np.random.default_rng(0).integers(0, 50, (200, 3))
+    pairs = {tuple(sorted(pair)) for a, b, c in faces.tolist() for pair in ((a, b), (b, c), (c, a))}
+    assert _unique_edges(faces, 50).tolist() == [list(pair) for pair in sorted(pairs)]

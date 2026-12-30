@@ -8,12 +8,11 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from conftest import SIZE, decode, socket_url
 from napari.components import ViewerModel
 
 from napari_bovista.web.session import PageSession, Session
 from napari_bovista.web.spectator import SpectatorSession
-
-SIZE = {'width': 300, 'height': 200, 'ratio': 1}
 
 
 class Page:
@@ -26,8 +25,7 @@ class Page:
             json.dumps(message)
             self.messages.append(message)
         else:
-            length = int.from_bytes(message[:4], 'little')
-            self.frames.append(json.loads(message[4 : 4 + length]))
+            self.frames.append(decode(message))
 
     def last(self, qtbot):
         """The scene once nothing changes any more."""
@@ -290,14 +288,10 @@ def test_nothing_is_left_after_closing(viewer, qtbot):
 
 # -- the server ---------------------------------------------------------------------
 @pytest.fixture
-def server(viewer, monkeypatch, tmp_path):
-    from napari_bovista.web import server as module
+def server(viewer, static_page):
+    from napari_bovista.web.server import serve
 
-    (tmp_path / 'pkg').mkdir()
-    (tmp_path / 'pkg' / 'bovista.js').touch()
-    (tmp_path / 'index.html').write_text('the page')
-    monkeypatch.setattr(module, 'STATIC', tmp_path)
-    server = module.serve(viewer, port=0, console=True)
+    server = serve(viewer, port=0, console=True)
     yield server
     server.close()
 
@@ -362,8 +356,7 @@ def connect(server, url, qtbot, count):
     from tornado.websocket import websocket_connect
 
     async def go():
-        address = url.replace('http', 'ws', 1).replace('/?', '/socket?')
-        page = await websocket_connect(HTTPRequest(address, validate_cert=False))
+        page = await websocket_connect(HTTPRequest(socket_url(url), validate_cert=False))
         await page.write_message(json.dumps({'type': 'hello', **SIZE}))
         return page
 
@@ -411,7 +404,7 @@ def test_only_so_many(server, qtbot, monkeypatch):
 def test_data_stays_here_if_drawn_here(viewer, monkeypatch, server):
     from napari_bovista.web import server as module
 
-    monkeypatch.setattr(module, '_why_not', lambda render: None)
+    monkeypatch.setattr(module, '_has_wasm', lambda: True)
     drawn_here = module.serve(viewer, port=0, render='server')
     try:
         assert drawn_here.view_renders == ['server']

@@ -44,7 +44,8 @@ class _Access:
 
     request: Any
 
-    def _set_up(self, server: WebServer, is_view: bool) -> None:
+    def initialize(self, server: WebServer, is_view: bool, **kwargs: Any) -> None:
+        super().initialize(**kwargs)
         self._server = server
         self.is_view = is_view
         self._cookie = server._cookie + ('-view' if is_view else '')
@@ -55,26 +56,16 @@ class _Access:
         return hmac.compare_digest(given.encode(), self._server._tokens[self.is_view].encode())
 
 
-def _why_not(render: str) -> Exception | None:
-    """What's missing for frames to be drawn in the 'browser' or on the 'server'."""
-    if render == 'server':
-        try:
-            import napari_bovista.web.video  # noqa: F401
-        except ImportError as e:  # PyAV isn't installed
-            return e
-    elif not (STATIC / 'pkg' / 'bovista.js').exists():
-        return FileNotFoundError(
-            f"bovista isn't built for browsers. In its repository, run: ./build_wasm.sh {STATIC / 'pkg'}"
-        )
-    return None
+def _has_wasm() -> bool:
+    """Whether bovista is built for browsers, so that they can draw the frames."""
+    return (STATIC / 'pkg' / 'bovista.js').exists()
 
 
 class _Socket(_Access, tornado.websocket.WebSocketHandler):
     """Lives in the server's thread. Tornado only accepts pages from this server."""
 
-    def initialize(self, server: WebServer, is_view: bool) -> None:
-        self._set_up(server, is_view)
-        self.is_over = False  # what it still sends doesn't count
+    is_over = False
+    """Whether what it still sends doesn't count."""
 
     async def get(self, *args: Any, **kwargs: Any) -> None:
         if not self._is_allowed():
@@ -111,9 +102,6 @@ class _Socket(_Access, tornado.websocket.WebSocketHandler):
 class _Settings(_Access, tornado.web.RequestHandler):
     """What the page needs to know before it connects."""
 
-    def initialize(self, server: WebServer, is_view: bool) -> None:
-        self._set_up(server, is_view)
-
     def get(self) -> None:
         if not self._is_allowed():
             raise tornado.web.HTTPError(403)
@@ -128,10 +116,6 @@ class _Settings(_Access, tornado.web.RequestHandler):
 
 class _Files(_Access, tornado.web.StaticFileHandler):
     """The page itself, which has nothing private."""
-
-    def initialize(self, server: WebServer, is_view: bool, **kwargs: Any) -> None:
-        self._set_up(server, is_view)
-        super().initialize(**kwargs)
 
     def prepare(self) -> None:
         if (token := self.get_query_argument('token', None)) and self._is_allowed():
@@ -166,12 +150,14 @@ class WebServer(QtCore.QObject):
             raise ValueError(f"render must be 'browser' or 'server', not {render!r}")
         if not (STATIC / 'index.html').exists():
             raise FileNotFoundError("The page isn't built. In napari-bovista/web-ui, run: npm ci && npm run build")
-        problems = {name: _why_not(name) for name in RENDERS}
-        if (problem := problems[render]) is not None:
-            raise problem
+        has_wasm = _has_wasm()
+        if render == 'browser' and not has_wasm:
+            raise FileNotFoundError(
+                f"bovista isn't built for browsers. In its repository, run: ./build_wasm.sh {STATIC / 'pkg'}"
+            )
         self.viewer = viewer
         self.render = render
-        self.renders = [name for name in RENDERS if problems[name] is None]  # that a page can choose from
+        self.renders = list(RENDERS) if has_wasm else ['server']  # that a page can choose from
         # Data only leaves this process if it was started so that it does
         self.view_renders = self.renders if render == 'browser' else ['server']
         self.token = token or secrets.token_urlsafe(18)

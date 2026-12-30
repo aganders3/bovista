@@ -5,29 +5,14 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
+import av
 import numpy as np
 import pytest
+from conftest import SIZE, decode
 from napari.components import ViewerModel
 
-av = pytest.importorskip('av')
-
-from napari_bovista.web.session import Session  # noqa: E402
-from napari_bovista.web.video import STRIP_ROWS, VideoEncoder  # noqa: E402
-
-SIZE = {'width': 300, 'height': 200, 'ratio': 1}
-
-
-def read(message):
-    """The JSON part of a message, with bytes for its one array."""
-    length = int.from_bytes(message[:4], 'little')
-
-    def array(value):
-        if '$array' not in value:
-            return value
-        _, (size,), offset = value['$array']
-        return message[4 + length + offset :][:size]
-
-    return json.loads(message[4 : 4 + length], object_hook=array)
+from napari_bovista.web.session import Session
+from napari_bovista.web.video import STRIP_ROWS, VideoEncoder
 
 
 class Screen:
@@ -39,7 +24,7 @@ class Screen:
     def show(self, message):
         if 'image' in message:
             codec = av.CodecContext.create('png', 'r')
-            (frame,) = [*codec.decode(av.Packet(message['image'])), *codec.decode(None)]
+            (frame,) = [*codec.decode(av.Packet(message['image'].tobytes())), *codec.decode(None)]
             rows = frame.to_ndarray(format='rgb24')
             self.pixels[message['top'] : message['top'] + len(rows)] = rows
             return
@@ -47,7 +32,7 @@ class Screen:
             self.codec = av.CodecContext.create('h264', 'r')
             self.codec.flags |= av.codec.context.Flags.low_delay
             self.codec.thread_count = 1
-        (frame,) = self.codec.decode(av.Packet(message['video']))
+        (frame,) = self.codec.decode(av.Packet(message['video'].tobytes()))
         width, height = message['size']
         self.pixels = frame.to_ndarray(format='rgb24')[:height, :width].copy()
 
@@ -65,7 +50,7 @@ class Page:
             if message['type'] == 'state':
                 self.states.append(message)
             return
-        self.messages.append(read(message))
+        self.messages.append(decode(message))
         self.screen.show(self.messages[-1])
         if self.answers:
             self.answer()
@@ -107,7 +92,7 @@ def test_colors_survive_the_video(shape):
     encoder, screen = VideoEncoder(), Screen()
     for i in range(3):
         moved = np.roll(frame, 5 * i, axis=1)
-        message = read(encoder.encode(moved))
+        message = decode(encoder.encode(moved))
         assert (message['codec'] is not None) == (i == 0)
         screen.show(message)
         difference = np.abs(screen.pixels.astype(int) - moved[..., :3])
@@ -209,7 +194,7 @@ def test_a_page_chooses_what_draws(qtbot, monkeypatch):
     from napari_bovista.web import serve, server as server_module
     from napari_bovista.web.widgets import RemoteWidget, VideoWidget
 
-    monkeypatch.setattr(server_module, '_why_not', lambda render: None)
+    monkeypatch.setattr(server_module, '_has_wasm', lambda: True)
     server = serve(make_viewer(), port=0)
     try:
         for asked, widget in [

@@ -6,7 +6,7 @@ export interface Colormap { name: string; label: string; colors: string[]; categ
 interface ControlBase { name: string; label: string; section: string; hint?: string }
 export type Control = ControlBase & (
   | { kind: 'range'; value: number; min: number; max: number; step: number }
-  | { kind: 'number'; value: number; min: number; max: number | null; step: number }
+  | { kind: 'number'; value: number; min: number; step: number }
   | { kind: 'select'; value: string; options: [string, string][] }
   | { kind: 'switch'; value: boolean }
   | { kind: 'color'; value: string }
@@ -16,7 +16,7 @@ export type Control = ControlBase & (
 );
 
 export interface Layer {
-  id: string; name: string; type: string; visible: boolean; selected: boolean; active: boolean; loaded: boolean;
+  id: string; name: string; type: string; visible: boolean; selected: boolean; loaded: boolean;
 }
 
 export interface ActiveLayer {

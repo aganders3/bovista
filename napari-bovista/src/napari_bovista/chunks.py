@@ -225,7 +225,9 @@ class PyramidSource:
             data_slice=state.data_slice,
             dask_indexer=nullcontext,
         )
-        self._data = layer.data
+        self.data = layer.data
+        self.point = repr(state.data_slice)  # as text, since NaN isn't equal to itself
+        """Where the slider is. It can move within a slice, unlike ``position``."""
         self._convert = convert
         self._channels = getattr(layer, 'rgb', False)
         self._displayed = tuple(state._slice_input.displayed)
@@ -311,7 +313,7 @@ class PyramidSource:
         first = 3 - len(self._displayed)
         for axis, d in enumerate(self._displayed, start=first):
             crop[d] = slice(start[axis], stop[axis])
-        data = request._project_thick_slice(self._data[i], request._thick_slice_at_level(i), crop)
+        data = request._project_thick_slice(self.data[i], request._thick_slice_at_level(i), crop)
         data = np.transpose(data, request._get_order())
         if self._convert is not None:
             data = self._convert(data)

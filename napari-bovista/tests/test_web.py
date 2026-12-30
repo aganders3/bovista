@@ -8,27 +8,11 @@ from types import SimpleNamespace
 import napari
 import numpy as np
 import pytest
+from conftest import SIZE, decode, socket_url
 from napari.components import ViewerModel
 
 from napari_bovista.web import remote
 from napari_bovista.web.session import Session
-
-SIZE = {'width': 300, 'height': 200, 'ratio': 1}
-
-
-def decode(frame):
-    """What the page's ``decode`` does."""
-    length = int.from_bytes(frame[:4], 'little')
-
-    def array(value):
-        if '$array' not in value:
-            return value
-        dtype, shape, offset = value['$array']
-        assert (4 + length + offset) % 8 == 0
-        return np.frombuffer(frame, dtype, int(np.prod(shape)), 4 + length + offset).reshape(shape)
-
-    return json.loads(frame[4 : 4 + length], object_hook=array)
-
 
 class Page:
     """Stands in for the browser."""
@@ -405,7 +389,7 @@ def make_layers():
 def another_value(control):
     kind, value = control['kind'], control['value']
     if kind in {'range', 'number', 'label'}:
-        high = control['max'] if control['max'] is not None else value + 2 * control.get('step', 1)
+        high = control.get('max', value + 2 * control.get('step', 1))
         steps = round((high - control['min']) / control.get('step', 1))
         candidates = [control['min'] + n * control.get('step', 1) for n in (steps // 2, 1, 0)]
         return next(c for c in candidates if c != value)
@@ -630,16 +614,12 @@ def test_resizing(show, qtbot):
 
 
 @pytest.fixture
-def server(qtbot, monkeypatch, tmp_path):
-    from napari_bovista.web import server as module
+def server(qtbot, static_page):
+    from napari_bovista.web.server import serve
 
-    (tmp_path / 'pkg').mkdir()
-    (tmp_path / 'pkg' / 'bovista.js').touch()
-    (tmp_path / 'index.html').write_text('the page')
-    monkeypatch.setattr(module, 'STATIC', tmp_path)
     viewer = ViewerModel()
     viewer.add_image(np.zeros((20, 30)))
-    server = module.serve(viewer, port=0)
+    server = serve(viewer, port=0)
     yield server
     server.close()
 
@@ -697,7 +677,7 @@ def test_server(qtbot, server):
 
     async def browse():
         result = {}
-        url = server.url.replace('http', 'ws').replace('/?', '/socket?')
+        url = socket_url(server.url)
         first = await websocket_connect(url)
         await first.write_message(json.dumps({'type': 'hello', **SIZE}))
         result['state'] = await read(first, 'state')
@@ -748,6 +728,35 @@ def test_only_what_changed_is_sent(show, qtbot):
     page.next_frame(qtbot)
     (message,) = [m for m in page.messages if m['type'] == 'state']
     assert set(message) == {'type', 'zoom'}
+
+
+def test_hovering_only_draws_what_changed(show, qtbot):
+    """The brush follows the mouse even while there's none, which isn't worth a frame."""
+    viewer = ViewerModel()
+    layer = viewer.add_labels(np.zeros((20, 30), int))
+    page = show(viewer)
+    page.next_frame(qtbot)
+    page.mouse('move', 10, 10, buttons=0)
+    page.next_frame(qtbot)
+    page.session.receive({'type': 'drawn', 'wanted': {}})
+    qtbot.wait(50)
+
+    def frames_for_hovering():
+        before = len(page.frames)
+        for x in (20, 40, 60):
+            page.mouse('move', x, 20, buttons=0)
+            page.session.receive({'type': 'drawn', 'wanted': {}})
+            qtbot.wait(30)
+        return len(page.frames) - before
+
+    assert frames_for_hovering() == 0
+    viewer.cursor.style = 'crosshair'
+    qtbot.waitUntil(lambda: page.state['cursor'] == 'crosshair', timeout=2000)
+    layer.brush_size = 10
+    layer.mode = 'paint'
+    qtbot.wait(50)
+    page.session.receive({'type': 'drawn', 'wanted': {}})
+    assert frames_for_hovering() > 0
 
 
 def test_a_page_that_cannot_be_shown(server, monkeypatch):
@@ -1000,7 +1009,7 @@ def test_console_of_a_server(qtbot, server):
                 if isinstance(message, str) and (message := json.loads(message))['type'] == kind:
                     return message
 
-        url = other.url.replace('http', 'ws').replace('/?', '/socket?')
+        url = socket_url(other.url)
         first = await websocket_connect(url)
         await first.write_message(json.dumps({'type': 'hello', **SIZE}))
         code = 'import time; print("on"); time.sleep(20)'

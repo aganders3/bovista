@@ -9,14 +9,14 @@ import numpy as np
 from napari_bovista.layers.scalar_field import BovistaScalarFieldLayer
 
 # What bovista calls napari's ways to draw volumes.
-_RENDERINGS = {
+RENDERINGS = {
     'mip': 'mip',
     'attenuated_mip': 'mip',
     'minip': 'minip',
     'average': 'average',
-    'iso': 'iso',
     'translucent': 'translucent',
     'additive': 'translucent',
+    'iso': 'iso',
 }
 
 
@@ -80,7 +80,7 @@ class BovistaImageLayer(BovistaScalarFieldLayer):
     def _apply_colors(self, visual: Any) -> None:
         layer = self.layer
         is_volume = self._visual_class() == 'Volume'
-        rendering = _RENDERINGS[str(layer.rendering)] if is_volume else None
+        rendering = RENDERINGS[str(layer.rendering)] if is_volume else None
         low, high = (float(c) for c in layer.contrast_limits)
         if high <= low:
             high = low + np.finfo(np.float32).eps * max(1.0, abs(low))

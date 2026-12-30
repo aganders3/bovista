@@ -34,8 +34,6 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         self._visual: Any = None
         self._visual_key: tuple[str, Geometry] | None = None
         self._source: SliceSource | PyramidSource | None = None
-        self._source_data: Any = None
-        self._source_point: Any = None
         self._slice_id = 0
         self._next_slice_id = 0
         self._slice_ids: dict[tuple, int] = {}
@@ -121,19 +119,15 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
 
         previous = self._source
         source = PyramidSource(layer, self._convert_chunk())
-        point = repr(layer._slicing_state.data_slice)  # as text, since NaN isn't equal to itself
-        reloading = (
-            isinstance(previous, PyramidSource)
-            and layer.data is self._source_data
-            and point == self._source_point  # it can move within a slice
-            and source.position == previous.position
-            and source.geometry == previous.geometry
-        )
-        if reloading or layer.data is not self._source_data:
+        if (
+            previous is None
+            or source.data is not previous.data
             # Same point again means the layer was refreshed: chunks loaded so
             # far may be out of date, for every slice.
+            or (source.point, source.position, source.geometry) == (previous.point, previous.position, previous.geometry)
+        ):
             self._slice_ids.clear()
-        self._source, self._source_data, self._source_point = source, layer.data, point
+        self._source = source
         cache_key = (source.position, source.geometry)
         if cache_key not in self._slice_ids:
             self._slice_ids[cache_key] = self._new_slice_id()
@@ -193,8 +187,8 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
             return False
         wanted = [key[:5] for key in self._visual.wanted_keys()]
         if self._source.in_memory:
-            for level, slice_id, z, y, x in wanted:
-                self._push(self._visual, self._source, (level, slice_id, z, y, x))
+            for key in wanted:
+                self._push(self._visual, self._source, key)
             return bool(wanted)
         self._load(wanted)
         if self._visual.pending_count():
@@ -259,4 +253,4 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         self.layer.plane.events.disconnect(self)
         self._cancel_loading()
         super().close()
-        self._visual = self._source = self._source_data = None
+        self._visual = self._source = None

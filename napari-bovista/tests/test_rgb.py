@@ -26,11 +26,6 @@ def assert_draws_rgb(viewer, layer, tolerance=2):
     assert_draws(viewer, Positions, lambda i: rgba.reshape(-1, 4)[i], tolerance)
 
 
-@pytest.fixture
-def rng():
-    return np.random.default_rng(0)
-
-
 @pytest.mark.parametrize('dtype', ['u1', 'u2', 'f4', 'f8'])
 @pytest.mark.parametrize('channels', [3, 4])
 def test_dtypes(viewer, rng, dtype, channels):
