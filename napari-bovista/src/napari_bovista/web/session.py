@@ -243,7 +243,7 @@ class PageSession:
             'ndisplay': dims.ndisplay,
             'grid': viewer.canvas.grid.enabled,
             'transparencies': [
-                {'label': label, 'setting': setting, 'chosen': chosen} for label, setting, chosen in choices(viewer)
+                {'label': label, 'setting': setting, 'chosen': chosen} for label, setting, chosen in choices(transparency_of(viewer))
             ],
             'zoom': float(viewer.scene.camera.zoom),
             'overlays': {

@@ -22,6 +22,12 @@ class TransparencySetting:
         self.value: Any = bovista.Transparency.InOrder()
         self.changed = EventEmitter(self, 'transparency')
 
+    def peeled(self) -> Any:
+        """The ``Transparency.Peeled`` in use, or else the default one."""
+        import bovista
+
+        return self.value if isinstance(self.value, bovista.Transparency.Peeled) else bovista.Transparency.Peeled()
+
     def describe(self) -> dict[str, Any]:
         """As the arguments of :func:`set_transparency`."""
         import bovista
@@ -45,27 +51,24 @@ def unwrapped(viewer: Any) -> Any:
     return viewer
 
 
-def choices(viewer: ViewerModel) -> list[tuple[str, dict[str, Any], bool]]:
+def choices(current: TransparencySetting) -> list[tuple[str, dict[str, Any], bool]]:
     """For menus: labels, what to do when they're chosen, as the arguments of
     :func:`set_transparency`, and whether they are."""
-    import bovista
-
-    current = transparency_of(viewer).describe()
-    layers_in_use = current.get('layers', bovista.Transparency.Peeled().layers)
-    inner_surfaces = current.get('inner_surfaces', False)
+    peeled = current.peeled()
+    inner_surfaces = peeled.inner_surfaces
     modes = {
         'In layer order': {'mode': 'in_order'},
         'Weighted average (approximate)': {'mode': 'weighted'},
         **{
             f'Sorted, nearest {layers} surfaces': {'mode': 'peeled', 'layers': layers, 'inner_surfaces': inner_surfaces}
-            for layers in sorted({*PEELED_LAYERS, layers_in_use})
+            for layers in sorted({*PEELED_LAYERS, peeled.layers})
         },
     }
     return [
-        *((label, setting, setting == current) for label, setting in modes.items()),
+        *((label, setting, setting == current.describe()) for label, setting in modes.items()),
         (
             'Also sort surfaces inside labels',
-            {'mode': 'peeled', 'layers': layers_in_use, 'inner_surfaces': not inner_surfaces}, inner_surfaces,
+            {'mode': 'peeled', 'layers': peeled.layers, 'inner_surfaces': not inner_surfaces}, inner_surfaces,
         ),
     ]
 

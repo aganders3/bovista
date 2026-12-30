@@ -35,10 +35,5 @@ fn fs_weighted(@builtin(position) position: vec4f) -> @location(0) vec4f {
 
 @fragment
 fn fs_depth(@builtin(position) position: vec4f) -> WithDepth {
-    return WithDepth(vec4f(0.0), textureLoad(first, vec2u(position.xy), 0).r);
-}
-
-@fragment
-fn fs_second_depth(@builtin(position) position: vec4f) -> WithDepth {
     return WithDepth(vec4f(0.0), textureLoad(second, vec2u(position.xy), 0).r);
 }

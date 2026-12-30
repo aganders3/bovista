@@ -262,6 +262,11 @@ struct RaySetup {
     hit: bool,
 }
 
+// Where in the volume the ray is, from 0 to 1.
+fn uv_at(s: RaySetup, t: f32) -> vec3f {
+    return clamp((s.ray_origin + s.ray_dir * t - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
+}
+
 fn setup_ray(exit_pos: vec3f) -> RaySetup {
     var s: RaySetup;
     // Never so. Safari 26 refuses pipelines that set an override their entry point
@@ -409,8 +414,7 @@ struct Run {
 fn start_run(s: RaySetup, t: f32, linear: bool) -> Run {
     var run: Run;
     run.t = t;
-    let vol_uv = clamp((s.ray_origin + s.ray_dir * t - vol.vol_min) / s.vol_extent,
-                       vec3f(0.0), vec3f(1.0));
+    let vol_uv = uv_at(s, t);
     found = search_tile(vol_uv, linear);
     run.resident = found;
 
@@ -484,9 +488,8 @@ fn sample_colormap(adjusted: f32) -> vec4f {
 //
 // Modes that show one place along the ray (all but translucent and average) also have
 // an entry point that gives its depth, fs_..._depth. That's for blend modes that use
-// depth. For the others, keeping track of it would only cost time. Those entry points
-// return what the functions surface_... do, as do those for each part of a surface, which
-// transparency.rs adds.
+// depth. For the others, keeping track of it would only cost time. Isosurfaces
+// and labels also have fs_..._peeled, for the next surface behind depth_from.
 
 // The place that a ray shows, in local space. Set by the functions of these modes.
 var<private> shown: vec3f;
@@ -539,7 +542,7 @@ fn translucent(s: RaySetup, debug_mode: u32, between: bool) -> vec4<f32> {
 
     // Mode 2: atlas direct — bypass page table, sample atlas 0 directly.
     while debug_mode == 2u && t < s.t_exit && accum_alpha < vol.early_exit_alpha {
-        let vol_uv     = clamp((s.ray_origin + s.ray_dir * t - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
+        let vol_uv     = uv_at(s, t);
         let atlas_dims = textureDimensions(atlas0);
         let voxel      = load_atlas(0u, min(vec3u(vol_uv * vec3f(atlas_dims)), atlas_dims - vec3u(1u)));
         if !is_clear(voxel) {
@@ -1116,8 +1119,7 @@ fn next_surface(s: RaySetup, last: f32, labels: bool) -> Hit {
 }
 
 fn region_at(s: RaySetup, t: f32, labels: bool) -> f32 {
-    let uv = clamp((s.ray_origin + s.ray_dir * t - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
-    let found = sample_at(uv, LINEAR && !labels);
+    let found = sample_at(uv_at(s, t), LINEAR && !labels);
     if found.lod < 0 { return OUTSIDE; }
     return region_of(found.voxel, labels);
 }
@@ -1140,20 +1142,17 @@ fn shade(s: RaySetup, hit: Hit, labels: bool) -> vec4f {
     var hi = hit.t;
     for (var i = 0; i < 3; i++) {
         let mid = 0.5 * (lo + hi);
-        let p   = s.ray_origin + s.ray_dir * mid;
-        let uv  = clamp((p - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
-        let probe = sample_at(uv, linear);
-        if probe.lod >= 0 && is_inside(probe.voxel, labels) && region_of(probe.voxel, labels) != hit.outside {
+        let probe = sample_at(uv_at(s, mid), linear);
+        let region = region_of(probe.voxel, labels);
+        if probe.lod >= 0 && region != OUTSIDE && region != hit.outside {
             hi = mid;
             surface = probe;
         } else {
             lo = mid;
         }
     }
-    let surface_t  = hi;
-    let surface_p  = s.ray_origin + s.ray_dir * surface_t;
-    shown = surface_p;
-    let surface_uv = clamp((surface_p - vol.vol_min) / s.vol_extent, vec3f(0.0), vec3f(1.0));
+    shown = s.ray_origin + s.ray_dir * hi;
+    let surface_uv = uv_at(s, hi);
 
     // Sobel-3³ gradient sampled at one voxel of the resident LOD per step.
     // The 3³ stencil smooths over a 3-voxel neighbourhood — much cleaner

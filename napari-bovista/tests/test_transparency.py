@@ -5,7 +5,7 @@ import itertools
 
 import numpy as np
 import pytest
-from conftest import CANVAS, MIDDLE, canvas_of, look_along_z, shoot
+from conftest import CANVAS, MIDDLE, canvas_of, look_at_middle, shoot
 from scipy import ndimage
 
 import napari_bovista
@@ -21,9 +21,9 @@ def viewer(viewer_3d):
     return viewer_3d
 
 
-def look(viewer, perspective=0):
+def look(viewer, perspective=0, angles=(0, 0, 0)):
     viewer.scene.camera.perspective = perspective
-    return look_along_z(viewer)
+    return look_at_middle(viewer, angles)
 
 
 def add_sheet(viewer, z, color, opacity, blending='translucent', slope=0):
@@ -243,9 +243,7 @@ def test_corners_of_voxels_are_not_inner_surfaces(viewer, perspective):
     seen = []
     for inner_surfaces in (False, True):
         napari_bovista.set_transparency(viewer, 'peeled', layers=8, inner_surfaces=inner_surfaces)
-        look(viewer, perspective)
-        viewer.scene.camera.angles = (12, 34, 56)
-        seen.append(shoot(viewer).astype(int))
+        seen.append(look(viewer, perspective, (12, 34, 56)))
     is_ball = seen[0].max(-1) > 5
     assert is_ball.mean() > 0.1
     assert (abs(seen[0] - seen[1]).max(-1) > 4)[is_ball].mean() < 0.02
@@ -279,16 +277,12 @@ def test_inner_surfaces_are_as_if_labels_were_layers(viewer, angles, perspective
     together = viewer.add_labels(data, colormap=colors, opacity=0.4)
     apart = [viewer.add_labels(np.where(data == i, data, 0), colormap=colors, opacity=0.4, visible=False) for i in range(1, 33)]
     napari_bovista.set_transparency(viewer, 'peeled', layers=8, inner_surfaces=True)
-    look(viewer, perspective)
-    viewer.scene.camera.angles = angles
-    seen = shoot(viewer).astype(int)
+    seen = look(viewer, perspective, angles)
     together.visible = False
     for layer in apart:
         layer.visible = True
     napari_bovista.set_transparency(viewer, 'peeled', layers=8)
-    look(viewer, perspective)
-    viewer.scene.camera.angles = angles
-    expected = shoot(viewer).astype(int)
+    expected = look(viewer, perspective, angles)
     assert (expected.max(-1) > 20).mean() > 0.1
     # where a ray only just touches a corner, it depends on where the samples are
     differs = abs(seen - expected).max(-1) > 6

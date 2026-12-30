@@ -9,8 +9,9 @@
 //! each [`Part`] of itself that it's asked for. For one that takes long to draw, the renderer
 //! draws the parts itself, from a picture of all of it.
 
+use crate::scene::Wave;
 use crate::visual::BlendMode;
-use crate::visuals::gpu_structs::{blend_state, depth_state, DEPTH_FORMAT};
+use crate::visuals::gpu_structs::{blend_state, depth_state, empty_bind_group, DEPTH_FORMAT};
 
 /// What becomes of see-through surfaces that are behind each other. That's visuals with
 /// [`BlendMode::Normal`], except those that fill space.
@@ -212,20 +213,24 @@ pub(crate) struct Textures {
 }
 
 impl Textures {
-    /// Forget those that don't fit `size`, or that drawing with `transparency` and this many
-    /// pictures doesn't need.
-    pub fn keep(&mut self, size: wgpu::Extent3d, transparency: Transparency, pictures: usize) {
+    /// Forget those that don't fit `size`, or that drawing `waves` with `transparency` doesn't
+    /// need.
+    pub fn keep(&mut self, size: wgpu::Extent3d, transparency: Transparency, waves: &[Wave]) {
+        let most = |count: &dyn Fn(&Wave) -> usize| waves.iter().map(count).max().unwrap_or_default();
         if self.size != size {
             *self = Self { size, ..Self::default() };
         }
         match transparency {
-            Transparency::Peeled { layers, .. } => self.layers.truncate(layers as usize),
+            Transparency::Peeled { layers, .. } => {
+                self.layers.truncate(most(&|wave| wave.count_layers(layers)));
+                self.scratch = None;
+            }
             _ => self.layers.clear(),
         }
         if transparency != Transparency::Weighted {
             self.sums = None;
         }
-        self.pictures.truncate(pictures);
+        self.pictures.truncate(most(&|wave| wave.drawn_once.len()));
     }
 
     fn layer(device: &wgpu::Device, size: wgpu::Extent3d, surface_format: wgpu::TextureFormat) -> Layer {
@@ -241,17 +246,17 @@ impl Textures {
     }
 
     pub fn layers(&mut self, device: &wgpu::Device, surface_format: wgpu::TextureFormat, count: usize) -> &[Layer] {
-        while self.layers.len() < count {
-            self.layers.push(Self::layer(device, self.size, surface_format));
-        }
-        &self.layers[..count]
+        Self::first(&mut self.layers, count, || Self::layer(device, self.size, surface_format))
     }
 
-    pub fn picture(&mut self, device: &wgpu::Device, surface_format: wgpu::TextureFormat, index: usize) -> &Layer {
-        while self.pictures.len() <= index {
-            self.pictures.push(Self::layer(device, self.size, surface_format));
-        }
-        &self.pictures[index]
+    pub fn pictures(&mut self, device: &wgpu::Device, surface_format: wgpu::TextureFormat, count: usize) -> &[Layer] {
+        Self::first(&mut self.pictures, count, || Self::layer(device, self.size, surface_format))
+    }
+
+    /// The first `count`, of which those that don't exist yet are made.
+    fn first(layers: &mut Vec<Layer>, count: usize, make: impl FnMut() -> Layer) -> &[Layer] {
+        if layers.len() < count { layers.resize_with(count, make); }
+        &layers[..count]
     }
 
     pub fn sums(&mut self, device: &wgpu::Device) -> &Sums {
@@ -270,9 +275,9 @@ pub(crate) struct Compositor {
     pub layer: wgpu::RenderPipeline,
     /// Blends what the [`Sums`] say.
     pub weighted: wgpu::RenderPipeline,
-    /// Copies the depth in the first texture, in a pass that also has a color.
+    /// Copies the depth in the second texture, in a pass that also has a color.
     pub depth: wgpu::RenderPipeline,
-    /// The same with the depth in the second texture, where that's nearer than what's there.
+    /// The same, where that's nearer than what's there.
     pub nearer: wgpu::RenderPipeline,
     opaque: wgpu::RenderPipeline,
     weighted_part: wgpu::RenderPipeline,
@@ -293,15 +298,7 @@ impl Compositor {
                 with_parts(include_str!("shaders/composite.wgsl"), &[("picture", "Covered")]).into(),
             ),
         });
-        let empty_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Empty Bind Group Layout"),
-            entries: &[],
-        });
-        let empty = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Empty Bind Group"),
-            layout: &empty_layout,
-            entries: &[],
-        });
+        let (empty_layout, empty) = empty_bind_group(device);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Composite Pipeline Layout"),
             bind_group_layouts: &[camera_layout, textures_layout, &empty_layout, textures_layout],
@@ -343,7 +340,7 @@ impl Compositor {
             layer: pipeline("fs_layer", &blended, None),
             weighted: pipeline("fs_weighted", &blended, None),
             depth: pipeline("fs_depth", &nothing, copy(wgpu::CompareFunction::Always)),
-            nearer: pipeline("fs_second_depth", &nothing, copy(wgpu::CompareFunction::Less)),
+            nearer: pipeline("fs_depth", &nothing, copy(wgpu::CompareFunction::Less)),
             opaque: part(Part::Opaque),
             weighted_part: part(Part::Weighted),
             peeled: part(Part::Peeled),

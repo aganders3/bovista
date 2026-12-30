@@ -96,6 +96,20 @@ pub fn depth_range_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
+/// For pipelines that use bind group 3 but not 2, which can't be left out.
+pub fn empty_bind_group(device: &wgpu::Device) -> (wgpu::BindGroupLayout, wgpu::BindGroup) {
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("Empty Bind Group Layout"),
+        entries: &[],
+    });
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("Empty Bind Group"),
+        layout: &layout,
+        entries: &[],
+    });
+    (layout, bind_group)
+}
+
 /// Response containing tile/chunk data.
 ///
 /// Shape uses the numpy convention: `z_shape`, `y_shape`, `x_shape` are voxel
