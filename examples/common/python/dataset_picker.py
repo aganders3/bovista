@@ -13,7 +13,7 @@ DATASETS = {
     "Beechnut: CT scan": f"{_SCIVIS}/beechnut.ome.zarr",
     "Marmoset neurons: fluorescence": f"{_SCIVIS}/marmoset_neurons.ome.zarr",
     "Platynereis embryo: electron microscopy, 10 levels": "https://s3.embl.de/i2k-2020/platy-raw.ome.zarr",
-    "HeLa cell in mitosis: idr0062": "https://uk1s3.embassy.ebi.ac.uk/idr/zarr/v0.4/idr0062A/6001240.zarr",
+    "HeLa cell in mitosis: idr0062": "https://livingobjects.ebi.ac.uk/idr/zarr/v0.4/idr0062A/6001240.zarr",
 }
 
 
