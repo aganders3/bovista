@@ -7,7 +7,8 @@
 
 use crate::renderer::Renderer;
 use crate::visual::{Base, BlendMode, CameraInfo, DepthUse, Style, Styled, Visual};
-use crate::visuals::gpu_structs::{blend_state, depth_state, MAX_CLIP_PLANES};
+use crate::visuals::clip_region::{ClipSpace, ClipSpans};
+use crate::visuals::gpu_structs::{blend_state, depth_state, ClipUniforms};
 use crate::visuals::tiled::{uniform_buffer, UNIFORM_BINDING};
 use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
@@ -26,9 +27,7 @@ struct GeometryUniforms {
     size_limits: [f32; 2],
     antialias: f32,
     matte: u32,
-    clip_count: u32,
-    _pad: [u32; 3],
-    clip_planes: [[f32; 4]; MAX_CLIP_PLANES],
+    clip: ClipUniforms,
 }
 
 /// Makes a `Vec` of a struct from slices with the values of each field, if all of them are
@@ -269,6 +268,8 @@ struct GeometryCore {
     sampler: wgpu::Sampler,
     /// RGBA8 texture data (width, height, bytes) to upload.
     pending_texture: Option<(u32, u32, Vec<u8>)>,
+    texture: Option<wgpu::TextureView>,
+    clip_spans: ClipSpans,
     bind_group: Option<wgpu::BindGroup>,
 
     fragment_entry: &'static str,
@@ -285,7 +286,9 @@ impl GeometryCore {
         let device = renderer.device();
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Geometry Shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/geometry.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(include_str!("../shaders/clip_span.wgsl"), include_str!("../shaders/geometry.wgsl")).into(),
+            ),
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Geometry Bind Group Layout"),
@@ -310,6 +313,16 @@ impl GeometryCore {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
             ],
@@ -339,6 +352,8 @@ impl GeometryCore {
             uniform_buffer,
             sampler,
             pending_texture: Some((w, h, texel.to_vec())),
+            texture: None,
+            clip_spans: ClipSpans::new(device),
             bind_group: None,
             fragment_entry,
             light: None,
@@ -349,19 +364,29 @@ impl GeometryCore {
     }
 
     fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, camera: &CameraInfo) {
-        self.upload_texture(device, queue);
+        let width = camera.viewport_width as f32;
+        let height = camera.viewport_height as f32;
+        let view_proj = if self.screen_space {
+            glam::Mat4::orthographic_rh(0.0, width, height, 0.0, 0.0, 1.0)
+        } else {
+            camera.view_proj
+        };
+
+        // What's in screen space isn't anywhere in the world.
+        let is_somewhere = |space| !self.screen_space || space == ClipSpace::Data;
+        let clip = self.style.clip_region.as_ref().filter(|(_, space)| is_somewhere(*space));
+        let transform = &self.style.transform;
+        let clip_planes = clip.map(|(region, space)| region.bounds(*space, transform)).unwrap_or_default();
+        let size = [camera.viewport_width, camera.viewport_height];
+        let has_new_spans = self.clip_spans.prepare(device, queue, clip, transform, view_proj, size);
+        if self.upload_texture(device, queue) || has_new_spans {
+            self.create_bind_group(device);
+        }
         self.ensure_pipeline(device);
 
         let orthographic = camera.projection_mode == crate::ProjectionMode::Orthographic;
-        let width = camera.viewport_width as f32;
-        let height = camera.viewport_height as f32;
         let uniforms = GeometryUniforms {
-            view_proj: if self.screen_space {
-                glam::Mat4::orthographic_rh(0.0, width, height, 0.0, 0.0, 1.0)
-            } else {
-                camera.view_proj
-            }
-            .to_cols_array_2d(),
+            view_proj: view_proj.to_cols_array_2d(),
             model: self.style.transform.matrix.to_cols_array_2d(),
             eye: if self.screen_space {
                 [0.0, 0.0, -1.0, 0.0]
@@ -393,9 +418,7 @@ impl GeometryCore {
                 | BlendMode::Additive
                 | BlendMode::AdditiveNoDepth => 0,
             },
-            clip_count: self.style.clip_planes.len() as u32,
-            _pad: [0; 3],
-            clip_planes: self.style.clip_planes.to_array(),
+            clip: ClipUniforms::new(&clip_planes, self.clip_spans.is_needed()),
         };
         queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
     }
@@ -410,8 +433,9 @@ impl GeometryCore {
         Ok(())
     }
 
-    fn upload_texture(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        let Some((width, height, rgba)) = self.pending_texture.take() else { return };
+    /// Returns whether `texture` is another one than before.
+    fn upload_texture(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> bool {
+        let Some((width, height, rgba)) = self.pending_texture.take() else { return false };
         let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Geometry Texture"),
@@ -433,14 +457,23 @@ impl GeometryCore {
             },
             size,
         );
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.texture = Some(texture.create_view(&wgpu::TextureViewDescriptor::default()));
+        true
+    }
+
+    fn create_bind_group(&mut self, device: &wgpu::Device) {
+        let Some(texture) = &self.texture else { return };
         self.bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Geometry Bind Group"),
             layout: &self.layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: self.uniform_buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(texture) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(self.clip_spans.view()),
+                },
             ],
         }));
     }

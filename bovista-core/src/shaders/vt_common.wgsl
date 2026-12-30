@@ -67,19 +67,21 @@ struct VTUniforms {
     // 1: blend neighboring voxels instead of showing the nearest one. Volumes have
     // the LINEAR constant instead.
     interpolate: u32,
-    clip_count: u32,
+    // Size of an atlas slot in voxels, including the apron.
+    slot_dims: vec3<u32>,
     // Voxels of the next tiles that each atlas slot holds after its own, per axis.
     // Only volumes have any.
     apron: u32,
-    // Size of an atlas slot in voxels, including the apron.
-    slot_dims: vec3<u32>,
     lods: array<VTLodInfo, 16>,
-    // The visible side of plane i is where dot(xyz, uv) + w >= 0.
-    clip_planes: array<vec4<f32>, 8>,
+    // In volume UV. There are no planes if it has a texture.
+    clip: ClipUniforms,
 }
 
 @group(1) @binding(6)
 var<uniform> vt: VTUniforms;
+
+// Where rays enter and leave the region to show. See clip_span.wgsl.
+@group(1) @binding(8) var clip_region: texture_2d<f32>;
 
 // ── Group 2: colormap LUT ────────────────────────────────────────────────────
 

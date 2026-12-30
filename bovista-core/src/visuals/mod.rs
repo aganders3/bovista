@@ -1,4 +1,5 @@
 pub mod atlas;
+pub mod clip_region;
 mod colormap;
 pub mod custom;
 pub mod geometry;
@@ -28,6 +29,7 @@ pub const OPTIONAL_FEATURES: wgpu::Features = {
     }
 };
 
+pub use clip_region::{ClipRegion, ClipSpace};
 pub use custom::Custom;
 pub use geometry::{Geometry, Markers, Mesh, Segments, Sprites};
 pub use image::{Image, SlicePlane, Sliced};

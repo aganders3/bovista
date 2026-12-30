@@ -3,9 +3,10 @@
 //! and turn voxels into colors.
 
 use crate::packing::TileLoader;
-use crate::visual::{ColorMode, Style, Styled};
+use crate::visual::{CameraInfo, ColorMode, Style, Styled};
+use crate::visuals::clip_region::{planes_in_uv, ClipSpans};
 use crate::visuals::colormap::ColormapLut;
-use crate::visuals::gpu_structs::{TileKey, VTUniforms};
+use crate::visuals::gpu_structs::{ClipUniforms, TileKey, VTUniforms};
 use crate::visuals::label_colors::categorical_colormap;
 use crate::visuals::virtual_texture::{
     LodLevelConfig, PendingChunks, PrepareStats, VirtualTextureData, Wanted, MAX_ATLAS_COUNT,
@@ -44,6 +45,7 @@ pub struct TiledState {
     label_seed: f32,
     display_colors: bool,
     pub(crate) interpolate: bool,
+    clip_spans: ClipSpans,
     pub(crate) frame_number: u64,
 }
 
@@ -81,12 +83,27 @@ impl TiledState {
             label_seed: 0.0,
             display_colors: false,
             interpolate: false,
+            clip_spans: ClipSpans::new(device),
             frame_number: 0,
             vt,
         })
     }
 
+    /// Before the tiles are chosen: those outside of the clip region aren't needed. `camera` is
+    /// that of the world. Returns whether the bind group has to be made again.
+    pub(crate) fn prepare_clip_region(
+        &mut self, device: &wgpu::Device, queue: &wgpu::Queue, camera: &CameraInfo, style: &Style,
+    ) -> bool {
+        let clip = style.clip_region.as_ref();
+        self.vt.clip_bounds = clip.map(|(region, space)| region.bounds(*space, &style.transform)).unwrap_or_default();
+        let size = [camera.viewport_width, camera.viewport_height];
+        self.clip_spans.prepare(device, queue, clip, &style.transform, camera.view_proj, size)
+    }
+
+    /// After [`Self::prepare_clip_region`].
     pub(crate) fn uniforms(&self, style: &Style) -> VTUniforms {
+        let has_texture = self.clip_spans.is_needed();
+        let planes = if has_texture { vec![] } else { planes_in_uv(&self.vt.clip_bounds, &self.vt.volume_aabb()) };
         VTUniforms {
             contrast_min: self.contrast_limits.0 / self.vt.value_scale(),
             contrast_max: self.contrast_limits.1 / self.vt.value_scale(),
@@ -95,15 +112,14 @@ impl TiledState {
             label_seed: self.label_seed,
             display_colors: self.display_colors as u32,
             interpolate: self.interpolate as u32,
-            clip_count: style.clip_planes.len() as u32,
-            clip_planes: style.clip_planes.in_volume_uv(&self.vt.volume_aabb()),
+            clip: ClipUniforms::new(&planes, has_texture),
             ..self.vt.uniforms()
         }
     }
 
-    /// The part of bind group 1 that's the same for all: atlas[0..=3], page_table (5) and
-    /// vt_uniforms (6). All 4 atlas textures are always bound; entries past the atlas count
-    /// are 1×1×1 dummies created inside `VirtualTextureData`.
+    /// The part of bind group 1 that's the same for all: atlas[0..=3], page_table (5),
+    /// vt_uniforms (6) and clip_region (8). All 4 atlas textures are always bound; entries past
+    /// the atlas count are 1×1×1 dummies created inside `VirtualTextureData`.
     pub(crate) fn layout_entries(filterable: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
@@ -123,6 +139,7 @@ impl TiledState {
             .chain([
                 entry(5, texture(wgpu::TextureSampleType::Uint, wgpu::TextureViewDimension::D2Array)),
                 entry(6, UNIFORM_BINDING),
+                entry(8, texture(wgpu::TextureSampleType::Float { filterable: false }, wgpu::TextureViewDimension::D2)),
             ])
             .collect()
     }
@@ -142,6 +159,7 @@ impl TiledState {
             .chain([
                 texture(5, &self.vt.page_table.texture_view),
                 wgpu::BindGroupEntry { binding: 6, resource: uniforms.as_entire_binding() },
+                texture(8, self.clip_spans.view()),
             ])
             .collect()
     }

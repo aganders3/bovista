@@ -128,7 +128,8 @@ pub struct Image {
     vt_pipeline_layout: wgpu::PipelineLayout,
     surface_format: wgpu::TextureFormat,
     vt_pipelines: HashMap<BlendMode, wgpu::RenderPipeline>,
-    vt_bind_group: wgpu::BindGroup,
+    vt_bind_group_layout: wgpu::BindGroupLayout,
+    vt_bind_group: Option<wgpu::BindGroup>,
     vt_uniform_buffer: wgpu::Buffer,
     vt_vertex_buffer: Option<wgpu::Buffer>,
     vt_index_buffer: Option<wgpu::Buffer>,
@@ -156,16 +157,11 @@ impl Image {
             entries: &TiledState::layout_entries(false),
         });
         let vt_uniform_buffer = uniform_buffer::<VTUniforms>(device, "VT Uniform Buffer");
-        let vt_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("VT Bind Group"),
-            layout: &vt_bgl,
-            entries: &tiled.bind_group_entries(&vt_uniform_buffer),
-        });
 
         let vt_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("VT Shader"),
             source: wgpu::ShaderSource::Wgsl(
-                concat!(include_str!("../shaders/vt_common.wgsl"), include_str!("../shaders/virtual_tile.wgsl")).into(),
+                concat!(include_str!("../shaders/clip_span.wgsl"), include_str!("../shaders/vt_common.wgsl"), include_str!("../shaders/virtual_tile.wgsl")).into(),
             ),
         });
         let vt_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -183,7 +179,8 @@ impl Image {
             vt_pipeline_layout,
             surface_format: renderer.surface_format(),
             vt_pipelines: HashMap::new(),
-            vt_bind_group,
+            vt_bind_group_layout: vt_bgl,
+            vt_bind_group: None,
             vt_uniform_buffer,
             vt_vertex_buffer: None,
             vt_index_buffer: None,
@@ -231,6 +228,13 @@ impl Visual for Image {
     fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, camera_info: &CameraInfo) {
         self.tiled.colormap.upload(device, queue);
         self.ensure_pipeline(device);
+        if self.tiled.prepare_clip_region(device, queue, camera_info, &self.style) || self.vt_bind_group.is_none() {
+            self.vt_bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("VT Bind Group"),
+                layout: &self.vt_bind_group_layout,
+                entries: &self.tiled.bind_group_entries(&self.vt_uniform_buffer),
+            }));
+        }
 
         self.tiled.frame_number += 1;
 
@@ -285,7 +289,7 @@ impl Visual for Image {
             self.vt_pipelines.get(&self.style.blend_mode),
         ) {
             render_pass.set_pipeline(pipeline);
-            render_pass.set_bind_group(1, &self.vt_bind_group, &[]);
+            render_pass.set_bind_group(1, self.vt_bind_group.as_ref(), &[]);
             render_pass.set_bind_group(2, self.tiled.colormap.bind_group(), &[]);
             render_pass.set_vertex_buffer(0, vb.slice(..));
             render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);

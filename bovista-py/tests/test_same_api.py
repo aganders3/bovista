@@ -36,6 +36,8 @@ ONLY_JAVASCRIPT = {
     'Viewer.take_error': "the GPU's errors raise an exception",
     'Lines.constructor': 'bv.Lines.from_numpy()',
     'Points.constructor': 'bv.Points.from_numpy()',
+    'ClipRegion.intersect': 'a & b',
+    **{f'{name}.clear_clip_region': 'set_clip_region(None)' for name in TILED + GEOMETRY},
 }
 IN_ALL_JAVASCRIPT = {'free', 'add_to', 'remove_from', 'constructor'}  # memory, viewer.add() and remove(), and classes that Python can call
 # of arrays, which NumPy's know
@@ -44,6 +46,9 @@ OTHER_NAMES = {'lod_level': 'lod'}
 
 ONLY_RUST = {
     'new': 'the class itself',
+    'cuboid': 'box(), which Rust has another meaning for',
+    'intersect': 'a & b',
+    'clear_clip_region': 'set_clip_region(None)',
     'set_contrast_limits': 'set_contrast()',
     'loader': 'set_chunk_data_...() and wanted_keys()',
     'pending_chunks': 'the same, and pending_count()',
@@ -169,7 +174,7 @@ def test_renderings_are_the_same(types):
         name.lower() for name in vars(bv.VolumeDebug) if name[0].isupper()}
 
 
-@pytest.mark.parametrize('name', [*TILED, *GEOMETRY, 'Points', 'Lines', 'Custom'])
+@pytest.mark.parametrize('name', [*TILED, *GEOMETRY, 'Points', 'Lines', 'Custom', 'ClipRegion'])
 def test_python_has_what_rust_has(name):
     functions = rust_functions(f'impl {name}', 'pub ')
     for trait, classes in {

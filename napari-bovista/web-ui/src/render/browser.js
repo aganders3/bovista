@@ -20,6 +20,12 @@ const operations = {
   },
   call(id, name, args) {
     if (!visuals.has(id)) return; // creating it failed, which was reported
+    if (name === 'set_clipping_planes') {
+      const region = bovista.ClipRegion.planes(args[0]);
+      visuals.get(id).setClipRegion(region, 'data');
+      region.free();
+      return;
+    }
     const last = args.at(-1);
     // Python's arrays know their shape, those here need it as arguments
     if (name.startsWith('set_chunk_data')) args = [...args, ...last.shape];

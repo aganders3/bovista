@@ -16,7 +16,7 @@ use bovista_core::visuals::geometry::{Marker, MeshVertex, Segment, Sprite, Symbo
 use bovista_core::visuals::gpu_structs::TileKey;
 use bovista_core::visuals::primitives::ColorVertex;
 use bovista_core::{
-    AtlasOptions, BlendMode, Camera, ClipPlanes, Custom, Image, LabelVolume, Labels, Lines, LodLevelConfig, Markers,
+    AtlasOptions, BlendMode, Camera, ClipRegion, ClipSpace, Custom, Image, LabelVolume, Labels, Lines, LodLevelConfig, Markers,
     Mesh, Points, ProjectionMode, Renderer, Scene, Segments, SlicePlane, Sprites, SurfaceColor, Transform,
     VertexBufferLayout, Viewport, Volume, VolumeDebug, VolumeRendering,
 };
@@ -688,12 +688,76 @@ impl PyStyledVisual {
         with(&self.0, |v| v.set_transform(Transform::from_rows(&matrix)))
     }
 
-    /// Hide what's behind any of these planes (at most 8). `planes` holds a
-    /// position and a normal for each, shaped (n, 2, 3), as (x, y, z) before the
-    /// transform. The side that the normal points to stays visible.
-    fn set_clip_planes(&self, planes: Vec<[[f32; 3]; 2]>) -> PyResult<()> {
-        let planes = ClipPlanes::try_new(&planes).map_err(value_error)?;
-        with(&self.0, |v| v.set_clip_planes(planes))
+    /// Only show what's inside a `ClipRegion`, or everything again with None. `space` is
+    /// 'world', where the region stays if the visual has another transform, or 'data', where
+    /// it's before the transform and moves along. Tiles outside of it aren't loaded. Markers
+    /// and sprites are shown if their position is inside. Regions in 'world' do nothing to
+    /// what's in screen space.
+    #[pyo3(signature = (region, space="world"))]
+    fn set_clip_region(&self, region: Option<PyClipRegion>, space: &str) -> PyResult<()> {
+        let space: ClipSpace = space.parse().map_err(value_error)?;
+        with(&self.0, |v| match region {
+            Some(region) => v.set_clip_region(region.0, space),
+            None => v.clear_clip_region(),
+        })
+    }
+}
+
+/// A convex shape for `set_clip_region`, which can be open to infinity. `a & b` is what's in
+/// both. Any number of visuals can have the same one. All coordinates are (x, y, z).
+#[pyclass(name = "ClipRegion", frozen)]
+#[derive(Clone)]
+pub struct PyClipRegion(ClipRegion);
+
+#[pymethods]
+impl PyClipRegion {
+    /// What's in front of all planes, up to 32: a position and a normal for each, shaped
+    /// (n, 2, 3). The side that the normal points to is inside.
+    #[staticmethod]
+    fn planes(planes: Vec<[[f32; 3]; 2]>) -> PyResult<Self> {
+        ClipRegion::planes(&planes).map(Self).map_err(value_error)
+    }
+
+    /// A box along the axes, between two opposite corners.
+    #[staticmethod]
+    #[pyo3(name = "box")]
+    fn cuboid(min: [f32; 3], max: [f32; 3]) -> PyResult<Self> {
+        ClipRegion::cuboid(min, max).map(Self).map_err(value_error)
+    }
+
+    /// What's within half of `thickness` from a plane.
+    #[staticmethod]
+    fn slab(position: [f32; 3], normal: [f32; 3], thickness: f32) -> PyResult<Self> {
+        ClipRegion::slab(position, normal, thickness).map(Self).map_err(value_error)
+    }
+
+    #[staticmethod]
+    fn sphere(center: [f32; 3], radius: f32) -> PyResult<Self> {
+        ClipRegion::sphere(center, radius).map(Self).map_err(value_error)
+    }
+
+    /// The inside of a closed convex mesh: `vertices` is a float32 array of shape (n, 3), and
+    /// `faces` a uint32 one with three indices of vertices for each triangle, in any order.
+    /// It's a ValueError if the mesh has holes or dents.
+    #[staticmethod]
+    fn mesh(vertices: PyReadonlyArray2<f32>, faces: PyReadonlyArray2<u32>) -> PyResult<Self> {
+        ClipRegion::mesh(rows("vertices", &vertices)?, rows("faces", &faces)?).map(Self).map_err(value_error)
+    }
+
+    /// What's in both. It's a ValueError if that has more than 32 planes and neither is closed.
+    fn __and__(&self, other: &Self) -> PyResult<Self> {
+        self.0.intersect(&other.0).map(Self).map_err(value_error)
+    }
+
+    /// Where a transform takes the region, as for `set_transform`: from the space of a
+    /// visual's data to world space, given that of the visual.
+    fn transformed(&self, matrix: [[f32; 4]; 4]) -> PyResult<Self> {
+        self.0.transformed(&Transform::from_rows(&matrix)).map(Self).map_err(value_error)
+    }
+
+    /// Whether a point is inside, in the coordinates of the region.
+    fn contains(&self, point: [f32; 3]) -> bool {
+        self.0.contains(point)
     }
 }
 
@@ -1525,6 +1589,7 @@ fn bovista(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyVisual>()?;
     m.add_class::<PyStyledVisual>()?;
     m.add_class::<PyTiledVisual>()?;
+    m.add_class::<PyClipRegion>()?;
     m.add_class::<PySliceVisual>()?;
     m.add_class::<PyGeometryVisual>()?;
     m.add_class::<PyPoints>()?;

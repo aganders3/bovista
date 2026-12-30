@@ -9,7 +9,7 @@ from napari.settings import get_settings
 
 from napari_bovista.layers.base import BovistaBaseLayer
 from napari_bovista.text import default_font_size, make_font
-from napari_bovista.visuals import VisualSet, blend_mode, zyx_to_xyz
+from napari_bovista.visuals import VisualSet, blend_mode, set_clipping_planes, zyx_to_xyz
 
 
 class BovistaGeometryLayer(BovistaBaseLayer):
@@ -96,7 +96,7 @@ class BovistaGeometryLayer(BovistaBaseLayer):
                 visual.set_transform(matrix)
                 visual.set_blend_mode(group_mode)
                 visual.set_opacity(group_opacity)
-                visual.set_clip_planes(planes)
+                set_clipping_planes(visual, planes)
             visuals += group
         return visuals
 

@@ -150,8 +150,28 @@ image.set_blend_mode(bv.BlendMode.Additive)       # see Visual System for all of
 image.set_transform(matrix)                       # 4x4 row-major, data (x, y, z) -> world
 image.set_display_colors(True)                    # colormap holds display (sRGB) values, not linear light
 image.set_interpolation(True)                     # blend neighboring voxels (labels never do)
-image.set_clip_planes([[position, normal]])       # up to 8, (x, y, z) before the transform; shows the normal's side
+image.set_clip_region(region)                     # only show what's in a bv.ClipRegion; None for everything
 ```
+
+A `bv.ClipRegion` is a convex shape, which can be open to infinity. Tiles outside of it aren't loaded, and any number of visuals can share one:
+
+```python
+region = bv.ClipRegion.planes([[position, normal]])               # the normal's side of each plane, up to 32
+region = bv.ClipRegion.slab(position, normal, thickness=5)        # a thick slice
+region = bv.ClipRegion.box((0, 0, 0), (100, 50, 20))              # two opposite corners
+region = bv.ClipRegion.sphere(center, radius=20)
+region = region & bv.ClipRegion.planes([[center, normal]])        # what's in both: half a sphere
+region.contains((16, 16, 16))                                     # whether a point is inside
+```
+
+It's in world space, so it stays where it is if the visual has a transform. To have it move along with the visual, say that it's in the space of its data, before the transform. A visual has one region, so to combine both kinds, take the one in the data to world space first:
+
+```python
+image.set_clip_region(region, space='data')
+image.set_clip_region(region.transformed(matrix) & bv.ClipRegion.sphere(center, radius=20))
+```
+
+`bv.ClipRegion.mesh(vertices, faces)` makes one of any other convex mesh, from a float32 array of shape (n, 3) and a uint32 one of (m, 3). It has to be closed, with triangles that share their vertices, or it's a `ValueError`. For the convex hull of some points, SciPy has the faces: `ConvexHull(points).simplices.astype('u4')`.
 
 Diagnostics:
 
@@ -216,7 +236,7 @@ A solid color is taken like those of a colormap: as linear light, unless `set_di
 
 For the surfaces of labels, there's `bv.LabelVolume`. It has no renderings, but the methods for IDs and colors that `Labels` has.
 
-Opacity, blending, transforms, clip planes, interpolation, statistics and tile loading are the same as for `Image`.
+Opacity, blending, transforms, clip regions, interpolation, statistics and tile loading are the same as for `Image`.
 
 ## `Points`, `Lines`
 
@@ -273,9 +293,9 @@ sprites.set_data(
 
 The symbols are `disc`, `arrow`, `ring`, `clobber`, `square`, `diamond`, `vbar`, `hbar`, `cross`, `tailed_arrow`, `x`, `triangle_up`, `triangle_down` and `star`.
 
-Transforms move markers, but don't change their size. Clip planes cut segments and meshes, but show or hide markers and sprites as a whole, by their position.
+Transforms move markers, but don't change their size. Clip regions cut segments and meshes, but show or hide markers and sprites as a whole, by their position.
 
-Consecutive segments that share a point are joined without overlapping, so translucent paths have an even opacity. All of these have `set_transform`, `set_opacity`, `set_blend_mode`, `set_clip_planes`, and `set_screen_space(True)`, which takes positions as pixels from the top left corner of the viewport instead of world coordinates.
+Consecutive segments that share a point are joined without overlapping, so translucent paths have an even opacity. All of these have `set_transform`, `set_opacity`, `set_blend_mode`, `set_clip_region`, and `set_screen_space(True)`, which takes positions as pixels from the top left corner of the viewport instead of world coordinates. Clip regions have no effect in screen space.
 
 ## `Custom`
 

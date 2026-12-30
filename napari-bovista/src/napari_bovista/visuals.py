@@ -18,6 +18,16 @@ def new_visual(gpu: Any, class_name: str, *args: Any, **kwargs: Any) -> Any:
     return getattr(bovista, class_name)(gpu, *args, **kwargs)
 
 
+def set_clipping_planes(visual: Any, planes: list[Any]) -> None:
+    """Only show what's in front of all of these, each a position and a normal in the visual's data (xyz)."""
+    if hasattr(visual, 'set_clipping_planes'):  # it's in a browser
+        visual.set_clipping_planes(planes)
+        return
+    import bovista
+
+    visual.set_clip_region(bovista.ClipRegion.planes(planes) if planes else None, 'data')
+
+
 def voxel_bytes(gpu: Any, class_name: str, atlas_format: str) -> int:
     """GPU memory that a visual takes per voxel."""
     is_labels = class_name.startswith('Label')

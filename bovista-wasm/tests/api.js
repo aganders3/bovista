@@ -1,7 +1,7 @@
 // Whether what JavaScript passes on gets to the screen, and mistakes are errors. See run.mjs.
 // How it's drawn is tested in Rust.
 import init, {
-  Custom, Image, LabelVolume, Labels, LevelMetadata, Lines, Markers, Mesh, Points, ProjectionMode, Segments, Sprites,
+  ClipRegion, Custom, Image, LabelVolume, Labels, LevelMetadata, Lines, Markers, Mesh, Points, ProjectionMode, Segments, Sprites,
   VertexBufferLayout, Viewer, Volume,
 } from '/pkg/bovista.js';
 
@@ -108,6 +108,59 @@ for (const Class of [Image, Volume]) {
   };
 }
 
+const TETRAHEDRON = new Float32Array([0, 0, 0, 40, 0, 0, 0, 40, 0, 0, 0, 40]);
+const FACES = new Uint32Array([0, 1, 2, 0, 1, 3, 0, 2, 3, 1, 2, 3]);
+
+for (const Class of [Image, Volume]) {
+  tests[`${Class.name} is cut by regions`] = async () => {
+    const visual = new Class(viewer, makeLevels(), 50);
+    visual.addTo(viewer);
+    fillWith(visual, 255);
+    for (const [region, shown, hidden] of [
+      [ClipRegion.box([0, 0, 0], [12, 32, 32]), [26, 32], [44, 32]],
+      [ClipRegion.slab([8, 16, 16], [1, 0, 0], 8), [24, 32], [44, 32]],
+      [ClipRegion.sphere([16, 16, 16], 8), [32, 32], [44, 32]],
+      [ClipRegion.mesh(TETRAHEDRON, FACES), [20, 44], [44, 20]],
+      [ClipRegion.planes([12, 0, 0, -2, 0, 0]), [26, 32], [44, 32]],
+      [ClipRegion.sphere([16, 16, 16], 8).intersect(ClipRegion.planes([16, 0, 0, -1, 0, 0])), [28, 32], [36, 32]],
+    ]) {
+      visual.setClipRegion(region);
+      equal(await colorAt(shown), WHITE, 'the inside');
+      equal(await colorAt(hidden), BLACK, 'the outside');
+      visual.clearClipRegion();
+      equal(await colorAt(hidden), WHITE, 'without a region, the outside');
+    }
+  };
+}
+
+tests['clip regions can move with the data'] = async () => {
+  const visual = new Volume(viewer, makeLevels(), 50);
+  visual.addTo(viewer);
+  fillWith(visual, 255);
+  const region = ClipRegion.planes([16, 0, 0, 1, 0, 0]);
+  const moved = [1, 0, 0, 8, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  visual.setTransform(moved);
+  for (const [args, shown, hidden] of [
+    [[region], 34, 30], [[region, 'world'], 34, 30], [[region, 'data'], 42, 38], [[region.transformed(moved)], 42, 38],
+  ]) {
+    visual.setClipRegion(...args);
+    equal(await colorAt([shown, 32]), WHITE, 'the inside');
+    equal(await colorAt([hidden, 32]), BLACK, 'the outside');
+  }
+  fails(() => visual.setClipRegion(region, 'elsewhere'), 'an unknown space');
+};
+
+tests['clip regions are convex and closed'] = () => {
+  const region = ClipRegion.mesh(TETRAHEDRON, FACES);
+  equal([region.contains([1, 1, 1]), region.contains([20, 20, 20])], [true, false], 'what is inside');
+  fails(() => ClipRegion.mesh(TETRAHEDRON, FACES.slice(3)), 'an open mesh');
+  fails(() => ClipRegion.box([0, 0, 0], [1, 0, 1]), 'an empty box');
+  fails(() => ClipRegion.box([0, 0], [1, 1, 1]), 'a corner of two values');
+  fails(() => region.contains([1]), 'a point of one value');
+  fails(() => ClipRegion.planes([0, 0, 0, 1]), 'a plane of four values');
+  fails(() => ClipRegion.planes([0, 0, 0, 0, 0, 0]), 'a plane without a direction');
+};
+
 for (const Class of [Labels, LabelVolume]) {
   tests[`${Class.name} has the colors of its table`] = async () => {
     const visual = new Class(viewer, makeLevels(), 50);
@@ -151,6 +204,19 @@ for (const [name, make] of Object.entries(geometry)) {
     make().addTo(viewer);
     equal(await colorAt(CENTER), RED, 'the center');
     equal(await colorAt([2, 2]), BLACK, 'the corner');
+  };
+}
+
+for (const [name, make] of Object.entries(geometry)) {
+  tests[`${name} can have a clip region`] = async () => {
+    const visual = make();
+    visual.addTo(viewer);
+    visual.setClipRegion(ClipRegion.sphere([100, 16, 16], 8));
+    equal(await colorAt(CENTER), BLACK, 'the center, outside');
+    visual.setClipRegion(ClipRegion.sphere([16, 16, 16], 8));
+    equal(await colorAt(CENTER), RED, 'the center, inside');
+    visual.clearClipRegion();
+    equal(await colorAt(CENTER), RED, 'the center, without a region');
   };
 }
 

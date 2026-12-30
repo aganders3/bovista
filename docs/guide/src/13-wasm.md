@@ -103,13 +103,26 @@ image.setInterpolation(true);         // blend neighboring voxels; labels never 
 image.setOpacity(opacity);
 image.setBlendMode(BlendMode.Additive);
 image.setTransform(matrix);           // Float32Array of 16, row-major
-image.setClipPlanes(planes);          // Float32Array, 6 per plane: a position and a normal
+image.setClipRegion(region);          // only show what's in a ClipRegion; clearClipRegion() for everything
 image.setLodBias(bias);               // higher for finer levels
 image.setDesiredTimepoint(t);
 image.setPrefetch(lookahead, tCount); // also load the next timepoints, of so many in all
 image.setMaxTilesPerFrame(n);         // uploads; 16 if not set
 image.getStats();                     // [loaded, visible] tiles
 image.pendingCount();                 // tiles to upload; if not 0, draw another frame
+```
+
+A `ClipRegion` is a convex shape, which can be open to infinity. Visuals can share one. It's in world space, unless it's set with `setClipRegion(region, 'data')`, which has it move along with the visual. See [Visual System](./04-visuals.md#cutting).
+
+```javascript
+ClipRegion.planes(planes);                             // Float32Array, 6 per plane: a position and a normal, whose side is inside; up to 32
+ClipRegion.slab(position, normal, thickness);          // a thick slice
+ClipRegion.box([0, 0, 0], [100, 50, 20]);              // two opposite corners
+ClipRegion.sphere(center, radius);
+ClipRegion.mesh(vertices, faces);                      // Float32Array and Uint32Array, 3 per vertex and triangle; closed and convex
+region.intersect(other);                               // what's in both
+region.transformed(matrix);                            // from the data to the world, for the transform of a visual
+region.contains([x, y, z]);
 ```
 
 Volumes also have `setRelativeStepSize(step)`, where larger is faster and coarser, from 0.05. `Image` and `Labels` have `setDebugMode(true)`, which tints tiles by level.
@@ -174,7 +187,7 @@ After the tile's key come the data and its shape:
 
 ## Geometry
 
-Colors are 0–1. All but `Points` and `Lines` have an alpha, and `setTransform`, `setOpacity`, `setBlendMode`, `setClipPlanes` and `setScreenSpace(true)`, which takes positions as pixels from the top left. Their data can be replaced at any time with `setData`. The arrays are `Float32Array`, except as noted.
+Colors are 0–1. All but `Points` and `Lines` have an alpha, and `setTransform`, `setOpacity`, `setBlendMode`, `setClipRegion` and `setScreenSpace(true)`, which takes positions as pixels from the top left, where clip regions in world space have no effect. Their data can be replaced at any time with `setData`. The arrays are `Float32Array`, except as noted.
 
 ```javascript
 const points = new Points(viewer, positions, colors);     // 3 numbers per point in both

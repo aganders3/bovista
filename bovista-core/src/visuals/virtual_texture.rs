@@ -5,7 +5,7 @@ use crate::visuals::image::SlicePlane;
 use crate::visuals::atlas::AtlasAllocator;
 use crate::visuals::page_table::{PageTable, MAX_TIMEPOINT};
 use crate::visuals::tile_border::{padded_tile, value_range, LowFaces, NEIGHBORS};
-use glam::Vec3;
+use glam::{DVec3, DVec4, Vec3};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -275,6 +275,8 @@ pub struct VirtualTextureData {
     /// Pending-drain and LRU touching compare against the SPATIAL part of
     /// stored slot_map keys.
     pub visible_tile_keys: HashSet<TileKey>,
+    /// Tiles behind any of these planes, in local space, aren't visible.
+    pub(crate) clip_bounds: Vec<DVec4>,
     /// Latch so we warn at most once per under→over transition when the
     /// visible working set can't fit in the atlas (guaranteed thrash),
     /// instead of spamming every prepare.
@@ -517,6 +519,7 @@ impl VirtualTextureData {
             max_tiles,
             frame_counter: 0,
             visible_tile_keys: HashSet::new(),
+            clip_bounds: Vec::new(),
             over_capacity_warned: false,
             lod_bias: 0.0,
             fit_bias: 0.0,
@@ -1188,6 +1191,18 @@ impl VirtualTextureData {
         AABB::new(min, max)
     }
 
+    /// Whether any of a tile, or of the voxels next to it, may be on screen and in the clip region.
+    fn is_in_view(&self, tile: &AABB, camera_info: &crate::visual::CameraInfo) -> bool {
+        let margin = (tile.max - tile.min) * 0.05;
+        let (min, max) = (tile.min - margin, tile.max + margin);
+        camera_info.frustum.contains_aabb_xy(min, max)
+            && self.clip_bounds.iter().all(|plane| {
+                let normal = plane.truncate();
+                let nearest = DVec3::select(normal.cmpge(DVec3::ZERO), max.as_dvec3(), min.as_dvec3());
+                normal.dot(nearest) + plane.w >= 0.0
+            })
+    }
+
     fn plane_aabb_intersection(plane: &SlicePlane, aabb: &AABB) -> bool {
         let plane_pos = Vec3::from(plane.position);
         let plane_normal = Vec3::from(plane.normal);
@@ -1243,11 +1258,7 @@ impl VirtualTextureData {
             for ty in 0..start_grid.1 {
                 for tx in 0..start_grid.2 {
                     let aabb = self.compute_tile_aabb(start_lod, (tz, ty, tx));
-                    let margin = (aabb.max - aabb.min) * 0.05;
-                    if !camera_info.frustum.contains_aabb_xy(aabb.min - margin, aabb.max + margin) {
-                        continue;
-                    }
-                    if Self::plane_aabb_intersection(slice_plane, &aabb) {
+                    if self.is_in_view(&aabb, camera_info) && Self::plane_aabb_intersection(slice_plane, &aabb) {
                         active_regions.push((start_lod, tz, ty, tx));
                     }
                 }
@@ -1271,10 +1282,7 @@ impl VirtualTextureData {
                         continue;
                     }
                     let aabb = self.compute_tile_aabb(current_lod, child);
-                    let margin = (aabb.max - aabb.min) * 0.05;
-                    if camera_info.frustum.contains_aabb_xy(aabb.min - margin, aabb.max + margin)
-                        && Self::plane_aabb_intersection(slice_plane, &aabb)
-                    {
+                    if self.is_in_view(&aabb, camera_info) && Self::plane_aabb_intersection(slice_plane, &aabb) {
                         next_regions.insert(region);
                     }
                 }
@@ -1319,9 +1327,7 @@ impl VirtualTextureData {
             }
             let aabb = self.compute_tile_aabb(lod, (tz, ty, tx));
 
-            // Frustum cull — skip tiles the camera cannot see.
-            let margin = (aabb.max - aabb.min) * 0.05;
-            if !camera_info.frustum.contains_aabb_xy(aabb.min - margin, aabb.max + margin) {
+            if !self.is_in_view(&aabb, camera_info) {
                 continue;
             }
 

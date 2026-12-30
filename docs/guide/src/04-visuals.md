@@ -27,7 +27,7 @@ The others are for what only some visuals have:
 
 | Trait | Methods for | Visuals |
 |-------|-------------|---------|
-| `Styled` | Transform, opacity, blend mode, clip planes | All but `Points`, `Lines` and `Custom` |
+| `Styled` | Transform, opacity, blend mode, clip region | All but `Points`, `Lines` and `Custom` |
 | `Tiled` | Loading tiles, contrast, colormap, level of detail, timepoints | `Image`, `Labels`, `Volume`, `LabelVolume` |
 | `Sliced` | The slice plane | `Image`, `Labels` |
 | `LabelColors` | The colors of IDs | `Labels`, `LabelVolume` |
@@ -46,6 +46,32 @@ The others are for what only some visuals have:
 | `Minimum`, `Multiplicative` | The lowest value, or the product, of each channel | None: strictly in order |
 
 Visuals are drawn in the order they were added, with one exception. Translucent and average volumes fill space, so other visuals can be inside them. With `Normal` or `Additive` blending, they are moved to after the visuals that write depth, and only the part of the volume in front of those covers them. The same goes for a MIP with `Normal` blending and `colormap_alpha`, which makes it as opaque as its colormap says. Visuals that don't write depth, such as those with a `...NoDepth` blend mode, keep their place, and nothing is moved past them. A visual says which kind it is with `Visual::depth_use`.
+
+## Cutting
+
+`Styled::set_clip_region` shows only the part of a visual that's inside a `ClipRegion`. That's any convex shape, which can be open to infinity:
+
+| | Inside |
+|--|--|
+| `planes` | What's in front of up to 32 planes |
+| `slab` | What's between two parallel planes |
+| `cuboid` | A box along the axes |
+| `sphere` | A sphere, made of triangles |
+| `mesh` | Any other closed convex mesh |
+| `a.intersect(&b)` | What's in both |
+
+The region is in one of two spaces:
+
+| | `ClipSpace::World` | `ClipSpace::Data` |
+|--|--|--|
+| If the visual's transform changes | The region stays, and the visual moves through it | It moves along with the visual |
+| Geometry in screen space | Not cut, as it isn't in the world | Cut too |
+
+A visual has one region. To combine one in its data with one in the world, take the first to world space with `transformed`, and again whenever the visual moves.
+
+Tiles outside of the region aren't loaded. Markers and sprites aren't cut, but shown or hidden as a whole, by their position.
+
+Shaders test up to 32 planes one by one. The surface of a region with more faces is drawn to a texture first, with where each pixel's ray enters and leaves it, so how many there are makes next to no difference to the speed. That takes 8 bytes per pixel for each visual that has such a region. The texture is only drawn again if the camera, region or viewport changes, or the transform of a visual with a region in its data. Regions with more than 32 faces have to be closed.
 
 ## Built-in Visual Types
 

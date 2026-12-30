@@ -39,6 +39,92 @@ def test_images_and_volumes(viewer, cls):
     assert color_at(viewer)[:3] == [0, 0, 0]
 
 
+TETRAHEDRON = np.array([[0, 0, 0], [40, 0, 0], [0, 40, 0], [0, 0, 40]], 'f4')
+FACES = np.array([[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]], 'u4')
+
+
+# (row, column): x is the column - 16, and y is 48 - the row.
+@pytest.mark.parametrize('cls', [bv.Image, bv.Volume])
+@pytest.mark.parametrize(('region', 'shown', 'hidden'), [
+    (bv.ClipRegion.box((0, 0, 0), (12, 32, 32)), (32, 26), (32, 44)),
+    (bv.ClipRegion.slab((8, 16, 16), (1, 0, 0), 8), (32, 24), (32, 44)),
+    (bv.ClipRegion.sphere((16, 16, 16), 8), (32, 32), (32, 44)),
+    (bv.ClipRegion.mesh(TETRAHEDRON, FACES), (44, 20), (20, 44)),
+    (bv.ClipRegion.planes([[(12, 0, 0), (-2, 0, 0)]]), (32, 26), (32, 44)),
+    (bv.ClipRegion.sphere((16, 16, 16), 8) & bv.ClipRegion.planes([[(16, 0, 0), (-1, 0, 0)]]), (32, 28), (32, 36)),
+])
+def test_clip_regions(viewer, cls, region, shown, hidden):
+    visual = cls(viewer, make_levels(), max_tiles=50)
+    viewer.add(visual)
+    fill(viewer, visual, 255)
+    assert color_at(viewer, shown) == color_at(viewer, hidden) == WHITE
+    visual.set_clip_region(region)
+    assert color_at(viewer, shown) == WHITE
+    assert color_at(viewer, hidden)[:3] == [0, 0, 0]
+    visual.set_clip_region(None)
+    assert color_at(viewer, hidden) == WHITE
+
+
+def test_clip_regions_can_move_with_the_data(viewer):
+    visual = bv.Volume(viewer, make_levels(), max_tiles=50)
+    viewer.add(visual)
+    fill(viewer, visual, 255)
+    region = bv.ClipRegion.planes([[(16, 0, 0), (1, 0, 0)]])
+    moved = np.eye(4)
+    moved[0, 3] = 8
+    visual.set_transform(moved.tolist())
+    for args, shown, hidden in [
+        ((region,), 34, 30), ((region, 'world'), 34, 30), ((region, 'data'), 42, 38),
+        ((region.transformed(moved.tolist()),), 42, 38),
+    ]:
+        visual.set_clip_region(*args)
+        assert color_at(viewer, (32, shown)) == WHITE
+        assert color_at(viewer, (32, hidden))[:3] == [0, 0, 0]
+    with pytest.raises(ValueError, match='world'):
+        visual.set_clip_region(region, 'elsewhere')
+
+
+def test_clip_regions_have_limits():
+    plane = [(0, 0, 0), (1, 0, 0)]
+    region = bv.ClipRegion.planes([plane] * 32)
+    assert region.contains((1e6, 0, 0))
+    assert not region.contains((-1, 0, 0))
+    with pytest.raises(ValueError, match='32'):
+        bv.ClipRegion.planes([plane] * 33)
+    with pytest.raises(ValueError, match='32'):
+        region & region
+    with pytest.raises(ValueError, match='direction'):
+        bv.ClipRegion.planes([[(0, 0, 0), (0, 0, 0)]])
+    with pytest.raises(ValueError, match='inverse'):
+        region.transformed(np.zeros((4, 4)).tolist())
+
+
+def test_clip_regions_are_convex_and_closed():
+    region = bv.ClipRegion.mesh(TETRAHEDRON, FACES)
+    assert region.contains((1, 1, 1))
+    assert not region.contains((20, 20, 20))
+    for faces in (FACES[:3], FACES + 1):
+        with pytest.raises(ValueError):
+            bv.ClipRegion.mesh(TETRAHEDRON, faces)
+    with pytest.raises(ValueError):
+        bv.ClipRegion.box((0, 0, 0), (1, 0, 1))
+    with pytest.raises(ValueError):
+        bv.ClipRegion.sphere((0, 0, 0), -1)
+
+
+@pytest.mark.parametrize('make', ['markers', 'segments', 'mesh', 'sprites'])
+def test_clip_regions_and_geometry(viewer, make):
+    visual = globals()[make](viewer)
+    viewer.add(visual)
+    whole = color_at(viewer)
+    visual.set_clip_region(bv.ClipRegion.sphere((100, 16, 16), 8))
+    assert color_at(viewer)[:3] == [0, 0, 0]
+    visual.set_clip_region(bv.ClipRegion.sphere((16, 16, 16), 8))
+    assert color_at(viewer) == whole != [0, 0, 0, 255]
+    visual.set_clip_region(None)
+    assert color_at(viewer) == whole
+
+
 @pytest.mark.parametrize('cls', [bv.Labels, bv.LabelVolume])
 def test_labels(viewer, cls):
     visual = cls(viewer, make_levels(), max_tiles=50)

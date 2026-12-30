@@ -9,7 +9,7 @@
 //
 // Bind groups:
 //   0 — camera
-//   1 — atlas[0..=3], page_table, vt_uniforms
+//   1 — atlas[0..=3], page_table, vt_uniforms, clip_region
 //   2 — colormap LUT
 //
 // vt_common.wgsl, which is put before this file, declares all of them.
@@ -34,12 +34,15 @@ struct VertexInput {
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) vol_uv: vec3<f32>,
+    // The same as clip_position, which is in pixels once it's in the fragment shader.
+    @location(1) in_clip_space: vec4<f32>,
 }
 
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     out.clip_position = camera.view_proj * vec4f(input.position, 1.0);
+    out.in_clip_space = out.clip_position;
     out.vol_uv = input.texcoord;
     return out;
 }
@@ -147,9 +150,10 @@ fn sample_linear(vol_uv: vec3f, lod: i32, fallback: vec4f) -> vec4f {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    for (var i = 0u; i < vt.clip_count; i++) {
-        if dot(vt.clip_planes[i].xyz, input.vol_uv) + vt.clip_planes[i].w < 0.0 { discard; }
+    for (var i = 0u; i < vt.clip.count; i++) {
+        if dot(vt.clip.planes[i].xyz, input.vol_uv) + vt.clip.planes[i].w < 0.0 { discard; }
     }
+    if vt.clip.has_texture != 0u && is_outside_region(input.in_clip_space, camera.view_proj) { discard; }
 
     let result  = sample_vvt(input.vol_uv);
     let raw     = result.texel.r;

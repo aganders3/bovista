@@ -17,7 +17,7 @@
 //
 // Bind groups:
 //   0 — camera (view_proj matrix; shared with all other visuals)
-//   1 — atlas[0..=3], atlas_sampler, page_table, vt_uniforms, vol_uniforms
+//   1 — atlas[0..=3], atlas_sampler, page_table, vt_uniforms, vol_uniforms, clip_region
 //   2 — colormap, colormap_sampler
 //   3 — depths to draw between (only for fs_..._between)
 //
@@ -295,8 +295,8 @@ fn setup_ray(exit_pos: vec3f) -> RaySetup {
     // Clip planes cut the ray shorter. They're in volume UV.
     let origin_uv = (s.ray_origin - vol.vol_min) / (vol.vol_max - vol.vol_min);
     let dir_uv = s.ray_dir / (vol.vol_max - vol.vol_min);
-    for (var i = 0u; i < vt.clip_count; i++) {
-        let plane = vt.clip_planes[i];
+    for (var i = 0u; i < vt.clip.count; i++) {
+        let plane = vt.clip.planes[i];
         let distance = dot(plane.xyz, origin_uv) + plane.w;
         let speed = dot(plane.xyz, dir_uv);
         if abs(speed) < 1e-6 {
@@ -306,6 +306,16 @@ fn setup_ray(exit_pos: vec3f) -> RaySetup {
         } else {
             t_exit = min(t_exit, -distance / speed);
         }
+    }
+
+    if vt.clip.has_texture != 0u {
+        let span = clip_span(camera.view_proj * (vol.model * vec4f(exit_pos, 1.0)));
+        if span.y == NOTHING { return s; }
+        // z in clip space changes linearly along the ray, and goes up.
+        let start = (camera.view_proj * (vol.model * vec4f(s.ray_origin, 1.0))).z;
+        let speed = max((camera.view_proj * (vol.model * vec4f(s.ray_dir, 0.0))).z, 1e-20);
+        t_exit = min(t_exit, (span.y - start) / speed);
+        if span.x != NOTHING { t_enter = max(t_enter, (span.x - start) / speed); }
     }
 
     s.hit = t_exit > max(t_enter, 0.0);
