@@ -22,6 +22,12 @@ class TransparencySetting:
         self.value: Any = bovista.Transparency.InOrder()
         self.changed = EventEmitter(self, 'transparency')
 
+    def peeled(self) -> Any:
+        """The ``Transparency.Peeled`` in use, or else the default one."""
+        import bovista
+
+        return self.value if isinstance(self.value, bovista.Transparency.Peeled) else bovista.Transparency.Peeled()
+
     def describe(self) -> dict[str, Any]:
         """As the arguments of :func:`set_transparency`."""
         import bovista
@@ -29,8 +35,8 @@ class TransparencySetting:
         match self.value:
             case bovista.Transparency.Weighted():
                 return {'mode': 'weighted'}
-            case bovista.Transparency.Peeled(layers=layers):
-                return {'mode': 'peeled', 'layers': layers}
+            case bovista.Transparency.Peeled(layers=layers, inner_surfaces=inner_surfaces):
+                return {'mode': 'peeled', 'layers': layers, 'inner_surfaces': inner_surfaces}
         return {'mode': 'in_order'}
 
 
@@ -45,14 +51,24 @@ def unwrapped(viewer: Any) -> Any:
     return viewer
 
 
-def choices(layers_in_use: int | None = None) -> list[tuple[str, dict[str, Any]]]:
-    """Labels for menus, and what they're for, as the arguments of :func:`set_transparency`."""
+def choices(current: TransparencySetting) -> list[tuple[str, dict[str, Any], bool]]:
+    """For menus: labels, what to do when they're chosen, as the arguments of
+    :func:`set_transparency`, and whether they are."""
+    peeled = current.peeled()
+    inner_surfaces = peeled.inner_surfaces
+    modes = {
+        'In layer order': {'mode': 'in_order'},
+        'Weighted average (approximate)': {'mode': 'weighted'},
+        **{
+            f'Sorted, nearest {layers} surfaces': {'mode': 'peeled', 'layers': layers, 'inner_surfaces': inner_surfaces}
+            for layers in sorted({*PEELED_LAYERS, peeled.layers})
+        },
+    }
     return [
-        ('In layer order', {'mode': 'in_order'}),
-        ('Weighted average (approximate)', {'mode': 'weighted'}),
-        *(
-            (f'Sorted, nearest {layers} surfaces', {'mode': 'peeled', 'layers': layers})
-            for layers in sorted({*PEELED_LAYERS, layers_in_use or PEELED_LAYERS[0]})
+        *((label, setting, setting == current.describe()) for label, setting in modes.items()),
+        (
+            'Also sort surfaces inside labels',
+            {'mode': 'peeled', 'layers': peeled.layers, 'inner_surfaces': not inner_surfaces}, inner_surfaces,
         ),
     ]
 
@@ -66,7 +82,9 @@ def transparency_of(viewer: ViewerModel) -> TransparencySetting:
     return _settings[key]
 
 
-def set_transparency(viewer: ViewerModel, mode: str, layers: int | None = None) -> None:
+def set_transparency(
+    viewer: ViewerModel, mode: str, layers: int | None = None, inner_surfaces: bool = False
+) -> None:
     """Choose how see-through layers that are behind each other in 3D are drawn.
 
     That's surfaces, points, labels and so on with ``translucent`` blending. ``mode`` is one of:
@@ -76,8 +94,10 @@ def set_transparency(viewer: ViewerModel, mode: str, layers: int | None = None) 
     - ``'weighted'``: as their average color, in which what's near counts for more
       (weighted, blended order-independent transparency). Fast, but approximate.
     - ``'peeled'``: the nearest ``layers`` surfaces at each pixel, by default 4, from back to
-      front (depth peeling). Exact, but it draws everything that often. Those behind them are
-      left out.
+      front (depth peeling). Exact, but it draws everything but volumes that often. Those
+      behind them are left out. With ``inner_surfaces``, labels and isosurfaces also show
+      their own surfaces behind the first, such as labels behind other labels. Each of those
+      counts as one of the ``layers``.
 
     It applies to napari's window if bovista draws that, and to the web page::
 
@@ -85,8 +105,8 @@ def set_transparency(viewer: ViewerModel, mode: str, layers: int | None = None) 
     """
     import bovista
 
-    if layers is not None and mode != 'peeled':
-        raise ValueError(f"only 'peeled' has layers, not {mode!r}")
+    if (layers is not None or inner_surfaces) and mode != 'peeled':
+        raise ValueError(f"only 'peeled' has layers and inner_surfaces, not {mode!r}")
     limit = bovista.Transparency.MAX_LAYERS
     if layers is not None and not 1 <= layers <= limit:
         raise ValueError(f'layers must be from 1 to {limit}, not {layers}')
@@ -96,7 +116,9 @@ def set_transparency(viewer: ViewerModel, mode: str, layers: int | None = None) 
         case 'weighted':
             value = bovista.Transparency.Weighted()
         case 'peeled':
-            value = bovista.Transparency.Peeled() if layers is None else bovista.Transparency.Peeled(layers=int(layers))
+            if layers is None:
+                layers = bovista.Transparency.Peeled().layers
+            value = bovista.Transparency.Peeled(layers=int(layers), inner_surfaces=bool(inner_surfaces))
         case _:
             raise ValueError(f"mode must be 'in_order', 'weighted' or 'peeled', not {mode!r}")
     setting = transparency_of(viewer)

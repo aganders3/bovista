@@ -89,6 +89,11 @@ impl Viewport {
             && self.y.checked_add(self.height).is_some_and(|bottom| bottom <= height)
     }
 
+    fn overlaps(&self, other: &Self) -> bool {
+        let apart = |a: u32, length: u32, b: u32, other: u32| a.saturating_add(length) <= b || b.saturating_add(other) <= a;
+        !apart(self.x, self.width, other.x, other.width) && !apart(self.y, self.height, other.y, other.height)
+    }
+
     fn apply(&self, render_pass: &mut wgpu::RenderPass) {
         render_pass.set_viewport(
             self.x as f32, self.y as f32, self.width as f32, self.height as f32, 0.0, 1.0,
@@ -186,8 +191,8 @@ impl Scene {
     /// before `prepare`.
     pub fn set_transparency(&mut self, transparency: Transparency) {
         self.transparency = match transparency {
-            Transparency::Peeled { layers } => {
-                Transparency::Peeled { layers: layers.clamp(1, Transparency::MAX_LAYERS) }
+            Transparency::Peeled { layers, inner_surfaces } => {
+                Transparency::Peeled { layers: layers.clamp(1, Transparency::MAX_LAYERS), inner_surfaces }
             }
             other => other,
         };
@@ -195,6 +200,11 @@ impl Scene {
 
     pub(crate) fn transparency(&self) -> Transparency {
         self.transparency
+    }
+
+    fn whole_canvas(&self) -> Viewport {
+        let (width, height) = self.canvas_size;
+        Viewport { x: 0, y: 0, width, height }
     }
 
     /// Point the render pass at an entry's viewport. Returns false if the entry
@@ -209,8 +219,7 @@ impl Scene {
             return false;
         }
         if entry.viewport != *current {
-            let (width, height) = self.canvas_size;
-            entry.viewport.unwrap_or(Viewport { x: 0, y: 0, width, height }).apply(render_pass);
+            entry.viewport.unwrap_or(self.whole_canvas()).apply(render_pass);
             *current = entry.viewport;
         }
         true
@@ -252,7 +261,7 @@ impl Scene {
             let is_shown = borrow_mut(&entry.visual).map(|mut visual| {
                 if visual.is_visible() {
                     visual.prepare(device, queue, &entry.camera_info(camera_info));
-                    if visual.depth_use().is_see_through() {
+                    if visual.depth_use().is_see_through() && !visual.is_drawn_once(self.transparency) {
                         for &part in self.transparency.parts() { visual.prepare_part(device, part); }
                     }
                 }
@@ -282,12 +291,26 @@ impl Scene {
             let depth_use = visual.is_visible().then(|| visual.depth_use())?;
             Some((i, entry.viewport, depth_use))
         });
-        plan_waves(visible)
+        let mut waves = plan_waves(visible);
+        if self.transparency != Transparency::InOrder {
+            for wave in &mut waves { self.take_drawn_once(wave); }
+        }
+        waves
+    }
+
+    /// Move the visuals that are drawn only once to `drawn_once`.
+    fn take_drawn_once(&self, wave: &mut Wave) {
+        let (once, others): (Vec<usize>, Vec<usize>) = wave.see_through.iter().partition(|&&i| {
+            borrow(&self.visuals[i].visual).is_ok_and(|visual| visual.is_drawn_once(self.transparency))
+        });
+        wave.see_through = others;
+        wave.solids.retain(|i| !once.contains(i));
+        wave.drawn_once = group_apart(once.into_iter().map(|i| (i, self.visuals[i].viewport)));
     }
 
     /// Draw some of the visuals, by index, or a part of those that are see-through. The
     /// renderer is expected to have already bound the camera bind group at slot 0, and the
-    /// depth range at slot 3. No visual overrides those itself.
+    /// depth range at slot 3. No visual overrides those itself. It leaves the viewport as it was.
     pub(crate) fn draw(&self, indices: &[usize], part: Option<Part>, render_pass: &mut wgpu::RenderPass) {
         let mut current = None;
         for entry in indices.iter().map(|&i| &self.visuals[i]) {
@@ -298,6 +321,9 @@ impl Scene {
                     _ => visual.render(render_pass),
                 }
             }
+        }
+        if current.is_some() {
+            self.whole_canvas().apply(render_pass);
         }
     }
 }
@@ -310,10 +336,24 @@ pub(crate) struct Wave {
     pub solids: Vec<usize>,
     /// Those of `solids` that what's behind them may still show through.
     pub see_through: Vec<usize>,
+    /// Other see-through ones, to sort by a picture of each group: see [`Visual::is_drawn_once`].
+    pub drawn_once: Vec<Vec<usize>>,
     /// Those that read depth.
     pub readers: Vec<usize>,
     /// Whether any of them can be hidden by what's drawn before.
     pub uses_depth: bool,
+}
+
+impl Wave {
+    pub fn is_see_through(&self) -> bool {
+        !(self.see_through.is_empty() && self.drawn_once.is_empty())
+    }
+
+    /// How many layers to peel, if that's at most `limit`. A picture only has one surface at
+    /// each pixel.
+    pub fn count_layers(&self, limit: u32) -> usize {
+        if self.see_through.is_empty() { self.drawn_once.len().min(limit as usize) } else { limit as usize }
+    }
 }
 
 /// Move visuals that read depth to after those that write it, as far as that's possible
@@ -355,6 +395,24 @@ fn plan_waves(visuals: impl Iterator<Item = (usize, Option<Viewport>, DepthUse)>
         }
     }
     waves
+}
+
+/// Put visuals in as few groups as possible, in which none is in front of another.
+fn group_apart(visuals: impl Iterator<Item = (usize, Option<Viewport>)>) -> Vec<Vec<usize>> {
+    let mut groups: Vec<Vec<(usize, Option<Viewport>)>> = Vec::new();
+    for (index, viewport) in visuals {
+        let is_free = |group: &&mut Vec<(usize, Option<Viewport>)>| {
+            group.iter().all(|&(_, other)| match (viewport, other) {
+                (Some(a), Some(b)) => !a.overlaps(&b),
+                _ => false,
+            })
+        };
+        match groups.iter_mut().find(is_free) {
+            Some(group) => group.push((index, viewport)),
+            None => groups.push(vec![(index, viewport)]),
+        }
+    }
+    groups.into_iter().map(|group| group.into_iter().map(|(index, _)| index).collect()).collect()
 }
 
 impl Default for Scene {
@@ -425,6 +483,23 @@ mod tests {
         for (depth_use, expected) in [(ORDERED, false), (additive, true), (SOLID, true), (FOG, true)] {
             assert_eq!(plan_waves([(0, None, depth_use)].into_iter())[0].uses_depth, expected);
         }
+    }
+
+    #[test]
+    fn no_more_layers_than_surfaces() {
+        let pictures = Wave { drawn_once: vec![vec![0], vec![1, 2]], ..Wave::default() };
+        assert_eq!([1, 8].map(|limit| pictures.count_layers(limit)), [1, 2]);
+        let with_others = Wave { see_through: vec![3], ..pictures };
+        assert_eq!(with_others.count_layers(8), 8);
+    }
+
+    #[test]
+    fn pictures_are_shared_by_visuals_that_are_apart() {
+        let part = |x| Some(Viewport { x, y: 0, width: 10, height: 10 });
+        let groups = |viewports: &[Option<Viewport>]| group_apart(viewports.iter().copied().enumerate());
+        assert_eq!(groups(&[part(0), part(10), part(20)]), [vec![0, 1, 2]]);
+        assert_eq!(groups(&[part(0), part(9), part(0), part(10)]), [vec![0, 3], vec![1], vec![2]]);
+        assert_eq!(groups(&[None, part(0), None]), [vec![0], vec![1], vec![2]]);
     }
 
     #[test]

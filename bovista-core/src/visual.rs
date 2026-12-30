@@ -3,7 +3,7 @@
 //! This module defines the [`Visual`] trait that all renderable objects must implement,
 //! along with utilities for defining custom vertex layouts.
 
-use crate::transparency::Part;
+use crate::transparency::{Part, Transparency};
 use crate::visuals::clip_region::{ClipRegion, ClipSpace};
 use glam::Mat4;
 use wgpu::RenderPass;
@@ -368,6 +368,11 @@ pub trait Visual: MaybeSendSync {
     fn render_part(&self, render_pass: &mut RenderPass, part: Part) {
         if part == Part::Opaque { self.render(render_pass); }
     }
+
+    /// Whether to draw it only once to sort it with other visuals, because drawing it again for
+    /// each [`Part`] would take too long. The renderer then keeps a picture of it, with depth,
+    /// and has no use for `prepare_part` and `render_part`.
+    fn is_drawn_once(&self, _transparency: Transparency) -> bool { false }
 
     /// What the visual, as last prepared, does with depth.
     fn depth_use(&self) -> DepthUse {

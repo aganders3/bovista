@@ -12,7 +12,7 @@ from napari._app_model.constants import MenuGroup, MenuId
 from napari.components import ViewerModel
 from qtpy.QtWidgets import QApplication, QInputDialog
 
-from napari_bovista.transparency import choices, set_transparency, transparency_of
+from napari_bovista.transparency import PEELED_LAYERS, TransparencySetting, choices, set_transparency, transparency_of
 
 TRANSPARENCY_MENU = 'napari/view/bovista_transparency'
 # Says whose it is, as nothing else in napari's own menus does.
@@ -36,14 +36,17 @@ def add_menu() -> Callable[[], None] | None:
 
 
 # napari finds what to call these functions with by the types of their arguments.
-def _choice(order: int, label: str, setting: dict[str, Any]) -> Action:
+def _choice(order: int, label: str) -> Action:
+    def now(viewer: ViewerModel) -> tuple[dict[str, Any], bool]:
+        return next(choice for name, *choice in choices(transparency_of(viewer)) if name == label)
+
     def choose(viewer: ViewerModel) -> None:
-        set_transparency(viewer, **setting)
+        set_transparency(viewer, **now(viewer)[0])
 
     def is_chosen(viewer: ViewerModel) -> bool:
-        return transparency_of(viewer).describe() == setting
+        return now(viewer)[1]
 
-    return _action('_'.join(map(str, setting.values())), label, order, choose, is_chosen)
+    return _action(str(order), label, order, choose, is_chosen)
 
 
 def _action(name: str, label: str, order: int, callback: Callable, is_chosen: Callable) -> Action:
@@ -58,17 +61,20 @@ def _action(name: str, label: str, order: int, callback: Callable, is_chosen: Ca
 
 
 def _ask_layers(viewer: ViewerModel) -> None:
+    current = transparency_of(viewer).peeled()
     layers, accepted = QInputDialog.getInt(
         QApplication.activeWindow(), TITLE, 'Surfaces to sort at each pixel, from the nearest:',
-        transparency_of(viewer).describe().get('layers', Transparency.Peeled().layers), 1, Transparency.MAX_LAYERS,
+        current.layers, 1, Transparency.MAX_LAYERS,
     )
     if accepted:
-        set_transparency(viewer, 'peeled', layers)
+        set_transparency(viewer, 'peeled', layers, current.inner_surfaces)
 
 
 def _is_other_number(viewer: ViewerModel) -> bool:
-    return transparency_of(viewer).describe() not in [setting for _, setting in choices()]
+    return transparency_of(viewer).peeled().layers not in PEELED_LAYERS
 
 
-ACTIONS = [_choice(order, *choice) for order, choice in enumerate(choices())]
+*_labels, _inner_label = [label for label, *_ in choices(TransparencySetting())]
+ACTIONS = [_choice(order, label) for order, label in enumerate(_labels)]
 ACTIONS.append(_action('other', 'Sorted, other number…', len(ACTIONS), _ask_layers, _is_other_number))
+ACTIONS.append(_choice(len(ACTIONS), _inner_label))

@@ -59,7 +59,13 @@ napari_bovista.set_transparency(viewer, 'peeled', layers=8)
 | --- | --- |
 | `'in_order'` | As in vispy. The default |
 | `'weighted'` | An average of their colors, in which what's near counts for more. Fast, but it's hard to tell what's in front |
-| `'peeled'` | Blends the nearest `layers` surfaces at each pixel, 4 by default and at most 32, from back to front. What's behind those is left out. It's exact, but draws the layers that many times, which is slow for labels and volumes |
+| `'peeled'` | Blends the nearest `layers` surfaces at each pixel, 4 by default and at most 32, from back to front. What's behind those is left out. It's exact, but draws all layers but volumes that many times |
+
+A labels layer or isosurface only shows the first surface that's in view, however see-through it is. When peeling, you can have those behind it too, such as labels behind other labels. Each counts as one of the `layers`:
+
+```python
+napari_bovista.set_transparency(viewer, 'peeled', layers=8, inner_surfaces=True)
+```
 
 These also sort the points, triangles and so on within a layer. They're also in the *View* menu, under *Blend Translucent Layers (Bovista)* in napari's window and *Blend translucent layers* in the web page. Layers with other blending, such as `translucent_no_depth`, which images start out with, stay in their place in the layer list. They also keep the ones below from being sorted with the ones above, so put those images first. [Visual System](./04-visuals.md#see-through-surfaces) has the details.
 

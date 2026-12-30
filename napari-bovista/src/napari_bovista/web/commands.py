@@ -66,8 +66,8 @@ class Commands:
     def do_overlay(self, name: str, visible: bool) -> None:
         overlay(self.viewer, name).visible = visible
 
-    def do_transparency(self, mode: str, layers: int | None = None) -> None:
-        set_transparency(self.viewer, mode, layers)
+    def do_transparency(self, mode: str, layers: int | None = None, inner_surfaces: bool = False) -> None:
+        set_transparency(self.viewer, mode, layers, inner_surfaces)
 
     def do_step(self, axis: int, value: int) -> None:
         self.viewer.dims.set_current_step(axis, value)

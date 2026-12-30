@@ -10,7 +10,7 @@ struct CameraUniforms {
 @group(0) @binding(0)
 var<uniform> camera: CameraUniforms;
 
-// Depths to draw between. Only fs_..._between uses both: fs_..._peeled just the first.
+// Depths to draw between. Most fs_..._peeled only use the first.
 // Either can also be a single texel for the whole canvas.
 @group(3) @binding(0) var depth_from: texture_2d<f32>;
 @group(3) @binding(1) var depth_to: texture_2d<f32>;

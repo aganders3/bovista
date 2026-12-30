@@ -238,14 +238,12 @@ class PageSession:
     def _state(self) -> dict[str, Any]:
         viewer = self.viewer
         dims, layers = viewer.dims, viewer.layers
-        transparency = transparency_of(viewer).describe()
         return {
             'size': None,
             'ndisplay': dims.ndisplay,
             'grid': viewer.canvas.grid.enabled,
             'transparencies': [
-                {'label': label, 'setting': setting, 'chosen': setting == transparency}
-                for label, setting in choices(transparency.get('layers'))
+                {'label': label, 'setting': setting, 'chosen': chosen} for label, setting, chosen in choices(transparency_of(viewer))
             ],
             'zoom': float(viewer.scene.camera.zoom),
             'overlays': {

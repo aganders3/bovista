@@ -5,7 +5,8 @@ import itertools
 
 import numpy as np
 import pytest
-from conftest import CANVAS, MIDDLE, canvas_of, look_along_z, shoot
+from conftest import CANVAS, MIDDLE, canvas_of, look_at_middle, shoot
+from scipy import ndimage
 
 import napari_bovista
 from napari_bovista.transparency import _settings, transparency_of
@@ -20,9 +21,9 @@ def viewer(viewer_3d):
     return viewer_3d
 
 
-def look(viewer, perspective=0):
+def look(viewer, perspective=0, angles=(0, 0, 0)):
     viewer.scene.camera.perspective = perspective
-    return look_along_z(viewer)
+    return look_at_middle(viewer, angles)
 
 
 def add_sheet(viewer, z, color, opacity, blending='translucent', slope=0):
@@ -182,6 +183,130 @@ def test_volumes_are_sorted_too(viewer, kind):
     np.testing.assert_allclose(look(viewer)[MIDDLE], [127.5, 0, 63.75], atol=2)
 
 
+def slabs(*depths):
+    """Labels, or 1 for the first, in slabs of the volume, from where each starts, nearest first."""
+    volume = np.zeros((40, 40, 40), int)
+    for start, stop, label in depths:
+        volume[start:stop] = label
+    return volume
+
+
+COLORS = {1: 'red', 2: 'lime', 3: 'blue', None: 'black'}
+
+
+@pytest.mark.parametrize('perspective', [0, 45])
+def test_labels_behind_labels(viewer, perspective):
+    """Those that touch, that have a gap in between, and with a sheet in the middle of one."""
+    labels = viewer.add_labels(slabs((25, 35, 1), (18, 25, 2), (5, 12, 3)), colormap=COLORS, opacity=0.5)
+    napari_bovista.set_transparency(viewer, 'peeled', layers=8)
+    first = look(viewer, perspective)[MIDDLE].astype(float)
+    assert first[0] > 60 > first[1:].max()
+    napari_bovista.set_transparency(viewer, 'peeled', layers=8, inner_surfaces=True)
+    seen = look(viewer, perspective)[MIDDLE].astype(float)
+    # each has the same light on it, up to the angle of the ray
+    np.testing.assert_allclose(seen, first[0] * np.array([1, 0.5, 0.25]) + (first[1] * 1.75, *[first[1] * 1.25] * 2), atol=6)
+    add_sheet(viewer, 30, (1, 1, 1), 0.5)
+    with_sheet = look(viewer, perspective)[MIDDLE].astype(float)
+    behind = seen - first
+    np.testing.assert_allclose(with_sheet, first + 0.25 * 255 + behind / 2, atol=6)
+    labels.opacity = 1
+    np.testing.assert_allclose(look(viewer, perspective)[MIDDLE], 2 * first, atol=6)
+
+
+def test_default_color_has_inner_surfaces(viewer):
+    """Labels without a color of their own have index 0."""
+    red, clear = (1, 0, 0, 1), (0, 0, 0, 0)
+    both = slabs((25, 35, 1), (5, 15, 2))
+    seen = []
+    for colors in ({1: red, 2: red}, {None: red}, {None: red, 2: red}):
+        viewer.layers.clear()
+        viewer.add_labels(both, colormap={0: clear, None: clear, **colors}, opacity=0.5)
+        napari_bovista.set_transparency(viewer, 'peeled', inner_surfaces=True)
+        seen.append(look(viewer)[MIDDLE].astype(float))
+    assert seen[0][0] > 100
+    # the default color is one label to bovista, but these two don't touch
+    np.testing.assert_allclose(seen[1:], [seen[0]] * 2, atol=2)
+
+
+def test_inner_surfaces_take_layers(viewer):
+    viewer.add_labels(slabs((25, 35, 1), (18, 25, 2), (5, 12, 3)), colormap=COLORS, opacity=0.5)
+    for layers in (1, 2, 3):
+        napari_bovista.set_transparency(viewer, 'peeled', layers=layers, inner_surfaces=True)
+        assert ((look(viewer)[MIDDLE] > 25).tolist()) == [i < layers for i in range(3)]
+
+
+@pytest.mark.parametrize('perspective', [0, 45])
+def test_corners_of_voxels_are_not_inner_surfaces(viewer, perspective):
+    """A ray can get out of a ball and into it again there."""
+    ball = np.linalg.norm(np.stack(np.mgrid[:40, :40, :40], -1) - 20, axis=-1) < 16
+    viewer.add_labels(ball.astype(int), colormap=COLORS, opacity=0.5)
+    seen = []
+    for inner_surfaces in (False, True):
+        napari_bovista.set_transparency(viewer, 'peeled', layers=8, inner_surfaces=inner_surfaces)
+        seen.append(look(viewer, perspective, (12, 34, 56)))
+    is_ball = seen[0].max(-1) > 5
+    assert is_ball.mean() > 0.1
+    assert (abs(seen[0] - seen[1]).max(-1) > 4)[is_ball].mean() < 0.02
+
+
+def test_isosurfaces_behind_each_other(viewer):
+    """One each time a ray gets in, whatever sheets are in between."""
+    viewer.add_image(
+        (slabs((28, 35, 1), (5, 15, 1)) > 0).astype('f4'), rendering='iso', iso_threshold=0.5, contrast_limits=(0, 1),
+        opacity=0.5, blending='translucent',
+    )
+    napari_bovista.set_transparency(viewer, 'peeled')
+    one = look(viewer)[MIDDLE].astype(float)
+    napari_bovista.set_transparency(viewer, 'peeled', inner_surfaces=True)
+    np.testing.assert_allclose(look(viewer)[MIDDLE], 1.5 * one, atol=4)
+    for z in (31, 20):
+        add_sheet(viewer, z, (0, 0, 0), 0.5)
+    np.testing.assert_allclose(look(viewer)[MIDDLE], (1 + 0.5 / 4) * one, atol=4)
+
+
+@pytest.mark.parametrize('angles', [(0, 0, 90), (12, 34, 56), (-70, 20, 10)])
+@pytest.mark.parametrize('perspective', [0, 45])
+def test_inner_surfaces_are_as_if_labels_were_layers(viewer, angles, perspective):
+    """None is left out, found twice, or lit differently."""
+    rng = np.random.default_rng(3)
+    corners = 1 + 10 * np.array(list(itertools.product(range(4), repeat=3))) + rng.integers(0, 4, (64, 3))
+    data = np.zeros((40, 40, 40), int)
+    for i, (z, y, x) in enumerate(corners[::2]):
+        data[z:z + 5, y:y + 5, x:x + 5] = i + 1
+    colors = {i + 1: [*color, 1] for i, color in enumerate(rng.random((32, 3)))} | {None: 'black'}
+    together = viewer.add_labels(data, colormap=colors, opacity=0.4)
+    apart = [viewer.add_labels(np.where(data == i, data, 0), colormap=colors, opacity=0.4, visible=False) for i in range(1, 33)]
+    napari_bovista.set_transparency(viewer, 'peeled', layers=8, inner_surfaces=True)
+    seen = look(viewer, perspective, angles)
+    together.visible = False
+    for layer in apart:
+        layer.visible = True
+    napari_bovista.set_transparency(viewer, 'peeled', layers=8)
+    expected = look(viewer, perspective, angles)
+    assert (expected.max(-1) > 20).mean() > 0.1
+    # where a ray only just touches a corner, it depends on where the samples are
+    differs = abs(seen - expected).max(-1) > 6
+    assert differs.mean() < 0.01
+    assert not ndimage.binary_erosion(differs, np.ones((3, 3))).any()
+
+
+@pytest.mark.parametrize('mode', ['weighted', 'peeled'])
+def test_volumes_in_a_grid(viewer, mode):
+    """They share a picture of themselves, unlike those that are behind each other."""
+    front = viewer.add_labels(slabs((25, 35, 1)), colormap=COLORS, opacity=0.5)
+    back = viewer.add_labels(slabs((5, 15, 2)), colormap=COLORS, opacity=0.5)
+    napari_bovista.set_transparency(viewer, mode)
+    together = look(viewer)[MIDDLE]
+    assert together[0] > together[1] > 20
+    viewer.canvas.grid.enabled = True
+    viewer.canvas.grid.shape = (1, 2)
+    halves = look(viewer)[MIDDLE[0], [CANVAS[1] // 4, 3 * CANVAS[1] // 4]].astype(int)
+    assert sorted(np.argmax(halves, axis=1)) == [0, 1]
+    assert np.sort(halves, axis=1)[:, 1].max() < 40 < halves.max(axis=1).min()
+    back.visible = front.visible = False
+    assert look(viewer).max() == 0
+
+
 def add_fog(viewer, value=0.05, rendering='translucent'):
     return viewer.add_image(
         np.full((40, 40, 40), value, 'f4'), rendering=rendering, colormap='gray', contrast_limits=(0, 1),
@@ -221,6 +346,16 @@ def test_one_sheet_in_fog_looks_the_same(viewer, mode, rendering):
     expected = look(viewer)
     napari_bovista.set_transparency(viewer, mode)
     np.testing.assert_allclose(look(viewer), expected, atol=3)
+
+
+@pytest.mark.parametrize('mode', ['weighted', 'peeled'])
+def test_labels_hide_the_fog_of_a_later_group(viewer, mode):
+    viewer.add_labels(slabs((25, 35, 1)), colormap=COLORS, opacity=0.5)
+    add_sheet(viewer, 2, BLUE, 0.1, 'translucent_no_depth')  # nothing is sorted past this
+    add_fog(viewer)
+    expected = look(viewer)
+    napari_bovista.set_transparency(viewer, mode)
+    np.testing.assert_allclose(look(viewer), expected, atol=2)
 
 
 def test_invisible_layers_in_see_through_mips_change_nothing(viewer):
@@ -284,6 +419,8 @@ def test_mistakes(viewer):
         napari_bovista.set_transparency(viewer, 'sorted')
     with pytest.raises(ValueError, match='only'):
         napari_bovista.set_transparency(viewer, 'weighted', layers=3)
+    with pytest.raises(ValueError, match='only'):
+        napari_bovista.set_transparency(viewer, 'in_order', inner_surfaces=True)
     for layers in (0, 33):
         with pytest.raises(ValueError, match='from 1 to 32'):
             napari_bovista.set_transparency(viewer, 'peeled', layers=layers)
@@ -296,7 +433,7 @@ def test_settings_go_with_the_viewer():
     napari_bovista.set_transparency(viewer, 'weighted')
     napari_bovista.set_transparency(other, 'peeled', layers=2)
     keys = id(viewer), id(other)
-    assert [_settings[key].describe() for key in keys] == [{'mode': 'weighted'}, {'mode': 'peeled', 'layers': 2}]
+    assert [_settings[key].describe() for key in keys] == [{'mode': 'weighted'}, {'mode': 'peeled', 'layers': 2, 'inner_surfaces': False}]
     del viewer, other
     gc.collect()
     assert not set(keys) & set(_settings)
@@ -321,7 +458,7 @@ def test_menu(viewer):
     assert checked(viewer) == ['In Layer Order']
     for title, expected in {
         'Weighted Average (Approximate)': {'mode': 'weighted'},
-        'Sorted, Nearest 8 Surfaces': {'mode': 'peeled', 'layers': 8},
+        'Sorted, Nearest 8 Surfaces': {'mode': 'peeled', 'layers': 8, 'inner_surfaces': False},
         'In Layer Order': {'mode': 'in_order'},
     }.items():
         transparency_actions(viewer)[title].trigger()
@@ -336,8 +473,21 @@ def test_menu_shows_what_python_sets(viewer):
     assert checked(viewer) == ['Sorted, Other Number…']
 
 
+def test_menu_for_inner_surfaces(viewer):
+    title = 'Also Sort Surfaces Inside Labels'
+    transparency_actions(viewer)[title].trigger()
+    assert checked(viewer) == ['Sorted, Nearest 4 Surfaces', title]
+    transparency_actions(viewer)['Sorted, Nearest 8 Surfaces'].trigger()
+    assert transparency_of(viewer).describe() == {'mode': 'peeled', 'layers': 8, 'inner_surfaces': True}
+    transparency_actions(viewer)[title].trigger()
+    assert checked(viewer) == ['Sorted, Nearest 8 Surfaces']
+    transparency_actions(viewer)[title].trigger()
+    transparency_actions(viewer)['In Layer Order'].trigger()
+    assert checked(viewer) == ['In Layer Order']
+
+
 @pytest.mark.parametrize(('answer', 'expected'), [
-    ((7, True), {'mode': 'peeled', 'layers': 7}), ((7, False), {'mode': 'in_order'}),
+    ((7, True), {'mode': 'peeled', 'layers': 7, 'inner_surfaces': False}), ((7, False), {'mode': 'in_order'}),
 ])
 def test_menu_asks_for_other_numbers(viewer, monkeypatch, answer, expected):
     monkeypatch.setattr('napari_bovista.menu.QInputDialog.getInt', lambda *args: answer)

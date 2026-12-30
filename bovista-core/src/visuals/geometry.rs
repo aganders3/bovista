@@ -9,7 +9,7 @@ use crate::renderer::Renderer;
 use crate::visual::{Base, BlendMode, CameraInfo, DepthUse, Style, Styled, Visual};
 use crate::transparency::{with_parts, Drawing, Part};
 use crate::visuals::clip_region::{ClipSpace, ClipSpans};
-use crate::visuals::gpu_structs::ClipUniforms;
+use crate::visuals::gpu_structs::{empty_bind_group, ClipUniforms};
 use crate::visuals::tiled::{uniform_buffer, UNIFORM_BINDING};
 use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
@@ -346,15 +346,7 @@ impl GeometryCore {
                 },
             ],
         });
-        let empty_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Empty Bind Group Layout"),
-            entries: &[],
-        });
-        let empty_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Empty Bind Group"),
-            layout: &empty_layout,
-            entries: &[],
-        });
+        let (empty_layout, empty_bind_group) = empty_bind_group(device);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Geometry Pipeline Layout"),
             bind_group_layouts: &[

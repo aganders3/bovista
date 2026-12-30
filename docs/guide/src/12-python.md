@@ -75,7 +75,7 @@ Render loop (embedded mode):
 viewer.render_frame()   # render one frame to the attached window surface
 viewer.resize(w, h)     # call when the window is resized
 viewer.set_background_color(r, g, b)
-viewer.set_transparency(bv.Transparency.Peeled(layers=4))  # sort see-through surfaces; or .Weighted(), or .InOrder()
+viewer.set_transparency(bv.Transparency.Peeled(layers=4, inner_surfaces=False))  # sort see-through surfaces; or .Weighted(), or .InOrder()
 ```
 
 Offscreen:

@@ -62,10 +62,10 @@ def shoot(viewer):
 MIDDLE = CANVAS[0] // 2, CANVAS[1] // 2
 
 
-def look_along_z(viewer):
-    """``shoot`` from above (20, 20, 20), at 4 pixels per unit."""
+def look_at_middle(viewer, angles=(0, 0, 0)):
+    """``shoot`` (20, 20, 20) at 4 pixels per unit, by default along z."""
     camera = viewer.scene.camera
-    camera.angles, camera.center, camera.zoom = (0, 0, 0), (20, 20, 20), 4
+    camera.angles, camera.center, camera.zoom = angles, (20, 20, 20), 4
     return shoot(viewer)
 
 

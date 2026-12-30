@@ -352,6 +352,8 @@ tests['see-through surfaces are sorted'] = async () => {
   equal(await greenWith({ type: 'peeled', layers: 1 }), 0, 'with one layer, green');
   equal((await greenWith({ type: 'weighted' })) > 5, true, 'weighted, some green');
   fails(() => viewer.setTransparency({ type: 'weighted', layers: 2 }), 'layers without peeling');
+  viewer.setTransparency({ type: 'peeled', innerSurfaces: true });
+  fails(() => viewer.setTransparency({ type: 'weighted', innerSurfaces: true }), 'inner surfaces if not peeled');
   fails(() => viewer.setTransparency({ type: 'other' }), 'an unknown transparency');
   viewer.setTransparency({ type: 'inOrder' });
 };

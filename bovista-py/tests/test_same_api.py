@@ -178,7 +178,7 @@ def test_renderings_are_the_same(types):
 def test_transparencies_are_the_same(types):
     union = re.search(r'^export type Transparency =(.*?);\n(?:\n|/|export)', types, re.S | re.M)[1]
     javascript = {
-        kind[0].upper() + kind[1:]: set(re.findall(r'(\w+)\?:', settings))
+        kind[0].upper() + kind[1:]: {snake(setting) for setting in re.findall(r'(\w+)\?:', settings)}
         for kind, settings in re.findall(r"type: '(\w+)'(.*?)(?=type: '|\Z)", union, re.S)
     }
     names = [name for name in vars(bv.Transparency) if name[0].isupper() and not name.isupper()]
