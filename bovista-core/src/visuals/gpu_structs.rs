@@ -59,22 +59,16 @@ pub fn blend_state(mode: BlendMode) -> wgpu::BlendState {
     }
 }
 
+/// Of all textures that depth is written to.
+pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
+
 /// Depth state for what is drawn with `mode`. Order-independent and
 /// no-depth modes never write depth, so coplanar layers can't occlude each other.
 pub fn depth_state(mode: BlendMode) -> wgpu::DepthStencilState {
-    let (depth_write_enabled, depth_compare) = match mode {
-        BlendMode::Normal | BlendMode::Opaque => (true, wgpu::CompareFunction::LessEqual),
-        BlendMode::Additive => (false, wgpu::CompareFunction::LessEqual),
-        BlendMode::NormalNoDepth
-        | BlendMode::AdditiveNoDepth
-        | BlendMode::OpaqueNoDepth
-        | BlendMode::Minimum
-        | BlendMode::Multiplicative => (false, wgpu::CompareFunction::Always),
-    };
     wgpu::DepthStencilState {
-        format: wgpu::TextureFormat::Depth24PlusStencil8,
-        depth_write_enabled,
-        depth_compare,
+        format: DEPTH_FORMAT,
+        depth_write_enabled: matches!(mode, BlendMode::Normal | BlendMode::Opaque),
+        depth_compare: if mode.tests_depth() { wgpu::CompareFunction::LessEqual } else { wgpu::CompareFunction::Always },
         stencil: wgpu::StencilState::default(),
         bias: wgpu::DepthBiasState::default(),
     }

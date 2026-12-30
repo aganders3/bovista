@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-from conftest import CANVAS, shoot
+from conftest import CANVAS, MIDDLE, look_along_z, shoot
 
 import napari_bovista
 
@@ -31,9 +31,7 @@ def add_point(viewer, z, blending='translucent'):
 
 def seen(viewer):
     """What's seen in the middle: 'point', 'block', 'both' or 'nothing'."""
-    camera = viewer.scene.camera
-    camera.angles, camera.center, camera.zoom = (0, 0, 0), (20, 20, 20), 4  # along z
-    red, green, blue = shoot(viewer)[CANVAS[0] // 2, CANVAS[1] // 2] > 60
+    red, green, blue = look_along_z(viewer)[MIDDLE] > 60
     if green:
         return 'both' if red and not blue else 'block'  # surfaces are white
     return 'point' if red else 'nothing'
@@ -102,9 +100,7 @@ def add_fog(viewer, rendering='translucent', blending='translucent'):
 
 
 def middle(viewer):
-    camera = viewer.scene.camera
-    camera.angles, camera.center, camera.zoom = (0, 0, 0), (20, 20, 20), 4  # along z
-    return shoot(viewer)[CANVAS[0] // 2, CANVAS[1] // 2]
+    return look_along_z(viewer)[MIDDLE]
 
 
 @pytest.mark.parametrize('perspective', [0, 45])

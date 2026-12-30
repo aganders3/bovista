@@ -1,6 +1,7 @@
 use crate::renderer::Renderer;
 use crate::visual::{Base, BlendMode, CameraInfo, DepthUse, Style, Styled, Visual};
-use crate::visuals::gpu_structs::{blend_state, depth_range_layout, depth_state, VolumeUniforms, VolumeVertex, VTUniforms};
+use crate::transparency::{with_parts, Drawing, Part};
+use crate::visuals::gpu_structs::{VolumeUniforms, VolumeVertex, VTUniforms};
 use crate::visuals::tiled::{
     uniform_buffer, wrap_tiled, AtlasOptions, LabelColors, Tiled, TiledState, UNIFORM_BINDING,
 };
@@ -135,15 +136,15 @@ impl RayMode {
             BlendMode::Normal | BlendMode::Opaque if self.has_depth() => {
                 DepthUse::Writes { see_through: see_through && blend_mode == BlendMode::Normal }
             }
-            _ => DepthUse::InOrder,
+            _ => DepthUse::InOrder { tests_depth: blend_mode.tests_depth() },
         }
     }
 
-    /// The name of the fragment entry point, in two parts. Extras and depth only get a
-    /// pipeline of their own because they slow down the others.
-    fn fragment_entry(self, with_depth: bool, depth_use: DepthUse) -> (&'static str, &'static str) {
+    /// The name of the fragment entry point, without what comes after it. Extras only get
+    /// one of their own because they slow down the others, and so does depth.
+    fn fragment_entry(self) -> &'static str {
         use VolumeRendering::*;
-        let mode = match self {
+        match self {
             Self::Image(Translucent { debug: Some(_), .. }) => "fs_translucent_debug",
             Self::Image(Translucent { .. }) => "fs_translucent",
             Self::Image(Mip { attenuation, .. }) if attenuation > 0.0 => "fs_attenuated_mip",
@@ -152,19 +153,58 @@ impl RayMode {
             Self::Image(Average { .. }) => "fs_average",
             Self::Image(Iso { .. }) => "fs_iso",
             Self::Labels => "fs_label_iso",
-        };
-        let depth = match depth_use {
-            DepthUse::Reads => "_between",
-            _ if with_depth => "_depth",
-            _ => "",
-        };
-        (mode, depth)
+        }
     }
 }
 
-/// Fragment entry point, blend mode, whether to interpolate, and whether the colormap's
-/// alpha counts.
-type PipelineKey = ((&'static str, &'static str), BlendMode, bool, bool);
+/// What a pipeline of a volume is for.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+enum RayDrawing {
+    /// All of it between two depths, in a pass without a depth buffer.
+    Between(BlendMode),
+    /// All of it. Opaque volumes without a depth of their own count as being where their box
+    /// ends: hidden by all that's in it, and they hide nothing.
+    Whole { mode: BlendMode, with_depth: bool },
+    Part(Part),
+}
+
+impl RayDrawing {
+    fn drawing(self) -> Drawing {
+        match self {
+            Self::Between(mode) | Self::Whole { mode, .. } => Drawing::Whole(mode),
+            Self::Part(part) => Drawing::Part(part),
+        }
+    }
+
+    /// The end of the name of the fragment entry point.
+    fn suffix(self) -> &'static str {
+        match self {
+            Self::Between(_) => "_between",
+            Self::Whole { with_depth: true, .. } => "_depth",
+            Self::Whole { .. } | Self::Part(_) => self.drawing().suffix(),
+        }
+    }
+
+    fn depth_stencil(self) -> Option<wgpu::DepthStencilState> {
+        let mut state = self.drawing().depth_state();
+        match self {
+            Self::Between(_) => return None,
+            Self::Whole { with_depth, .. } => state.depth_write_enabled &= with_depth,
+            Self::Part(_) => {}
+        }
+        Some(state)
+    }
+}
+
+/// Everything that pipelines of a volume differ in.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+struct PipelineKey {
+    /// The name of the fragment entry point, up to what `drawing` adds.
+    entry: &'static str,
+    drawing: RayDrawing,
+    interpolate: bool,
+    colormap_alpha: bool,
+}
 
 // ── Box geometry shared by all volume types ─────────────────────────────────
 
@@ -221,8 +261,6 @@ struct VolumeCore {
     mode: RayMode,
     shader: wgpu::ShaderModule,
     pipeline_layout: wgpu::PipelineLayout,
-    /// The same, plus the bind group with depths to draw between.
-    reading_pipeline_layout: wgpu::PipelineLayout,
     surface_format: wgpu::TextureFormat,
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     pipeline_key: PipelineKey,
@@ -305,30 +343,28 @@ impl VolumeCore {
         // ── Shader and layout; pipelines are built on first use ──────────────────────────────────────────
         let shader_source = if tiled.vt.holds_colors() {
             concat!(
-                include_str!("../shaders/clip_span.wgsl"), include_str!("../shaders/vt_common.wgsl"),
+                include_str!("../shaders/clip_span.wgsl"),
+                include_str!("../shaders/vt_common.wgsl"),
                 include_str!("../shaders/volume_rgba.wgsl"),
                 include_str!("../shaders/volume_raymarch.wgsl"),
             )
         } else {
             concat!(
-                include_str!("../shaders/clip_span.wgsl"), include_str!("../shaders/vt_common.wgsl"),
+                include_str!("../shaders/clip_span.wgsl"),
+                include_str!("../shaders/vt_common.wgsl"),
                 include_str!("../shaders/volume_scalar.wgsl"),
                 include_str!("../shaders/volume_raymarch.wgsl"),
             )
         };
+        let surfaces = ["mip", "attenuated_mip", "minip", "iso", "label_iso"].map(|name| (name, "VertexOutput"));
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Volume Ray March Shader"),
-            source: wgpu::ShaderSource::Wgsl(shader_source.into()),
+            source: wgpu::ShaderSource::Wgsl(with_parts(shader_source, &surfaces).into()),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Volume Pipeline Layout"),
-            bind_group_layouts: &[renderer.camera_bind_group_layout(), &vt_bgl, tiled.colormap.layout()],
-            push_constant_ranges: &[],
-        });
-        let reading_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Depth Reading Volume Pipeline Layout"),
             bind_group_layouts: &[
-                renderer.camera_bind_group_layout(), &vt_bgl, tiled.colormap.layout(), &depth_range_layout(device),
+                renderer.camera_bind_group_layout(), &vt_bgl, tiled.colormap.layout(), renderer.depth_range_layout(),
             ],
             push_constant_ranges: &[],
         });
@@ -348,43 +384,59 @@ impl VolumeCore {
             mode,
             shader,
             pipeline_layout,
-            reading_pipeline_layout,
             surface_format: renderer.surface_format(),
             pipelines: HashMap::new(),
-            pipeline_key: (("", ""), BlendMode::Normal, false, false),
-            depth_use: DepthUse::InOrder,
+            pipeline_key: PipelineKey {
+                entry: "",
+                drawing: RayDrawing::Between(BlendMode::Normal),
+                interpolate: false,
+                colormap_alpha: false,
+            },
+            depth_use: DepthUse::InOrder { tests_depth: false },
             relative_step_size: 1.0,
             filterable,
         })
     }
 
-    /// Choose the pipeline, and build it if it doesn't exist yet.
+    /// Choose the pipeline for the whole volume, and build it if it doesn't exist yet.
     fn ensure_pipeline(&mut self, device: &wgpu::Device) {
-        let mut depth_stencil = depth_state(self.style.blend_mode);
-        let uses_depth = depth_stencil.depth_compare != wgpu::CompareFunction::Always;
-        let with_depth = uses_depth && self.mode.has_depth();
-        // Opaque volumes without a depth of their own count as being where their box ends:
-        // hidden by all that's in it, and they hide nothing.
-        depth_stencil.depth_write_enabled &= with_depth;
+        let mode = self.style.blend_mode;
         let colormap_alpha = self.mode.colormap_alpha();
         let see_through = self.style.opacity < 1.0 || self.tiled.vt.holds_colors() || colormap_alpha;
-        self.depth_use = self.mode.depth_use(self.style.blend_mode, see_through);
-        let reads_depth = self.depth_use == DepthUse::Reads;
-        let entry = self.mode.fragment_entry(with_depth, self.depth_use);
-        self.pipeline_key = (entry, self.style.blend_mode, self.tiled.interpolate, colormap_alpha);
-        if self.pipelines.contains_key(&self.pipeline_key) {
+        self.depth_use = self.mode.depth_use(mode, see_through);
+        self.pipeline_key = PipelineKey {
+            entry: self.mode.fragment_entry(),
+            drawing: if self.depth_use == DepthUse::Reads {
+                RayDrawing::Between(mode)
+            } else {
+                RayDrawing::Whole { mode, with_depth: mode.tests_depth() && self.mode.has_depth() }
+            },
+            interpolate: self.tiled.interpolate,
+            colormap_alpha,
+        };
+        self.build_pipeline(device, self.pipeline_key);
+    }
+
+    /// The key of the pipeline for a part of what the current one draws.
+    fn part_key(&self, part: Part) -> PipelineKey {
+        PipelineKey { drawing: RayDrawing::Part(part), ..self.pipeline_key }
+    }
+
+    fn build_pipeline(&mut self, device: &wgpu::Device, key: PipelineKey) {
+        if self.pipelines.contains_key(&key) {
             return;
         }
-        let entry = format!("{}{}", entry.0, entry.1);
+        let PipelineKey { entry, drawing, interpolate, colormap_alpha } = key;
+        let entry = format!("{entry}{}", drawing.suffix());
         let constants = [
-            ("LINEAR", self.tiled.interpolate as u32 as f64),
+            ("LINEAR", interpolate as u32 as f64),
             ("FILTERABLE", self.filterable as u32 as f64),
             ("ATLAS_COUNT", self.tiled.vt.atlas_count as f64),
             ("COLORMAP_ALPHA", colormap_alpha as u32 as f64),
         ];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Volume Render Pipeline"),
-            layout: Some(if reads_depth { &self.reading_pipeline_layout } else { &self.pipeline_layout }),
+            layout: Some(&self.pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &self.shader,
                 entry_point: Some("vs_main"),
@@ -394,26 +446,33 @@ impl VolumeCore {
             fragment: Some(wgpu::FragmentState {
                 module: &self.shader,
                 entry_point: Some(&entry),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: self.surface_format,
-                    blend: Some(blend_state(self.style.blend_mode)),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
+                targets: &drawing.drawing().targets(self.surface_format),
                 compilation_options: wgpu::PipelineCompilationOptions {
                     constants: &constants,
                     ..Default::default()
                 },
             }),
             primitive: wgpu::PrimitiveState { cull_mode: Some(wgpu::Face::Back), ..Default::default() },
-            // What reads depth is drawn in a pass without a depth buffer.
-            depth_stencil: (!reads_depth).then_some(depth_stencil),
+            depth_stencil: drawing.depth_stencil(),
             multisample: wgpu::MultisampleState::default(),
             multiview: None,
             cache: None,
         });
-        self.pipelines.insert(self.pipeline_key, pipeline);
+        self.pipelines.insert(key, pipeline);
     }
 
+    fn draw(&self, render_pass: &mut RenderPass, key: PipelineKey) {
+        let Some(pipeline) = self.pipelines.get(&key) else { return };
+        let index_buffer =
+            if self.mirrored { &self.mirrored_index_buffer } else { &self.index_buffer };
+        render_pass.set_pipeline(pipeline);
+        // @group(0) is the renderer's camera bind group, bound by the renderer.
+        render_pass.set_bind_group(1, self.vt_bind_group.as_ref(), &[]);
+        render_pass.set_bind_group(2, self.tiled.colormap.bind_group(), &[]);
+        render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
+        render_pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint16);
+        render_pass.draw_indexed(0..BOX_INDICES.len() as u32, 0, 0..1);
+    }
 }
 
 impl Visual for VolumeCore {
@@ -498,16 +557,15 @@ impl Visual for VolumeCore {
     }
 
     fn render(&self, render_pass: &mut RenderPass) {
-        let Some(pipeline) = self.pipelines.get(&self.pipeline_key) else { return };
-        let index_buffer =
-            if self.mirrored { &self.mirrored_index_buffer } else { &self.index_buffer };
-        render_pass.set_pipeline(pipeline);
-        // @group(0) is the renderer's camera bind group, bound by the renderer.
-        render_pass.set_bind_group(1, self.vt_bind_group.as_ref(), &[]);
-        render_pass.set_bind_group(2, self.tiled.colormap.bind_group(), &[]);
-        render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-        render_pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint16);
-        render_pass.draw_indexed(0..BOX_INDICES.len() as u32, 0, 0..1);
+        self.draw(render_pass, self.pipeline_key);
+    }
+
+    fn prepare_part(&mut self, device: &wgpu::Device, part: Part) {
+        if part.may_show(self.style.opacity) { self.build_pipeline(device, self.part_key(part)); }
+    }
+
+    fn render_part(&self, render_pass: &mut RenderPass, part: Part) {
+        if part.may_show(self.style.opacity) { self.draw(render_pass, self.part_key(part)); }
     }
 }
 

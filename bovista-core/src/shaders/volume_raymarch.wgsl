@@ -19,7 +19,7 @@
 //   0 — camera (view_proj matrix; shared with all other visuals)
 //   1 — atlas[0..=3], atlas_sampler, page_table, vt_uniforms, vol_uniforms, clip_region
 //   2 — colormap, colormap_sampler
-//   3 — depths to draw between (only for fs_..._between)
+//   3 — depths to draw between (only for fs_..._between and fs_..._peeled); see surfaces.wgsl
 //
 // Multiple fragment entry points, one render pipeline per mode:
 //   fs_translucent    — front-to-back alpha compositing (Beer-Lambert, default).
@@ -95,12 +95,6 @@ fn load_atlas(atlas_id: u32, texel: vec3u) -> Voxel {
         default: { return to_voxel(textureLoad(atlas0, texel, 0)); }
     }
 }
-
-// ── Group 3: depths to draw between ──────────────────────────────────────────
-
-// Either can also be a single texel for the whole canvas.
-@group(3) @binding(0) var depth_from: texture_2d<f32>;
-@group(3) @binding(1) var depth_to: texture_2d<f32>;
 
 // ── Vertex stage ──────────────────────────────────────────────────────────────
 
@@ -345,10 +339,6 @@ var<private> is_cut: bool;
 // and how much of what's left of the ray from depth_from on is before that.
 var<private> coverage: f32;
 
-fn load_depth(depths: texture_2d<f32>, pixel: vec2f) -> f32 {
-    return textureLoad(depths, min(vec2u(pixel), textureDimensions(depths) - vec2u(1u)), 0).r;
-}
-
 fn setup_ray_between(in: VertexOutput) -> RaySetup {
     whole = setup_ray(in.local_pos);
     var s = whole;
@@ -493,12 +483,9 @@ fn sample_colormap(adjusted: f32) -> vec4f {
 //
 // Modes that show one place along the ray (all but translucent and average) also have
 // an entry point that gives its depth, fs_..._depth. That's for blend modes that use
-// depth. For the others, keeping track of it would only cost time.
-
-struct WithDepth {
-    @location(0) color: vec4f,
-    @builtin(frag_depth) depth: f32,
-}
+// depth. For the others, keeping track of it would only cost time. Those entry points
+// return what the functions surface_... do, as do those for each part of a surface, which
+// transparency.rs adds.
 
 // The place that a ray shows, in local space. Set by the functions of these modes.
 var<private> shown: vec3f;
@@ -643,6 +630,10 @@ fn fs_mip(in: VertexOutput) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_mip_depth(in: VertexOutput) -> WithDepth {
+    return surface_mip(in);
+}
+
+fn surface_mip(in: VertexOutput) -> WithDepth {
     return with_depth(mip(in, true));
 }
 
@@ -703,6 +694,10 @@ fn fs_attenuated_mip(in: VertexOutput) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_attenuated_mip_depth(in: VertexOutput) -> WithDepth {
+    return surface_attenuated_mip(in);
+}
+
+fn surface_attenuated_mip(in: VertexOutput) -> WithDepth {
     return with_depth(attenuated_mip(in));
 }
 
@@ -801,6 +796,10 @@ fn fs_minip(in: VertexOutput) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_minip_depth(in: VertexOutput) -> WithDepth {
+    return surface_minip(in);
+}
+
+fn surface_minip(in: VertexOutput) -> WithDepth {
     return with_depth(minip(in, true));
 }
 
@@ -962,6 +961,10 @@ fn fs_iso(in: VertexOutput) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_iso_depth(in: VertexOutput) -> WithDepth {
+    return surface_iso(in);
+}
+
+fn surface_iso(in: VertexOutput) -> WithDepth {
     return with_depth(iso(in, false));
 }
 
@@ -972,6 +975,10 @@ fn fs_label_iso(in: VertexOutput) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_label_iso_depth(in: VertexOutput) -> WithDepth {
+    return surface_label_iso(in);
+}
+
+fn surface_label_iso(in: VertexOutput) -> WithDepth {
     return with_depth(iso(in, true));
 }
 

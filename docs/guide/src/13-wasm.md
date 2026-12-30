@@ -56,6 +56,7 @@ viewer.clearVisuals();
 
 // Drawing
 viewer.setBackgroundColor(r, g, b);  // 0–1
+viewer.setTransparency({ type: 'peeled', layers: 4 });  // or 'weighted' or 'inOrder'; see Visual System
 viewer.renderFrame();                // from requestAnimationFrame
 viewer.resize(width, height);        // when the canvas changes size
 viewer.takeError();                  // the GPU's first error since the last call, like 'Out of Memory', or undefined

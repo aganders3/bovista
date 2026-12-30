@@ -125,6 +125,7 @@ function ViewMenu() {
   const isVisible = useStore((s) => s.viewer!.overlays);
   const overlays = useStore((s) => s.catalog.overlays);
   const renders = useStore((s) => s.renders);
+  const in3D = useStore((s) => s.viewer!.ndisplay === 3);
   return (
     <Menu>
       <MenuTrigger asChild><Button size="small">View</Button></MenuTrigger>
@@ -140,6 +141,12 @@ function ViewMenu() {
             {label}
           </MenuCheckbox>
         ))}
+        {in3D && (
+          <>
+            <MenuSeparator />
+            <TransparencyChoice />
+          </>
+        )}
         {renders.length > 1 && (
           <>
             <MenuSeparator />
@@ -148,6 +155,20 @@ function ViewMenu() {
         )}
       </MenuContent>
     </Menu>
+  );
+}
+
+function TransparencyChoice() {
+  const transparencies = useStore((s) => s.viewer!.transparencies);
+  return (
+    <>
+      <MenuLabel>Blend translucent layers</MenuLabel>
+      {transparencies.map(({ label, setting, chosen }) => (
+        <MenuCheckbox key={label} checked={chosen} onCheckedChange={() => command('transparency', setting)}>
+          {label}
+        </MenuCheckbox>
+      ))}
+    </>
   );
 }
 

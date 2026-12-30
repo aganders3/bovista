@@ -43,7 +43,7 @@ class View:
     """
 
     def __init__(self, viewer: ViewerModel, size: tuple[int, int]) -> None:
-        self._viewer = viewer
+        self._viewer = self.__wrapped__ = viewer
         self.scene = SimpleNamespace(camera=Camera(), overlays=viewer.scene.overlays)
         self.canvas = _OwnCanvas(viewer.canvas, size)
         # what fitting the view emits isn't about the viewer

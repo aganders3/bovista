@@ -75,6 +75,7 @@ Render loop (embedded mode):
 viewer.render_frame()   # render one frame to the attached window surface
 viewer.resize(w, h)     # call when the window is resized
 viewer.set_background_color(r, g, b)
+viewer.set_transparency(bv.Transparency.Peeled(layers=4))  # sort see-through surfaces; or .Weighted(), or .InOrder()
 ```
 
 Offscreen:
@@ -83,6 +84,8 @@ Offscreen:
 rgba = viewer.render_to_array()  # draw offscreen -> numpy (height, width, 4) uint8
 viewer.prepare()                 # update wanted_keys() without drawing
 ```
+
+For what the kinds of `Transparency` do, see [Visual System](./04-visuals.md#see-through-surfaces).
 
 To hide a visual, remove it and add it again later. It keeps its tiles, so nothing is loaded twice. Visuals are drawn in the order they were added: to put one back in its place, clear them all and add them again.
 

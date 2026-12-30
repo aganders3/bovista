@@ -1,4 +1,5 @@
 // Markers, line segments, meshes and sprites. See visuals/geometry.rs.
+// surfaces.wgsl is put before this file.
 //
 // Colors are display values with straight alpha; `shade` turns them into what
 // the blend mode expects.
@@ -69,6 +70,16 @@ fn quad_corner(index: u32) -> vec2f {
     let x = f32(index == 1u || index == 2u || index == 4u);
     let y = f32(index == 2u || index == 4u || index == 5u);
     return vec2f(x, y) * 2.0 - 1.0;
+}
+
+// The functions surface_... give what the fragment entry points return and a depth, for
+// those that transparency.rs adds.
+
+// What the pipeline's depth bias would make of a depth. geometry.rs puts the constants before
+// this file. Call it before any discard.
+fn biased_depth(depth: f32) -> f32 {
+    let slope = max(abs(dpdx(depth)), abs(dpdy(depth)));
+    return clamp(depth + DEPTH_BIAS / 16777216.0 + DEPTH_BIAS_SLOPE * slope, 0.0, 1.0);
 }
 
 // Outside of the view, so the primitive is dropped.
@@ -234,19 +245,22 @@ fn marker_color(in: MarkerOutput, face: vec4f, edge_color: vec4f) -> vec4f {
 
 @fragment
 fn fs_marker(in: MarkerOutput) -> @location(0) vec4f {
-    let color = marker_color(in, in.face, in.edge);
-    if color.a <= 0.0 { discard; }
-    return shade(color);
+    return surface_marker(in).color;
 }
 
-struct DepthOutput {
-    @location(0) color: vec4f,
-    @builtin(frag_depth) depth: f32,
+fn surface_marker(in: MarkerOutput) -> WithDepth {
+    let color = marker_color(in, in.face, in.edge);
+    if color.a <= 0.0 { discard; }
+    return WithDepth(shade(color), in.clip_position.z);
 }
 
 // Markers lit like spheres, whatever their shape, that intersect like spheres.
 @fragment
-fn fs_marker_spherical(in: MarkerOutput) -> DepthOutput {
+fn fs_marker_spherical(in: MarkerOutput) -> WithDepth {
+    return surface_marker_spherical(in);
+}
+
+fn surface_marker_spherical(in: MarkerOutput) -> WithDepth {
     let p = clamp(in.offset / (0.5 * in.size), vec2f(-1.0), vec2f(1.0));
     let normal = vec3f(p, sqrt(max(1.0 - dot(p, p), 0.0)));
     let light = normalize(vec3f(1.0, -1.0, 1.0));
@@ -258,10 +272,10 @@ fn fs_marker_spherical(in: MarkerOutput) -> DepthOutput {
         vec4f(in.edge.rgb * diffuse + specular, in.edge.a),
     );
     if color.a <= 0.0 { discard; }
-    var out: DepthOutput;
-    out.color = shade(vec4f(min(color.rgb, vec3f(1.0)), color.a));
-    out.depth = clamp(in.clip_position.z + normal.z * in.bulge, 0.0, 1.0);
-    return out;
+    return WithDepth(
+        shade(vec4f(min(color.rgb, vec3f(1.0)), color.a)),
+        clamp(in.clip_position.z + normal.z * in.bulge, 0.0, 1.0),
+    );
 }
 
 // ── Segments ─────────────────────────────────────────────────────────────────
@@ -371,6 +385,10 @@ fn vs_segment(in: SegmentInput) -> SegmentOutput {
 
 @fragment
 fn fs_segment(in: SegmentOutput) -> @location(0) vec4f {
+    return surface_segment(in).color;
+}
+
+fn surface_segment(in: SegmentOutput) -> WithDepth {
     let past_end = max(max(-in.along.x, in.along.x - in.segment_length), 0.0);
     let distance = length(vec2f(past_end, in.along.y)) - 0.5 * geometry.size_limits.x;
     let coverage = clamp(0.5 - distance / max(geometry.antialias, 1e-3), 0.0, 1.0);
@@ -388,7 +406,7 @@ fn fs_segment(in: SegmentOutput) -> @location(0) vec4f {
         let depth = mix(in.start_depth, in.end_depth, fraction);
         if is_outside_region(vec4f(in.screen, depth.x, 1.0) / depth.y, geometry.view_proj) { discard; }
     }
-    return shade(vec4f(color.rgb, a));
+    return WithDepth(shade(vec4f(color.rgb, a)), in.clip_position.z);
 }
 
 // ── Mesh ─────────────────────────────────────────────────────────────────────
@@ -431,7 +449,12 @@ fn vs_mesh(in: MeshInput) -> MeshOutput {
 
 @fragment
 fn fs_mesh(in: MeshOutput) -> @location(0) vec4f {
+    return surface_mesh(in).color;
+}
+
+fn surface_mesh(in: MeshOutput) -> WithDepth {
     var color = in.color * textureSample(mesh_texture, mesh_sampler, in.uv);
+    let depth = biased_depth(in.clip_position.z);
     if color.a <= 0.0 { discard; }
     if geometry.clip.has_texture != 0u {
         if is_outside_region(in.in_clip_space, geometry.view_proj) { discard; }
@@ -445,7 +468,7 @@ fn fs_mesh(in: MeshOutput) -> @location(0) vec4f {
         if dot(normal, to_eye) < 0.0 { normal = -normal; }
         color = vec4f(color.rgb * (0.25 + 0.7 * max(dot(normal, geometry.light.xyz), 0.0)), color.a);
     }
-    return shade(color);
+    return WithDepth(shade(color), depth);
 }
 
 // ── Sprites ──────────────────────────────────────────────────────────────────
@@ -495,8 +518,13 @@ fn vs_sprite(in: SpriteInput) -> SpriteOutput {
 
 @fragment
 fn fs_sprite(in: SpriteOutput) -> @location(0) vec4f {
+    return surface_sprite(in).color;
+}
+
+fn surface_sprite(in: SpriteOutput) -> WithDepth {
     // The texture has premultiplied alpha, so that its edges filter correctly.
     let texel = textureSample(mesh_texture, mesh_sampler, in.uv);
+    let depth = biased_depth(in.clip_position.z);
     if texel.a <= 0.0 { discard; }
-    return shade(vec4f(texel.rgb / texel.a, texel.a) * in.color);
+    return WithDepth(shade(vec4f(texel.rgb / texel.a, texel.a) * in.color), depth);
 }

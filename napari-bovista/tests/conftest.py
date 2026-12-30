@@ -59,6 +59,16 @@ def shoot(viewer):
     return QImg2array(canvas_of(viewer).screenshot())[..., :3].astype(int)
 
 
+MIDDLE = CANVAS[0] // 2, CANVAS[1] // 2
+
+
+def look_along_z(viewer):
+    """``shoot`` from above (20, 20, 20), at 4 pixels per unit."""
+    camera = viewer.scene.camera
+    camera.angles, camera.center, camera.zoom = (0, 0, 0), (20, 20, 20), 4
+    return shoot(viewer)
+
+
 def coordinates_under_pixels(viewer, layer, viewbox=(0, 0)):
     """(h, w, ndim) data coordinates under each canvas pixel's center, by napari's own picking."""
     h, w = canvas_of(viewer).size

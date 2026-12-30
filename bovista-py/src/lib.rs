@@ -18,7 +18,7 @@ use bovista_core::visuals::primitives::ColorVertex;
 use bovista_core::{
     AtlasOptions, BlendMode, Camera, ClipRegion, ClipSpace, Custom, Image, LabelVolume, Labels, Lines, LodLevelConfig, Markers,
     Mesh, Points, ProjectionMode, Renderer, Scene, Segments, SlicePlane, Sprites, SurfaceColor, Transform,
-    VertexBufferLayout, Viewport, Volume, VolumeDebug, VolumeRendering,
+    Transparency, VertexBufferLayout, Viewport, Volume, VolumeDebug, VolumeRendering,
 };
 use numpy::ndarray::Dimension;
 use numpy::{
@@ -75,6 +75,49 @@ pub enum PyBlendMode {
 
 same_variants!(PyBlendMode => BlendMode: Normal, Additive, NormalNoDepth, Opaque, Minimum, Multiplicative,
     AdditiveNoDepth, OpaqueNoDepth);
+
+/// What becomes of see-through surfaces that are behind each other: `Transparency.InOrder()`,
+/// `Transparency.Weighted()` or `Transparency.Peeled(layers=4)`. That's visuals with
+/// `BlendMode.Normal`, except volumes that fill space.
+#[pyclass(name = "Transparency", eq)]
+#[derive(Clone, Debug, PartialEq)]
+pub enum PyTransparency {
+    /// They're blended in the order they are drawn in, and what's drawn after something in
+    /// front of it is hidden. The fastest.
+    InOrder {},
+    /// Their average color, in which what's near the camera counts for more. Fast, however
+    /// many there are, but only approximate.
+    Weighted {},
+    /// The nearest `layers` (default 4, at most 32) at each pixel are blended from back to
+    /// front, which is exact. Those behind them are left out. Draws everything once per layer.
+    #[pyo3(constructor = (layers=Transparency::DEFAULT_LAYERS))]
+    Peeled { layers: u32 },
+}
+
+#[pymethods]
+impl PyTransparency {
+    /// The most `layers` that `Peeled` has. More count as this many.
+    #[classattr]
+    const MAX_LAYERS: u32 = Transparency::MAX_LAYERS;
+
+    fn __repr__(&self) -> String {
+        match self {
+            Self::InOrder {} => "Transparency.InOrder()".to_owned(),
+            Self::Weighted {} => "Transparency.Weighted()".to_owned(),
+            Self::Peeled { layers } => format!("Transparency.Peeled(layers={layers})"),
+        }
+    }
+}
+
+impl From<PyTransparency> for Transparency {
+    fn from(transparency: PyTransparency) -> Self {
+        match transparency {
+            PyTransparency::InOrder {} => Self::InOrder,
+            PyTransparency::Weighted {} => Self::Weighted,
+            PyTransparency::Peeled { layers } => Self::Peeled { layers },
+        }
+    }
+}
 
 /// Python wrapper for the Viewer (combines window, renderer, camera, scene)
 #[pyclass(name = "Viewer")]
@@ -315,6 +358,12 @@ impl PyViewer {
     /// Set the color the canvas is cleared to, as display (sRGB) values in 0..1.
     fn set_background_color(&mut self, r: f64, g: f64, b: f64) {
         self.background = wgpu::Color { r, g, b, a: 1.0 };
+    }
+
+    /// Set what becomes of see-through surfaces that are behind each other: a `Transparency`,
+    /// at first `Transparency.InOrder()`.
+    fn set_transparency(&mut self, transparency: PyTransparency) {
+        self.scene.set_transparency(transparency.into());
     }
 
     /// Set the whole camera state at once.
@@ -1613,5 +1662,6 @@ fn bovista(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyVertexBufferLayout>()?;
     m.add_class::<PyProjectionMode>()?;
     m.add_class::<PyBlendMode>()?;
+    m.add_class::<PyTransparency>()?;
     Ok(())
 }

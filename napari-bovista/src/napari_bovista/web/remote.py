@@ -75,6 +75,20 @@ def _surface_color(color: Any) -> list[float] | str:
     raise TypeError(f"can't send {color!r}")
 
 
+def _transparency(transparency: Any) -> dict[str, Any]:
+    """A ``bovista.Transparency`` as bovista takes it in JavaScript."""
+    import bovista as bv
+
+    match transparency:
+        case bv.Transparency.InOrder():
+            return {'type': 'inOrder'}
+        case bv.Transparency.Weighted():
+            return {'type': 'weighted'}
+        case bv.Transparency.Peeled(layers=layers):
+            return {'type': 'peeled', 'layers': layers}
+    raise TypeError(f"can't send {transparency!r}")
+
+
 def _fingerprint(args: list[Any]) -> tuple:
     return tuple(
         (a.dtype.str, a.shape, hashlib.blake2b(a, digest_size=16).digest())
@@ -255,6 +269,9 @@ class RemoteViewer:
 
     def set_background_color(self, *color: float) -> None:
         self._scene['background'] = color
+
+    def set_transparency(self, transparency: Any) -> None:
+        self._scene['transparency'] = _transparency(transparency)
 
     def set_camera(self, *args: Any, **kwargs: Any) -> None:
         self._scene['camera'] = {'args': args, **kwargs}

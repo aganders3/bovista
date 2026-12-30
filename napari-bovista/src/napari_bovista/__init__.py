@@ -13,9 +13,10 @@ from typing import Any
 
 from napari_bovista._install import install, uninstall
 from napari_bovista.colormaps import see_through
+from napari_bovista.transparency import set_transparency
 
 __version__ = '0.1.0a2'
-__all__ = ['BovistaCanvas', 'install', 'see_through', 'uninstall']
+__all__ = ['BovistaCanvas', 'install', 'see_through', 'set_transparency', 'uninstall']
 
 
 def __getattr__(name: str) -> Any:

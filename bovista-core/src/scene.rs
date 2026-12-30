@@ -4,6 +4,7 @@
 //! their preparation and rendering. It handles platform-specific threading models
 //! (`Arc<Mutex>` on native, `Rc<RefCell>` on WASM).
 
+use crate::transparency::{Part, Transparency};
 use crate::visual::{CameraInfo, DepthUse, Visual};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -150,6 +151,7 @@ pub struct Scene {
     visuals: Vec<Entry>,
     /// Size of the canvas, as of the last `prepare`.
     canvas_size: (u32, u32),
+    transparency: Transparency,
     /// The visuals that were shown by the last `prepare`, by address. A weak reference
     /// keeps the address from being used again.
     prepared: HashMap<usize, WeakVisualRef>,
@@ -160,6 +162,7 @@ impl Scene {
         Self {
             visuals: Vec::new(),
             canvas_size: (0, 0),
+            transparency: Transparency::default(),
             prepared: HashMap::new(),
         }
     }
@@ -177,6 +180,21 @@ impl Scene {
     /// outside of the canvas.
     pub fn add_in_viewport(&mut self, visual: VisualRef, viewport: Viewport) {
         self.visuals.push(Entry { visual, viewport: Some(viewport) });
+    }
+
+    /// What becomes of see-through surfaces that are behind each other. Set it
+    /// before `prepare`.
+    pub fn set_transparency(&mut self, transparency: Transparency) {
+        self.transparency = match transparency {
+            Transparency::Peeled { layers } => {
+                Transparency::Peeled { layers: layers.clamp(1, Transparency::MAX_LAYERS) }
+            }
+            other => other,
+        };
+    }
+
+    pub(crate) fn transparency(&self) -> Transparency {
+        self.transparency
     }
 
     /// Point the render pass at an entry's viewport. Returns false if the entry
@@ -234,6 +252,9 @@ impl Scene {
             let is_shown = borrow_mut(&entry.visual).map(|mut visual| {
                 if visual.is_visible() {
                     visual.prepare(device, queue, &entry.camera_info(camera_info));
+                    if visual.depth_use().is_see_through() {
+                        for &part in self.transparency.parts() { visual.prepare_part(device, part); }
+                    }
                 }
                 visual.is_visible()
             });
@@ -264,14 +285,18 @@ impl Scene {
         plan_waves(visible)
     }
 
-    /// Draw some of the visuals, by index. The renderer is expected to have already bound
-    /// the camera bind group at slot 0, and for visuals that read depth, the depth range
-    /// at slot 3. No visual overrides those itself.
-    pub(crate) fn draw(&self, indices: &[usize], render_pass: &mut wgpu::RenderPass) {
+    /// Draw some of the visuals, by index, or a part of those that are see-through. The
+    /// renderer is expected to have already bound the camera bind group at slot 0, and the
+    /// depth range at slot 3. No visual overrides those itself.
+    pub(crate) fn draw(&self, indices: &[usize], part: Option<Part>, render_pass: &mut wgpu::RenderPass) {
         let mut current = None;
         for entry in indices.iter().map(|&i| &self.visuals[i]) {
             if self.enter_viewport(entry, &mut current, render_pass) {
-                if let Ok(visual) = borrow(&entry.visual) { visual.render(render_pass); }
+                let Ok(visual) = borrow(&entry.visual) else { continue };
+                match part {
+                    Some(part) if visual.depth_use().is_see_through() => visual.render_part(render_pass, part),
+                    _ => visual.render(render_pass),
+                }
             }
         }
     }
@@ -283,10 +308,12 @@ pub(crate) struct Wave {
     pub in_order: Vec<usize>,
     /// Those that write depth.
     pub solids: Vec<usize>,
-    /// Whether anything behind `solids` can still show.
-    pub see_through: bool,
+    /// Those of `solids` that what's behind them may still show through.
+    pub see_through: Vec<usize>,
     /// Those that read depth.
     pub readers: Vec<usize>,
+    /// Whether any of them can be hidden by what's drawn before.
+    pub uses_depth: bool,
 }
 
 /// Move visuals that read depth to after those that write it, as far as that's possible
@@ -303,10 +330,11 @@ fn plan_waves(visuals: impl Iterator<Item = (usize, Option<Viewport>, DepthUse)>
             .map(|(_, state)| *state)
             .max()
             .unwrap_or_default();
-        if depth_use == DepthUse::InOrder && started {
+        let is_in_order = matches!(depth_use, DepthUse::InOrder { .. });
+        if is_in_order && started {
             (wave, started) = (wave + 1, false);
         }
-        started |= depth_use != DepthUse::InOrder;
+        started |= !is_in_order;
         match last.iter_mut().find(|(other, _)| *other == viewport) {
             Some((_, state)) => *state = (wave, started),
             None => last.push((viewport, (wave, started))),
@@ -316,11 +344,12 @@ fn plan_waves(visuals: impl Iterator<Item = (usize, Option<Viewport>, DepthUse)>
             waves.resize_with(wave + 1, Wave::default);
         }
         let wave = &mut waves[wave];
+        wave.uses_depth |= depth_use != DepthUse::InOrder { tests_depth: false };
         match depth_use {
-            DepthUse::InOrder => wave.in_order.push(index),
+            DepthUse::InOrder { .. } => wave.in_order.push(index),
             DepthUse::Writes { see_through } => {
                 wave.solids.push(index);
-                wave.see_through |= see_through;
+                if see_through { wave.see_through.push(index); }
             }
             DepthUse::Reads => wave.readers.push(index),
         }
@@ -359,16 +388,16 @@ mod tests {
         assert!(!viewport(u32::MAX, 2).fits((100, 10)));
     }
 
-    const ORDERED: DepthUse = DepthUse::InOrder;
+    const ORDERED: DepthUse = DepthUse::InOrder { tests_depth: false };
     const SOLID: DepthUse = DepthUse::Writes { see_through: false };
     const GLASS: DepthUse = DepthUse::Writes { see_through: true };
     const FOG: DepthUse = DepthUse::Reads;
 
-    /// (in_order, solids, see_through, readers) of each wave.
+    /// (in_order, solids, whether any is see-through, readers) of each wave.
     fn waves(visuals: &[(Option<Viewport>, DepthUse)]) -> Vec<(Vec<usize>, Vec<usize>, bool, Vec<usize>)> {
         plan_waves(visuals.iter().enumerate().map(|(i, &(viewport, depth_use))| (i, viewport, depth_use)))
             .into_iter()
-            .map(|w| (w.in_order, w.solids, w.see_through, w.readers))
+            .map(|w| (w.in_order, w.solids, !w.see_through.is_empty(), w.readers))
             .collect()
     }
 
@@ -388,6 +417,14 @@ mod tests {
             waves(&[(None, ORDERED), (None, FOG), (None, ORDERED), (None, ORDERED), (None, SOLID)]),
             [(vec![0], vec![], false, vec![1]), (vec![2, 3], vec![4], false, vec![])]
         );
+    }
+
+    #[test]
+    fn waves_know_if_they_can_be_hidden() {
+        let additive = DepthUse::InOrder { tests_depth: true };
+        for (depth_use, expected) in [(ORDERED, false), (additive, true), (SOLID, true), (FOG, true)] {
+            assert_eq!(plan_waves([(0, None, depth_use)].into_iter())[0].uses_depth, expected);
+        }
     }
 
     #[test]

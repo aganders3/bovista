@@ -11,8 +11,9 @@
 //   0 — camera
 //   1 — atlas[0..=3], page_table, vt_uniforms, clip_region
 //   2 — colormap LUT
+//   3 — depths to draw between (only for fs_image_peeled)
 //
-// vt_common.wgsl, which is put before this file, declares all of them.
+// surfaces.wgsl and vt_common.wgsl, which are put before this file, declare all of them.
 
 // Exact texel fetch: `texel` is an integer position in the atlas texture.
 fn load_atlas(atlas_id: u32, texel: vec3u) -> vec4f {
@@ -149,7 +150,15 @@ fn sample_linear(vol_uv: vec3f, lod: i32, fallback: vec4f) -> vec4f {
 }
 
 @fragment
-fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+fn fs_image(in: VertexOutput) -> @location(0) vec4<f32> {
+    return image_color(in);
+}
+
+fn surface_image(in: VertexOutput) -> WithDepth {
+    return WithDepth(image_color(in), in.clip_position.z);
+}
+
+fn image_color(input: VertexOutput) -> vec4f {
     for (var i = 0u; i < vt.clip.count; i++) {
         if dot(vt.clip.planes[i].xyz, input.vol_uv) + vt.clip.planes[i].w < 0.0 { discard; }
     }

@@ -3,6 +3,7 @@
 //! This module defines the [`Visual`] trait that all renderable objects must implement,
 //! along with utilities for defining custom vertex layouts.
 
+use crate::transparency::Part;
 use crate::visuals::clip_region::{ClipRegion, ClipSpace};
 use glam::Mat4;
 use wgpu::RenderPass;
@@ -247,11 +248,19 @@ pub enum BlendMode {
     OpaqueNoDepth,
 }
 
+impl BlendMode {
+    /// Whether what's in front hides what's drawn with this.
+    pub(crate) fn tests_depth(self) -> bool {
+        matches!(self, Self::Normal | Self::Opaque | Self::Additive)
+    }
+}
+
 /// What a visual has to do with depth, which decides when it's drawn.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum DepthUse {
-    /// Drawn after all visuals that come before it, and before all that come after it.
-    InOrder,
+    /// Drawn after all visuals that come before it, and before all that come after it. If it
+    /// `tests_depth`, what's in front of it still hides it.
+    InOrder { tests_depth: bool },
     /// Hides what's behind it. If `see_through`, what's behind it may still show.
     Writes { see_through: bool },
     /// Fills space, and reads the depth of visuals that write it, to tell how much of it
@@ -260,12 +269,16 @@ pub enum DepthUse {
 }
 
 impl DepthUse {
+    pub fn is_see_through(self) -> bool {
+        self == Self::Writes { see_through: true }
+    }
+
     /// For visuals whose blend mode decides whether they write depth.
     pub fn of(mode: BlendMode) -> Self {
         match mode {
             BlendMode::Normal => Self::Writes { see_through: true },
             BlendMode::Opaque => Self::Writes { see_through: false },
-            _ => Self::InOrder,
+            _ => Self::InOrder { tests_depth: mode.tests_depth() },
         }
     }
 }
@@ -344,6 +357,17 @@ pub trait Visual: MaybeSendSync {
     /// Note: This method cannot take 'self by reference with a lifetime
     /// because it needs to work with Mutex guards in the scene graph
     fn render(&self, render_pass: &mut RenderPass);
+
+    /// Get ready to draw this part too. Called for each part that's needed after `prepare`, for visuals that are
+    /// see-through according to [`depth_use`](Self::depth_use), unless the scene's
+    /// [`Transparency`](crate::Transparency) is `InOrder`.
+    fn prepare_part(&mut self, _device: &wgpu::Device, _part: Part) {}
+
+    /// Draw a part of the visual, in a pass with the targets for that. If it isn't
+    /// implemented, all of the visual counts as opaque.
+    fn render_part(&self, render_pass: &mut RenderPass, part: Part) {
+        if part == Part::Opaque { self.render(render_pass); }
+    }
 
     /// What the visual, as last prepared, does with depth.
     fn depth_use(&self) -> DepthUse {

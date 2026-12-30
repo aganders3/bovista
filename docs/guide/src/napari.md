@@ -66,7 +66,7 @@ server = serve(viewer)  # open server.url
 
 ## What's in the page
 
-The page has the layer list, the tools and settings of every layer type, sliders with playback, grid mode, overlays, and napari's shortcuts. On a phone, the settings are below the picture, and the button at the top left hides them.
+The page has the layer list, the tools and settings of every layer type, sliders with playback, grid mode, overlays, and napari's shortcuts. In 3D, *View* also has ways to [see translucent layers through each other](./napari-backend.md#translucent-layers-in-3d). On a phone, the settings are below the picture, and the button at the top left hides them.
 
 It leaves out opening and saving files, processing layers, and anything from other plugins: do those in Python, or in napari's window. Browsers keep some shortcuts for themselves, such as Cmd+T. Playback makes 10 steps a second and starts again at the end, whatever napari's settings.
 

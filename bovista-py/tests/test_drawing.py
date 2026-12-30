@@ -323,3 +323,79 @@ def test_a_viewer_has_to_be_initialized():
     for draw in (viewer.prepare, viewer.render_frame, viewer.render_to_array):
         with pytest.raises(RuntimeError, match='not initialized'):
             draw()
+
+
+def sheets(viewer, zs, color):
+    """Squares across the view, half see-through."""
+    mesh = bv.Mesh(viewer)
+    corners = np.array([[x, y, z] for z in zs for x, y in ((0, 0), (32, 0), (0, 32), (32, 32))], np.float32)
+    faces = np.array([[4 * i + j for j in face] for i in range(len(zs)) for face in ((0, 1, 2), (1, 3, 2))], np.uint32)
+    mesh.set_data(corners, faces, np.tile(np.array([*color, 0.5], np.float32), (len(corners), 1)))
+    viewer.add(mesh)
+    return mesh
+
+
+def test_transparency(viewer):
+    sheets(viewer, [20], (1, 0, 0))  # the camera is at a higher z, so this one is in front
+    sheets(viewer, [10], (0, 1, 0))
+    np.testing.assert_allclose(color_at(viewer)[:3], [127.5, 0, 0], atol=2)
+    viewer.set_transparency(bv.Transparency.Peeled())
+    np.testing.assert_allclose(color_at(viewer)[:3], [127.5, 64, 0], atol=2)
+    viewer.set_transparency(bv.Transparency.Peeled(layers=1))
+    np.testing.assert_allclose(color_at(viewer)[:3], [127.5, 0, 0], atol=2)
+    viewer.set_transparency(bv.Transparency.Weighted())
+    red, green, blue, _ = color_at(viewer)
+    assert red > green > 0 == blue
+    assert abs(red + green - 191) < 3
+    viewer.set_transparency(bv.Transparency.InOrder())
+    np.testing.assert_allclose(color_at(viewer)[:3], [127.5, 0, 0], atol=2)
+
+
+@pytest.mark.parametrize('faces', ['few', 'many'])  # tested one by one, or drawn to a texture first
+@pytest.mark.parametrize('transparency', [bv.Transparency.Weighted(), bv.Transparency.Peeled()])
+@pytest.mark.parametrize('make', ['markers', 'segments', 'mesh', 'sprites', 'image', 'labels'])
+def test_clip_regions_and_transparency(viewer, make, transparency, faces):
+    def region(x):
+        if faces == 'few':
+            return bv.ClipRegion.box((x - 8, 8, 8), (x + 8, 24, 24))
+        return bv.ClipRegion.sphere((x, 16, 16), 8)
+
+    if make in ('image', 'labels'):
+        visual = {'image': bv.Image, 'labels': bv.LabelVolume}[make](viewer, make_levels(), max_tiles=50)
+        if make == 'labels':
+            visual.set_label_table(bytes([0, 0, 0, 0, 0, 255, 0, 255]))
+        viewer.add(visual)
+        fill(viewer, visual, 255 if make == 'image' else 1)
+    else:
+        visual = globals()[make](viewer)
+        viewer.add(visual)
+    visual.set_opacity(0.5)
+    viewer.set_transparency(transparency)
+    visual.set_clip_region(region(100))
+    assert color_at(viewer)[:3] == [0, 0, 0]
+    visual.set_clip_region(region(16))
+    assert max(color_at(viewer)[:3]) > 30
+
+
+def test_more_layers_than_there_can_be_count_as_the_most(viewer):
+    sheets(viewer, np.linspace(1, 30, 40), (1, 1, 1))
+    for layers in (0, 2**32 - 1):
+        viewer.set_transparency(bv.Transparency.Peeled(layers=layers))
+        assert color_at(viewer)[0] in ((127, 128) if layers == 0 else (255,))
+
+
+@pytest.mark.parametrize('transparency', [bv.Transparency.Weighted(), bv.Transparency.Peeled()])
+def test_simple_visuals_count_as_opaque(viewer, transparency):
+    viewer.set_transparency(transparency)
+    sheets(viewer, [20], (1, 0, 0))
+    lines = bv.Lines.from_numpy(
+        viewer, np.array([[[0, 16.2, 10]], [[32, 16.2, 10]]], np.float32), np.array([[[0, 1, 0]]] * 2, np.float32)
+    )
+    viewer.add(lines)
+    column = viewer.render_to_array()[:, CENTER[1], :3]
+    np.testing.assert_allclose(column[column[:, 1].argmax()], [127.5, 127.5, 0], atol=2)
+
+
+def test_transparencies_compare_by_value():
+    assert bv.Transparency.Peeled(layers=4) == bv.Transparency.Peeled() != bv.Transparency.Weighted()
+    assert repr(bv.Transparency.Peeled(8)) == 'Transparency.Peeled(layers=8)'

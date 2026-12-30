@@ -47,6 +47,26 @@ The others are for what only some visuals have:
 
 Visuals are drawn in the order they were added, with one exception. Translucent and average volumes fill space, so other visuals can be inside them. With `Normal` or `Additive` blending, they are moved to after the visuals that write depth, and only the part of the volume in front of those covers them. The same goes for a MIP with `Normal` blending and `colormap_alpha`, which makes it as opaque as its colormap says. Visuals that don't write depth, such as those with a `...NoDepth` blend mode, keep their place, and nothing is moved past them. A visual says which kind it is with `Visual::depth_use`.
 
+### See-through surfaces
+
+With `Normal` blending, a see-through visual that's drawn first hides those behind it that come later. `Scene::set_transparency` changes that, for all visuals with that blend mode except volumes that fill space:
+
+| `Transparency` | See-through surfaces behind each other | Cost |
+|--|--|--|
+| `InOrder` | As above. The default | |
+| `Weighted` | Their average color, in which those near the camera count for more: weighted, blended order-independent transparency ([McGuire and Bavoil, 2013](https://jcgt.org/published/0002/02/09/)). How much of the background shows is exact, but not which surface is in front | One more pass, however many there are |
+| `Peeled { layers }` | Blended from back to front, exactly, for the nearest `layers` (4 by default, up to 32) at each pixel: depth peeling. Those behind them are left out | Draws all of them once per layer, and each layer takes the memory of a canvas and its depth |
+
+What's opaque hides what's behind it as ever, also if only part of a visual is. So a visual that's opaque all over doesn't need a layer. Some details:
+
+- An object that's closed shows its far side too, which takes another layer. Edges that are antialiased take one as well.
+- `LabelVolume` and those `Volume` renderings that show one place along each ray count as one surface each. Marching those rays is what costs most, so `Peeled` takes about as many times longer as it has layers.
+- Volumes that fill space are drawn between the layers with `Peeled`, so each surface is covered by what's in front of it. With the others, that only goes for the nearest.
+- Of surfaces at the very same depth, `Peeled` only shows the last.
+- What's drawn strictly in order still keeps its place. Visuals before it aren't sorted with those after it, and hide them.
+- `Custom` visuals count as opaque unless it's `InOrder`, so they're drawn before the see-through ones.
+- `Points` and `Lines` are opaque.
+
 ## Cutting
 
 `Styled::set_clip_region` shows only the part of a visual that's inside a `ClipRegion`. That's any convex shape, which can be open to infinity:
@@ -93,4 +113,4 @@ What a `Volume` looks like is a `VolumeRendering`: `Translucent`, `Mip`, `Minip`
 
 ## Adding a New Visual Type
 
-For a single shader, `Custom` may be enough. Otherwise, implement the `Visual` trait in Rust, with a `Base` in your struct. Implement `Styled` too, with a `Style`, if it has a transform, opacity or blend mode. A scene takes shared visuals: `scene.add(share(visual))`, with `share` from `bovista::scene`. A `Renderer` has the device, surface format and camera bind group layout to make its pipeline with. `bovista-core/src/visuals/primitives.rs`, which `Points`, `Lines` and `Custom` share, is the simplest example; `bovista-core/src/visuals/image.rs` shows per-frame GPU updates. All visuals share the camera bind group (`@group(0)`), which `Renderer` sets once per frame before iterating the scene.
+For a single shader, `Custom` may be enough. Otherwise, implement the `Visual` trait in Rust, with a `Base` in your struct. Implement `Styled` too, with a `Style`, if it has a transform, opacity or blend mode. A scene takes shared visuals: `scene.add(share(visual))`, with `share` from `bovista::scene`. A `Renderer` has the device, surface format and camera bind group layout to make its pipeline with. `bovista-core/src/visuals/primitives.rs`, which `Points`, `Lines` and `Custom` share, is the simplest example; `bovista-core/src/visuals/image.rs` shows per-frame GPU updates. All visuals share the camera bind group (`@group(0)`), which `Renderer` sets in each pass. For `Weighted` and `Peeled`, also implement `Visual::prepare_part` and `render_part`; without them, all of the visual counts as opaque.

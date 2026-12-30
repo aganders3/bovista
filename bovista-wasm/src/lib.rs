@@ -14,7 +14,7 @@ use bovista_core::visuals::primitives::ColorVertex;
 use bovista_core::{
     AtlasOptions, BlendMode, Camera, ClipRegion, ClipSpace, Custom, Image, LabelVolume, Labels, Lines, LodLevelConfig, Markers, Mesh,
     Points, ProjectionMode, Renderer, Scene, Segments, SlicePlane, Sprites, SurfaceColor, Transform,
-    VertexBufferLayout, Viewport, Volume, VolumeDebug, VolumeRendering,
+    Transparency, VertexBufferLayout, Viewport, Volume, VolumeDebug, VolumeRendering,
 };
 use std::sync::{Arc, Mutex};
 use wasm_bindgen::prelude::*;
@@ -271,6 +271,14 @@ impl JsViewer {
     #[wasm_bindgen(js_name = setBackgroundColor)]
     pub fn set_background_color(&mut self, r: f64, g: f64, b: f64) {
         self.background = wgpu::Color { r, g, b, a: 1.0 };
+    }
+
+    /// Set what becomes of see-through surfaces that are behind each other, such as
+    /// `{ type: 'peeled', layers: 8 }`: at first `{ type: 'inOrder' }`.
+    #[wasm_bindgen(js_name = setTransparency)]
+    pub fn set_transparency(&mut self, transparency: &JsTransparency) -> Result<(), JsValue> {
+        self.scene.set_transparency(Settings::new("transparency", transparency)?.transparency()?);
+        Ok(())
     }
 
     /// Set the whole camera state at once. `position`, `target` and `up` are
@@ -1006,16 +1014,46 @@ extern "C" {
     pub type JsVolumeRendering;
 }
 
-/// The settings that are given in a `VolumeRendering` object.
+#[wasm_bindgen(typescript_custom_section)]
+const TRANSPARENCY_TYPE: &str = r#"
+/**
+ * What becomes of see-through surfaces that are behind each other. That's visuals with
+ * `BlendMode.Normal`, except volumes that fill space.
+ *
+ * - `inOrder`: They're blended in the order they are drawn in, and what's drawn after
+ *   something in front of it is hidden. The fastest.
+ * - `weighted`: Their average color, in which what's near the camera counts for more. Fast,
+ *   however many there are, but only approximate.
+ * - `peeled`: The nearest `layers` at each pixel are blended from back to front, which is
+ *   exact. Those behind them are left out. Draws everything once per layer.
+ */
+export type Transparency =
+    | { type: 'inOrder' }
+    | { type: 'weighted' }
+    | {
+        type: 'peeled',
+        /** By default 4, at most 32. */
+        layers?: number,
+    };
+"#;
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(typescript_type = "Transparency")]
+    pub type JsTransparency;
+}
+
+/// The settings that are given in a `VolumeRendering` or `Transparency` object.
 struct Settings {
     kind: String,
     given: Vec<(String, JsValue)>,
 }
 
 impl Settings {
-    fn new(object: &JsValue) -> Result<Self, JsValue> {
+    /// `what` is what the object is, for errors.
+    fn new(what: &str, object: &JsValue) -> Result<Self, JsValue> {
         let object = object.dyn_ref::<js_sys::Object>()
-            .ok_or_else(|| js_error("rendering must be an object, like { type: 'mip' }"))?;
+            .ok_or_else(|| js_error(format!("{what} must be an object with a type")))?;
         let mut settings = Self { kind: String::new(), given: Vec::new() };
         for entry in js_sys::Object::entries(object).iter() {
             let entry: js_sys::Array = entry.unchecked_into();
@@ -1093,9 +1131,28 @@ impl Settings {
                 "a rendering's type must be 'translucent', 'mip', 'minip', 'average' or 'iso', not '{other}'"
             ))),
         };
+        self.finish(rendering)
+    }
+
+    fn transparency(mut self) -> Result<Transparency, JsValue> {
+        let transparency = match self.kind.as_str() {
+            "inOrder" => Transparency::InOrder,
+            "weighted" => Transparency::Weighted,
+            "peeled" => Transparency::Peeled {
+                layers: self.number("layers", Transparency::DEFAULT_LAYERS as f32)? as u32,
+            },
+            other => return Err(js_error(format!(
+                "a transparency's type must be 'inOrder', 'weighted' or 'peeled', not '{other}'"
+            ))),
+        };
+        self.finish(transparency)
+    }
+
+    /// `result`, unless a setting was given that it doesn't have.
+    fn finish<T>(self, result: T) -> Result<T, JsValue> {
         match self.given.first() {
             Some((name, _)) => Err(js_error(format!("'{}' has no {name}", self.kind))),
-            None => Ok(rendering),
+            None => Ok(result),
         }
     }
 }
@@ -1106,7 +1163,7 @@ impl JsVolume {
     /// Tiles stay loaded.
     #[wasm_bindgen(js_name = setRendering)]
     pub fn set_rendering(&self, rendering: &JsVolumeRendering) -> Result<(), JsValue> {
-        let rendering = Settings::new(rendering)?.rendering()?;
+        let rendering = Settings::new("rendering", rendering)?.rendering()?;
         with(&self.visual, |v| v.set_rendering(rendering))
     }
 }

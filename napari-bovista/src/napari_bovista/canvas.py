@@ -32,6 +32,7 @@ from qtpy import QtCore, QtGui
 from napari_bovista.camera import BovistaCamera, eye_distance
 from napari_bovista.events import MouseEvent, QtEventTranslator
 from napari_bovista.overlays import Overlays
+from napari_bovista.transparency import transparency_of
 from napari_bovista.viewbox import Viewbox, viewboxes
 from napari_bovista.widget import CanvasWidget
 
@@ -130,6 +131,9 @@ class BovistaCanvas:
         viewer.canvas.overlay_tiling.events.connect(self.update)
         get_settings().appearance.events.font_size.connect(self.update)
 
+        self._transparency = transparency_of(viewer)
+        self._transparency.changed.connect(self.update)
+
         self.overlays = Overlays(self)
         self._on_bgcolor_change()
 
@@ -224,6 +228,7 @@ class BovistaCanvas:
             self.viewer.dims._play_ready = True
         gpu.clear_visuals()
         gpu.set_background_color(*(float(c) for c in self._bgcolor[:3]))
+        gpu.set_transparency(self._transparency.value)
         if self._closing:
             return
         self._update_world_units()
@@ -495,6 +500,7 @@ class BovistaCanvas:
         for layer in list(self.layer_to_visual):
             self._disconnect_layer(layer)
         self.overlays.close()
+        self._transparency.changed.disconnect(self.update)
         get_settings().appearance.events.font_size.disconnect(self.update)
         if self._executor is not None:
             self._executor.shutdown(wait=False, cancel_futures=True)
