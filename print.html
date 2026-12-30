@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-1355e154.js";
+            window.path_to_searchindex_js = "searchindex-02695fbb.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -506,10 +506,13 @@ layer.blending = 'translucent'
 <tbody>
 <tr><td><code>'in_order'</code></td><td>As in vispy. The default</td></tr>
 <tr><td><code>'weighted'</code></td><td>An average of their colors, in which what’s near counts for more. Fast, but it’s hard to tell what’s in front</td></tr>
-<tr><td><code>'peeled'</code></td><td>Blends the nearest <code>layers</code> surfaces at each pixel, 4 by default and at most 32, from back to front. What’s behind those is left out. It’s exact, but draws the layers that many times, which is slow for labels and volumes</td></tr>
+<tr><td><code>'peeled'</code></td><td>Blends the nearest <code>layers</code> surfaces at each pixel, 4 by default and at most 32, from back to front. What’s behind those is left out. It’s exact, but draws all layers but volumes that many times</td></tr>
 </tbody>
 </table>
 </div>
+<p>A labels layer or isosurface only shows the first surface that’s in view, however see-through it is. When peeling, you can have those behind it too, such as labels behind other labels. Each counts as one of the <code>layers</code>:</p>
+<pre><code class="language-python">napari_bovista.set_transparency(viewer, 'peeled', layers=8, inner_surfaces=True)
+</code></pre>
 <p>These also sort the points, triangles and so on within a layer. They’re also in the <em>View</em> menu, under <em>Blend Translucent Layers (Bovista)</em> in napari’s window and <em>Blend translucent layers</em> in the web page. Layers with other blending, such as <code>translucent_no_depth</code>, which images start out with, stay in their place in the layer list. They also keep the ones below from being sorted with the ones above, so put those images first. <a href="#see-through-surfaces">Visual System</a> has the details.</p>
 <h3 id="differences-from-vispy"><a class="header" href="#differences-from-vispy">Differences from vispy</a></h3>
 <ul>
@@ -626,14 +629,15 @@ as textures.</p>
 <tbody>
 <tr><td><code>InOrder</code></td><td>As above. The default</td><td></td></tr>
 <tr><td><code>Weighted</code></td><td>Their average color, in which those near the camera count for more: weighted, blended order-independent transparency (<a href="https://jcgt.org/published/0002/02/09/">McGuire and Bavoil, 2013</a>). How much of the background shows is exact, but not which surface is in front</td><td>One more pass, however many there are</td></tr>
-<tr><td><code>Peeled { layers }</code></td><td>Blended from back to front, exactly, for the nearest <code>layers</code> (4 by default, up to 32) at each pixel: depth peeling. Those behind them are left out</td><td>Draws all of them once per layer, and each layer takes the memory of a canvas and its depth</td></tr>
+<tr><td><code>Peeled { layers, inner_surfaces }</code></td><td>Blended from back to front, exactly, for the nearest <code>layers</code> (4 by default, up to 32) at each pixel: depth peeling. Those behind them are left out</td><td>Draws all of them but volumes once per layer, and each layer takes the memory of a canvas and its depth</td></tr>
 </tbody>
 </table>
 </div>
 <p>What’s opaque hides what’s behind it as ever, also if only part of a visual is. So a visual that’s opaque all over doesn’t need a layer. Some details:</p>
 <ul>
 <li>An object that’s closed shows its far side too, which takes another layer. Edges that are antialiased take one as well.</li>
-<li><code>LabelVolume</code> and those <code>Volume</code> renderings that show one place along each ray count as one surface each. Marching those rays is what costs most, so <code>Peeled</code> takes about as many times longer as it has layers.</li>
+<li><code>LabelVolume</code> and those <code>Volume</code> renderings that show one place along each ray count as one surface each. Marching those rays is what costs most, so it’s done only once, whatever the number of layers. Until they’re sorted, that takes the memory of a canvas and its depth for each volume, or for all that are in viewports next to each other.</li>
+<li>With <code>inner_surfaces</code>, <code>LabelVolume</code> and <code>Iso</code> also show their own surfaces behind the first, each of which takes a layer. There’s one wherever a ray gets into a label, from outside or from another label, or into an isosurface, but not where it gets out, nor where it was out for less than three steps, as at the corners of voxels. Rays go on from the last layer, so all layers together take about as long as marching all of each ray once.</li>
 <li>Volumes that fill space are drawn between the layers with <code>Peeled</code>, so each surface is covered by what’s in front of it. With the others, that only goes for the nearest.</li>
 <li>Of surfaces at the very same depth, <code>Peeled</code> only shows the last.</li>
 <li>What’s drawn strictly in order still keeps its place. Visuals before it aren’t sorted with those after it, and hide them.</li>
@@ -873,7 +877,7 @@ count = viewer.visual_count()
 <pre><code class="language-python">viewer.render_frame()   # render one frame to the attached window surface
 viewer.resize(w, h)     # call when the window is resized
 viewer.set_background_color(r, g, b)
-viewer.set_transparency(bv.Transparency.Peeled(layers=4))  # sort see-through surfaces; or .Weighted(), or .InOrder()
+viewer.set_transparency(bv.Transparency.Peeled(layers=4, inner_surfaces=False))  # sort see-through surfaces; or .Weighted(), or .InOrder()
 </code></pre>
 <p>Offscreen:</p>
 <pre><code class="language-python">rgba = viewer.render_to_array()  # draw offscreen -&gt; numpy (height, width, 4) uint8

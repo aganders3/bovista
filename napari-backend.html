@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-1355e154.js";
+            window.path_to_searchindex_js = "searchindex-02695fbb.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -229,10 +229,13 @@ layer.blending = 'translucent'
 <tbody>
 <tr><td><code>'in_order'</code></td><td>As in vispy. The default</td></tr>
 <tr><td><code>'weighted'</code></td><td>An average of their colors, in which what’s near counts for more. Fast, but it’s hard to tell what’s in front</td></tr>
-<tr><td><code>'peeled'</code></td><td>Blends the nearest <code>layers</code> surfaces at each pixel, 4 by default and at most 32, from back to front. What’s behind those is left out. It’s exact, but draws the layers that many times, which is slow for labels and volumes</td></tr>
+<tr><td><code>'peeled'</code></td><td>Blends the nearest <code>layers</code> surfaces at each pixel, 4 by default and at most 32, from back to front. What’s behind those is left out. It’s exact, but draws all layers but volumes that many times</td></tr>
 </tbody>
 </table>
 </div>
+<p>A labels layer or isosurface only shows the first surface that’s in view, however see-through it is. When peeling, you can have those behind it too, such as labels behind other labels. Each counts as one of the <code>layers</code>:</p>
+<pre><code class="language-python">napari_bovista.set_transparency(viewer, 'peeled', layers=8, inner_surfaces=True)
+</code></pre>
 <p>These also sort the points, triangles and so on within a layer. They’re also in the <em>View</em> menu, under <em>Blend Translucent Layers (Bovista)</em> in napari’s window and <em>Blend translucent layers</em> in the web page. Layers with other blending, such as <code>translucent_no_depth</code>, which images start out with, stay in their place in the layer list. They also keep the ones below from being sorted with the ones above, so put those images first. <a href="./04-visuals.html#see-through-surfaces">Visual System</a> has the details.</p>
 <h3 id="differences-from-vispy"><a class="header" href="#differences-from-vispy">Differences from vispy</a></h3>
 <ul>

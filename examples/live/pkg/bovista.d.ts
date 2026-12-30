@@ -10,7 +10,8 @@
  * - `weighted`: Their average color, in which what's near the camera counts for more. Fast,
  *   however many there are, but only approximate.
  * - `peeled`: The nearest `layers` at each pixel are blended from back to front, which is
- *   exact. Those behind them are left out. Draws everything once per layer.
+ *   exact. Those behind them are left out. Draws everything but volumes once per
+ *   layer.
  */
 export type Transparency =
 | { type: 'inOrder' }
@@ -19,6 +20,11 @@ export type Transparency =
     type: 'peeled',
     /** By default 4, at most 32. */
     layers?: number,
+    /**
+     * Whether labels and isosurfaces also show their own surfaces behind the first, each of
+     * which takes a layer. By default false.
+     */
+    innerSurfaces?: boolean,
 };
 
 

@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-1355e154.js";
+            window.path_to_searchindex_js = "searchindex-02695fbb.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -235,7 +235,7 @@ count = viewer.visual_count()
 <pre><code class="language-python">viewer.render_frame()   # render one frame to the attached window surface
 viewer.resize(w, h)     # call when the window is resized
 viewer.set_background_color(r, g, b)
-viewer.set_transparency(bv.Transparency.Peeled(layers=4))  # sort see-through surfaces; or .Weighted(), or .InOrder()
+viewer.set_transparency(bv.Transparency.Peeled(layers=4, inner_surfaces=False))  # sort see-through surfaces; or .Weighted(), or .InOrder()
 </code></pre>
 <p>Offscreen:</p>
 <pre><code class="language-python">rgba = viewer.render_to_array()  # draw offscreen -&gt; numpy (height, width, 4) uint8
