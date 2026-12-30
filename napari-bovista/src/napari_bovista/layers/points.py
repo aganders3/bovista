@@ -9,7 +9,7 @@ from napari.settings import get_settings
 from napari.utils.events import disconnect_events
 
 from napari_bovista.layers.geometry import BovistaTextLayer
-from napari_bovista.visuals import rgba, symbol_numbers, to_f32, zyx_to_xyz
+from napari_bovista.visuals import zyx_to_xyz
 
 
 class BovistaPointsLayer(BovistaTextLayer):
@@ -28,9 +28,11 @@ class BovistaPointsLayer(BovistaTextLayer):
         events.scale.connect(self._on_data_change)
         events.highlight.connect(self._on_highlight_change)
 
-    def _update_units_scale(self, event: Any = None) -> None:
-        super()._update_units_scale(event)
-        self._on_data_change()
+    def set_world_units(self, units: Any) -> None:
+        before = self._units_scale
+        super().set_world_units(units)
+        if self._units_scale != before:
+            self._data_changed = self._highlight_changed = True
 
     def _update_data(self, gpu: Any) -> list[Any]:
         layer = self.layer
@@ -80,12 +82,7 @@ class BovistaPointsLayer(BovistaTextLayer):
         border_width: Any, extra_pixels: float,
     ) -> Any:
         layer = self.layer
-        n = len(data)
-        visual = self._visuals.get(gpu, name, 'Markers')
-        visual.set_data(
-            zyx_to_xyz(data), to_f32(np.broadcast_to(size, n)), rgba(face, n), rgba(border, n),
-            to_f32(np.broadcast_to(border_width, n)), symbol_numbers(symbol),
-        )
+        visual = self._visuals.markers(gpu, name, zyx_to_xyz(data), size, face, border, border_width, symbol)
         low, high = (limit + extra_pixels for limit in layer.canvas_size_limits)
         visual.set_size_limits(low * self._pixel_ratio, high * self._pixel_ratio)
         visual.set_antialias(float(layer.antialiasing) * self._pixel_ratio)

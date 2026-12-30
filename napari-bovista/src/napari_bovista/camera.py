@@ -75,6 +75,11 @@ def camera_frame_xyz(camera: Camera, ndisplay: int) -> dict[str, np.ndarray]:
     return {'right': right_xyz, 'up': up_xyz, 'back': back_xyz, 'center': center}
 
 
+def eye_distance(extent: float, fov: float) -> float:
+    """From the center to the eye, if ``fov`` degrees show ``extent`` world units across the short side."""
+    return (extent / 2) / np.tan(np.radians(fov) / 2)
+
+
 # ---------------------------------------------------------------------------
 # vispy-compatible arcball (pure numpy; same conventions as napari._vispy.camera)
 # ---------------------------------------------------------------------------
@@ -174,7 +179,7 @@ class BovistaCamera:
         fov = float(cam.perspective) if ndisplay == 3 else 0.0
         if fov > 0:
             # the field of view is across the short side; bovista's is vertical
-            distance = (extent / 2) / np.tan(np.radians(fov) / 2)
+            distance = eye_distance(extent, fov)
             projection['fov_y'] = float(np.degrees(2 * np.arctan((h / zoom / 2) / distance)))
             near = max(distance - reach, distance * 1e-3)
         else:

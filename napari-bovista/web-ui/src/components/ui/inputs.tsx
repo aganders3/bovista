@@ -3,7 +3,8 @@ import { Select as SelectPrimitive, Slider as SliderPrimitive, Switch as SwitchP
 import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import { cn, formatNumber } from '@/lib/utils';
 
-const FIELD = 'border-input bg-background h-7 pointer-coarse:h-9 rounded-md border px-2 outline-none focus-visible:border-ring disabled:opacity-40';
+/** What everything that holds a value looks like. */
+export const FIELD = 'border-input bg-background h-7 pointer-coarse:h-9 rounded-md border px-2 outline-none focus-visible:border-ring disabled:opacity-40';
 
 export function Input({ className, ...props }: ComponentProps<'input'>) {
   return <input spellCheck={false} autoComplete="off" className={cn(FIELD, 'w-full', className)} {...props} />;

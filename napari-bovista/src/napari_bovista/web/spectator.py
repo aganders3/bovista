@@ -108,7 +108,6 @@ class View:
 class SpectatorCanvas(BovistaCanvas):
     """Draws the viewer's layers without telling them, and only lets the mouse move the camera."""
 
-    has_pointer = False
     is_main = False
     acts_for_viewer = False
 
@@ -166,7 +165,7 @@ class SpectatorSession(PageSession):
 
     def _receive_resize(self, message: dict) -> None:
         size = _room(message)
-        self.canvas.native._ratio = size['ratio']
+        self.canvas.native.set_pixel_ratio(size['ratio'])
         self.view.resize((size['height'], size['width']))
         self.canvas.size = size['height'], size['width']
 

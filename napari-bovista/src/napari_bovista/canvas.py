@@ -29,7 +29,7 @@ from napari.utils.interactions import (
 from napari.utils.notifications import show_warning
 from qtpy import QtCore, QtGui
 
-from napari_bovista.camera import BovistaCamera
+from napari_bovista.camera import BovistaCamera, eye_distance
 from napari_bovista.events import MouseEvent, QtEventTranslator
 from napari_bovista.overlays import Overlays
 from napari_bovista.viewbox import Viewbox, viewboxes
@@ -51,23 +51,17 @@ MAX_SERVE_ROUNDS = 16
 class _SceneCanvasShim:
     """What napari 0.10 reaches for via ``canvas._scene_canvas``."""
 
-    def __init__(self, translator: QtEventTranslator, native: Any) -> None:
+    def __init__(self, translator: QtEventTranslator) -> None:
         self._backend = translator  # provides _keyEvent(emitter, qevent)
         self.events = translator.events
-        self.native = native
-
-    @property
-    def size(self) -> tuple[int, int]:
-        return self.native.width(), self.native.height()
 
 
 class BovistaCanvas:
     """bovista implementation of napari's canvas backend."""
 
     is_main = True
-    """Whether napari loads what this one shows, and plays as fast as it draws."""
-    has_pointer = True
-    """Whether what follows the mouse is drawn: the brush, and the box to zoom to."""
+    """Whether napari loads what this one shows, and plays as fast as it draws. It also draws
+    what follows the mouse: the brush, and the box to zoom to."""
     acts_for_viewer = True
     """Whether this does what only one canvas of a viewer may: run the layers' tools, zoom to a box, and warn."""
 
@@ -84,7 +78,6 @@ class BovistaCanvas:
         **kwargs: Any,
     ) -> None:
         self.viewer = viewer
-        self.max_texture_sizes = None  # bovista has no per-layer limit
         self.layer_to_visual: dict[Layer, BovistaBaseLayer] = {}
         self.grid_cameras: list[Any] = []
         self._closing = False
@@ -96,7 +89,7 @@ class BovistaCanvas:
         self._translator = QtEventTranslator()
         h, w = size
         self._native = widget_class(self._translator, self._draw_scene, parent, (w, h))
-        self._scene_canvas = _SceneCanvasShim(self._translator, self._native)
+        self._scene_canvas = _SceneCanvasShim(self._translator)
         self.camera = BovistaCamera(viewer.scene.camera, viewer.dims)
 
         events = self._translator.events
@@ -135,7 +128,7 @@ class BovistaCanvas:
         viewer.dims.events.range.connect(self.update)
         viewer.dims.events.axis_labels.connect(self.update)
         viewer.canvas.overlay_tiling.events.connect(self.update)
-        get_settings().appearance.events.font_size.connect(self._on_font_size)
+        get_settings().appearance.events.font_size.connect(self.update)
 
         self.overlays = Overlays(self)
         self._on_bgcolor_change()
@@ -148,10 +141,6 @@ class BovistaCanvas:
     @property
     def events(self) -> Any:
         return self._translator.events
-
-    @property
-    def destroyed(self) -> Any:
-        return self._native.destroyed
 
     @property
     def screen_changed(self) -> Any:
@@ -221,10 +210,6 @@ class BovistaCanvas:
 
     def dispatch_key_release(self, event: Any) -> None:
         self._translator._keyEvent(self._translator.events.key_release, event)
-
-    def close(self) -> None:
-        self._closing = True
-        self._native.close()
 
     def delete(self) -> None:
         self._disconnect()
@@ -325,9 +310,6 @@ class BovistaCanvas:
         QtCore.QCoreApplication.processEvents()  # apply pending resizes
         return self._native.render_to_qimage()
 
-    def enable_dims_play(self, *args: Any) -> None:
-        self.viewer.dims._play_ready = True
-
     # -- layers ----------------------------------------------------------------------
     def add_visual_for_layer(self, layer: Layer) -> BovistaBaseLayer:
         from napari_bovista.layers import create_bovista_layer
@@ -410,11 +392,6 @@ class BovistaCanvas:
         if self.viewer.scene.overlays.crosshair.visible:
             self.update()
 
-    def _on_font_size(self, event: Any = None) -> None:
-        for adapter in self.layer_to_visual.values():
-            adapter._on_data_change()  # its text may use the default size
-        self.update()
-
     # -- mouse --------------------------------------------------------------------------
     def _viewbox_at(self, pos: Any) -> Viewbox | None:
         """The viewbox at a canvas position (x, y), if there are layers in it."""
@@ -435,7 +412,7 @@ class BovistaCanvas:
         direction = np.asarray(camera.view_direction, float)
         if camera.perspective > 0:
             clicked = np.asarray(self.viewer.canvas_to_world(tuple(event_pos[::-1]), viewbox.position))[displayed]
-            distance = (min(viewbox.size) / camera.zoom / 2) / np.tan(np.radians(camera.perspective) / 2)
+            distance = eye_distance(min(viewbox.size) / camera.zoom, camera.perspective)
             eye = np.asarray(camera.center, float) - direction * distance
             direction = clicked - eye
         nd = np.zeros(dims.ndim)
@@ -518,7 +495,7 @@ class BovistaCanvas:
         for layer in list(self.layer_to_visual):
             self._disconnect_layer(layer)
         self.overlays.close()
-        get_settings().appearance.events.font_size.disconnect(self._on_font_size)
+        get_settings().appearance.events.font_size.disconnect(self.update)
         if self._executor is not None:
             self._executor.shutdown(wait=False, cancel_futures=True)
             self._executor = None

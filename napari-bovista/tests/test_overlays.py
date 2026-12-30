@@ -76,7 +76,7 @@ def test_scale_bar_length(viewer):
     viewer.scene.camera.zoom = 2.5
     assert np.ptp(box_of(shoot(viewer))[1::2]) == pytest.approx(20 * 2.5 + 3, abs=1)
     bar.length = None
-    adapter = next(a for m, a in canvas_of(viewer).overlays._adapters.values() if m is bar)
+    adapter = canvas_of(viewer).overlays._adapters[id(bar)]
     shoot(viewer)
     assert adapter._label.split() == ['25', '\N{GREEK SMALL LETTER MU}m']
 
@@ -260,9 +260,7 @@ def test_unsubscribes(viewer):
     layer = viewer.add_image(np.zeros((40, 60)))
     layer.bounding_box.visible = True
     shoot(viewer)
-    adapter = weakref.ref(
-        next(a for m, a in canvas_of(viewer).overlays._adapters.values() if m is layer.bounding_box)
-    )
+    adapter = weakref.ref(canvas_of(viewer).overlays._adapters[id(layer.bounding_box)])
     viewer.layers.remove(layer)
     shoot(viewer)
     layer.bounding_box.line_thickness = 4

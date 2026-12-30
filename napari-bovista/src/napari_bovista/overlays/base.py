@@ -31,6 +31,13 @@ class BovistaOverlay:
         self.overlay = overlay
         self.layer = layer
         self.visuals = VisualSet()
+        overlay.events.connect(self._on_change)
+        overlay.events.visible.connect(canvas.update)
+
+    def _on_change(self, event: Any = None) -> None:
+        # napari also moves overlays that it doesn't show, such as the brush with every mouse move
+        if self.overlay.visible:
+            self.canvas.update()
 
     def is_shown(self) -> bool:
         return self.overlay.visible and (self.layer is None or self.layer.visible)
@@ -40,6 +47,8 @@ class BovistaOverlay:
         raise NotImplementedError
 
     def close(self) -> None:
+        self.overlay.events.disconnect(self._on_change)
+        self.overlay.events.visible.disconnect(self.canvas.update)
         self.visuals.clear()
 
     # -- helpers -----------------------------------------------------------------
@@ -173,8 +182,12 @@ class CanvasOverlay(BovistaOverlay):
 class FreeCanvasOverlay(BovistaOverlay):
     """Drawn anywhere on the canvas; positions are logical pixels (x, y, 0)."""
 
+    def _on_change(self, event: Any = None) -> None:
+        if self.canvas.is_main:
+            super()._on_change(event)
+
     def is_shown(self) -> bool:
-        return self.canvas.has_pointer and super().is_shown()
+        return self.canvas.is_main and super().is_shown()
 
     def draw(self, gpu: Any) -> list[Any]:
         visuals = self.update(gpu)

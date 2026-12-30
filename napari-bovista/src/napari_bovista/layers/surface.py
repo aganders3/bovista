@@ -73,7 +73,7 @@ class BovistaSurfaceLayer(BovistaGeometryLayer):
         visuals = [surface]
 
         if layer.wireframe.visible:
-            edges = np.unique(np.sort(faces[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1), axis=0)
+            edges = _unique_edges(faces, len(vertices))
             visuals += self._segments(
                 gpu, 'wireframe', vertices[edges[:, 0]], vertices[edges[:, 1]],
                 layer.wireframe.color, layer.wireframe.width,
@@ -115,6 +115,13 @@ class BovistaSurfaceLayer(BovistaGeometryLayer):
         for group in self._emitter_groups():
             group.disconnect(self)
         super().close()
+
+
+def _unique_edges(faces: np.ndarray, n: int) -> np.ndarray:
+    """(m, 2) pairs of the ``n`` vertices that share an edge, each once."""
+    pairs = np.sort(faces[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2).astype(np.int64), axis=1)
+    # as one number each, which is much faster than ``np.unique`` of rows
+    return np.stack(np.divmod(np.unique(pairs[:, 0] * n + pairs[:, 1]), n), axis=1)
 
 
 def _sum_by_vertex(values: np.ndarray, faces: np.ndarray, n: int) -> np.ndarray:

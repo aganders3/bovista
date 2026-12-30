@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
@@ -15,6 +16,12 @@ from qtpy.QtWidgets import QApplication
 import napari_bovista
 
 CANVAS = (200, 300)  # height, width
+SIZE = {'width': 300, 'height': 200, 'ratio': 1}  # the same, as a web page says it
+
+
+@pytest.fixture
+def rng():
+    return np.random.default_rng(0)
 
 
 @pytest.fixture
@@ -122,6 +129,37 @@ def set_frame(viewer):
     """5 pixels per unit, from world (0, 0) to (40, 60)."""
     viewer.scene.camera.center = (0, 20, 30)
     viewer.scene.camera.zoom = 5
+
+
+# -- web -----------------------------------------------------------------------
+def decode(message):
+    """What the page's ``decode`` does."""
+    length = int.from_bytes(message[:4], 'little')
+
+    def array(value):
+        if '$array' not in value:
+            return value
+        dtype, shape, offset = value['$array']
+        assert (4 + length + offset) % 8 == 0
+        return np.frombuffer(message, dtype, int(np.prod(shape)), 4 + length + offset).reshape(shape)
+
+    return json.loads(message[4 : 4 + length], object_hook=array)
+
+
+def socket_url(url):
+    """Where the page at ``url`` connects to."""
+    return url.replace('http', 'ws', 1).replace('/?', '/socket?')
+
+
+@pytest.fixture
+def static_page(monkeypatch, tmp_path):
+    """Lets the server start without the page being built."""
+    from napari_bovista.web import server
+
+    (tmp_path / 'pkg').mkdir()
+    (tmp_path / 'pkg' / 'bovista.js').touch()
+    (tmp_path / 'index.html').write_text('the page')
+    monkeypatch.setattr(server, 'STATIC', tmp_path)
 
 
 # -- mouse ---------------------------------------------------------------------

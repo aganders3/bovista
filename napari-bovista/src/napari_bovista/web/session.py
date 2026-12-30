@@ -261,7 +261,7 @@ class PageSession:
                 {
                     'id': str(id(layer)), 'name': layer.name, 'type': type(layer).__name__,
                     'visible': bool(layer.visible), 'selected': layer in layers.selection,
-                    'active': layer is layers.selection.active, 'loaded': bool(layer.loaded),
+                    'loaded': bool(layer.loaded),
                 }
                 for layer in reversed(layers)
             ],
@@ -329,7 +329,8 @@ class Session(PageSession):
         if self._has_window:
             viewer.canvas.events.size.connect(self._on_window_resize)
         else:
-            self.canvas._on_widget_resize()
+            self.canvas.size = shape
+        self._emitters.append(viewer.cursor.events.style)  # hovering can change it without a new frame
         self.commands = commands.Commands(viewer)
         self._spectators = 0
         self._held_keys: set[str] = set()
@@ -375,8 +376,7 @@ class Session(PageSession):
         return page['ratio'] * min(page['width'] / max(width, 1), page['height'] / max(height, 1))
 
     def _on_window_resize(self, event: Any = None) -> None:
-        self.canvas.native._ratio = self._pixel_ratio()
-        self.canvas.update()
+        self.canvas.native.set_pixel_ratio(self._pixel_ratio())
 
     # -- to the browser ----------------------------------------------------------------
     def _send_catalog(self) -> None:
@@ -457,10 +457,8 @@ class Session(PageSession):
     # -- from the browser ----------------------------------------------------------------
     def _receive_resize(self, message: dict) -> None:
         self._page_size = message
-        self.canvas.native._ratio = self._pixel_ratio()
-        if self._has_window:
-            self.canvas.update()
-        else:
+        self.canvas.native.set_pixel_ratio(self._pixel_ratio())
+        if not self._has_window:
             self.canvas.size = message['height'], message['width']
 
     def _receive_mouse(self, message: dict) -> None:

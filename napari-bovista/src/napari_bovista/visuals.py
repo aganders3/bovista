@@ -54,14 +54,16 @@ class VisualSet:
         return self._visuals[name]
 
     def segments(
-        self, gpu: Any, name: str, starts: Any, ends: Any, color: Any, width: float, pixel_ratio: float
+        self, gpu: Any, name: str, starts: Any, ends: Any, color: Any, width: float, pixel_ratio: float,
+        *, end_color: Any = None,
     ) -> list[Any]:
-        """Lines, with a color each or one for all."""
+        """Lines, with a color each or one for all. It can change towards ``end_color``."""
         if len(starts) == 0 or width <= 0:
             return []
         colors = rgba(color, len(starts))
         visual = self.get(gpu, name, 'Segments')
-        visual.set_data(to_f32(starts), to_f32(ends), colors, colors)
+        end_colors = colors if end_color is None else rgba(end_color, len(starts))
+        visual.set_data(to_f32(starts), to_f32(ends), colors, end_colors)
         visual.set_width(float(width) * pixel_ratio)
         return [visual]
 
@@ -78,6 +80,18 @@ class VisualSet:
         )
         return [visual]
 
+    def markers(
+        self, gpu: Any, name: str, centers: Any, size: Any, face: Any, edge: Any, edge_width: Any, symbols: Any
+    ) -> Any:
+        """The visual itself, with sizes in world units. Only ``symbols`` has to have one for each."""
+        n = len(centers)
+        visual = self.get(gpu, name, 'Markers')
+        visual.set_data(
+            to_f32(centers), to_f32(np.broadcast_to(size, n)), rgba(face, n), rgba(edge, n),
+            to_f32(np.broadcast_to(edge_width, n)), symbol_numbers(symbols),
+        )
+        return visual
+
     def handles(
         self, gpu: Any, name: str, centers: Any, size: float, face: Any, pixel_ratio: float,
         *, edge: Any = (0, 0, 0, 0), edge_width: Any = 0, symbol: Any = 'disc', world_per_pixel: float,
@@ -87,14 +101,8 @@ class VisualSet:
         if n == 0:
             return []
         symbols = [symbol] * n if isinstance(symbol, str) else symbol
-        visual = self.get(gpu, name, 'Markers')
-        visual.set_data(
-            to_f32(centers),
-            to_f32(np.full(n, size * world_per_pixel)),
-            rgba(face, n),
-            rgba(edge, n),
-            to_f32(np.broadcast_to(edge_width, n) * world_per_pixel),
-            symbol_numbers(symbols),
+        visual = self.markers(
+            gpu, name, centers, size * world_per_pixel, face, edge, np.asarray(edge_width) * world_per_pixel, symbols
         )
         visual.set_antialias(pixel_ratio)
         return [visual]
