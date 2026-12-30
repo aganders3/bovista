@@ -16,8 +16,9 @@ const ICONS: Record<string, LucideIcon> = {
 export function LayerList() {
   const isViewOnly = useStore((s) => s.isViewOnly);
   const layers = useStore((s) => s.viewer?.layers);
+  const activeId = useStore((s) => s.viewer?.active?.id);
   if (!layers) return null;
-  const active = layers.findIndex((layer) => layer.active);
+  const active = layers.findIndex((layer) => layer.id === activeId);
   // napari counts from the bottom
   const moveTo = (i: number) => command('move', { layer: layers[active].id, index: layers.length - 1 - i });
 

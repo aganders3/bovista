@@ -6,10 +6,13 @@ import { getStore } from './store';
 
 type Modified = MouseEvent | KeyboardEvent;
 
+/** Whether the key for shortcuts is held: Command on a Mac, else Control. */
+const hasMod = (event: Modified) => (isMac ? event.metaKey : event.ctrlKey);
+
 function modifiers(event: Modified) {
   // like Qt, call the Mac's command key Control
-  const [control, meta] = isMac ? [event.metaKey, event.ctrlKey] : [event.ctrlKey, event.metaKey];
-  const held = { Shift: event.shiftKey, Control: control, Alt: event.altKey, Meta: meta };
+  const meta = isMac ? event.ctrlKey : event.metaKey;
+  const held = { Shift: event.shiftKey, Control: hasMod(event), Alt: event.altKey, Meta: meta };
   return Object.entries(held).filter(([, isHeld]) => isHeld).map(([name]) => name);
 }
 
@@ -20,12 +23,12 @@ const KEY_NAMES: Record<string, string> = {
 /** Whether napari has a shortcut for this with the active layer. The browser keeps the others. */
 function isShortcut(event: KeyboardEvent) {
   const { catalog, viewer } = getStore();
-  const type = viewer?.layers.find((layer) => layer.active)?.type;
+  const type = viewer?.layers.find((layer) => layer.id === viewer.active?.id)?.type;
   const key = KEY_NAMES[event.key] ?? (event.key.length === 1 ? event.key.toUpperCase() : event.key);
   const parts = new Set([key]);
   if (event.shiftKey) parts.add('Shift');
   if (event.altKey) parts.add('Alt');
-  if (isMac ? event.metaKey : event.ctrlKey) parts.add('Mod');
+  if (hasMod(event)) parts.add('Mod');
   return catalog.shortcuts.some(
     (shortcut) => (!shortcut.layer || shortcut.layer === type)
       && shortcut.keys.some((keys) => keys.length === parts.size && keys.every((k) => parts.has(k))),
@@ -40,8 +43,7 @@ function belongsToPage(event: KeyboardEvent) {
   if (!target.closest || event.isComposing) return true;
   if (target.closest(TYPED_IN) || target.closest(HAS_OWN_KEYS) || event.key === 'Tab') return true;
   if ((event.key === ' ' || event.key === 'Enter') && target.closest('button, [role=button]')) return true;
-  const isCombination = isMac ? event.metaKey : event.ctrlKey;
-  return isCombination && !isShortcut(event);
+  return hasMod(event) && !isShortcut(event);
 }
 
 export function useInput(ref: RefObject<HTMLCanvasElement | null>) {

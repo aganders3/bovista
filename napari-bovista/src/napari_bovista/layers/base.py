@@ -36,7 +36,6 @@ class BovistaBaseLayer:
         self.first_visible = False
         """Whether nothing but the canvas is behind this layer."""
         self._canvas: BovistaCanvas | None = None
-        self._world_units: Any = layer.units
         self._units_scale: tuple[float, ...] = (1,) * layer.ndim
         self._warned_about_clipping = False
 
@@ -46,7 +45,6 @@ class BovistaBaseLayer:
             events.scale, events.translate, events.rotate, events.shear, events.affine,
         ):
             emitter.connect(self.update)
-        events.units.connect(self._update_units_scale)
         events.set_data.connect(self._on_data_change)
         layer.experimental_clipping_planes.events.connect(self.update)
 
@@ -83,20 +81,15 @@ class BovistaBaseLayer:
         self.update()
 
     def set_world_units(self, units: tuple[pint.Unit, ...] | None) -> None:
-        """Units shared by all layers, or None if they are inconsistent."""
-        self._world_units = None if units is None else units[-self.layer.ndim :]
-        self._update_units_scale()
-
-    def _update_units_scale(self, event: Any = None) -> None:
-        if self._world_units is None:
+        """Units shared by all layers, or None if they are inconsistent. Called before drawing."""
+        if units is None:
             self._units_scale = (1,) * self.layer.ndim
-        else:
-            registry = pint.get_application_registry()
-            self._units_scale = tuple(
-                registry.get_base_units(own)[0] / registry.get_base_units(world)[0]
-                for world, own in zip(self._world_units, self.layer.units, strict=False)
-            )
-        self.update()
+            return
+        registry = pint.get_application_registry()
+        self._units_scale = tuple(
+            registry.get_base_units(own)[0] / registry.get_base_units(world)[0]
+            for world, own in zip(units[-self.layer.ndim :], self.layer.units, strict=False)
+        )
 
     def _model_matrix(self) -> list[list[float]]:
         """Full-resolution data coordinates (xyz) -> world (xyz), row-major 4x4."""

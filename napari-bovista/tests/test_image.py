@@ -4,11 +4,6 @@ import pytest
 from conftest import assert_draws, canvas_of, image_colors, shoot, wait_until_loaded
 
 
-@pytest.fixture
-def rng():
-    return np.random.default_rng(0)
-
-
 @pytest.mark.parametrize('dtype', [bool, 'u1', 'i1', 'u2', 'i2', 'u4', 'f2', 'f4', 'f8'])
 def test_dtypes(viewer, rng, dtype):
     data = (rng.random((40, 60)) * 100).astype(dtype)

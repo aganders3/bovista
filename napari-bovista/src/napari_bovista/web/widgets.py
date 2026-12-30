@@ -9,6 +9,7 @@ import numpy as np
 from qtpy import QtCore, QtGui
 
 from napari_bovista.web.remote import RemoteViewer
+from napari_bovista.web.video import STRIP_ROWS, VideoEncoder, encode_strip
 from napari_bovista.widget import CanvasWidget
 
 if TYPE_CHECKING:
@@ -51,6 +52,10 @@ class PageWidget(CanvasWidget):
 
     def devicePixelRatioF(self) -> float:  # noqa: N802
         return self._ratio
+
+    def set_pixel_ratio(self, ratio: float) -> None:
+        self._ratio = ratio
+        self.update()
 
     def update(self) -> None:
         self._needs_frame = True
@@ -125,8 +130,6 @@ class VideoWidget(PageWidget):
     max_unanswered = 4  # else there'd be one frame per round trip
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        from napari_bovista.web.video import VideoEncoder
-
         self._encoder = VideoEncoder()
         self._frame: np.ndarray | None = None
         self._next_row: int | None = None  # to send without loss
@@ -157,8 +160,6 @@ class VideoWidget(PageWidget):
         self._continue()
 
     def _next_strip(self) -> bytes | None:
-        from napari_bovista.web.video import STRIP_ROWS, encode_strip
-
         if self._next_row is None:
             return None
         top = self._next_row

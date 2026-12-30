@@ -8,7 +8,7 @@ import numpy as np
 
 from napari_bovista.layers.geometry import BovistaGeometryLayer
 from napari_bovista.text import make_font
-from napari_bovista.visuals import rgba, to_f32
+from napari_bovista.visuals import rgba
 
 # Opacity in the future of tracks without a head.
 NOT_YET = -1000
@@ -59,11 +59,11 @@ class BovistaTracksLayer(BovistaGeometryLayer):
         starts = starts[(ends.max(axis=0) > 0) & (ends.min(axis=0) > NOT_YET / 2)]
         if len(starts) == 0:
             return []
-        points = to_f32(points)  # in xyz order already
-        visual = self._visuals.get(gpu, name, 'Segments')
-        visual.set_data(points[starts], points[starts + 1], colors[starts], colors[starts + 1])
-        visual.set_width(float(self.layer.tail_width) * self._pixel_ratio)
-        return [visual]
+        points = np.asarray(points)  # in xyz order already
+        return self._visuals.segments(
+            gpu, name, points[starts], points[starts + 1], colors[starts], self.layer.tail_width, self._pixel_ratio,
+            end_color=colors[starts + 1],
+        )
 
     def _fade(self, times: np.ndarray) -> np.ndarray:
         """Opacity at each time, the way napari's vispy shader computes it."""

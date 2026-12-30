@@ -6,22 +6,19 @@ import json
 
 import numpy as np
 import pytest
+from conftest import SIZE, socket_url
 from napari.components import ViewerModel
 
 from napari_bovista.web import tunnel
 
 
 @pytest.fixture
-def server(qtbot, monkeypatch, tmp_path):
-    from napari_bovista.web import server as module
+def server(qtbot, static_page):
+    from napari_bovista.web.server import serve
 
-    (tmp_path / 'pkg').mkdir()
-    (tmp_path / 'pkg' / 'bovista.js').touch()
-    (tmp_path / 'index.html').write_text('the page')
-    monkeypatch.setattr(module, 'STATIC', tmp_path)
     viewer = ViewerModel()
     viewer.add_image(np.zeros((20, 30)))
-    server = module.serve(viewer, port=0)
+    server = serve(viewer, port=0)
     yield server
     server.close()
 
@@ -32,7 +29,7 @@ def test_a_replaced_page_cannot_take_over_later(server, qtbot):
     from tornado.httpclient import HTTPRequest
     from tornado.websocket import websocket_connect
 
-    hello = {'type': 'hello', 'width': 300, 'height': 200, 'ratio': 1}
+    hello = {'type': 'hello', **SIZE}
 
     def wait_for(coroutine):
         future = asyncio.run_coroutine_threadsafe(coroutine, server._loop)
@@ -40,8 +37,7 @@ def test_a_replaced_page_cannot_take_over_later(server, qtbot):
         return future.result()
 
     async def connect(url):
-        address = url.replace('http', 'ws', 1).replace('/?', '/socket?')
-        return await websocket_connect(HTTPRequest(address))
+        return await websocket_connect(HTTPRequest(socket_url(url)))
 
     async def rest(page):
         """What the page gets until it's disconnected."""

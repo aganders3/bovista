@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils';
 import { useStore, type Colormap, type Control } from '@/store';
 import { Button } from './ui/button';
 import { IconButton } from './ui/icon-button';
-import { Input, NumberInput, Select, Slider, Switch, useDraft } from './ui/inputs';
+import { FIELD, Input, NumberInput, Select, Slider, Switch, useDraft } from './ui/inputs';
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from './ui/popover';
 import { Tooltip } from './ui/tooltip';
 
@@ -15,7 +15,7 @@ interface Props<K extends Control['kind']> { control: Of<K>; layer: string; onCh
 /** The active layer's settings, as web/controls.py lists them. */
 export function Properties() {
   const active = useStore((s) => s.viewer?.active);
-  const name = useStore((s) => s.viewer?.layers.find((l) => l.active)?.name);
+  const name = useStore((s) => s.viewer?.layers.find((l) => l.id === s.viewer?.active?.id)?.name);
   const isReady = useStore((s) => s.viewer !== null);
   const isViewOnly = useStore((s) => s.isViewOnly);
   if (!isReady || isViewOnly) return null;
@@ -79,7 +79,7 @@ function NumberView({ control, onChange }: Props<'number'>) {
   const [value, setValue] = useDraft(control.value, onChange);
   return (
     <NumberInput
-      aria-label={control.label} className="w-full" min={control.min} max={control.max ?? undefined} step={control.step}
+      aria-label={control.label} className="w-full" min={control.min} step={control.step}
       value={value} onChange={setValue}
     />
   );
@@ -96,7 +96,7 @@ const SwitchView = ({ control, onChange }: Props<'switch'>) => (
 function ColorView({ control, onChange }: Props<'color'>) {
   const [value, setValue] = useDraft(control.value, onChange);
   return (
-    <label className="border-input bg-background focus-within:border-ring flex h-7 pointer-coarse:h-9 items-center gap-2 rounded-md border px-1.5">
+    <label className={cn(FIELD, 'focus-within:border-ring flex items-center gap-2 px-1.5')}>
       <input type="color" aria-label={control.label} value={value} onChange={(e) => setValue(e.target.value)} className="sr-only" />
       <span className="size-4 rounded-sm border" style={{ background: value }} />
       <span className="tabular-nums">{value}</span>
@@ -127,14 +127,11 @@ function gradient({ colors, categorical }: Colormap) {
 }
 
 function ColormapView({ control, onChange }: Props<'colormap'>) {
-  const colormaps = useStore((s) => s.catalog.colormaps);
-  const [filter, setFilter] = useState('');
-  const shown = colormaps.filter(({ name, label }) => `${name} ${label}`.toLowerCase().includes(filter.toLowerCase()));
   return (
-    <Popover onOpenChange={() => setFilter('')}>
+    <Popover>
       <PopoverTrigger
         aria-label={`Colormap: ${control.value.label}`}
-        className="border-input bg-background flex h-7 pointer-coarse:h-9 w-full min-w-0 items-center gap-2 rounded-md border pr-1.5 pl-1.5"
+        className={cn(FIELD, 'flex w-full min-w-0 items-center gap-2 px-1.5')}
       >
         <span className="h-3.5 w-12 shrink-0 rounded-sm" style={{ background: gradient(control.value) }} />
         <span className="min-w-0 flex-1 truncate text-left">{control.value.label}</span>
@@ -145,26 +142,38 @@ function ColormapView({ control, onChange }: Props<'colormap'>) {
         // the keyboard would cover the list
         onOpenAutoFocus={(event) => matchMedia('(pointer: coarse)').matches && event.preventDefault()}
       >
-        <Input
-          placeholder="Find a colormap" value={filter} onChange={(event) => setFilter(event.target.value)}
-          onKeyDown={(event) => event.key === 'Enter' && shown.length && onChange(shown[0].name)}
-        />
-        <div className="scroll mt-1.5 max-h-72 overflow-y-auto">
-          {shown.map((colormap) => (
-            <PopoverClose asChild key={colormap.name}>
-              <button
-                type="button" aria-pressed={colormap.name === control.value.name} onClick={() => onChange(colormap.name)}
-                className="hover:bg-accent aria-pressed:bg-selected flex h-7 pointer-coarse:h-10 w-full items-center gap-2 rounded-sm px-1.5 text-left"
-              >
-                <span className="h-3.5 w-20 shrink-0 rounded-sm" style={{ background: gradient(colormap) }} />
-                <span className="truncate">{colormap.label}</span>
-              </button>
-            </PopoverClose>
-          ))}
-          {shown.length === 0 && <p className="text-muted-foreground p-1.5">No colormap has that name.</p>}
-        </div>
+        <ColormapList current={control.value.name} onChange={onChange} />
       </PopoverContent>
     </Popover>
+  );
+}
+
+/** Separate, as it only exists while it's open. */
+function ColormapList({ current, onChange }: { current: string; onChange: (name: string) => void }) {
+  const colormaps = useStore((s) => s.catalog.colormaps);
+  const [filter, setFilter] = useState('');
+  const shown = colormaps.filter(({ name, label }) => `${name} ${label}`.toLowerCase().includes(filter.toLowerCase()));
+  return (
+    <>
+      <Input
+        placeholder="Find a colormap" value={filter} onChange={(event) => setFilter(event.target.value)}
+        onKeyDown={(event) => event.key === 'Enter' && shown.length && onChange(shown[0].name)}
+      />
+      <div className="scroll mt-1.5 max-h-72 overflow-y-auto">
+        {shown.map((colormap) => (
+          <PopoverClose asChild key={colormap.name}>
+            <button
+              type="button" aria-pressed={colormap.name === current} onClick={() => onChange(colormap.name)}
+              className="hover:bg-accent aria-pressed:bg-selected flex h-7 pointer-coarse:h-10 w-full items-center gap-2 rounded-sm px-1.5 text-left"
+            >
+              <span className="h-3.5 w-20 shrink-0 rounded-sm" style={{ background: gradient(colormap) }} />
+              <span className="truncate">{colormap.label}</span>
+            </button>
+          </PopoverClose>
+        ))}
+        {shown.length === 0 && <p className="text-muted-foreground p-1.5">No colormap has that name.</p>}
+      </div>
+    </>
   );
 }
 
@@ -182,14 +191,14 @@ function Contrast({ control, layer, onChange }: Props<'contrast'>) {
         <span className="text-muted-foreground">{control.label}</span>
         <div className="flex gap-0.5 text-xs">
           <Tooltip text="Fit to the slice that's shown">
-            <Button size="small" className="h-6 px-1.5 pointer-coarse:h-9 pointer-coarse:px-2.5" onClick={() => act('data')}>Fit</Button>
+            <Button size="compact" onClick={() => act('data')}>Fit</Button>
           </Tooltip>
           <Tooltip text="Use everything the data type can hold">
-            <Button size="small" className="h-6 px-1.5 pointer-coarse:h-9 pointer-coarse:px-2.5" onClick={() => act('full')}>Full</Button>
+            <Button size="compact" onClick={() => act('full')}>Full</Button>
           </Tooltip>
           {auto !== null && (
             <Tooltip text="Fit again for every slice">
-              <Button size="small" className="h-6 px-1.5 pointer-coarse:h-9 pointer-coarse:px-2.5" aria-pressed={auto} onClick={() => act(auto ? 'fixed' : 'auto')}>Auto</Button>
+              <Button size="compact" aria-pressed={auto} onClick={() => act(auto ? 'fixed' : 'auto')}>Auto</Button>
             </Tooltip>
           )}
         </div>

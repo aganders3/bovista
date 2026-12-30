@@ -24,7 +24,7 @@ It's the same API with camelCase names, so the [Python API](./12-python.md) expl
 - **Only for the canvas:** there's no `prepare()`, `render_to_array()` or drawing offscreen.
 - **`Custom.new()`** is async too, as browsers only say later whether a shader is right.
 - **One thread:** use visuals from the thread that made them.
-- **Memory:** call `free()` on what you don't need anymore, as WebAssembly memory isn't always garbage collected.
+- **Memory:** call `free()` on what you don't need anymore, as WebAssembly memory isn't always garbage collected. A tiled visual that isn't in a viewer anymore then also gives back its GPU memory, which can be gigabytes.
 
 ## `Viewer`
 
@@ -58,6 +58,7 @@ viewer.clearVisuals();
 viewer.setBackgroundColor(r, g, b);  // 0–1
 viewer.renderFrame();                // from requestAnimationFrame
 viewer.resize(width, height);        // when the canvas changes size
+viewer.takeError();                  // the GPU's first error since the last call, like 'Out of Memory', or undefined
 ```
 
 ## `LevelMetadata`

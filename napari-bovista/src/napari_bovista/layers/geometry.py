@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+from napari.settings import get_settings
 
 from napari_bovista.layers.base import BovistaBaseLayer
 from napari_bovista.text import default_font_size, make_font
@@ -79,26 +80,24 @@ class BovistaGeometryLayer(BovistaBaseLayer):
             self._highlight_changed = False
             self._highlight_zoom = zoom
 
-        import bovista
+        from bovista import BlendMode
 
         matrix = self._model_matrix()
-        mode, opacity = self._blend_mode_and_opacity()
-        for visual in self._drawn:
-            visual.set_transform(matrix)
-            visual.set_blend_mode(mode)
-            visual.set_opacity(opacity)
-        text_mode = blend_mode(self._text_blending(), layer._slice_input.ndisplay == 3)
-        for visual in self._drawn_text:
-            visual.set_transform(matrix)
-            visual.set_blend_mode(text_mode)
-            visual.set_opacity(opacity)
-        for visual in self._drawn_highlight:
-            visual.set_transform(matrix)
-            visual.set_blend_mode(bovista.BlendMode.NormalNoDepth)
-        visuals = self._drawn + self._drawn_text + self._drawn_highlight
         planes = self._clipping_planes()
-        for visual in visuals:
-            set_clipping_planes(visual, planes)
+        mode, opacity = self._blend_mode_and_opacity()
+        text_mode = blend_mode(self._text_blending(), layer._slice_input.ndisplay == 3)
+        visuals = []
+        for group, group_mode, group_opacity in (
+            (self._drawn, mode, opacity),
+            (self._drawn_text, text_mode, opacity),
+            (self._drawn_highlight, BlendMode.NormalNoDepth, 1.0),
+        ):
+            for visual in group:
+                visual.set_transform(matrix)
+                visual.set_blend_mode(group_mode)
+                visual.set_opacity(group_opacity)
+                set_clipping_planes(visual, planes)
+            visuals += group
         return visuals
 
     def _blend_mode_and_opacity(self) -> tuple[Any, float]:
@@ -134,6 +133,7 @@ class BovistaTextLayer(BovistaGeometryLayer):
     def __init__(self, layer: Any) -> None:
         super().__init__(layer)
         layer.text.events.connect(self._on_data_change)
+        get_settings().appearance.events.font_size.connect(self._on_data_change)  # the default size
 
     def _text_blending(self) -> Any:
         return self.layer.text.blending
@@ -163,4 +163,5 @@ class BovistaTextLayer(BovistaGeometryLayer):
 
     def close(self) -> None:
         self.layer.text.events.disconnect(self)
+        get_settings().appearance.events.font_size.disconnect(self._on_data_change)
         super().close()

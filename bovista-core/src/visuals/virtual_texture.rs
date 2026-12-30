@@ -318,6 +318,18 @@ struct TileInfo {
 /// The range of tiles nobody asked for the range of: they're never skipped.
 const ANY_VALUE: (f32, f32) = (f32::MIN, f32::MAX);
 
+/// Browsers only free textures when they collect garbage, which doesn't take the size of the
+/// atlas into account: without this, a few of them fill the GPU's memory. Elsewhere, wgpu
+/// frees them.
+#[cfg(target_arch = "wasm32")]
+impl Drop for VirtualTextureData {
+    fn drop(&mut self) {
+        for texture in &self.atlas_textures {
+            texture.destroy();
+        }
+    }
+}
+
 impl VirtualTextureData {
     /// Like [`Self::new`], for ray marching: keeps track of the range of values in
     /// each tile, and with `apron`, gives tiles a border that makes the atlas

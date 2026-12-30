@@ -14,12 +14,13 @@ from collections.abc import Callable
 from typing import Any
 
 import numpy as np
+from napari.layers import Image, Labels, Layer, Points, Shapes, Surface, Tracks, Vectors
 
 from napari_bovista.colormaps import SEE_THROUGH_SUFFIX, see_through
+from napari_bovista.layers.image import RENDERINGS
 
 _FILTERS = ['nearest', 'linear']  # bovista draws napari's others as linear
 _BLENDINGS = ['translucent', 'translucent_no_depth', 'additive', 'minimum', 'opaque', 'multiplicative']
-_RENDERINGS = ['mip', 'attenuated_mip', 'minip', 'average', 'translucent', 'additive', 'iso']
 _NAMES = {
     'mip': 'Maximum', 'attenuated_mip': 'Attenuated maximum', 'minip': 'Minimum', 'iso': 'Isosurface',
     'translucent_no_depth': 'Translucent, no depth',
@@ -45,9 +46,9 @@ def to_hex(color: Any) -> str:
     return _hex(rgb)
 
 
-def gradient(colormap: Any, stops: int = 12) -> list[str]:
+def gradient(colormap: Any) -> list[str]:
     """Colors from low to high, over black."""
-    colors = np.asarray(colormap.map(np.linspace(0, 1, stops)))
+    colors = np.asarray(colormap.map(np.linspace(0, 1, 12)))
     rgb = np.round(255 * (colors[:, :3] * colors[:, 3:]).clip(0, 1)).astype(int)
     return [_hex(color) for color in rgb]
 
@@ -85,15 +86,15 @@ class _Panel:
         # napari doesn't limit these to what its sliders offer either
         self.add('range', name, label, value, min=min(float(low), value), max=max(float(high), value), step=step, **options)
 
-    def number(self, name: str, label: str, low: float, high: float | None = None, step: float = 1) -> None:
-        self.add('number', name, label, float(getattr(self.layer, name)), min=low, max=high, step=step)
+    def number(self, name: str, label: str, low: float, step: float = 1) -> None:
+        self.add('number', name, label, float(getattr(self.layer, name)), min=low, step=step)
 
-    def select(self, name: str, label: str, options: Any, value: Any = None, **more: Any) -> None:
-        value = str(getattr(self.layer, name) if value is None else value)
+    def select(self, name: str, label: str, options: Any) -> None:
+        value = str(getattr(self.layer, name))
         options = [str(o) for o in options]
         if value not in options:
             options.append(value)
-        self.add('select', name, label, value, options=[[o, title(o)] for o in options], **more)
+        self.add('select', name, label, value, options=[[o, title(o)] for o in options])
 
     def switch(self, name: str, label: str, value: bool | None = None, **options: Any) -> None:
         self.add('switch', name, label, bool(getattr(self.layer, name) if value is None else value), **options)
@@ -120,7 +121,7 @@ def _describe_intensity(panel: _Panel) -> None:
     is_integer = np.dtype(getattr(layer, 'dtype', None) or float).kind in 'iub'
     panel.add(
         'contrast', 'contrast_limits', 'Contrast', limits, min=min(low, limits[0]), max=max(high, limits[1]),
-        step=1 if is_integer else (high - low) / 1000 or 1e-3, auto=bool(layer.auto_contrast) if _base_type(layer) == 'Image' else None,
+        step=1 if is_integer else (high - low) / 1000 or 1e-3, auto=bool(layer.auto_contrast) if isinstance(layer, Image) else None,
         setter=lambda limits: _set_contrast_limits(layer, *map(float, limits)),
     )
     panel.range('gamma', 'Gamma', 0.2, 2, 0.01)
@@ -136,7 +137,7 @@ def _describe_image(panel: _Panel, in_3d: bool) -> None:
     panel.select('depiction', 'Show', ['volume', 'plane'])
     if str(layer.depiction) == 'volume':
         rendering = str(layer.rendering)
-        panel.select('rendering', 'Rendering', _RENDERINGS)
+        panel.select('rendering', 'Rendering', RENDERINGS)
         if rendering == 'iso':
             low, high = (float(v) for v in layer.contrast_limits)
             panel.range('iso_threshold', 'Threshold', low, high, (high - low) / 500 or 1e-3)
@@ -224,9 +225,9 @@ def _describe_tracks(panel: _Panel, in_3d: bool) -> None:
     panel.switch('hide_completed_tracks', 'Hide completed')
 
 
-_DESCRIBE = {
-    'Image': _describe_image, 'Labels': _describe_labels, 'Points': _describe_points, 'Shapes': _describe_shapes,
-    'Surface': _describe_surface, 'Vectors': _describe_vectors, 'Tracks': _describe_tracks,
+_DESCRIBE: dict[type[Layer], Callable[[_Panel, bool], None]] = {
+    Image: _describe_image, Labels: _describe_labels, Points: _describe_points, Shapes: _describe_shapes,
+    Surface: _describe_surface, Vectors: _describe_vectors, Tracks: _describe_tracks,
 }
 
 
@@ -234,10 +235,6 @@ def _available_colormaps() -> Any:
     from napari.utils.colormaps import AVAILABLE_COLORMAPS
 
     return AVAILABLE_COLORMAPS
-
-
-def _base_type(layer: Any) -> str | None:
-    return next((c.__name__ for c in type(layer).__mro__ if c.__name__ in _DESCRIBE), None)
 
 
 def describe(layer: Any, in_3d: bool) -> list[dict[str, Any]]:
@@ -249,9 +246,9 @@ def _panel(layer: Any, in_3d: bool) -> _Panel:
     panel = _Panel(layer)
     panel.range('opacity', 'Opacity', 0, 1, 0.01)
     panel.select('blending', 'Blending', _BLENDINGS)
-    base = _base_type(layer)
-    if base is not None:
-        _DESCRIBE[base](panel, in_3d)
+    describe_type = next((_DESCRIBE[c] for c in type(layer).__mro__ if c in _DESCRIBE), None)
+    if describe_type is not None:
+        describe_type(panel, in_3d)
     panel.section = 'Annotations'
     for name, label in _OVERLAYS.items():
         overlay = getattr(layer, name, None)
@@ -271,8 +268,7 @@ def change(layer: Any, name: str, value: Any, in_3d: bool) -> None:
         if not np.isfinite(value):
             raise ValueError(f'{value} is not a valid {control["label"].lower()}')
         value = max(value, control['min'])
-        if control['max'] is not None:
-            value = min(value, control['max'])
+        value = min(value, control.get('max', np.inf))
         if control.get('step', 1) == 1 and float(value).is_integer():
             value = int(value)
 
@@ -316,7 +312,7 @@ def _with_alpha_of(old: Any, color: str) -> np.ndarray:
 
 def _shown_values(layer: Any) -> np.ndarray:
     """Values in the slice that's shown, or some of them if there are many."""
-    if _base_type(layer) == 'Surface':
+    if isinstance(layer, Surface):
         values = np.asarray(layer.vertex_values).ravel()
     else:
         values = np.asarray(layer._slice.image.raw).ravel()

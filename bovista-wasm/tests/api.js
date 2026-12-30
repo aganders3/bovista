@@ -267,6 +267,38 @@ tests['timepoints can be loaded ahead'] = async () => {
   equal([...times], ['3: 0', '4: 1'], 'the timepoints and their priorities');
 };
 
+tests['freeing a visual frees its tiles'] = async () => {
+  const { createTexture } = device;
+  let atlas, destroyed = false;
+  device.createTexture = (descriptor) => {
+    const created = createTexture.call(device, descriptor);
+    if (descriptor.label === 'VT Atlas') atlas = created;
+    return created;
+  };
+  const volume = new Volume(viewer, makeLevels(), 50);
+  delete device.createTexture;
+  const { destroy } = atlas;
+  atlas.destroy = () => { destroyed = true; destroy.call(atlas); };
+  volume.addTo(viewer);
+  fillWith(volume, 255);
+  viewer.clearVisuals();
+  equal(destroyed, false, 'whether they are gone while it can be added again');
+  volume.free();
+  equal(destroyed, true, 'whether they are gone');
+  viewer.renderFrame();
+};
+
+tests["the GPU's errors can be read"] = async () => {
+  equal(viewer.takeError(), undefined, 'the error');
+  const log = console.error;
+  console.error = () => {};
+  device.createBuffer({ size: 4, usage: 0 });
+  await device.queue.onSubmittedWorkDone();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  console.error = log;
+  equal([typeof viewer.takeError(), viewer.takeError()], ['string', undefined], 'the errors');
+};
+
 tests['one visual can be removed'] = async () => {
   const [first, second] = [geometry.Markers(), geometry.Markers()];
   first.addTo(viewer);
