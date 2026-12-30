@@ -33,6 +33,7 @@ ONLY_PYTHON = {
 }
 ONLY_JAVASCRIPT = {
     'Viewer.new': 'bv.Viewer() and initialize_...()',
+    'Viewer.take_error': "the GPU's errors raise an exception",
     'Lines.constructor': 'bv.Lines.from_numpy()',
     'Points.constructor': 'bv.Points.from_numpy()',
 }
