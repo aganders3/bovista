@@ -16,6 +16,7 @@ use bovista_core::{
     Points, ProjectionMode, Renderer, Scene, Segments, SlicePlane, Sprites, SurfaceColor, Transform,
     VertexBufferLayout, Viewport, Volume, VolumeDebug, VolumeRendering,
 };
+use std::sync::{Arc, Mutex};
 use wasm_bindgen::prelude::*;
 use web_sys::console;
 
@@ -123,6 +124,8 @@ pub struct JsViewer {
     config: wgpu::SurfaceConfiguration,
     depth_texture: wgpu::TextureView,
     background: wgpu::Color,
+    /// The first error of the GPU since `takeError`.
+    gpu_error: Arc<Mutex<Option<String>>>,
 }
 
 #[wasm_bindgen]
@@ -182,6 +185,19 @@ impl JsViewer {
             .await
             .map_err(|e| JsValue::from_str(&format!("Failed to request device: {:?}", e)))?;
 
+        // These come after the call that caused them, so that can't fail. Most repeat every
+        // frame, and are due to the first.
+        let gpu_error = Arc::new(Mutex::new(None));
+        let first_error = gpu_error.clone();
+        device.on_uncaptured_error(Box::new(move |error| {
+            let mut first = first_error.lock().unwrap();
+            if first.is_none() {
+                let message = error.to_string();
+                console::error_1(&format!("WebGPU: {message}").into());
+                *first = Some(message);
+            }
+        }));
+
         let surface_caps = surface.get_capabilities(&adapter);
         // The one that the browser prefers. None are sRGB.
         let surface_format = surface_caps.formats[0];
@@ -222,7 +238,15 @@ impl JsViewer {
                 b: 0.09020,
                 a: 1.0,
             },
+            gpu_error,
         })
+    }
+
+    /// The first error of the GPU since the last call, if any, such as "Out of Memory" for
+    /// a visual with too many tiles. What it's about isn't drawn.
+    #[wasm_bindgen(js_name = takeError)]
+    pub fn take_error(&self) -> Option<String> {
+        self.gpu_error.lock().unwrap().take()
     }
 
     /// Render a single frame
