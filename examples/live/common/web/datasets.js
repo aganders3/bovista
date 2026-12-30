@@ -27,7 +27,7 @@ export const DATASETS = {
     },
     idr0062: {
         name: 'HeLa cell in mitosis: idr0062, 2 channels',
-        url: 'https://livingobjects.ebi.ac.uk/idr/zarr/v0.4/idr0062A/6001240.zarr',
+        url: 'https://uk1s3.embassy.ebi.ac.uk/idr/zarr/v0.4/idr0062A/6001240.zarr',
         zarrVersion: 2,
     },
 };

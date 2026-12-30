@@ -66,10 +66,6 @@ export class App {
     #example;
     #canvas = element('canvas');
     #loader = null;
-    /** Of the dataset. */
-    #name = '';
-    /** Whether the GPU had an error with these visuals. More follow from the first. */
-    #hasFailed = false;
     #newestLoad = 0;
 
     constructor(example) {
@@ -121,7 +117,6 @@ export class App {
             document.querySelectorAll('[data-needs-dataset]').forEach(control => { control.disabled = false; });
             this.contrast.reset(contrast);
             this.#example.onDataset?.(this);
-            this.#name = name;
             this.#createVisuals();
             setStatus(name, 'ready');
         } catch (error) {
@@ -137,17 +132,12 @@ export class App {
         this.viewer.clearVisuals();
         this.visuals.forEach(visual => visual.free());
         this.visuals = [];
-        this.viewer.takeError(); // it was about those
-        this.#hasFailed = false;
 
         const { levels, tileSize, channels } = this.dataset;
         const { Additive } = this.bovista.BlendMode;
         // Each channel has a texture of its own, and WebGPU can't have larger ones than 4 GiB.
         const budget = Math.min(Number(element('vram-budget').value) / channels, 4) * GIB;
-        // Small datasets don't need all of it.
-        const tiles = levels.reduce((sum, { volumeSize }) =>
-            sum + volumeSize.reduce((product, size, axis) => product * Math.ceil(size / tileSize[axis]), 1), 0);
-        const maxTiles = Math.min(tilesThatFit(budget, tileSize), tiles);
+        const maxTiles = tilesThatFit(budget, tileSize);
         element('max-chunks-display').textContent = maxTiles;
 
         for (let channel = 0; channel < channels; channel++) {
@@ -194,9 +184,7 @@ export class App {
             if (picker.value) this.#load(DATASETS[picker.value]);
         });
         element('vram-budget').addEventListener('change', () => {
-            if (!this.dataset) return;
-            this.#createVisuals();
-            setStatus(this.#name, 'ready');
+            if (this.dataset) this.#createVisuals();
         });
 
         const canvas = this.#canvas;
@@ -243,14 +231,6 @@ export class App {
     }
 
     #showStats() {
-        const error = this.viewer.takeError();
-        if (error && !this.#hasFailed) {
-            this.#hasFailed = true;
-            setStatus(error === 'Out of Memory'
-                ? 'Not enough GPU memory. Try a smaller VRAM budget'
-                : `GPU error: ${error}`, 'error');
-        }
-
         const stats = this.visuals.map(visual => visual.getStats());
         const sum = index => stats.reduce((total, values) => total + values[index], 0);
         element('loaded-chunks').textContent = sum(0);

@@ -1054,11 +1054,6 @@ export class Viewer {
      */
     setCameraUp(x: number, y: number, z: number): void;
     /**
-     * The first error of the GPU since the last call, if any, such as "Out of Memory" for
-     * a visual with too many tiles. What it's about isn't drawn.
-     */
-    takeError(): string | undefined;
-    /**
      * How many visuals there are, counting each viewport of one.
      */
     visualCount(): number;
@@ -1401,7 +1396,6 @@ export interface InitOutput {
     readonly jsviewer_setCameraProjectionMode: (a: number, b: number) => void;
     readonly jsviewer_setCameraTarget: (a: number, b: number, c: number, d: number) => void;
     readonly jsviewer_setCameraUp: (a: number, b: number, c: number, d: number) => void;
-    readonly jsviewer_takeError: (a: number) => [number, number];
     readonly jsviewer_visualCount: (a: number) => number;
     readonly jsviewer_zoomCamera: (a: number, b: number) => void;
     readonly jsvolume_addTo: (a: number, b: number, c: number, d: number) => [number, number];
@@ -1431,7 +1425,6 @@ export interface InitOutput {
     readonly jsvolume_wantedKeys: (a: number) => [number, number];
     readonly wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue__core_37adf5fa73ae8b92___result__Result_____wasm_bindgen_a0c3c95190c59f21___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___js_sys_7a185c957018bf71___Function_fn_wasm_bindgen_a0c3c95190c59f21___JsValue_____wasm_bindgen_a0c3c95190c59f21___sys__Undefined___js_sys_7a185c957018bf71___Function_fn_wasm_bindgen_a0c3c95190c59f21___JsValue_____wasm_bindgen_a0c3c95190c59f21___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
-    readonly wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue______true_: (a: number, b: number, c: any) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_exn_store: (a: number) => void;

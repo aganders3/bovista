@@ -182,7 +182,6 @@ export const jsviewer_setCameraPosition: (a: number, b: number, c: number, d: nu
 export const jsviewer_setCameraProjectionMode: (a: number, b: number) => void;
 export const jsviewer_setCameraTarget: (a: number, b: number, c: number, d: number) => void;
 export const jsviewer_setCameraUp: (a: number, b: number, c: number, d: number) => void;
-export const jsviewer_takeError: (a: number) => [number, number];
 export const jsviewer_visualCount: (a: number) => number;
 export const jsviewer_zoomCamera: (a: number, b: number) => void;
 export const jsvolume_addTo: (a: number, b: number, c: number, d: number) => [number, number];
@@ -212,7 +211,6 @@ export const jsvolume_setTransform: (a: number, b: number, c: number) => [number
 export const jsvolume_wantedKeys: (a: number) => [number, number];
 export const wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue__core_37adf5fa73ae8b92___result__Result_____wasm_bindgen_a0c3c95190c59f21___JsError___true_: (a: number, b: number, c: any) => [number, number];
 export const wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___js_sys_7a185c957018bf71___Function_fn_wasm_bindgen_a0c3c95190c59f21___JsValue_____wasm_bindgen_a0c3c95190c59f21___sys__Undefined___js_sys_7a185c957018bf71___Function_fn_wasm_bindgen_a0c3c95190c59f21___JsValue_____wasm_bindgen_a0c3c95190c59f21___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
-export const wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue______true_: (a: number, b: number, c: any) => void;
 export const __wbindgen_malloc: (a: number, b: number) => number;
 export const __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
 export const __wbindgen_exn_store: (a: number) => void;

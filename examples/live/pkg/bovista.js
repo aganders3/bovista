@@ -2584,20 +2584,6 @@ export class Viewer {
         wasm.jsviewer_setCameraUp(this.__wbg_ptr, x, y, z);
     }
     /**
-     * The first error of the GPU since the last call, if any, such as "Out of Memory" for
-     * a visual with too many tiles. What it's about isn't drawn.
-     * @returns {string | undefined}
-     */
-    takeError() {
-        const ret = wasm.jsviewer_takeError(this.__wbg_ptr);
-        let v1;
-        if (ret[0] !== 0) {
-            v1 = getStringFromWasm0(ret[0], ret[1]).slice();
-            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
-        }
-        return v1;
-    }
-    /**
      * How many visuals there are, counting each viewport of one.
      * @returns {number}
      */
@@ -3117,9 +3103,6 @@ function __wbg_get_imports() {
             const ret = Custom.__wrap(arg0);
             return ret;
         },
-        __wbg_destroy_8a3f7d0f7c49852f: function(arg0) {
-            arg0.destroy();
-        },
         __wbg_document_3540635616a18455: function(arg0) {
             const ret = arg0.document;
             return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
@@ -3147,13 +3130,6 @@ function __wbg_get_imports() {
             } finally {
                 wasm.__wbindgen_free(deferred0_0, deferred0_1, 1);
             }
-        },
-        __wbg_error_beb038df66a14956: function(arg0) {
-            const ret = arg0.error;
-            return ret;
-        },
-        __wbg_error_f085d7e62279b703: function(arg0) {
-            console.error(arg0);
         },
         __wbg_features_139b41635cafee99: function(arg0) {
             const ret = arg0.features;
@@ -3888,9 +3864,6 @@ function __wbg_get_imports() {
         __wbg_set_offset_f07a73165707eb4c: function(arg0, arg1) {
             arg0.offset = arg1;
         },
-        __wbg_set_onuncapturederror_22c87f0c852e46ca: function(arg0, arg1) {
-            arg0.onuncapturederror = arg1;
-        },
         __wbg_set_operation_845ee9de4c1808be: function(arg0, arg1) {
             arg0.operation = __wbindgen_enum_GpuBlendOperation[arg1];
         },
@@ -4109,10 +4082,6 @@ function __wbg_get_imports() {
         __wbg_unmap_50b3be4aaf23fa39: function(arg0) {
             arg0.unmap();
         },
-        __wbg_valueOf_b63066c353d826b6: function(arg0) {
-            const ret = arg0.valueOf();
-            return ret;
-        },
         __wbg_viewer_new: function(arg0) {
             const ret = Viewer.__wrap(arg0);
             return ret;
@@ -4128,26 +4097,21 @@ function __wbg_get_imports() {
             arg0.writeTexture(arg1, arg2, arg3, arg4);
         }, arguments); },
         __wbindgen_cast_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 196, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 180, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue__core_37adf5fa73ae8b92___result__Result_____wasm_bindgen_a0c3c95190c59f21___JsError___true_);
             return ret;
         },
-        __wbindgen_cast_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("GPUUncapturedErrorEvent")], shim_idx: 170, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue______true_);
-            return ret;
-        },
-        __wbindgen_cast_0000000000000003: function(arg0) {
+        __wbindgen_cast_0000000000000002: function(arg0) {
             // Cast intrinsic for `F64 -> Externref`.
             const ret = arg0;
             return ret;
         },
-        __wbindgen_cast_0000000000000004: function(arg0, arg1) {
+        __wbindgen_cast_0000000000000003: function(arg0, arg1) {
             // Cast intrinsic for `Ref(Slice(U8)) -> NamedExternref("Uint8Array")`.
             const ret = getArrayU8FromWasm0(arg0, arg1);
             return ret;
         },
-        __wbindgen_cast_0000000000000005: function(arg0, arg1) {
+        __wbindgen_cast_0000000000000004: function(arg0, arg1) {
             // Cast intrinsic for `Ref(String) -> Externref`.
             const ret = getStringFromWasm0(arg0, arg1);
             return ret;
@@ -4166,10 +4130,6 @@ function __wbg_get_imports() {
         __proto__: null,
         "./bovista_bg.js": import0,
     };
-}
-
-function wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue______true_(arg0, arg1, arg2) {
-    wasm.wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue______true_(arg0, arg1, arg2);
 }
 
 function wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue__core_37adf5fa73ae8b92___result__Result_____wasm_bindgen_a0c3c95190c59f21___JsError___true_(arg0, arg1, arg2) {
