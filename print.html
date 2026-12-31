@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-74df18b9.js";
+            window.path_to_searchindex_js = "searchindex-57ded96b.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -1446,7 +1446,7 @@ python -m napari_bovista.web
 </table>
 </div>
 <p>The versions have to match, which CI checks. Python writes <code>0.1.0-alpha.1</code> as <code>0.1.0a1</code>. Only the core goes to crates.io.</p>
-<p><code>.github/workflows/packages.yml</code> runs the tests and builds all of them for each pull request, and tries the wheels on macOS, Windows and Linux. For a tag that starts with <code>v</code>, it also publishes them.</p>
+<p><code>.github/workflows/packages.yml</code> runs the tests and builds all of them for each pull request, and tries the wheels on macOS, Windows and Linux. On <code>main</code>, it only runs the Rust tests and lints. For a tag that starts with <code>v</code>, it also publishes them.</p>
 <h3 id="releases"><a class="header" href="#releases">Releases</a></h3>
 <ol>
 <li>Set the new version in the three files above, and run <code>cargo update --workspace</code> for <code>Cargo.lock</code>. If <code>napari-bovista</code> needs the new <code>bovista</code>, raise that in its <code>pyproject.toml</code> too. Update the version of <code>cargo add</code> in Getting Started.</li>
