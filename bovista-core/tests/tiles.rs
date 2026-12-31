@@ -200,15 +200,15 @@ fn what_was_shown_last_stays_loaded() {
     let Some(r) = renderer() else { return };
     // room for two of the four slabs of 16 tiles
     let mut image = image(&r, pyramid(64, 1, 16), 32, 0.0);
-    let (pending, wanted) = handles(&image);
+    let loader = image.loader();
     let mut fetched = |slab: u32| {
         image.set_slice_z(slab as f32 * 16.0 + 8.0);
         let mut count = 0;
         for _ in 0..5 {
             image.prepare(r.device(), r.queue(), &view_of(64, 64));
-            for key in keys(&wanted) {
+            for key in keys(&loader) {
                 count += 1;
-                push_tile(&pending, &wanted, key, tile(16));
+                loader.push_tile(key, tile(16));
             }
         }
         count
@@ -682,7 +682,6 @@ fn levels_can_have_any_size() {
         let scale = 64.0 / size as f32;
         levels[1].volume_size = (size, size, size);
         levels[1].voxel_size = (scale, scale, scale);
-        levels[1].scale_factor = scale;
         for bias in [0.0, -1.3] {
             check_brightness(&r, image(&r, levels.clone(), 200, 8.0), &levels, bias);
             let volume = Volume::new(&r, levels.clone(), AtlasOptions::new(200)).unwrap();
@@ -694,14 +693,14 @@ fn levels_can_have_any_size() {
 /// Loads levels 0 and 1, though the latter only on the left, and then looks at level 2.
 fn check_finer_tiles<T: Tiled + 'static>(r: &Renderer, mut visual: T) {
     visual.set_display_colors(true);
-    let (pending, wanted) = (visual.pending_chunks(), visual.wanted_handle());
+    let loader = visual.loader();
     for (bias, level, tiles_across, value) in [(0.0, 0, 4, 0.75), (-1.0, 1, 1, 0.25)] {
         visual.set_lod_bias(bias);
         for _ in 0..20 {
             visual.prepare(r.device(), r.queue(), &view_of(64, 64));
-            for key in keys(&wanted).into_iter().filter(|key| key.lod_level == level && key.x < tiles_across) {
+            for key in keys(&loader).into_iter().filter(|key| key.lod_level == level && key.x < tiles_across) {
                 let data = half::f16::from_f32(value).to_le_bytes().repeat(16 * 16 * 16);
-                push_tile(&pending, &wanted, key, TileData { data, ..tile(16) });
+                loader.push_tile(key, TileData { data, ..tile(16) });
             }
         }
     }
