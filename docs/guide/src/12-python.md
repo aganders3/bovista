@@ -191,12 +191,12 @@ A slice of a label image. It's an `Image` in every other way, but each ID has it
 
 ```python
 labels = bv.Labels(viewer, levels, max_tiles=500)
-labels.set_chunk_data_u16(lod, t, z, y, x, array)  # or set_chunk_data_u8; the IDs themselves
+labels.set_chunk_data_u16(lod, t, z, y, x, array)  # or _u8, or _u32
 labels.set_label_seed(0.5)                         # shuffle the colors
 labels.set_label_table(rgba_bytes)                 # or choose them: `bytes`, 4 per ID, from 0; alpha 0 hides one
 ```
 
-IDs are exact up to 2048 in the default atlas format. For higher ones, use `atlas_format="r32float"`, which is exact up to 16,777,216. It takes `set_chunk_data_u16`, or `set_chunk_data_f32` for IDs that don't fit in that. Label visuals make `r16float` of `r8unorm`, and `r32float` of `r16unorm`.
+IDs are always exact. The default atlas format, `"r16uint"`, holds those up to 65,535. For higher ones, use `atlas_format="r32uint"`, at twice the memory, and for those up to 255, `"r8uint"`, at half of it. Pushing an ID that doesn't fit raises a `ValueError`. Labels don't take the formats of images, nor the other way around.
 
 ## `Volume`
 
@@ -351,6 +351,7 @@ Bovista uses a **pull** model: each frame it publishes the tiles it wants, sorte
 | `"r32float"` | `set_chunk_data_f32`, `set_chunk_data_u16`; exact, at twice the memory | the data's units |
 | `"rgba8unorm"` | `set_chunk_data_rgba8`: `uint8`, `(z, y, x, 3 or 4)` | 0–1, for each channel |
 | `"rgba16float"` | `set_chunk_data_rgba_f32`: `float32`, `(z, y, x, 3 or 4)` | the data's units, for each channel |
+| `"r8uint"`, `"r16uint"` (default), `"r32uint"`: only for labels | `set_chunk_data_u8`, `set_chunk_data_u16`, `set_chunk_data_u32`, if the IDs fit | none |
 
 Colors have straight alpha, and the colormap applies to each channel. On GPUs without 16-bit normalized textures, `"r16unorm"` becomes `"r32float"`.
 

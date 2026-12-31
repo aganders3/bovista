@@ -61,6 +61,23 @@ fn fill(r: &Renderer, visual: &mut dyn Tiled, levels: &[LodLevelConfig], voxel: 
     assert_eq!(loaded, visible);
 }
 
+/// Give a visual of labels all that it asks for: `id(x, y)` is the label there, in tiles of 16.
+fn fill_labels(r: &Renderer, visual: &mut dyn Tiled, view: &CameraInfo, id: impl Fn(u32, u32) -> u32) {
+    let (loader, wanted) = (visual.loader(), visual.wanted_handle());
+    for _ in 0..20 {
+        visual.prepare(r.device(), r.queue(), view);
+        for key in keys(&wanted) {
+            let rows = (key.y * 16..(key.y + 1) * 16).flat_map(|y| {
+                (key.x * 16..(key.x + 1) * 16).map(move |x| (x, y))
+            });
+            let slice: Vec<u32> = rows.map(|(x, y)| id(x, y)).collect();
+            loader.push_u32(key, [16; 3], &slice.repeat(16)).unwrap();
+        }
+    }
+    let (loaded, visible) = visual.current_t_load_status();
+    assert_eq!(loaded, visible);
+}
+
 fn image(r: &Renderer, levels: Vec<LodLevelConfig>, tiles: usize, z: f32) -> Image {
     let mut image = Image::new(r, levels, AtlasOptions::new(tiles)).unwrap();
     image.set_slice_z(z);
@@ -293,17 +310,13 @@ fn volumes_show_from_inside_too() {
     // Ones everywhere.
     let mut volume = Volume::new(&r, pyramid(64, 1, 16), AtlasOptions::new(64)).unwrap();
     volume.set_rendering(VolumeRendering::Mip { attenuation: 0.0, colormap_alpha: false });
-    let mut labels = LabelVolume::new(&r, pyramid(64, 1, 16), AtlasOptions::new(64)).unwrap();
-    let ones = [0x00, 0x3c].repeat(16 * 16 * 16);
-    for (pending, wanted, prepare) in [
-        (volume.pending_chunks(), volume.wanted_handle(), &mut volume as &mut dyn Visual),
-        (labels.pending_chunks(), labels.wanted_handle(), &mut labels),
-    ] {
-        prepare.prepare(r.device(), r.queue(), &view_of(64, 64));
-        let all = keys(&wanted);
+    let mut labels = LabelVolume::new(&r, pyramid(64, 1, 16), AtlasOptions::for_labels(64)).unwrap();
+    for visual in [&mut volume as &mut dyn Tiled, &mut labels] {
+        visual.prepare(r.device(), r.queue(), &view_of(64, 64));
+        let all = keys(&visual.wanted_handle());
         assert_eq!(all.len(), 64);
         for key in all {
-            push_tile(&pending, &wanted, key, TileData { data: ones.clone(), ..tile(16) });
+            visual.loader().push_u16(key, [16; 3], &[u16::MAX; 16 * 16 * 16]).unwrap();
         }
     }
 
@@ -346,14 +359,15 @@ fn late_timepoints_show() {
 fn labels_have_the_same_color_in_slices_and_volumes() {
     let Some(r) = renderer() else { return };
     let levels = pyramid(64, 1, 16);
-    for id in [1.0, 2.0, 7.0, 40.0, 1000.0] {
-        let mut slice = Labels::new(&r, levels.clone(), AtlasOptions::new(64)).unwrap();
+    let atlas = AtlasOptions { format: wgpu::TextureFormat::R32Uint, ..AtlasOptions::new(64) };
+    for id in [1, 2, 7, 40, 1000, 16_777_217, u32::MAX] {
+        let mut slice = Labels::new(&r, levels.clone(), atlas).unwrap();
         slice.set_slice_z(8.0);
         slice.set_display_colors(true);
-        fill(&r, &mut slice, &levels, |_, _| id);
-        let mut volume = LabelVolume::new(&r, levels.clone(), AtlasOptions::new(64)).unwrap();
+        fill_labels(&r, &mut slice, &view_of(64, 64), |_, _| id);
+        let mut volume = LabelVolume::new(&r, levels.clone(), atlas).unwrap();
         volume.set_display_colors(true);
-        fill(&r, &mut volume, &levels, |_, _| id);
+        fill_labels(&r, &mut volume, &view_of(64, 64), |_, _| id);
         let [slice] = drawn(&r, share(slice), [[32, 32]]);
         let [volume] = drawn(&r, share(volume), [[32, 32]]);
         for channel in 0..3 {
@@ -362,6 +376,36 @@ fn labels_have_the_same_color_in_slices_and_volumes() {
             assert!((f32::from(volume[channel]) - expected).abs() < 3.0, "label {id}: {slice:?} and {volume:?}");
         }
     }
+}
+
+#[test]
+fn labels_next_to_each_other_never_look_the_same() {
+    let Some(r) = renderer() else { return };
+    let levels = pyramid(64, 1, 16);
+    let atlas = AtlasOptions { format: wgpu::TextureFormat::R32Uint, ..AtlasOptions::new(64) };
+    // Floats would round each of these pairs to one number.
+    for first in [16_777_216, 1 << 31, u32::MAX - 1] {
+        let mut slice = Labels::new(&r, levels.clone(), atlas).unwrap();
+        slice.set_slice_z(8.0);
+        let mut volume = LabelVolume::new(&r, levels.clone(), atlas).unwrap();
+        for visual in [&mut slice as &mut dyn Tiled, &mut volume] {
+            fill_labels(&r, visual, &view_of(64, 64), |x, _| first + u32::from(x >= 32));
+        }
+        for visual in [share(slice) as VisualRef, share(volume)] {
+            let [left, right] = drawn(&r, visual, [[16, 32], [48, 32]]);
+            assert!(left != right && left[3] == 255 && right[3] == 255, "{first}: {left:?} and {right:?}");
+        }
+    }
+}
+
+#[test]
+fn atlases_hold_either_labels_or_values() {
+    let Some(r) = renderer() else { return };
+    let levels = pyramid(64, 1, 16);
+    assert!(Labels::new(&r, levels.clone(), AtlasOptions::new(64)).is_err());
+    assert!(LabelVolume::new(&r, levels.clone(), AtlasOptions::new(64)).is_err());
+    assert!(Image::new(&r, levels.clone(), AtlasOptions::for_labels(64)).is_err());
+    assert!(Volume::new(&r, levels, AtlasOptions::for_labels(64)).is_err());
 }
 
 #[test]
@@ -375,7 +419,7 @@ fn label_surfaces_have_their_color_at_any_depth() {
         let mut levels = pyramid(64, 1, 16);
         levels[0].voxel_size = (voxel_size, voxel_size, voxel_size);
         levels[0].translation = (translation, translation, translation);
-        let mut labels = LabelVolume::new(&r, levels, AtlasOptions::new(64)).unwrap();
+        let mut labels = LabelVolume::new(&r, levels, AtlasOptions::for_labels(64)).unwrap();
         labels.set_label_table(&[0, 0, 0, 0, 255, 255, 255, 255]);
 
         let mut camera = Camera::new(1.0);
@@ -387,21 +431,7 @@ fn label_surfaces_have_their_color_at_any_depth() {
         let view = CameraInfo::new(&camera, PIXELS, PIXELS);
 
         // Stairs: each row of voxels starts one further away.
-        let (pending, wanted) = (labels.pending_chunks(), labels.wanted_handle());
-        for _ in 0..20 {
-            labels.prepare(r.device(), r.queue(), &view);
-            for key in keys(&wanted) {
-                let mut data = Vec::new();
-                for _z in 0..16 {
-                    for y in key.y * 16..(key.y + 1) * 16 {
-                        for x in key.x * 16..(key.x + 1) * 16 {
-                            data.extend(half::f16::from_f32(f32::from(u8::from(x >= y))).to_le_bytes());
-                        }
-                    }
-                }
-                push_tile(&pending, &wanted, key, TileData { data, ..tile(16) });
-            }
-        }
+        fill_labels(&r, &mut labels, &view, |x, y| (x >= y).into());
 
         let (texture, color, depth) = canvas(&r, PIXELS);
         let mut scene = Scene::new();

@@ -178,13 +178,14 @@ After the tile's key come the data and its shape:
 
 | Method | Data | Atlas formats |
 |--------|------|---------------|
-| `setChunkDataU8` | `Uint8Array` | `r16float`, `r8unorm` |
-| `setChunkDataU16` | `Uint16Array` | `r16float`, `r16unorm`, `r32float`, and `r8unorm`, rounded |
-| `setChunkDataF32` | `Float32Array` | `r16float`, `r32float`, and the others, rounded |
+| `setChunkDataU8` | `Uint8Array` | `r16float`, `r8unorm`, and those of labels |
+| `setChunkDataU16` | `Uint16Array` | `r16float`, `r16unorm`, `r32float`, those of labels, and `r8unorm`, rounded |
+| `setChunkDataU32` | `Uint32Array` | those of labels: `r8uint`, `r16uint` and `r32uint` |
+| `setChunkDataF32` | `Float32Array` | `r16float`, `r32float`, and `r16unorm` and `r8unorm`, rounded |
 | `setChunkDataRgba8` | `Uint8Array`; the number of channels (3 or 4) comes after the shape | `rgba8unorm` |
 | `setChunkDataRgbaF32` | `Float32Array`; the same | `rgba16float` |
 
-[Atlas formats](./12-python.md#atlas-formats) has more about them. It's an error if a tile's length doesn't match its shape.
+[Atlas formats](./12-python.md#atlas-formats) has more about them. It's an error if a tile's length doesn't match its shape, or if a label doesn't fit in the format.
 
 ## Geometry
 

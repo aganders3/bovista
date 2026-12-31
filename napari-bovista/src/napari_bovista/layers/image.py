@@ -6,6 +6,7 @@ from typing import Any
 
 import numpy as np
 
+from napari_bovista.chunks import Kind
 from napari_bovista.layers.scalar_field import BovistaScalarFieldLayer
 
 # What bovista calls napari's ways to draw volumes.
@@ -72,6 +73,9 @@ class BovistaImageLayer(BovistaScalarFieldLayer):
         else:
             data = np.divide(data, color_scale(data.dtype), dtype=np.float32, casting='unsafe')
             visual.set_chunk_data_rgba_f32(*key, np.ascontiguousarray(data))
+
+    def _voxel_kind(self) -> Kind:
+        return 'colors' if self.layer.rgb else 'values'
 
     def _slice_values(self) -> np.ndarray:
         # not ``.view``, which napari may rescale to suit OpenGL

@@ -17,12 +17,7 @@ fn higher(a: Voxel, b: Voxel) -> Voxel { return max(a, b); }
 fn lower(a: Voxel, b: Voxel) -> Voxel { return min(a, b); }
 fn dimmed(voxel: Voxel, scale: f32) -> Voxel { return voxel * scale; }
 
-// Final output color. Colormaps hold linear light by default and get encoded
-// here; with vt.display_colors they are display values already.
-fn encode_output(c: vec4f) -> vec4f {
-    if vt.display_colors != 0u { return c; }
-    return encode_srgb(c);
-}
+fn encode_output(c: vec4f) -> vec4f { return to_display(c); }
 
 // Color of a projection that comes down to `voxel`, premultiplied.
 fn projected_color(voxel: Voxel) -> vec4f {

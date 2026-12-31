@@ -2,7 +2,7 @@
 //! [`LabelVolume`](crate::LabelVolume) have in common: they load tiles as they're needed,
 //! and turn voxels into colors.
 
-use crate::packing::TileLoader;
+use crate::packing::{TileLoader, VoxelKind};
 use crate::visual::{CameraInfo, ColorMode, Style, Styled};
 use crate::visuals::clip_region::{planes_in_uv, ClipSpans};
 use crate::visuals::colormap::ColormapLut;
@@ -23,8 +23,9 @@ pub struct AtlasOptions {
     /// Voxel format: `R16Float`, `R32Float`, `R16Unorm` or `R8Unorm`. The last two hold u16
     /// and u8 data, and contrast limits are in its units; devices without it get
     /// `R32Float`. `Rgba8Unorm` and `Rgba16Float` hold colors: see [`ColorMode::Rgba`].
-    /// Labels only have `R16Float`, which is exact for IDs up to 2048, and `R32Float`, up to
-    /// 2^24. Tiles pushed later must have the format that [`Tiled::atlas_format`] returns.
+    ///
+    /// Labels have `R8Uint`, `R16Uint` or `R32Uint` instead, for IDs up to the most that
+    /// fits in it. Tiles pushed later must have the format that [`Tiled::atlas_format`] returns.
     pub format: wgpu::TextureFormat,
 }
 
@@ -32,6 +33,11 @@ impl AtlasOptions {
     /// One texture of half floats.
     pub fn new(max_tiles: usize) -> Self {
         Self { max_tiles, count: 1, format: wgpu::TextureFormat::R16Float }
+    }
+
+    /// One texture for labels with IDs up to 65535.
+    pub fn for_labels(max_tiles: usize) -> Self {
+        Self { format: wgpu::TextureFormat::R16Uint, ..Self::new(max_tiles) }
     }
 }
 
@@ -59,13 +65,13 @@ impl TiledState {
         is_volume: bool,
         ramp: Vec<u8>,
     ) -> Result<Self, String> {
-        use wgpu::TextureFormat::{R16Float, R32Float, R8Unorm};
-        let format = match atlas.format {
-            // IDs are read as they are, not scaled like the integer formats do.
-            R16Float | R8Unorm if is_labels => R16Float,
-            _ if is_labels => R32Float,
-            format => VirtualTextureData::supported_format(device, format),
-        };
+        if is_labels != (VoxelKind::of(atlas.format) == VoxelKind::Ids) {
+            return Err(match is_labels {
+                true => "labels need an r8uint, r16uint or r32uint atlas".into(),
+                false => "r8uint, r16uint and r32uint atlases are for labels".into(),
+            });
+        }
+        let format = VirtualTextureData::supported_format(device, atlas.format);
         let vt = if is_volume {
             // Labels are never blended.
             VirtualTextureData::for_volume(device, lod_levels, atlas.max_tiles, atlas.count, format, !is_labels)
@@ -75,10 +81,10 @@ impl TiledState {
         Ok(Self {
             colormap: ColormapLut::new(device, "Colormap", if is_labels { categorical_colormap() } else { ramp }),
             contrast_limits: (0.0, 1.0),
-            color_mode: match vt.holds_colors() {
-                _ if is_labels => ColorMode::LabelHash,
-                true => ColorMode::Rgba,
-                false => ColorMode::Intensity,
+            color_mode: match vt.kind() {
+                VoxelKind::Values => ColorMode::Intensity,
+                VoxelKind::Colors => ColorMode::Rgba,
+                VoxelKind::Ids => ColorMode::LabelHash,
             },
             label_seed: 0.0,
             display_colors: false,
@@ -119,8 +125,13 @@ impl TiledState {
 
     /// The part of bind group 1 that's the same for all: atlas[0..=3], page_table (5),
     /// vt_uniforms (6) and clip_region (8). All 4 atlas textures are always bound; entries past
-    /// the atlas count are 1×1×1 dummies created inside `VirtualTextureData`.
-    pub(crate) fn layout_entries(filterable: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
+    /// the atlas count are 1×1×1 dummies created inside `VirtualTextureData`. `filterable` is
+    /// whether the atlases are sampled with a filter.
+    pub(crate) fn layout_entries(&self, filterable: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
+        let atlas_type = match self.vt.kind() {
+            VoxelKind::Ids => wgpu::TextureSampleType::Uint,
+            VoxelKind::Values | VoxelKind::Colors => wgpu::TextureSampleType::Float { filterable },
+        };
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -134,7 +145,7 @@ impl TiledState {
         };
         (0..MAX_ATLAS_COUNT as u32)
             .map(|i| {
-                entry(i, texture(wgpu::TextureSampleType::Float { filterable }, wgpu::TextureViewDimension::D3))
+                entry(i, texture(atlas_type, wgpu::TextureViewDimension::D3))
             })
             .chain([
                 entry(5, texture(wgpu::TextureSampleType::Uint, wgpu::TextureViewDimension::D2Array)),
@@ -249,8 +260,7 @@ pub trait Tiled: Styled {
 
     /// Takes arrays, and knows which are wanted.
     fn loader(&self) -> TileLoader {
-        let is_labels = matches!(self.tiled().color_mode, ColorMode::LabelHash | ColorMode::LabelTable);
-        TileLoader::new(self.pending_chunks(), self.wanted_handle(), self.atlas_format(), is_labels)
+        TileLoader::new(self.pending_chunks(), self.wanted_handle(), self.atlas_format())
     }
 
     /// Get the pending chunks queue so callers can push tile data from other threads.

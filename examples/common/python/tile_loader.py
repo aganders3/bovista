@@ -19,7 +19,7 @@ class TileLoader:
     once they're here. A tile that isn't wanted any more is no longer in the list, so
     there's nothing to cancel.
 
-    `read_tile(lod, t, z, y, x)` returns a uint8 or uint16 array.
+    `read_tile(lod, t, z, y, x)` returns a uint8 or uint16 array, or for labels, also uint32.
     """
 
     def __init__(self, visual, read_tile):
@@ -54,6 +54,8 @@ class TileLoader:
             # The whole range of the type becomes 0 to 1 on the GPU. For labels, IDs stay as they are.
             if data.dtype == np.uint8:
                 self._visual.set_chunk_data_u8(*key, data)
+            elif data.dtype == np.uint32:
+                self._visual.set_chunk_data_u32(*key, data)
             else:
                 self._visual.set_chunk_data_u16(*key, data)
             self._failed.pop(key, None)

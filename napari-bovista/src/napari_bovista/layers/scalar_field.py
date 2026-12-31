@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 
-from napari_bovista.chunks import Geometry, PyramidSource, SliceSource
+from napari_bovista.chunks import Geometry, Kind, PyramidSource, SliceSource
 from napari_bovista.layers.base import BovistaBaseLayer
 from napari_bovista.visuals import new_visual, set_clipping_planes, voxel_bytes
 
@@ -58,6 +58,9 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
     def _visual_class(self) -> str:
         """Name of the bovista class to draw with."""
         raise NotImplementedError
+
+    def _voxel_kind(self) -> Kind:
+        return 'values'
 
     def _slice_values(self) -> np.ndarray:
         """The loaded slice, as the values to draw."""
@@ -112,13 +115,13 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         layer = self.layer
         if not layer.multiscale:
             self._source = SliceSource(
-                self._slice_values(), layer._slice_input.ndisplay, channels=getattr(layer, 'rgb', False)
+                self._slice_values(), layer._slice_input.ndisplay, self._voxel_kind()
             )
             self._slice_id = self._new_slice_id()
             return
 
         previous = self._source
-        source = PyramidSource(layer, self._convert_chunk())
+        source = PyramidSource(layer, self._voxel_kind(), self._convert_chunk())
         if (
             previous is None
             or source.data is not previous.data
@@ -161,7 +164,7 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
             )
             for level in geometry.levels
         ]
-        chunk_bytes = int(np.prod(geometry.tile)) * voxel_bytes(gpu, class_name, geometry.atlas_format)
+        chunk_bytes = int(np.prod(geometry.tile)) * voxel_bytes(gpu, geometry.atlas_format)
         limit = CHUNK_BUDGET_BYTES // chunk_bytes
         useful = geometry.tile_count
         if geometry.tile[0] == 1:
@@ -200,10 +203,12 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         """Hand over a chunk. Also called from worker threads."""
         level, _, z, y, x = key
         data = source.read(level, z, y, x)
-        if source.geometry.atlas_format == 'r8unorm':
+        if source.geometry.atlas_format in ('r8unorm', 'r8uint'):
             visual.set_chunk_data_u8(*key, np.ascontiguousarray(data, dtype=np.uint8))
-        elif source.geometry.atlas_format == 'r16unorm':
+        elif source.geometry.atlas_format in ('r16unorm', 'r16uint'):
             visual.set_chunk_data_u16(*key, np.ascontiguousarray(data, dtype=np.uint16))
+        elif source.geometry.atlas_format == 'r32uint':
+            visual.set_chunk_data_u32(*key, np.ascontiguousarray(data, dtype=np.uint32))
         else:
             visual.set_chunk_data_f32(*key, np.ascontiguousarray(data, dtype=np.float32))
 

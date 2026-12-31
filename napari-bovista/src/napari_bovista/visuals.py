@@ -28,14 +28,11 @@ def set_clipping_planes(visual: Any, planes: list[Any]) -> None:
     visual.set_clip_region(bovista.ClipRegion.planes(planes) if planes else None, 'data')
 
 
-def voxel_bytes(gpu: Any, class_name: str, atlas_format: str) -> int:
+def voxel_bytes(gpu: Any, atlas_format: str) -> int:
     """GPU memory that a visual takes per voxel."""
-    is_labels = class_name.startswith('Label')
-    if atlas_format == 'r16unorm' and (hasattr(gpu, 'new_visual') or is_labels):
-        return 4  # not in browsers, nor for labels: bovista uses r32float
-    if atlas_format == 'r8unorm':
-        return 2 if is_labels else 1  # bovista uses r16float for labels
-    return {'r32float': 4, 'rgba8unorm': 4, 'rgba16float': 8}.get(atlas_format, 2)
+    if atlas_format == 'r16unorm' and hasattr(gpu, 'new_visual'):
+        return 4  # not in browsers: bovista uses r32float
+    return {'r8unorm': 1, 'r8uint': 1, 'r16float': 2, 'r16unorm': 2, 'r16uint': 2, 'rgba16float': 8}.get(atlas_format, 4)
 
 
 class VisualSet:

@@ -12,7 +12,7 @@ from typing import Any
 import numpy as np
 from napari.utils.colormaps.colormap import CyclicLabelColormap
 
-from napari_bovista.chunks import SliceSource
+from napari_bovista.chunks import Kind, SliceSource
 from napari_bovista.layers.image import to_uint8
 from napari_bovista.layers.scalar_field import BovistaScalarFieldLayer
 
@@ -27,6 +27,9 @@ class BovistaLabelsLayer(BovistaScalarFieldLayer):
 
     def _visual_class(self) -> str:
         return 'Labels' if self.layer._slice_input.ndisplay == 2 else 'LabelVolume'
+
+    def _voxel_kind(self) -> Kind:
+        return 'labels'
 
     def _slice_values(self) -> np.ndarray:
         return self.layer._slice.image.view  # already indices, with contours applied

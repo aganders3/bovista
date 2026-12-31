@@ -86,6 +86,23 @@ def test_contour(viewer):
     assert image.max() > 0
 
 
+def test_more_colors_than_16_bits_hold(viewer):
+    pytest.importorskip('numba', reason='napari needs it for this many')
+    colors = {i: (i % 256 / 255, i // 256 % 256 / 255, i // 65536, 1) for i in range(1, 70_000)}
+    data = np.arange(69_900, 70_000).reshape(10, 10)
+    layer = viewer.add_labels(data, colormap=DirectLabelColormap(color_dict=colors | {None: 'black'}))
+    assert_draws(viewer, layer, label_colors(layer), tolerance=2)
+
+
+@pytest.mark.parametrize(('dtype', 'atlas_format'), [('u1', 'r8uint'), ('i2', 'r16uint'), ('i8', 'r8uint')])
+def test_labels_take_no_more_memory_than_their_colors_need(viewer, dtype, atlas_format):
+    data = np.zeros((40, 60), dtype)
+    for options in ({'data': data}, {'data': [data, data[::2, ::2]], 'multiscale': True}):
+        layer = viewer.add_labels(**options)
+        shoot(viewer)
+        assert canvas_of(viewer).layer_to_visual[layer]._source.geometry.atlas_format == atlas_format
+
+
 @pytest.mark.parametrize('dtype', ['u1', 'i8'])
 def test_multiscale(qtbot, viewer, dtype):
     full = np.random.default_rng(0).integers(0, 200, (2, 1000, 1400)).astype(dtype)
