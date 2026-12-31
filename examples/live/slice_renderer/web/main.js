@@ -40,7 +40,7 @@ function onDrag(app, dx, dy, { buttons, shiftKey }) {
     if (buttons & 2) {
         if (!app.dataset) return;
         if (shiftKey) slice.angleX += dy * 0.01;
-        else if (Math.abs(dx) > Math.abs(dy)) slice.offset += dx * app.dataset.extent * 0.005;
+        else if (Math.abs(dx) > Math.abs(dy)) slice.offset += dx * app.dataset.extent / element('canvas').clientHeight;
         else slice.angleY += dy * 0.01;
         applySlice(app);
     } else if (app.orthographic) {

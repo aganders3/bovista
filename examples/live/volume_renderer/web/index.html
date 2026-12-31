@@ -49,6 +49,7 @@
             <div class="header-section">
                 <label>VRAM Budget:</label>
                 <select id="vram-budget">
+                    <option value="0.5">512 MB</option>
                     <option value="1">1 GB</option>
                     <option value="2" selected>2 GB</option>
                     <option value="4">4 GB</option>
@@ -174,11 +175,13 @@
             <!-- Help -->
             <div id="help">
                 <h4>Controls</h4>
-                <p><kbd>Left Click + Drag</kbd> Orbit camera</p>
-                <p><kbd>Middle Click + Drag ↔</kbd> Shift contrast window</p>
-                <p><kbd>Middle Click + Drag ↕</kbd> Widen/narrow contrast window</p>
-                <p><kbd>Scroll</kbd> Zoom camera</p>
-                <p><kbd>D</kbd> Toggle debug mode</p>
+                <p class="for-mouse"><kbd>Left Click + Drag</kbd> Orbit camera</p>
+                <p class="for-mouse"><kbd>Middle Click + Drag ↔</kbd> Shift contrast window</p>
+                <p class="for-mouse"><kbd>Middle Click + Drag ↕</kbd> Widen/narrow contrast window</p>
+                <p class="for-mouse"><kbd>Scroll</kbd> Zoom camera</p>
+                <p class="for-mouse"><kbd>D</kbd> Toggle debug mode</p>
+                <p class="for-touch"><kbd>Drag</kbd> Orbit camera</p>
+                <p class="for-touch"><kbd>Pinch</kbd> Zoom camera</p>
             </div>
         </div>
     </div>
