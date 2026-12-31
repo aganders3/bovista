@@ -34,7 +34,6 @@ pub fn pyramid(size: u32, levels: u32, tile: u32) -> Vec<LodLevelConfig> {
                 volume_size: (size / scale, size / scale, size / scale),
                 tile_size: (tile, tile, tile),
                 voxel_size: (scale as f32, scale as f32, scale as f32),
-                scale_factor: scale as f32,
                 translation: (0.0, 0.0, 0.0),
             }
         })

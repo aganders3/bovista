@@ -427,7 +427,6 @@ pub struct JsLevelMetadata {
     volume_size: [u32; 3],
     chunk_size: [u32; 3],
     voxel_size: [f32; 3],
-    scale_factor: f32,
     translation: [f32; 3],
 }
 
@@ -440,7 +439,6 @@ impl JsLevelMetadata {
     ///   [1024, 1024, 1024],   // volume_size:  voxel counts along z, y, x
     ///   [64, 64, 64],         // chunk_size:   tile voxel counts
     ///   [1.0, 1.0, 1.0],      // voxel_size:   world-space units per voxel
-    ///   1.0,                  // scale_factor: relative to LOD 0
     ///   [0.0, 0.0, 0.0],      // translation:  world-space origin offset
     /// );
     /// ```
@@ -449,14 +447,12 @@ impl JsLevelMetadata {
         volume_size: Vec<u32>,
         chunk_size: Vec<u32>,
         voxel_size: Vec<f32>,
-        scale_factor: f32,
         translation: Vec<f32>,
     ) -> Result<JsLevelMetadata, JsValue> {
         Ok(Self {
             volume_size: fixed("volume_size", &volume_size)?,
             chunk_size: fixed("chunk_size", &chunk_size)?,
             voxel_size: fixed("voxel_size", &voxel_size)?,
-            scale_factor,
             translation: fixed("translation", &translation)?,
         })
     }
@@ -479,12 +475,6 @@ impl JsLevelMetadata {
         self.voxel_size.to_vec()
     }
 
-    /// How much larger its voxels are than those of the finest level.
-    #[wasm_bindgen(getter)]
-    pub fn scale_factor(&self) -> f32 {
-        self.scale_factor
-    }
-
     /// Where the first voxel starts, as `[z, y, x]` in world-space units.
     #[wasm_bindgen(getter)]
     pub fn translation(&self) -> Vec<f32> {
@@ -498,7 +488,6 @@ impl JsLevelMetadata {
             volume_size: self.volume_size.into(),
             tile_size: self.chunk_size.into(),
             voxel_size: self.voxel_size.into(),
-            scale_factor: self.scale_factor,
             translation: self.translation.into(),
         }
     }

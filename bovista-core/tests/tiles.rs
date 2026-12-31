@@ -107,6 +107,32 @@ fn volumes_are_as_fine_as_the_screen() {
 }
 
 #[test]
+fn long_voxels_need_finer_levels_from_the_side() {
+    let Some(r) = renderer() else { return };
+    // Four times as long along z, in all levels.
+    let mut levels = pyramid(512, 4, 16);
+    for level in &mut levels {
+        level.volume_size.0 /= 4;
+        level.voxel_size.0 *= 4.0;
+    }
+    let finest = |visual: &mut dyn Tiled, camera: &Camera| {
+        visual.prepare(r.device(), r.queue(), &CameraInfo::new(camera, 128, 128)); // 4 units per pixel
+        visual.visible_spatial_keys().iter().map(|key| key.lod_level).min()
+    };
+    let front = camera_for(512);
+    let mut side = camera_for(512);
+    side.position = side.target + Vec3::X * 1024.0;
+    let mut volume = Volume::new(&r, levels.clone(), AtlasOptions::new(40_000)).unwrap();
+    assert_eq!(finest(&mut volume, &front), Some(2));
+    assert_eq!(finest(&mut volume, &side), Some(0));
+
+    let mut image = image(&r, levels, 40_000, 256.0);
+    assert_eq!(finest(&mut image, &front), Some(2));
+    image.set_slice_x(256.0);
+    assert_eq!(finest(&mut image, &side), Some(0));
+}
+
+#[test]
 fn prefetching_stops_when_the_atlas_is_full() {
     let Some(r) = renderer() else { return };
     let camera = view_of(64, 64);

@@ -222,7 +222,7 @@ def test_late_answers_get_the_slice_that_is_shown(show, qtbot, multiscale):
 def test_chunks_that_come_after_their_visual_is_gone():
     viewer = remote.RemoteViewer(10, 10)
     level = SimpleNamespace(
-        volume_size=(1, 8, 8), chunk_size=(1, 8, 8), voxel_size=(1, 1, 1), scale_factor=1, translation=(0, 0, 0)
+        volume_size=(1, 8, 8), chunk_size=(1, 8, 8), voxel_size=(1, 1, 1), translation=(0, 0, 0)
     )
     visual = viewer.new_visual('Image', [level], 4, atlas_format='r8unorm')
     viewer.flush()
@@ -1148,7 +1148,7 @@ def test_renderings_are_sent_as_javascript_takes_them():
     from napari_bovista.web.remote import RemoteViewer
 
     viewer = RemoteViewer(10, 10)
-    level = bv.LevelMetadata((8, 8, 8), (8, 8, 8), (1, 1, 1), 1)
+    level = bv.LevelMetadata((8, 8, 8), (8, 8, 8), (1, 1, 1))
     volume = viewer.new_visual('Volume', [level], 1, atlas_format='r16float')
 
     def sent(*renderings):

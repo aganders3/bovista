@@ -668,8 +668,6 @@ impl PyViewer {
 /// - `volume_size`: how many voxels it has
 /// - `chunk_size`: how many voxels its tiles have. Those at the end may be smaller
 /// - `voxel_size`: how large a voxel is in the world
-/// - `scale_factor`: how much larger its voxels are than those of the finest level, along the
-///   axis where that's the most
 /// - `translation`: where the first voxel starts in the world
 #[pyclass(name = "LevelMetadata")]
 #[derive(Clone)]
@@ -681,27 +679,23 @@ pub struct PyLevelMetadata {
     #[pyo3(get, set)]
     pub voxel_size: (f32, f32, f32),
     #[pyo3(get, set)]
-    pub scale_factor: f32,
-    #[pyo3(get, set)]
     pub translation: (f32, f32, f32),
 }
 
 #[pymethods]
 impl PyLevelMetadata {
     #[new]
-    #[pyo3(signature = (volume_size, chunk_size, voxel_size, scale_factor, translation=None))]
+    #[pyo3(signature = (volume_size, chunk_size, voxel_size, translation=None))]
     fn new(
         volume_size: (u32, u32, u32),
         chunk_size: (u32, u32, u32),
         voxel_size: (f32, f32, f32),
-        scale_factor: f32,
         translation: Option<(f32, f32, f32)>,
     ) -> Self {
         Self {
             volume_size,
             chunk_size,
             voxel_size,
-            scale_factor,
             translation: translation.unwrap_or((0.0, 0.0, 0.0)),
         }
     }
@@ -713,7 +707,6 @@ impl PyLevelMetadata {
             volume_size: self.volume_size,
             tile_size: self.chunk_size,
             voxel_size: self.voxel_size,
-            scale_factor: self.scale_factor,
             translation: self.translation,
         }
     }

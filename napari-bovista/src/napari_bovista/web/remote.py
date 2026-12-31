@@ -243,7 +243,7 @@ class RemoteViewer:
         atlas_format = kwargs['atlas_format']
         self._record('create', visual_id, class_name, [
             [
-                [*map(list, (v.volume_size, v.chunk_size, v.voxel_size)), v.scale_factor, list(v.translation)]
+                [*map(list, (v.volume_size, v.chunk_size, v.voxel_size, v.translation))]
                 for v in levels
             ],
             int(max_tiles), 1, atlas_format,

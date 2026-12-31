@@ -69,8 +69,8 @@ async function nearCenter() {
 }
 
 const makeLevels = () => [
-  new LevelMetadata([32, 32, 32], [16, 16, 16], [1, 1, 1], 1, [0, 0, 0]),
-  new LevelMetadata([16, 16, 16], [16, 16, 16], [2, 2, 2], 2, [0, 0, 0]),
+  new LevelMetadata([32, 32, 32], [16, 16, 16], [1, 1, 1], [0, 0, 0]),
+  new LevelMetadata([16, 16, 16], [16, 16, 16], [2, 2, 2], [0, 0, 0]),
 ];
 
 /** Gives it the tiles it wants until it has them all. */
@@ -359,7 +359,7 @@ tests['see-through surfaces are sorted'] = async () => {
 };
 
 tests['mistakes are errors'] = async () => {
-  const level = (volume, chunk) => [new LevelMetadata(volume, chunk, [1, 1, 1], 1, [0, 0, 0])];
+  const level = (volume, chunk) => [new LevelMetadata(volume, chunk, [1, 1, 1], [0, 0, 0])];
   for (const Class of [Image, Labels, Volume, LabelVolume]) {
     fails(() => new Class(viewer, [], 10), 'having no levels');
     fails(() => new Class(viewer, level([0, 32, 32], [16, 16, 16]), 10), 'an empty volume');
@@ -372,7 +372,7 @@ tests['mistakes are errors'] = async () => {
   fails(() => image.setColormap(new Uint8Array(1020)), 'a colormap of 255 colors');
   fails(() => image.setTransform(new Float32Array(9)), 'a matrix of 3 by 3');
   fails(() => image.setChunkDataU8(0, 0, 0, 0, 0, new Uint8Array(10), 16, 16, 16), 'a tile that is too short');
-  fails(() => new LevelMetadata([1, 1], [1, 1, 1], [1, 1, 1], 1, [0, 0, 0]), 'a size with 2 numbers');
+  fails(() => new LevelMetadata([1, 1], [1, 1, 1], [1, 1, 1], [0, 0, 0]), 'a size with 2 numbers');
 };
 
 tests['the camera says how it is'] = async () => {

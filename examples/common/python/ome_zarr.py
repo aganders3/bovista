@@ -33,12 +33,10 @@ class OmeZarr:
         for array, dataset in zip(self._arrays, multiscale["datasets"]):
             transforms = {t["type"]: t[t["type"]] for t in dataset["coordinateTransformations"]}
             voxel_size = self._zyx(transforms["scale"])
-            finest = self.levels[0].voxel_size if self.levels else voxel_size
             self.levels.append(bv.LevelMetadata(
                 volume_size=self._zyx(array.shape),
                 chunk_size=self.tile_size,
                 voxel_size=voxel_size,
-                scale_factor=max(size / size0 for size, size0 in zip(voxel_size, finest)),
                 translation=self._zyx(transforms.get("translation", [0.0] * array.ndim)),
             ))
 

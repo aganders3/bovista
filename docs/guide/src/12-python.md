@@ -102,7 +102,6 @@ level = bv.LevelMetadata(
     volume_size=(depth, height, width),   # voxels at this LOD
     chunk_size=(cd, ch, cw),              # tile size at this LOD; tiles at the end may be smaller
     voxel_size=(vz, vy, vx),             # physical size per voxel (e.g. µm)
-    scale_factor=1.0,                     # relative to level 0 (finest)
     translation=(tz, ty, tx),            # optional origin offset
 )
 ```
@@ -111,7 +110,7 @@ Levels can have different chunk sizes. The atlas has slots of the largest, so th
 
 All sizes use `(depth/z, height/y, width/x)` ordering to match OME-Zarr / NumPy convention.
 
-`scale_factor` is a scalar the LOD selector uses to estimate how many screen pixels a voxel covers at this level. For isotropic 2× downsampling use `2.0`, `4.0`, etc. For anisotropic downsampling (e.g. 2× in XY but not Z), use `max(vz_i/vz_0, vy_i/vy_0, vx_i/vx_0)` — the largest factor across any axis. This biases toward finer LODs, which is correct for a freely-rotating viewer. A future improvement would make LOD selection view-direction-aware.
+Levels don't have to be scaled the same along each axis. Which one is shown depends on how large the sides of its voxels are on screen: see [LOD Selection and Fallback](./virtual-textures.md#lod-selection-and-fallback).
 
 ## `Image`
 

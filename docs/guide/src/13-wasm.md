@@ -69,15 +69,12 @@ const level = new LevelMetadata(
     [depth, height, width],               // voxels at this level
     [chunkD, chunkH, chunkW],             // size of a tile
     [voxelD, voxelH, voxelW],             // size of a voxel
-    scaleFactor,                          // relative to level 0, the finest
     [translateD, translateH, translateW]  // offset
 );
-level.volume_size;  // and chunk_size, voxel_size, scale_factor, translation
+level.volume_size;  // and chunk_size, voxel_size, translation
 ```
 
 A visual uses up the levels it's made with, so make new ones for the next.
-
-If levels aren't scaled the same in each direction, use the largest factor of the three.
 
 ## Images, labels and volumes
 

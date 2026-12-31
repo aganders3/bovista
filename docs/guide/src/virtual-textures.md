@@ -38,6 +38,11 @@ Loading is **pull-based**: the engine only publishes what it wants; the app poll
 
 A volume is described as an array of `LevelMetadata` (one per resolution level, level 0 finest; see the API pages for the constructor). Bovista picks the finest level whose voxels are at least a pixel large on screen, or the coarsest if none are.
 
+Only what makes a difference counts, for levels that aren't scaled the same along each axis:
+
+- **Axes that are finer than in the next level.** Pyramids for microscopes often scale only x and y at first, as voxels are longer along z. How long they are doesn't matter then, since going to a finer level wouldn't change it.
+- **What can be seen of a voxel.** For a slice, that's its sides along the slice. For a volume, it's what isn't along the view. So long voxels need finer levels from the side than from the end, and turning the view can load other ones. With voxels that are cubes, it doesn't.
+
 Levels needn't differ by a factor of two, and each can have its own tile size. Slots in the atlas have the size of the largest, so similar ones waste the least memory.
 
 When a tile is absent at the ideal LOD, the shader looks for the nearest coarser one that's there:
