@@ -24,6 +24,7 @@ CACHED_SLICES = 8
 MAX_SLICE_IDS = 8192
 
 ChunkKey = tuple[int, int, int, int, int]  # level, slice id, z, y, x
+Position = tuple[int, int, int, int]  # the same without the slice
 
 
 class BovistaScalarFieldLayer(BovistaBaseLayer):
@@ -38,6 +39,17 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         self._next_slice_id = 0
         self._slice_ids: dict[tuple, int] = {}
         self._data_changed = True
+        self._data_refreshes = 0
+        """How often napari refreshed the layer since the last draw, for other reasons than
+        those that ``_on_move`` and ``_on_visible`` know."""
+        self._move_refreshes = 0
+        """How many of those came since the layer moved, if it hasn't said so yet."""
+        self._transform = self._full_transform()
+        self._sent: dict[Position, tuple[str, int]] = {}
+        """Checksums of the chunks of this slice that were sent, if it's in memory."""
+        self._touched: set[Position] = set()
+        """Chunks that were painted on since the last draw."""
+        self._capacity = 0
         self._colors_changed = True
         self._loading: dict[ChunkKey, Future] = {}
         self._failed: set[ChunkKey] = set()
@@ -47,6 +59,11 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
             events.colormap, events.rendering, events.depiction, layer.plane.events,
         ):
             emitter.connect(self._on_appearance_change)
+        for emitter in (
+            events.scale, events.translate, events.rotate, events.shear, events.affine,
+        ):
+            emitter.connect(self._on_move)
+        events.visible.connect(self._on_visible)
 
     @property
     def follows_canvas_level(self) -> bool:
@@ -76,7 +93,29 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
     # -- model events -----------------------------------------------------------
     def _on_data_change(self, event: Any = None) -> None:
         self._data_changed = True
+        self._data_refreshes += 1
+        before, self._transform = self._transform, self._full_transform()
+        if not np.array_equal(before, self._transform):
+            self._move_refreshes = 1
+        elif self._move_refreshes:
+            self._move_refreshes += 1  # the viewer makes it do so again, as its extent changed
         self.update()
+
+    def _full_transform(self) -> np.ndarray:
+        return self.layer._transforms[1:].simplified.affine_matrix
+
+    # napari refreshes layers that move or are shown again, and only then says why.
+    def _on_move(self, event: Any = None) -> None:
+        self._data_refreshes -= self._move_refreshes
+        self._move_refreshes = 0
+
+    def _on_visible(self, event: Any = None) -> None:
+        # Arrays may have been edited in the meantime: refreshing does nothing while hidden.
+        # What has to be loaded rarely is, and that can take long.
+        layer = self.layer
+        in_memory = layer.multiscale and any(isinstance(level, np.ndarray) for level in layer.data)
+        if layer.visible and not in_memory:
+            self._data_refreshes -= 1
 
     def _on_appearance_change(self, event: Any = None) -> None:
         self._colors_changed = True
@@ -90,6 +129,7 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         if self._data_changed:
             self._update_source()
             self._data_changed = False
+            self._data_refreshes = self._move_refreshes = 0
             self._colors_changed = True  # label tables depend on the data's dtype
 
         key = (self._visual_class(), self._source.geometry)
@@ -99,6 +139,9 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
             self._colors_changed = True
 
         visual = self._visual
+        for position in self._touched:
+            self._send(position)
+        self._touched.clear()
         visual.set_desired_timepoint(self._slice_id)
         visual.set_transform(self._model_matrix())
         mode, opacity = self._blend_mode_and_opacity()
@@ -114,22 +157,31 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
     def _update_source(self) -> None:
         layer = self.layer
         if not layer.multiscale:
+            previous = self._source
             self._source = SliceSource(
                 self._slice_values(), layer._slice_input.ndisplay, self._voxel_kind()
             )
-            self._slice_id = self._new_slice_id()
+            self._touched.clear()
+            if not self._shows_same(previous):
+                self._sent.clear()
+                self._slice_id = self._new_slice_id()
             return
 
         previous = self._source
         source = PyramidSource(layer, self._voxel_kind(), self._convert_chunk())
+        is_same_point = isinstance(previous, PyramidSource) and (
+            (source.point, source.position, source.geometry) == (previous.point, previous.position, previous.geometry)
+        )
         if (
             previous is None
             or source.data is not previous.data
-            # Same point again means the layer was refreshed: chunks loaded so
-            # far may be out of date, for every slice.
-            or (source.point, source.position, source.geometry) == (previous.point, previous.position, previous.geometry)
+            # Same point again means the layer was refreshed: unless that's because it
+            # moved, chunks loaded so far may be out of date, for every slice.
+            or (self._data_refreshes and is_same_point)
         ):
             self._slice_ids.clear()
+        if is_same_point:
+            self._failed.clear()
         self._source = source
         cache_key = (source.position, source.geometry)
         if cache_key not in self._slice_ids:
@@ -137,6 +189,18 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         if self._slice_id != self._slice_ids[cache_key]:
             self._slice_id = self._slice_ids[cache_key]
             self._failed.clear()  # they may work by the time they're needed again
+
+    def _shows_same(self, previous: SliceSource | PyramidSource | None) -> bool:
+        """Whether everything that was sent is still right, as when the layer only moved."""
+        source = self._source
+        return bool(
+            isinstance(previous, SliceSource)
+            and source.geometry == previous.geometry
+            and self._sent
+            # those that made room for others would have to be compared too
+            and len(self._sent) <= self._capacity
+            and all(source.checksum(*position) == checksum for position, checksum in self._sent.items())
+        )
 
     def _new_slice_id(self) -> int:
         if self._next_slice_id == MAX_SLICE_IDS:
@@ -152,6 +216,8 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
 
         self._cancel_loading()
         self._failed.clear()
+        self._sent.clear()
+        self._touched.clear()
         levels = [
             bovista.LevelMetadata(
                 volume_size=level.shape,
@@ -170,11 +236,12 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
                 limit = min(limit, MAX_CHUNKS_2D)
             if self.layer.multiscale:
                 useful *= CACHED_SLICES
+        self._capacity = max(1, min(limit, useful))
         self._visual = new_visual(
             gpu,
             class_name,
             levels,
-            max(1, min(limit, useful)),
+            self._capacity,
             atlas_format=geometry.atlas_format,
         )
         self._visual.set_display_colors(True)
@@ -188,14 +255,20 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
             return False
         wanted = [key[:5] for key in self._visual.wanted_keys()]
         if self._source.in_memory:
-            for key in wanted:
-                self._push(self._visual, self._source, key)
+            for level, _, *position in wanted:
+                self._send((level, *position))
             return bool(wanted)
         self._load(wanted)
         if self._visual.pending_count():
             # more chunks arrived than bovista uploads per frame
             self.update()
         return False
+
+    def _send(self, position: Position) -> None:
+        """Hand over a chunk that's in memory."""
+        level, *rest = position
+        self._sent[position] = self._source.checksum(*position)
+        self._push(self._visual, self._source, (level, self._slice_id, *rest))
 
     def _push(self, visual: Any, source: SliceSource | PyramidSource, key: ChunkKey) -> None:
         """Hand over a chunk. Also called from worker threads."""

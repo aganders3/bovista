@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import itertools
 import threading
+import zlib
 from collections import OrderedDict
 from concurrent.futures import Future
 from contextlib import nullcontext
@@ -139,6 +140,11 @@ class SliceSource:
         return self._levels[level][
             tuple(slice(i * t, (i + 1) * t) for i, t in zip((z, y, x), self.geometry.tile, strict=True))
         ]
+
+    def checksum(self, level: int, z: int, y: int, x: int) -> tuple[str, int]:
+        """Tells whether a chunk has changed, much faster than sending it again."""
+        data = self.read(level, z, y, x)
+        return data.dtype.str, zlib.crc32(np.ascontiguousarray(data))
 
     def chunks_touching(self, offset: Any, shape: Any) -> list[tuple[int, int, int, int]]:
         """(level, z, y, x) of the chunks showing any of the given region."""
