@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-85468366.js";
+            window.path_to_searchindex_js = "searchindex-37dde0bf.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -802,24 +802,24 @@ for (var lod = ideal_lod; lod &lt;= max_lod; lod++) {
 </thead>
 <tbody>
 <tr><td>Voxels per axis</td><td>2³² ≈ 4.3 billion</td><td><code>volume_size</code> is <code>u32</code> per axis</td></tr>
-<tr><td>Tiles in a LOD</td><td><code>max_texture_dimension_2d²</code>: 8192² ≈ 67 million in Python, and up to 16384² in browsers, depending on the GPU</td><td>they share a layer of the page table; with more, making the visual is an error</td></tr>
+<tr><td>Tiles in a LOD</td><td><code>max_texture_dimension_2d²</code>: 8192² ≈ 67 million in Python, and up to 16384² in browsers, depending on the GPU</td><td>with more, making the visual is an error, as it is if all levels have more than the page table can hold, 2³² at most</td></tr>
 <tr><td>Resident tiles</td><td>4 atlases × 65,536 = 262,144</td><td>a page-table texel has 8, 8 and 16 bits for the slot’s position, and 2 for the atlas. The size of a 3D texture usually limits it sooner</td></tr>
 <tr><td>Timepoints (4D)</td><td>2²⁹ ≈ 537 million</td><td>29-bit <code>t</code> field in the page-table texel</td></tr>
 <tr><td>LOD levels</td><td>16</td><td><code>VT_MAX_LODS</code></td></tr>
 </tbody>
 </table>
 </div>
-<p>In practice, the memory of the page table comes first. It takes 16 bytes for each tile of the finest level, times the number of levels. With 64³ tiles and 8 levels, that is:</p>
+<p>In practice, the memory of the page table comes first. It takes 16 bytes for each tile of any level, loaded or not. With 64³ tiles, and levels that halve each side, that is:</p>
 <div class="table-wrapper">
 <table>
 <thead>
 <tr><th>Volume</th><th>Page table</th></tr>
 </thead>
 <tbody>
-<tr><td>4,000³</td><td>32 MB</td></tr>
-<tr><td>8,000³</td><td>250 MB</td></tr>
-<tr><td>12,000³</td><td>850 MB</td></tr>
-<tr><td>20,000³</td><td>3.9 GB</td></tr>
+<tr><td>4,000³</td><td>5 MB</td></tr>
+<tr><td>8,000³</td><td>36 MB</td></tr>
+<tr><td>12,000³</td><td>120 MB</td></tr>
+<tr><td>20,000³</td><td>560 MB</td></tr>
 </tbody>
 </table>
 </div>
