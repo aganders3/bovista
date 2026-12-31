@@ -14,8 +14,8 @@ use bovista::visuals::page_table::MAX_TIMEPOINT;
 use bovista::prelude::*;
 use bovista::scene::{share, VisualRef};
 use bovista::{
-    AtlasOptions, Camera, Image, LabelVolume, Labels, Lines, LodLevelConfig, Points, ProjectionMode, Renderer, Scene,
-    SurfaceColor, Volume, VolumeDebug, VolumeRendering,
+    AtlasOptions, Camera, ClipRegion, ClipSpace, Image, LabelVolume, Labels, Lines, LodLevelConfig, Points,
+    ProjectionMode, Renderer, Scene, SurfaceColor, Transform, Volume, VolumeDebug, VolumeRendering,
 };
 use common::*;
 use glam::Vec3;
@@ -236,6 +236,86 @@ fn more_in_view_than_fits_is_not_fetched_over_and_over() {
         }
     }
     assert_eq!(fetched, 8);
+}
+
+#[test]
+fn what_fits_shows_around_the_target() {
+    let Some(r) = renderer() else { return };
+    let levels = pyramid(256, 1, 16);
+    let mut camera = Camera::new(1.0);
+    camera.target = Vec3::new(100.0, 120.0, 140.0);
+    (camera.near, camera.far) = (1.0, 5000.0);
+    let mut volume = Volume::new(&r, levels.clone(), AtlasOptions::new(300)).unwrap();
+    let mut slice = image(&r, levels, 30, 140.0);
+    let visuals: [(&mut dyn Tiled, usize); 2] = [(&mut volume, 300), (&mut slice, 30)];
+    for (visual, tiles) in visuals {
+        let mut first = None;
+        for degrees in [0.0_f32, 1.0, 50.0] {
+            let angle = degrees.to_radians();
+            camera.position = camera.target + Vec3::new(angle.sin(), 0.0, angle.cos()) * 1500.0;
+            visual.prepare(r.device(), r.queue(), &CameraInfo::new(&camera, 1000, 1000));
+            assert_eq!(visual.stats().choices, 0); // no other level would help
+            let shown: BTreeSet<_> = visual.visible_spatial_keys().iter().map(|key| (key.z, key.y, key.x)).collect();
+            assert_eq!(shown.len(), tiles);
+            assert!(shown.contains(&(8, 7, 6)));
+            // All of it is in view from everywhere, so that turning doesn't load other tiles.
+            assert_eq!(*first.get_or_insert(shown.clone()), shown);
+        }
+        // Of a small part, all that's in view fits.
+        let mut narrow = camera.clone();
+        narrow.fov_y = 0.01;
+        visual.prepare(r.device(), r.queue(), &CameraInfo::new(&narrow, 100, 100));
+        assert!(visual.visible_spatial_keys().len() < tiles);
+    }
+}
+
+#[test]
+fn tiles_are_only_chosen_again_if_something_changed() {
+    let Some(r) = renderer() else { return };
+    let levels = pyramid(1024, 5, 32);
+    let new_volume = || Volume::new(&r, levels.clone(), AtlasOptions::new(300)).unwrap();
+    let new_slice = || image(&r, levels.clone(), 60, 500.0);
+    let camera = |x: f32| {
+        let mut camera = Camera::new(1.0);
+        camera.target = Vec3::splat(512.0);
+        camera.position = Vec3::new(x, 600.0, 1600.0);
+        (camera.near, camera.far) = (1.0, 5000.0);
+        CameraInfo::new(&camera, 800, 800)
+    };
+    fn settle(r: &Renderer, visual: &mut dyn Tiled, camera: &CameraInfo) -> BTreeSet<(usize, u32, u32, u32)> {
+        for _ in 0..5 { visual.prepare(r.device(), r.queue(), camera); }
+        assert_eq!(visual.stats().choices, 0);
+        visual.visible_spatial_keys().iter().map(|key| (key.lod_level, key.z, key.y, key.x)).collect()
+    }
+    let clip = || ClipRegion::planes(&[[[400.0; 3], [1.0, 0.0, 0.0]]]).unwrap();
+    type Change<'a> = &'a dyn Fn(&mut dyn Tiled);
+    let changes: [Change; 3] = [
+        &|visual| visual.set_lod_bias(-4.0),
+        &|visual| visual.set_clip_region(clip(), ClipSpace::Data),
+        &|visual| visual.set_transform(Transform { matrix: glam::Mat4::from_translation(Vec3::X * 300.0) }),
+    ];
+    for change in changes {
+        let visuals: [[Box<dyn Tiled>; 2]; 2] =
+            [[Box::new(new_volume()), Box::new(new_volume())], [Box::new(new_slice()), Box::new(new_slice())]];
+        for [mut changed, mut fresh] in visuals {
+            let before = settle(&r, &mut *changed, &camera(500.0));
+            change(&mut *changed);
+            changed.prepare(r.device(), r.queue(), &camera(500.0));
+            assert_ne!(changed.stats().choices, 0);
+            change(&mut *fresh);
+            let after = settle(&r, &mut *changed, &camera(500.0));
+            assert_ne!(after, before);
+            // It may keep finer tiles, or be coarser until there's more room, but shows as much.
+            assert!(!settle(&r, &mut *fresh, &camera(500.0)).is_disjoint(&after));
+        }
+    }
+    let mut slice = new_slice();
+    let before = settle(&r, &mut slice, &camera(500.0));
+    slice.set_slice_z(100.0);
+    assert_ne!(settle(&r, &mut slice, &camera(500.0)), before);
+    let mut volume = new_volume();
+    let before = settle(&r, &mut volume, &camera(500.0));
+    assert_ne!(settle(&r, &mut volume, &camera(-900.0)), before);
 }
 
 #[test]
