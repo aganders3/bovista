@@ -64,7 +64,7 @@ Types for TypeScript are included. See the [JavaScript API](./13-wasm.md), which
 ## Rust
 
 ```bash
-cargo add bovista@0.1.0-alpha.2
+cargo add bovista@0.1.0-alpha.3
 ```
 
 Your app makes the `wgpu` device and surface, with the same version of wgpu as bovista (26). The [native examples](https://github.com/aganders3/bovista/tree/main/examples) are complete apps, and there's an [API reference](./api/bovista/index.html).
