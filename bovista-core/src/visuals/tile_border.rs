@@ -13,97 +13,151 @@ use crate::visuals::gpu_structs::TileData;
 pub const NEIGHBORS: [(u32, u32, u32); 7] =
     [(0, 0, 1), (0, 1, 0), (0, 1, 1), (1, 0, 0), (1, 0, 1), (1, 1, 0), (1, 1, 1)];
 
-/// The voxels at the start of a tile, on each axis.
-pub struct LowFaces {
-    z: Vec<u8>,
-    y: Vec<u8>,
-    x: Vec<u8>,
-    y_shape: usize,
-    x_shape: usize,
+/// How the atlases of a visual store tiles.
+#[derive(Clone, Debug)]
+pub struct TileLayout {
+    pub format: wgpu::TextureFormat,
+    /// Size of the tiles of each level, along z, y and x.
+    pub tile_sizes: Vec<(u32, u32, u32)>,
+    /// That of the largest, without the apron.
+    pub slot_size: (u32, u32, u32),
+    /// How many voxels of the next tiles each slot holds, per axis: 1 or 0.
+    pub apron: u32,
+    /// Whether the shader needs to know what voxels are between.
+    pub track_ranges: bool,
 }
 
-impl LowFaces {
-    pub fn new(tile: &TileData) -> Self {
-        let (d, h, w) = (tile.z_shape, tile.y_shape, tile.x_shape);
-        Self {
-            z: Self::block(tile, (1, h, w)),
-            y: Self::block(tile, (d, 1, w)),
-            x: Self::block(tile, (d, h, 1)),
-            y_shape: h as usize,
-            x_shape: w as usize,
-        }
+impl TileLayout {
+    /// Size of a slot with the apron, along z, y and x.
+    pub fn padded_size(&self) -> (u32, u32, u32) {
+        let (d, h, w) = self.slot_size;
+        (d + self.apron, h + self.apron, w + self.apron)
     }
 
-    /// The first (z, y, x) voxels of a tile.
-    pub fn block(tile: &TileData, (d, h, w): (u32, u32, u32)) -> Vec<u8> {
+    pub fn bytes_per_voxel(&self) -> usize {
+        self.format.block_copy_size(None).unwrap_or(1) as usize
+    }
+
+    pub fn slot_bytes(&self) -> usize {
+        let (d, h, w) = self.padded_size();
+        d as usize * h as usize * w as usize * self.bytes_per_voxel()
+    }
+
+    /// Whether a tile has the atlas's format, isn't larger than those of its level, and
+    /// has as many bytes as its shape says.
+    pub fn fits(&self, lod_level: usize, tile: &TileData) -> bool {
+        let Some(&(tile_d, tile_h, tile_w)) = self.tile_sizes.get(lod_level) else {
+            return false;
+        };
+        let voxels = tile.z_shape as usize * tile.y_shape as usize * tile.x_shape as usize;
+        tile.format == self.format
+            && voxels > 0
+            && tile.data.len() == voxels * self.bytes_per_voxel()
+            && tile.x_shape <= tile_w
+            && tile.y_shape <= tile_h
+            && tile.z_shape <= tile_d
+    }
+}
+
+/// The voxels at the start of a tile that go in the apron of the one before it.
+pub struct Start {
+    /// See [`NEIGHBORS`].
+    pub step: (u32, u32, u32),
+    /// Along z, y and x: one voxel thick towards that tile, and all of it in other directions.
+    pub shape: (u32, u32, u32),
+    pub bytes: Vec<u8>,
+    pub range: ValueRange,
+}
+
+impl Start {
+    fn new(tile: &TileData, step: (u32, u32, u32)) -> Self {
+        let along = |step: u32, shape: u32| if step > 0 { 1 } else { shape };
+        let shape = (along(step.0, tile.z_shape), along(step.1, tile.y_shape), along(step.2, tile.x_shape));
         let bpv = tile.bytes_per_voxel() as usize;
         let row = tile.x_shape as usize * bpv;
-        let mut bytes = Vec::with_capacity(d as usize * h as usize * w as usize * bpv);
-        for z in 0..d as usize {
-            for y in 0..h as usize {
-                let start = (z * tile.y_shape as usize + y) * row;
-                bytes.extend_from_slice(&tile.data[start..start + w as usize * bpv]);
+        let mut bytes = Vec::with_capacity(shape.0 as usize * shape.1 as usize * shape.2 as usize * bpv);
+        for z in 0..shape.0 as usize {
+            for y in 0..shape.1 as usize {
+                let from = (z * tile.y_shape as usize + y) * row;
+                bytes.extend_from_slice(&tile.data[from..from + shape.2 as usize * bpv]);
             }
         }
-        bytes
-    }
-
-    /// A voxel with at least one coordinate that's 0, if the tile has it.
-    fn voxel(&self, z: usize, y: usize, x: usize, bpv: usize) -> Option<&[u8]> {
-        if y >= self.y_shape || x >= self.x_shape {
-            return None;
-        }
-        let (face, index) = if z == 0 {
-            (&self.z, y * self.x_shape + x)
-        } else if y == 0 {
-            (&self.y, z * self.x_shape + x)
-        } else {
-            (&self.x, z * self.y_shape + y)
-        };
-        face.get(index * bpv..(index + 1) * bpv)
+        Self { step, shape, range: ValueRange::of(&bytes, tile.format), bytes }
     }
 }
 
-/// A tile with its apron, as the bytes of a slot. `size` is that of a full tile,
-/// and `next` finds the tile that's some step further, if it's there. Where it
-/// isn't (yet), the last voxels are repeated. Shaders don't read past the end of the
-/// volume.
-pub fn padded_tile<'a>(
-    tile: &TileData,
-    size: (u32, u32, u32),
-    next: impl Fn((u32, u32, u32)) -> Option<&'a LowFaces>,
-) -> Vec<u8> {
-    let bpv = tile.bytes_per_voxel() as usize;
+/// A tile as the atlas takes it. Making one takes longer than uploading it, so that's done
+/// where tiles are pushed, usually in threads of their own.
+pub struct PreparedTile {
+    /// Those of a whole slot.
+    pub bytes: Vec<u8>,
+    /// Without what's added to fill the slot, along z, y and x.
+    pub shape: (u32, u32, u32),
+    /// If ranges are tracked.
+    pub range: Option<ValueRange>,
+    /// If there's an apron.
+    pub starts: Vec<Start>,
+}
+
+impl PreparedTile {
+    /// `tile` has to fit the layout. The apron repeats the last voxels, until there's a next tile.
+    pub fn new(tile: TileData, layout: &TileLayout) -> Self {
+        Self {
+            shape: (tile.z_shape, tile.y_shape, tile.x_shape),
+            range: layout.track_ranges.then(|| ValueRange::of(&tile.data, tile.format)),
+            starts: if layout.apron > 0 { NEIGHBORS.map(|step| Start::new(&tile, step)).into() } else { vec![] },
+            bytes: slot_bytes(tile, layout),
+        }
+    }
+
+    /// Put the start of a next tile in the apron.
+    pub fn fill_apron(&mut self, start: &Start, layout: &TileLayout) {
+        let bpv = layout.bytes_per_voxel();
+        let (_, slot_h, slot_w) = layout.padded_size();
+        let (row, layer) = (slot_w as usize * bpv, slot_w as usize * slot_h as usize * bpv);
+        let (d, h, w) = self.shape;
+        // Shaders don't read past the end of the volume, which is where these differ.
+        let along = |step: u32, own: u32, next: u32| if step > 0 { 1 } else { own.min(next) } as usize;
+        let length = along(start.step.2, w, start.shape.2) * bpv;
+        let origin = (start.step.0 * d) as usize * layer
+            + (start.step.1 * h) as usize * row
+            + (start.step.2 * w) as usize * bpv;
+        for z in 0..along(start.step.0, d, start.shape.0) {
+            for y in 0..along(start.step.1, h, start.shape.1) {
+                let from = (z * start.shape.1 as usize + y) * start.shape.2 as usize * bpv;
+                let to = origin + z * layer + y * row;
+                self.bytes[to..to + length].copy_from_slice(&start.bytes[from..from + length]);
+            }
+        }
+        self.range = self.range.map(|range| range.joined(start.range));
+    }
+}
+
+/// The bytes of a slot with a tile. The rest is 0, except for the apron.
+fn slot_bytes(tile: TileData, layout: &TileLayout) -> Vec<u8> {
+    let bpv = layout.bytes_per_voxel();
     let [d, h, w] = [tile.z_shape as usize, tile.y_shape as usize, tile.x_shape as usize];
-    let [slot_d, slot_h, slot_w] = [size.0 as usize + 1, size.1 as usize + 1, size.2 as usize + 1];
-    let (row, layer) = (slot_w * bpv, slot_w * slot_h * bpv);
-    let mut slot = vec![0u8; layer * slot_d];
+    let (_, slot_h, slot_w) = layout.padded_size();
+    let (row, layer) = (slot_w as usize * bpv, slot_w as usize * slot_h as usize * bpv);
+    if tile.data.len() == layout.slot_bytes() {
+        return tile.data;
+    }
+    let mut slot = vec![0u8; layout.slot_bytes()];
     for z in 0..d {
         for y in 0..h {
             let from = (z * h + y) * w * bpv;
             let to = z * layer + y * row;
             slot[to..to + w * bpv].copy_from_slice(&tile.data[from..from + w * bpv]);
-            slot.copy_within(to + (w - 1) * bpv..to + w * bpv, to + w * bpv);
-        }
-        slot.copy_within(z * layer + (h - 1) * row..z * layer + h * row, z * layer + h * row);
-    }
-    slot.copy_within((d - 1) * layer..d * layer, d * layer);
-
-    for step in NEIGHBORS {
-        let Some(faces) = next(step) else { continue };
-        // Only a full tile can have another one after it.
-        let along = |step: u32, shape: usize| if step > 0 { 0..1 } else { 0..shape };
-        for z in along(step.0, d) {
-            for y in along(step.1, h) {
-                for x in along(step.2, w) {
-                    let Some(voxel) = faces.voxel(z, y, x, bpv) else { continue };
-                    let to = (z + step.0 as usize * d) * layer
-                        + (y + step.1 as usize * h) * row
-                        + (x + step.2 as usize * w) * bpv;
-                    slot[to..to + bpv].copy_from_slice(voxel);
-                }
+            if layout.apron > 0 {
+                slot.copy_within(to + (w - 1) * bpv..to + w * bpv, to + w * bpv);
             }
         }
+        if layout.apron > 0 {
+            slot.copy_within(z * layer + (h - 1) * row..z * layer + h * row, z * layer + h * row);
+        }
+    }
+    if layout.apron > 0 {
+        slot.copy_within((d - 1) * layer..d * layer, d * layer);
     }
     slot
 }
@@ -118,7 +172,7 @@ pub enum ValueRange {
 }
 
 impl ValueRange {
-    /// For tiles nobody asked for the range of: they're never skipped.
+    /// For tiles without a known range: they're never skipped.
     pub(crate) fn any(kind: VoxelKind) -> Self {
         match kind {
             VoxelKind::Ids => Self::Ids(u32::MIN, u32::MAX),
@@ -281,6 +335,16 @@ mod tests {
         }
     }
 
+    fn layout() -> TileLayout {
+        TileLayout {
+            format: TextureFormat::R32Float,
+            tile_sizes: vec![(4, 4, 4)],
+            slot_size: (4, 4, 4),
+            apron: 1,
+            track_ranges: true,
+        }
+    }
+
     fn value(slot: &[u8], [z, y, x]: [usize; 3]) -> f32 {
         let i = ((z * 5 + y) * 5 + x) * 4;
         f32::from_le_bytes(slot[i..i + 4].try_into().unwrap())
@@ -289,10 +353,14 @@ mod tests {
     #[test]
     fn aprons_hold_the_start_of_the_next_tiles() {
         // two tiles of four, the last with only three voxels
-        let faces: Vec<_> =
-            NEIGHBORS.iter().map(|&(z, y, x)| LowFaces::new(&tile([z, y, x], 4, 7))).collect();
-        let next = |step| NEIGHBORS.iter().position(|&n| n == step).map(|i| &faces[i]);
-        let slot = padded_tile(&tile([0, 0, 0], 4, 7), (4, 4, 4), next);
+        let mut first = PreparedTile::new(tile([0, 0, 0], 4, 7), &layout());
+        for step in NEIGHBORS {
+            let next = PreparedTile::new(tile([step.0, step.1, step.2], 4, 7), &layout());
+            let start = next.starts.iter().find(|start| start.step == step).unwrap();
+            first.fill_apron(start, &layout());
+        }
+        assert_eq!(first.range, Some(ValueRange::Values(0.0, 444.0)));
+        let slot = first.bytes;
         for z in 0..5 {
             for y in 0..5 {
                 for x in 0..5 {
@@ -304,7 +372,8 @@ mod tests {
 
     #[test]
     fn aprons_repeat_the_last_voxels_without_a_next_tile() {
-        let slot = padded_tile(&tile([1, 1, 1], 4, 7), (4, 4, 4), |_| None);
+        let PreparedTile { bytes: slot, range, .. } = PreparedTile::new(tile([1, 1, 1], 4, 7), &layout());
+        assert_eq!(range, Some(ValueRange::Values(444.0, 666.0)));
         assert_eq!(value(&slot, [0, 0, 0]), 444.0);
         assert_eq!(value(&slot, [3, 3, 3]), 666.0);
         assert_eq!(value(&slot, [0, 1, 3]), 456.0);

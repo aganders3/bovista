@@ -103,9 +103,7 @@ impl ExampleApp for SliceRenderer {
         image.set_contrast_limits(self.args.contrast_min, self.args.contrast_max);
         image.set_name("slice".to_string());
 
-        // Wire the loader: hand it the visual's pending + wanted handles.
-        *self.setup.pending_slot.lock().unwrap() = Some(image.pending_chunks());
-        *self.setup.wanted_slot.lock().unwrap() = Some(image.wanted_handle());
+        assert!(self.setup.loader.set(image.loader()).is_ok(), "there is one visual");
 
         let image = Arc::new(Mutex::new(image));
         ctx.scene.add(image.clone());

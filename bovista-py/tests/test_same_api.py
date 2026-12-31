@@ -50,9 +50,7 @@ ONLY_RUST = {
     'intersect': 'a & b',
     'clear_clip_region': 'set_clip_region(None)',
     'set_contrast_limits': 'set_contrast()',
-    'loader': 'set_chunk_data_...() and wanted_keys()',
-    'pending_chunks': 'the same, and pending_count()',
-    'wanted_handle': 'wanted_keys()',
+    'loader': 'set_chunk_data_...(), wanted_keys() and pending_count()',
     **{name: 'gives back what was set' for name in (
         'blend_mode', 'opacity', 'transform', 'contrast_limits', 'desired_t', 'atlas_format', 'slice_plane')},
     **{name: 'for the implementation, or to measure it' for name in (

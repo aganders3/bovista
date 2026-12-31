@@ -9,7 +9,7 @@ use crate::visuals::colormap::ColormapLut;
 use crate::visuals::gpu_structs::{ClipUniforms, TileKey, VTUniforms};
 use crate::visuals::label_colors::categorical_colormap;
 use crate::visuals::virtual_texture::{
-    LodLevelConfig, PendingChunks, PrepareStats, VirtualTextureData, Wanted, MAX_ATLAS_COUNT,
+    LodLevelConfig, PrepareStats, VirtualTextureData, MAX_ATLAS_COUNT,
 };
 
 /// The textures in which a visual keeps its tiles.
@@ -231,9 +231,11 @@ pub trait Tiled: Styled {
         self.tiled_mut().vt.lod_bias = bias;
     }
 
-    /// Tiles uploaded per prepare. Raise it when all data is already in memory.
-    fn set_max_tiles_per_frame(&mut self, tiles: usize) {
-        self.tiled_mut().vt.max_tiles_per_frame = tiles.max(1);
+    /// How much to upload per prepare, or `None` for all that's there, such as when it's in
+    /// memory already. At least one tile always goes, and small ones count as 512 KB. The
+    /// default is 32 MB.
+    fn set_max_bytes_per_frame(&mut self, bytes: Option<usize>) {
+        self.tiled_mut().vt.max_bytes_per_frame = bytes.unwrap_or(usize::MAX);
     }
 
     /// Show timepoint `t`: coarser tiles stand in for those that
@@ -255,23 +257,12 @@ pub trait Tiled: Styled {
 
     /// Voxel format of the atlas, which tiles must have.
     fn atlas_format(&self) -> wgpu::TextureFormat {
-        self.tiled().vt.atlas_format
+        self.tiled().vt.atlas_format()
     }
 
-    /// Takes arrays, and knows which are wanted.
+    /// Knows which tiles to load, and takes them, from any thread.
     fn loader(&self) -> TileLoader {
-        TileLoader::new(self.pending_chunks(), self.wanted_handle(), self.atlas_format())
-    }
-
-    /// Get the pending chunks queue so callers can push tile data from other threads.
-    fn pending_chunks(&self) -> PendingChunks {
-        self.tiled().vt.pending_chunks.clone()
-    }
-
-    /// Shared handle to the "tiles bovista wants" map. Loaders read
-    /// this to decide what to fetch and in what order.
-    fn wanted_handle(&self) -> Wanted {
-        self.tiled().vt.wanted.clone()
+        self.tiled().vt.loader.clone()
     }
 
     /// Returns (loaded_tiles, visible_tiles).

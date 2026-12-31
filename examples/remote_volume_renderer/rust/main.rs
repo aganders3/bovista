@@ -208,8 +208,7 @@ fn main() {
         "[orbit] render mode: {:?} (--attenuation={} --iso-threshold={})",
         mode, mip_attenuation, iso_threshold,
     );
-    *setup.pending_slot.lock().unwrap() = Some(volume.pending_chunks());
-    *setup.wanted_slot.lock().unwrap() = Some(volume.wanted_handle());
+    assert!(setup.loader.set(volume.loader()).is_ok(), "there is one visual");
     // Background-prefetch the next `--prefetch` timepoints. Workers
     // pull current-t first (priority 0) and only fetch prefetch keys
     // when current-t is satisfied. Their slots are reused before current
@@ -428,7 +427,7 @@ fn main() {
             perf_prepare_ns_sum = 0;
             perf_prepare_ns_max = 0;
         }
-        // Attribute scene.prepare() time (which includes process_pending_chunks
+        // Attribute scene.prepare() time (which includes upload_pending
         // → queue.write_texture for every newly-arrived tile) to the current
         // flush, if any.
         if flush_active {
