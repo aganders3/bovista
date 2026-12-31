@@ -12,19 +12,21 @@ const RETRY_MS = { first: 1000, last: 30000 };
  * nothing to cancel.
  *
  * `readTile(channel, key, signal)` returns a promise of `{ data, shape }`. There's one
- * visual per channel.
+ * visual per channel. No more than `maxPending` are read at once.
  */
 export class TileLoader {
     #visuals;
     #readTile;
+    #maxPending;
     #pending = new Set();
     #failed = new Map(); // tile → when to try again, and how long to wait after that
     #abort = new AbortController();
     #timer;
 
-    constructor(visuals, readTile) {
+    constructor(visuals, readTile, maxPending = Infinity) {
         this.#visuals = visuals;
         this.#readTile = readTile;
+        this.#maxPending = Math.min(maxPending, MAX_PENDING);
         this.#timer = setInterval(() => this.#poll(), POLL_MS);
     }
 
@@ -44,7 +46,7 @@ export class TileLoader {
         const longest = Math.max(...wanted.map(keys => keys.length));
         for (let i = 0; i < longest; i += 6) {
             for (const [channel, keys] of wanted.entries()) {
-                if (this.#pending.size >= MAX_PENDING) return;
+                if (this.#pending.size >= this.#maxPending) return;
                 if (i >= keys.length) continue;
                 const [lod, t, z, y, x] = keys.subarray(i, i + 5);
                 const id = [channel, lod, t, z, y, x].join(':');

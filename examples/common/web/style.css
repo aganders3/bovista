@@ -14,6 +14,7 @@ body {
 #app-container {
     width: 100vw;
     height: 100vh;
+    height: 100dvh; /* without the browser's bars */
     display: flex;
     flex-direction: column;
 }
@@ -91,6 +92,9 @@ canvas {
     display: block;
     cursor: grab;
     touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
 }
 
 canvas:active {
@@ -260,4 +264,19 @@ kbd {
     height: 24px;
     background: #30363d;
     margin: 0 8px;
+}
+
+/* The help is for either a mouse or fingers. */
+.for-touch { display: none; }
+
+@media (pointer: coarse) {
+    .for-touch { display: block; }
+    .for-mouse { display: none; }
+
+    input[type="range"] { height: 8px; }
+    input[type="range"]::-webkit-slider-thumb { width: 26px; height: 26px; }
+    input[type="checkbox"] { width: 22px; height: 22px; }
+    select, button { padding: 9px 12px; }
+    /* Safari zooms in on fields with smaller text. */
+    select, input[type="number"] { font-size: 16px !important; }
 }

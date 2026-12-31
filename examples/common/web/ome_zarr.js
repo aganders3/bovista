@@ -45,6 +45,9 @@ export async function openOmeZarr({ url, zarrVersion }) {
         levels,
         tileSize,
         channels,
+        /** Of the largest chunk. */
+        chunkBytes: Math.max(...arrays.map(({ chunks, dtype }) =>
+            chunks.reduce((product, size) => product * size, dtype === 'uint8' ? 1 : 2))),
         /** Center, in x, y, z, and largest side, in the units of the voxel size. */
         center: world.map((size, axis) => levels[0].translation[axis] + size / 2).reverse(),
         extent: Math.max(...world),

@@ -34,6 +34,7 @@
             <div class="header-section">
                 <label>VRAM Budget:</label>
                 <select id="vram-budget">
+                    <option value="0.5">512 MB</option>
                     <option value="1">1 GB</option>
                     <option value="2" selected>2 GB</option>
                     <option value="4">4 GB</option>
@@ -118,14 +119,19 @@
             <!-- Help -->
             <div id="help">
                 <h4>Controls</h4>
-                <p><kbd>Left Click + Drag</kbd> Orbit camera, or pan if orthographic</p>
-                <p><kbd>Right Click + Drag ↔</kbd> Move slice offset</p>
-                <p><kbd>Right Click + Drag ↕</kbd> Rotate slice (Y axis)</p>
-                <p><kbd>Shift + Right Drag ↕</kbd> Rotate slice (X axis)</p>
-                <p><kbd>Middle Click + Drag ↔</kbd> Shift contrast window</p>
-                <p><kbd>Middle Click + Drag ↕</kbd> Widen/narrow contrast window</p>
-                <p><kbd>Scroll</kbd> Zoom camera</p>
-                <p><kbd>D</kbd> Toggle debug mode</p>
+                <p class="for-mouse"><kbd>Left Click + Drag</kbd> Orbit camera, or pan if orthographic</p>
+                <p class="for-mouse"><kbd>Right Click + Drag ↔</kbd> Move slice offset</p>
+                <p class="for-mouse"><kbd>Right Click + Drag ↕</kbd> Rotate slice (Y axis)</p>
+                <p class="for-mouse"><kbd>Shift + Right Drag ↕</kbd> Rotate slice (X axis)</p>
+                <p class="for-mouse"><kbd>Middle Click + Drag ↔</kbd> Shift contrast window</p>
+                <p class="for-mouse"><kbd>Middle Click + Drag ↕</kbd> Widen/narrow contrast window</p>
+                <p class="for-mouse"><kbd>Scroll</kbd> Zoom camera</p>
+                <p class="for-mouse"><kbd>D</kbd> Toggle debug mode</p>
+                <p class="for-touch"><kbd>Drag</kbd> Orbit camera, or pan if orthographic</p>
+                <p class="for-touch"><kbd>Pinch</kbd> Zoom camera</p>
+                <p class="for-touch"><kbd>2 Fingers ↔</kbd> Move slice offset</p>
+                <p class="for-touch"><kbd>2 Fingers ↕</kbd> Rotate slice (Y axis)</p>
+                <p class="for-touch"><kbd>3 Fingers ↕</kbd> Rotate slice (X axis)</p>
             </div>
         </div>
     </div>

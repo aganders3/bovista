@@ -21,6 +21,8 @@ Renders an arbitrary-orientation cross-section through a remote OME-Zarr volume 
 | Scroll | Zoom |
 | D | Tint tiles by level. In Python, that's a checkbox |
 
+On a touch screen, in browsers: drag with one finger for the camera, pinch to zoom, and drag with two for the slice, or with three to rotate it about X. Pages use less memory there, so they load fewer tiles at once.
+
 Perspective or orthographic, and the LOD bias, are in the window or page. In Rust, they're P and `[` / `]`, and R resets the slice and contrast.
 
 ## API pattern (Python)
