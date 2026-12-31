@@ -296,13 +296,32 @@ mod tests {
 
     const KEY: TileKey = TileKey { lod_level: 0, t: 0, z: 0, y: 0, x: 0 };
 
+    fn loader(format: TextureFormat) -> TileLoader {
+        let slot_size = (1, 1, 4);
+        let tile_sizes = vec![slot_size];
+        TileLoader::new(TileLayout { format, tile_sizes, slot_size, apron: 0, track_ranges: false })
+    }
+
+    #[test]
+    fn tiles_that_wait_do_not_replace_newer_ones() {
+        let loader = loader(TextureFormat::R8Unorm);
+        let (edited, other) = (KEY, TileKey { x: 1, ..KEY });
+        let push = |key, value| loader.push_u8(key, [1; 3], vec![value].into()).unwrap();
+        push(edited, 1);
+        push(other, 1);
+        let old = loader.take_pending().into_iter().map(|(key, tile)| (key, tile.unwrap())).collect();
+        push(edited, 2); // comes from another thread
+        loader.put_back(old);
+        let pending = loader.0.pending.lock().unwrap();
+        let first = |key| pending[&key].as_ref().unwrap().bytes[0];
+        assert_eq!((first(edited), first(other)), (2, 1));
+    }
+
     /// What's in the atlas after `push`.
     fn pushed(
         format: TextureFormat, push: impl FnOnce(&TileLoader) -> Result<(), String>,
     ) -> Result<Vec<u8>, String> {
-        let slot_size = (1, 1, 4);
-        let tile_sizes = vec![slot_size];
-        let loader = TileLoader::new(TileLayout { format, tile_sizes, slot_size, apron: 0, track_ranges: false });
+        let loader = loader(format);
         push(&loader)?;
         let [(key, Some(tile))] = &mut loader.take_pending()[..] else { panic!("no tile") };
         assert_eq!(*key, KEY);
