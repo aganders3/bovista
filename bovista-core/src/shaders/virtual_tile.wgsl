@@ -4,8 +4,8 @@
 // The vertex `texcoord` carries the volume UV in [0,1]^3 (computed by
 // compute_plane_aabb_intersection against the full-volume AABB).
 //
-// The fragment shader walks the LOD chain via the page table starting at the
-// CPU-computed target_lod, falling back to coarser (then finer) as needed.
+// The fragment shader walks the LOD chain via the page table starting at the LOD
+// that its depth needs, falling back to finer (then coarser) ones.
 //
 // Bind groups:
 //   0 — camera
@@ -73,24 +73,26 @@ fn try_lod(vol_uv: vec3f, lod: i32) -> Sample {
     return Sample(load_voxel(entry, voxel - tc * info.tile_dims), lod);
 }
 
-// Walk the page table to find the best resident LOD for this fragment.
-//
-// Strategy:
-//   1. Start at the CPU-computed target_lod (which respects lod_bias and camera distance).
-//   2. Walk coarser (target_lod+1, target_lod+2, …) — normal fallback while loading.
-//   3. If still nothing, walk finer (target_lod-1, … 0) — use stale fine data rather
-//      than showing black during initial load.
-fn sample_vvt(vol_uv: vec3f) -> Sample {
-    let ideal_lod = i32(vt.target_lod);
-    let max_lod = i32(vt.lod_count) - 1;
+// The LOD to show at `depth`: the first that reaches it. It's 1 everywhere without perspective.
+fn ideal_lod(depth: f32) -> i32 {
+    let last = i32(vt.lod_count) - 1;
+    for (var lod = 0; lod < last; lod++) {
+        if vt.lods[lod].reach >= depth { return lod; }
+    }
+    return last;
+}
 
-    // Pass 1: ideal_lod → coarsest (preferred direction)
-    for (var lod = ideal_lod; lod <= max_lod; lod++) {
+// The best resident LOD for this fragment.
+//
+// Tiles are chosen for the nearest of their pixels, so for others they can be finer than
+// needed. That's why finer LODs come before coarser ones, which are for while tiles load.
+fn sample_vvt(vol_uv: vec3f, depth: f32) -> Sample {
+    let ideal = ideal_lod(depth);
+    for (var lod = ideal; lod >= 0; lod--) {
         let r = try_lod(vol_uv, lod);
         if r.lod >= 0 { return r; }
     }
-    // Pass 2: finer than ideal (fallback — tile is too detailed but beats black)
-    for (var lod = ideal_lod - 1; lod >= 0; lod--) {
+    for (var lod = ideal + 1; lod < i32(vt.lod_count); lod++) {
         let r = try_lod(vol_uv, lod);
         if r.lod >= 0 { return r; }
     }
@@ -112,5 +114,5 @@ fn image_color(input: VertexOutput) -> vec4f {
     }
     if vt.clip.has_texture != 0u && is_outside_region(input.in_clip_space, camera.view_proj) { discard; }
 
-    return voxel_color(sample_vvt(input.vol_uv), input.vol_uv);
+    return voxel_color(sample_vvt(input.vol_uv, input.in_clip_space.w), input.vol_uv);
 }

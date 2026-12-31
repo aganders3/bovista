@@ -25,7 +25,8 @@ struct VTLodInfo {
     _pad: u32,
     // Voxels of this LOD per unit of volume UV.
     uv_to_voxel: vec3<f32>,
-    _pad3: f32,
+    // How far from the camera a slice needs this LOD. Volumes don't use it.
+    reach: f32,
     // Voxel counts of this LOD, and of one of its tiles.
     volume_dims: vec3<u32>,
     _pad4: u32,
@@ -41,8 +42,8 @@ struct VTUniforms {
     debug_mode: u32,
     // Width of the page table texture (for linear→2D index mapping).
     page_table_width: u32,
-    // CPU-computed ideal LOD for this frame (accounts for lod_bias + camera distance).
-    // The shader starts its page-table walk here rather than at LOD 0.
+    // The finest LOD in use in this frame (accounts for lod_bias + camera distance).
+    // Volumes start their page-table walk here rather than at LOD 0; slices have `reach`.
     target_lod: u32,
     // Currently-displayed timepoint. Page-table entries whose embedded t
     // doesn't match this are rejected (treated as non-resident), so the

@@ -225,7 +225,8 @@ pub struct VTLodInfo {
     /// LOD-0 extent and this level's voxel size, so it needn't equal
     /// `volume_dims` when a pyramid level was rounded up or down.
     pub uv_to_voxel: [f32; 3],
-    pub _pad3: f32,
+    /// How far from the camera a slice needs this LOD. Volumes don't use it.
+    pub reach: f32,
     /// Voxel counts of this LOD (x, y, z).
     pub volume_dims: [u32; 3],
     pub _pad4: u32,
@@ -238,7 +239,7 @@ impl Default for VTLodInfo {
     fn default() -> Self {
         Self {
             grid_dims: [1; 3], _pad: 0,
-            uv_to_voxel: [1.0; 3], _pad3: 0.0,
+            uv_to_voxel: [1.0; 3], reach: 0.0,
             volume_dims: [1; 3], _pad4: 0,
             tile_dims: [1; 3], _pad5: 0,
         }
@@ -257,8 +258,9 @@ pub struct VTUniforms {
     pub debug_mode: u32,
     /// Width of the page table texture (for linear→2D index mapping in the shader).
     pub page_table_width: u32,
-    /// CPU-computed ideal LOD for this frame (accounts for lod_bias and camera distance).
-    /// The shader starts its page-table walk here rather than at LOD 0.
+    /// The finest LOD in use in this frame (accounts for lod_bias and camera distance).
+    /// Volumes start their page-table walk here rather than at LOD 0; slices have
+    /// [`VTLodInfo::reach`].
     pub target_lod: u32,
     /// Currently-displayed timepoint. The shader compares this against the
     /// `t` embedded in each page-table texel; a mismatch is treated as

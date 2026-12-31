@@ -27,7 +27,7 @@ Because the indirection is resolved in the shader, both `Image` and the volume v
 
 This happens in every frame, in `VirtualTextureData`:
 
-1. **LOD selection** — the size of a voxel on screen selects the ideal LOD (biased by `lod_bias`): one for a whole slice, and one for each part of a volume.
+1. **LOD selection** — the size of a voxel on screen selects the ideal LOD (biased by `lod_bias`) for each part of a slice or volume.
 2. **Tile visibility** — finds which tiles of those LODs are in view, and on the slice plane for slices. The coarsest tiles in view are always included, as a fallback. If all of them don't fit in the atlas, coarser LODs are used.
 3. **Upload arrived tiles** — moves tiles that were pushed to the `TileLoader` into atlas slots, and updates the page table. That's 32 MB per frame, unless you change it. What takes longer was done when they were pushed, usually in other threads: padding them to the size of a slot, and finding their lowest and highest value. Tiles in another format, or larger than their level's tile size, are left out with a warning in the log, and not asked for again.
 4. **Publish wanted tiles** — lists the key `(lod, t, z, y, x)` of each tile that's missing, with a priority (lower = more urgent). There are at most 512 at a time, counting those that wait for step 3.
@@ -43,18 +43,22 @@ Only what makes a difference counts, for levels that aren't scaled the same alon
 - **Axes that are finer than in the next level.** Pyramids for microscopes often scale only x and y at first, as voxels are longer along z. How long they are doesn't matter then, since going to a finer level wouldn't change it.
 - **What can be seen of a voxel.** For a slice, that's its sides along the slice. For a volume, it's what isn't along the view. So long voxels need finer levels from the side than from the end, and turning the view can load other ones. With voxels that are cubes, it doesn't.
 
+With a perspective camera, tiles near it are finer than those far away. So a slice that's seen at a low angle doesn't need fine tiles up to the horizon.
+
 Levels needn't differ by a factor of two, and each can have its own tile size. Slots in the atlas have the size of the largest, so similar ones waste the least memory.
 
-When a tile is absent at the ideal LOD, the shader looks for the nearest coarser one that's there:
+When a tile is absent at the ideal LOD, the shader looks for another one that's there. For volumes, it takes the nearest coarser one:
 
 ```wgsl
-// simplified from sample_vvt in virtual_tile.wgsl
+// simplified from volume_raymarch.wgsl
 for (var lod = ideal_lod; lod <= max_lod; lod++) {
     let entry = page_entry(tile_at(position, lod), lod);
     if entry != 0u { return load_voxel(entry, position_in_tile); }
 }
 // then the same for finer levels
 ```
+
+For slices, each pixel has its own ideal LOD, and finer tiles come before coarser ones. A tile is as fine as its nearest pixel needs, which can be finer than the others do.
 
 Coarse tiles fill in immediately while finer ones stream, giving smooth progressive refinement. The same happens with a new timepoint: tiles of the last one aren't shown anymore, and until any of the new one are there, nothing is.
 
