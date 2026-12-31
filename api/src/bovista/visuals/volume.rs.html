@@ -511,7 +511,7 @@
 <a href=#511 id=511 data-nosnippet>511</a>        </span><span class="self">self</span>.mirrored = camera_info.view_proj.as_dmat4().determinant() &gt; <span class="number">0.0</span>;
 <a href=#512 id=512 data-nosnippet>512</a>
 <a href=#513 id=513 data-nosnippet>513</a>        <span class="self">self</span>.tiled.frame_number += <span class="number">1</span>;
-<a href=#514 id=514 data-nosnippet>514</a>        <span class="self">self</span>.tiled.vt.prepare_volume(queue, <span class="self">self</span>.tiled.frame_number, camera_info);
+<a href=#514 id=514 data-nosnippet>514</a>        <span class="self">self</span>.tiled.vt.prepare(queue, <span class="self">self</span>.tiled.frame_number, camera_info.clone(), <span class="prelude-val">None</span>);
 <a href=#515 id=515 data-nosnippet>515</a>
 <a href=#516 id=516 data-nosnippet>516</a>        <span class="kw">let </span>vt = <span class="kw-2">&amp;</span><span class="self">self</span>.tiled.vt;
 <a href=#517 id=517 data-nosnippet>517</a>        <span class="kw">let </span>vol_aabb = vt.volume_aabb();

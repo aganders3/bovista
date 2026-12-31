@@ -9,7 +9,7 @@
 <a href=#9 id=9 data-nosnippet>9</a><span class="kw">use </span>wgpu::RenderPass;
 <a href=#10 id=10 data-nosnippet>10</a>
 <a href=#11 id=11 data-nosnippet>11</a><span class="doccomment">/// Slice plane defined by position and normal vector
-<a href=#12 id=12 data-nosnippet>12</a></span><span class="attr">#[derive(Debug, Clone, Copy)]
+<a href=#12 id=12 data-nosnippet>12</a></span><span class="attr">#[derive(Debug, Clone, Copy, PartialEq)]
 <a href=#13 id=13 data-nosnippet>13</a></span><span class="kw">pub struct </span>SlicePlane {
 <a href=#14 id=14 data-nosnippet>14</a>    <span class="kw">pub </span>position: [f32; <span class="number">3</span>],
 <a href=#15 id=15 data-nosnippet>15</a>    <span class="kw">pub </span>normal: [f32; <span class="number">3</span>],
@@ -264,7 +264,7 @@
 <a href=#264 id=264 data-nosnippet>264</a>
 <a href=#265 id=265 data-nosnippet>265</a>        <span class="comment">// The slice plane, tiles and culling are all in local space.
 <a href=#266 id=266 data-nosnippet>266</a>        </span><span class="kw">let </span>local_camera = camera_info.in_local_space(<span class="kw-2">&amp;</span><span class="self">self</span>.style.transform);
-<a href=#267 id=267 data-nosnippet>267</a>        <span class="self">self</span>.tiled.vt.prepare(queue, <span class="kw-2">&amp;</span><span class="self">self</span>.slice.plane, <span class="self">self</span>.tiled.frame_number, <span class="kw-2">&amp;</span>local_camera);
+<a href=#267 id=267 data-nosnippet>267</a>        <span class="self">self</span>.tiled.vt.prepare(queue, <span class="self">self</span>.tiled.frame_number, local_camera, <span class="prelude-val">Some</span>(<span class="self">self</span>.slice.plane));
 <a href=#268 id=268 data-nosnippet>268</a>
 <a href=#269 id=269 data-nosnippet>269</a>        <span class="kw">let </span>vol_aabb = <span class="self">self</span>.tiled.vt.volume_aabb();
 <a href=#270 id=270 data-nosnippet>270</a>        <span class="kw">let </span>uniforms =
