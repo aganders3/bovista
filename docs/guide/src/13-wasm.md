@@ -182,6 +182,8 @@ After the tile's key come the data and its shape. Colors also need their number 
 | `Uint8Array` of colors | `rgba8unorm` |
 | `Float32Array` of colors | `rgba16float` |
 
+Other types are converted if that keeps every value: any integers for labels, and `Int8Array`, `Int16Array` and `Float16Array` to `Float32Array` for the rest. A `Uint8ClampedArray` is the same as a `Uint8Array`. Others, such as `Float64Array`, are an error.
+
 [Atlas formats](./12-python.md#atlas-formats) has more about them. It's an error if a tile's length doesn't match its shape, or if a label doesn't fit in the format.
 
 ## Geometry

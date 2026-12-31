@@ -630,14 +630,24 @@ macro_rules! styled_methods {
 fn push(
     loader: &TileLoader, key: TileKey, shape: [u32; 3], data: &JsValue, channels: Option<usize>,
 ) -> Result<(), String> {
-    if let Some(data) = data.dyn_ref::<js_sys::Uint8Array>() {
-        let data = data.to_vec().into();
+    // There's no class for these in js_sys.
+    let is_half_floats = js_sys::Reflect::get(data, &js_sys::Symbol::to_string_tag())
+        .is_ok_and(|name| name == "Float16Array");
+    let bytes = data.dyn_ref::<js_sys::Uint8Array>().map(|data| data.to_vec())
+        .or_else(|| data.dyn_ref::<js_sys::Uint8ClampedArray>().map(|data| data.to_vec()));
+    let is_labels = loader.takes_labels();
+    let is_small = data.has_type::<js_sys::Int8Array>() || data.has_type::<js_sys::Int16Array>();
+    let is_signed = is_small || data.has_type::<js_sys::Int32Array>();
+    if let Some(data) = bytes {
+        let data = data.into();
         loader.push(key, shape, match channels {
             None => Voxels::U8(data),
             Some(channels) => Voxels::ColorsU8(data, channels),
         })
-    } else if let Some(data) = data.dyn_ref::<js_sys::Float32Array>() {
-        let data = data.to_vec();
+    } else if data.has_type::<js_sys::Float32Array>() || is_half_floats
+        || (is_small && !is_labels && channels.is_none())
+    {
+        let data = js_sys::Float32Array::new(data).to_vec();
         loader.push(key, shape, match channels {
             None => Voxels::F32(&data),
             Some(channels) => Voxels::ColorsF32(&data, channels),
@@ -648,8 +658,16 @@ fn push(
         loader.push(key, shape, Voxels::U16(&data.to_vec()))
     } else if let Some(data) = data.dyn_ref::<js_sys::Uint32Array>() {
         loader.push(key, shape, Voxels::U32(&data.to_vec()))
+    } else if is_labels && is_signed {
+        let data = js_sys::Int32Array::new(data).to_vec();
+        loader.push(key, shape, Voxels::U32(&packing::label_ids(&data)?))
+    } else if let Some(data) = data.dyn_ref::<js_sys::BigInt64Array>().filter(|_| is_labels) {
+        loader.push(key, shape, Voxels::U32(&packing::label_ids(&data.to_vec())?))
+    } else if let Some(data) = data.dyn_ref::<js_sys::BigUint64Array>().filter(|_| is_labels) {
+        loader.push(key, shape, Voxels::U32(&packing::label_ids(&data.to_vec())?))
     } else {
-        Err("a tile has to be a Uint8Array, Uint16Array, Uint32Array or Float32Array".into())
+        Err("a tile has to be a Uint8Array, Uint16Array, Uint32Array or Float32Array. Convert it first, \
+             such as with Float32Array.from(data)".into())
     }
 }
 
@@ -794,13 +812,17 @@ macro_rules! tiled_visual {
             /// - `Float32Array` with `channels`: for an rgba16float atlas, with alpha in 0 to 1.
             ///   They're rounded to half floats, and contrast limits are in the data's units.
             ///
+            /// Types that these hold exactly are converted: other integers for labels, and
+            /// `Int8Array`, `Int16Array` and `Float16Array` to float32 for the rest.
+            /// `Uint8ClampedArray` is the same as `Uint8Array`.
+            ///
             /// It's an error if the atlas doesn't take the data, or if a label doesn't fit in
             /// it; r32uint ones hold all.
             #[wasm_bindgen(js_name = setChunkData)]
             #[allow(clippy::too_many_arguments)]
             pub fn set_chunk_data(
                 &self, lod: usize, t: u32, z: u32, y: u32, x: u32,
-                #[wasm_bindgen(unchecked_param_type = "Uint8Array | Uint16Array | Uint32Array | Float32Array")]
+                #[wasm_bindgen(unchecked_param_type = "Uint8Array | Uint8ClampedArray | Uint16Array | Uint32Array | Float32Array | Int8Array | Int16Array | Int32Array | BigInt64Array | BigUint64Array")]
                 data: &JsValue,
                 z_shape: u32, y_shape: u32, x_shape: u32, channels: Option<usize>,
             ) -> Result<(), JsValue> {

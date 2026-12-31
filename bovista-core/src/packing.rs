@@ -8,6 +8,7 @@ use crate::visuals::tile_border::{PreparedTile, TileLayout};
 use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::fmt::Display;
 use std::sync::{Arc, Mutex};
 use wgpu::TextureFormat;
 
@@ -116,7 +117,7 @@ impl TileLoader {
     /// The bytes for the atlas.
     fn convert(&self, shape: [u32; 3], voxels: Voxels) -> Result<Vec<u8>, String> {
         let format = self.layout().format;
-        let is_ids = self.kind() == VoxelKind::Ids;
+        let is_ids = self.takes_labels();
         self.check(shape, &voxels)?;
         Ok(match voxels {
             Voxels::U8(data) => match format {
@@ -144,6 +145,11 @@ impl TileLoader {
             Voxels::ColorsU8(data, _) => add_alpha(&data),
             Voxels::ColorsF32(data, channels) => half_float_colors(data, channels),
         })
+    }
+
+    /// Whether it's for labels, which are integers.
+    pub fn takes_labels(&self) -> bool {
+        self.kind() == VoxelKind::Ids
     }
 
     fn kind(&self) -> VoxelKind {
@@ -224,6 +230,17 @@ impl VoxelKind {
             _ => Self::Values,
         }
     }
+}
+
+/// Labels of another type of integer, for [`Voxels::U32`]. It's an error if one can't be a label.
+pub fn label_ids<T: Copy + TryInto<u32> + Display>(data: &[T]) -> Result<Vec<u32>, String> {
+    let id = |id: T| id.try_into().ok();
+    // Without stopping at the first one, which is much faster.
+    if !data.iter().fold(true, |all_fit, &v| all_fit & id(v).is_some()) {
+        let bad = data.iter().find(|&&v| id(v).is_none()).expect("one doesn't fit");
+        return Err(format!("{bad} can't be a label; they go from 0 to {}", u32::MAX));
+    }
+    Ok(data.iter().map(|&v| id(v).unwrap_or_default()).collect())
 }
 
 /// Labels in an atlas's format, if all of them fit.
@@ -363,6 +380,9 @@ mod tests {
         assert!(pushed(R8Uint, |l| l.push(KEY, [1; 3], U16(&[256]))).is_err());
         assert!(pushed(R16Uint, |l| l.push(KEY, [1; 3], F32(&[1.0]))).is_err());
         assert!(pushed(R16Float, |l| l.push(KEY, [1; 3], U32(&[1]))).is_err());
+        assert_eq!(label_ids(&[0, i64::from(u32::MAX)]), Ok(vec![0, u32::MAX]));
+        assert!(label_ids(&[1, -1]).unwrap_err().contains("-1"));
+        assert!(label_ids(&[1u64 << 32]).is_err());
     }
 
     #[test]

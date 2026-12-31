@@ -366,6 +366,11 @@ tests['tiles can be of every type'] = async () => {
     [Image, 'r32float', Float32Array, 1, 1],
     [Image, 'rgba8unorm', Uint8Array, 255, 1, 4],
     [Image, 'rgba16float', Float32Array, 1, 1, 3],
+    // converted
+    [Image, 'rgba8unorm', Uint8ClampedArray, 255, 1, 4],
+    [Image, 'r16float', Int8Array, 100, 100],
+    [Image, 'r16float', Int16Array, 1000, 1000],
+    ...(globalThis.Float16Array ? [[Image, 'r16float', Float16Array, 100, 100]] : []),
   ];
   for (const [Class, format, Data, value, high, channels] of kinds) {
     const visual = new Class(viewer, makeLevels(), 50, 1, format);
@@ -379,6 +384,13 @@ tests['tiles can be of every type'] = async () => {
   const labels = new Labels(viewer, makeLevels(), 50, 1, 'r32uint');
   labels.setChunkData(0, 0, 0, 0, 0, new Uint32Array(16 ** 3).fill(2 ** 32 - 1), 16, 16, 16);
   equal(labels.pendingCount(), 1, 'labels that wait');
+  for (const [Data, value, bad] of [
+    [Int8Array, 7, -1], [Int16Array, 7, -1], [Int32Array, 7, -1], [BigInt64Array, 7n, -1n], [BigUint64Array, 7n, 2n ** 32n],
+  ]) {
+    const push = (id) => labels.setChunkData(0, 0, 0, 0, 0, new Data(16 ** 3).fill(id), 16, 16, 16);
+    push(value);
+    fails(() => push(bad), `${bad} as a label`);
+  }
 };
 
 tests['mistakes are errors'] = async () => {
@@ -397,6 +409,7 @@ tests['mistakes are errors'] = async () => {
   fails(() => image.setChunkData(0, 0, 0, 0, 0, new Uint8Array(10), 16, 16, 16), 'a tile that is too short');
   const voxels = 16 ** 3;
   fails(() => image.setChunkData(0, 0, 0, 0, 0, new Float64Array(voxels), 16, 16, 16), 'a tile of doubles');
+  fails(() => image.setChunkData(0, 0, 0, 0, 0, new Int32Array(voxels), 16, 16, 16), 'large integers for an image');
   fails(() => image.setChunkData(0, 0, 0, 0, 0, new Uint32Array(voxels), 16, 16, 16), 'IDs for an image');
   fails(() => image.setChunkData(0, 0, 0, 0, 0, new Uint8Array(voxels * 3), 16, 16, 16, 3), 'colors for an image of values');
   fails(() => new LevelMetadata([1, 1], [1, 1, 1], [1, 1, 1], [0, 0, 0]), 'a size with 2 numbers');

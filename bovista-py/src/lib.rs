@@ -22,8 +22,8 @@ use bovista_core::{
 };
 use numpy::ndarray::Dimension;
 use numpy::{
-    PyArray1, PyArray3, PyUntypedArray, PyArrayMethods, PyReadonlyArray, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3,
-    PyReadonlyArrayDyn, PyUntypedArrayMethods,
+    PyArray1, PyArray3, PyArrayDescrMethods, PyArrayMethods, PyReadonlyArray, PyReadonlyArray1, PyReadonlyArray2,
+    PyReadonlyArray3, PyReadonlyArrayDyn, PyUntypedArray, PyUntypedArrayMethods,
 };
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
@@ -959,6 +959,9 @@ impl PyTiledVisual {
     /// - float32 colors: for an rgba16float atlas, with alpha in 0 to 1. They're rounded to
     ///   half floats, and contrast limits are in the data's units.
     ///
+    /// Types that these hold exactly are converted: other integers for labels, and int8, int16
+    /// and float16 to float32 for the rest. Any byte order will do.
+    ///
     /// Other arrays are a TypeError. It's a ValueError if the atlas doesn't take the data, or
     /// if a label doesn't fit in it; r32uint ones hold all.
     fn set_chunk_data(
@@ -971,6 +974,8 @@ impl PyTiledVisual {
             4 => Some(shape[3]),
             _ => return Err(not_a_tile(data)),
         };
+        let converted = self.convert(data, channels.is_some())?;
+        let data = converted.as_ref().unwrap_or(data);
         let push = |voxels: Voxels| {
             data.py().allow_threads(|| self.loader.push(key, tile_shape(shape), voxels)).map_err(value_error)
         };
@@ -992,16 +997,56 @@ impl PyTiledVisual {
             push(Voxels::U16(&values(&data)))
         } else if let Ok(data) = data.extract::<PyReadonlyArrayDyn<u32>>() {
             push(Voxels::U32(&values(&data)))
+        } else if let Ok(data) = data.extract::<PyReadonlyArrayDyn<i64>>() {
+            push(Voxels::U32(&label_ids(&data)?))
+        } else if let Ok(data) = data.extract::<PyReadonlyArrayDyn<u64>>() {
+            push(Voxels::U32(&label_ids(&data)?))
         } else {
             Err(not_a_tile(data))
         }
     }
 }
 
+impl PyTiledVisual {
+    /// The tile as a type that `set_chunk_data` knows, if it's of one that needs converting and
+    /// that one holds exactly.
+    fn convert<'py>(
+        &self, data: &Bound<'py, PyUntypedArray>, is_color: bool,
+    ) -> PyResult<Option<Bound<'py, PyUntypedArray>>> {
+        let dtype = data.dtype();
+        let for_ids = self.loader.takes_labels() && !is_color;
+        let for_values = !self.loader.takes_labels() && !is_color;
+        let (kind, size) = (dtype.kind(), dtype.itemsize());
+        let target = match (kind, size) {
+            (b'u', 1) => return Ok(None),
+            (b'u', 2) => "uint16",
+            (b'u', 4) => "uint32",
+            (b'u', 8) if for_ids => "uint64",
+            (b'i', _) if for_ids => "int64",
+            (b'i', 1 | 2) if for_values => "float32",
+            (b'f', 2 | 4) => "float32",
+            _ => return Err(not_a_tile(data)),
+        };
+        let is_done = matches!((kind, size), (b'u', _) | (b'i', 8) | (b'f', 4));
+        if is_done && dtype.is_native_byteorder() != Some(false) {
+            return Ok(None);
+        }
+        Ok(Some(data.call_method1("astype", (target,))?.downcast_into()?))
+    }
+}
+
+fn label_ids<T>(data: &PyReadonlyArrayDyn<T>) -> PyResult<Vec<u32>>
+where
+    T: numpy::Element + Copy + TryInto<u32> + std::fmt::Display + Sync,
+{
+    let ids = values(data);
+    data.py().allow_threads(|| packing::label_ids(&ids)).map_err(value_error)
+}
+
 fn not_a_tile(data: &Bound<'_, PyUntypedArray>) -> PyErr {
     PyTypeError::new_err(format!(
         "a tile has to be uint8, uint16, uint32 or float32, shaped (z, y, x), or for colors, uint8 or float32, \
-         shaped (z, y, x, 3 or 4), not {}, shaped {:?}",
+         shaped (z, y, x, 3 or 4), not {}, shaped {:?}. Convert it first, such as with .astype(np.float32)",
         data.dtype(), data.shape(),
     ))
 }

@@ -176,6 +176,40 @@ def test_every_kind_of_data(viewer, atlas_format, dtype, value, shape):
     assert color_at(viewer) == WHITE
 
 
+@pytest.mark.parametrize(('atlas_format', 'dtype', 'high', 'shape'), [
+    ('r16float', '>u2', 1, (16, 16, 16)),  # like uint16, whose range is 0 to 1
+    ('r32float', '>f4', 65535, (16, 16, 16)),
+    ('r16float', 'i1', 100, (16, 16, 16)),
+    ('r16float', 'i2', 100, (16, 16, 16)),
+    ('r16float', 'f2', 100, (16, 16, 16)),
+    ('rgba16float', 'f2', 100, (16, 16, 16, 3)),
+    ('rgba16float', '>f4', 100, (16, 16, 16, 3)),
+])
+def test_exact_conversions(viewer, atlas_format, dtype, high, shape):
+    image = bv.Image(viewer, make_levels(), max_tiles=50, atlas_format=atlas_format)
+    viewer.add(image)
+    image.set_contrast(0, high)
+    fill(viewer, image, 65535 if high in (1, 65535) else high, dtype, shape)
+    assert color_at(viewer) == WHITE
+    image.set_contrast(0, high * 2)  # so it isn't just too bright
+    assert 0 < color_at(viewer)[0] < 255
+
+
+@pytest.mark.parametrize('dtype', ['i1', 'i2', 'i4', 'i8', 'u8', '>i8', '>u4'])
+def test_labels_of_any_integer(viewer, dtype):
+    colors = []
+    for given in (dtype, 'u4'):
+        labels = bv.Labels(viewer, make_levels(), max_tiles=50)
+        viewer.add(labels)
+        fill(viewer, labels, 77, given)
+        colors.append(color_at(viewer))
+        viewer.remove(labels)
+    assert colors[0] == colors[1]
+    for bad in [-1] * ('i' in dtype) + [2**32] * ('8' in dtype):
+        with pytest.raises(ValueError, match=str(bad)):
+            labels.set_chunk_data(0, 0, 0, 0, 0, np.full((16, 16, 16), bad, dtype))
+
+
 def test_arrays_can_have_any_layout(viewer):
     image = bv.Image(viewer, make_levels()[:1], max_tiles=50)
     viewer.add(image)
@@ -327,7 +361,7 @@ def test_mistakes_are_errors(viewer):
         image.set_colormap(np.zeros((255, 4), np.uint8))
     with pytest.raises(ValueError):
         image.set_transform(np.eye(3, dtype='f4'))
-    for shape, dtype in (((16,) * 3, 'f8'), ((16,) * 3, 'i2'), ((16,) * 3, '>u2'), ((16, 16), 'u1'), ((16, 16, 16, 3), 'u2')):
+    for shape, dtype in (((16,) * 3, 'f8'), ((16,) * 3, 'i4'), ((16,) * 3, '?'), ((16, 16), 'u1'), ((16, 16, 16, 3), 'u2')):
         with pytest.raises(TypeError, match='uint8'):
             image.set_chunk_data(0, 0, 0, 0, 0, np.zeros(shape, dtype))
     with pytest.raises(TypeError):

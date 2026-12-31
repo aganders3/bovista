@@ -353,6 +353,8 @@ Bovista uses a **pull** model: each frame it publishes the tiles it wants, sorte
 | `"rgba16float"` | `float32` colors, `(z, y, x, 3 or 4)` | the data's units, for each channel |
 | `"r8uint"`, `"r16uint"` (default), `"r32uint"`: only for labels | `uint8`, `uint16`, `uint32`, if the IDs fit | none |
 
+Other types are converted if that keeps every value: any integers for labels, and `int8`, `int16` and `float16` to `float32` for the rest, so contrast limits are then in the data's units. Convert others yourself, such as `float64` with `.astype(np.float32)`; they're a `TypeError`.
+
 Colors have straight alpha, and the colormap applies to each channel. On GPUs without 16-bit normalized textures, `"r16unorm"` becomes `"r32float"`.
 
 ### Tiles in memory
