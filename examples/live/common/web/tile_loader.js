@@ -63,11 +63,8 @@ export class TileLoader {
             const { data, shape } = await this.#readTile(channel, key, signal);
             if (signal.aborted) return;
             // The whole range of the type becomes 0 to 1 on the GPU.
-            const visual = this.#visuals[channel];
             const { lod, t, z, y, x } = key;
-            if (data instanceof Uint16Array) visual.setChunkDataU16(lod, t, z, y, x, data, ...shape);
-            else if (data instanceof Uint32Array) visual.setChunkDataU32(lod, t, z, y, x, data, ...shape);
-            else visual.setChunkDataU8(lod, t, z, y, x, data, ...shape);
+            this.#visuals[channel].setChunkData(lod, t, z, y, x, data, ...shape);
             this.#failed.delete(id);
         } catch (error) {
             if (signal.aborted) return;

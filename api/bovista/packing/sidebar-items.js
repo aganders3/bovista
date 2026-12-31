@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["atlas_format"],"struct":["TileLoader"]};
+window.SIDEBAR_ITEMS = {"enum":["Voxels"],"fn":["atlas_format","label_ids"],"struct":["TileLoader"]};

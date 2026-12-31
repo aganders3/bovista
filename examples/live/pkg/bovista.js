@@ -318,14 +318,11 @@ export class Image {
      * r32float holds uint16 and float32 data exactly at twice the
      * memory. r16unorm holds uint16 data exactly at no extra memory;
      * where the device doesn't support it, it means r32float.
-     * Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
-     * r8unorm holds uint8 data exactly at half the memory, and takes it through
-     * `setChunkDataU8` too.
-     * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
-     * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
-     * apply to each channel.
-     * Those for labels hold IDs up to 255, 65535 and 4294967295, through
-     * `setChunkDataU8`, `setChunkDataU16` and `setChunkDataU32`.
+     * r8unorm holds uint8 data exactly at half the memory.
+     * With rgba8unorm and rgba16float, contrast limits and the colormap apply to
+     * each channel.
+     * Those for labels hold IDs up to 255, 65535 and 4294967295.
+     * `setChunkData` tells which data each takes.
      *
      * This takes the `LevelMetadata` objects: make new ones for another visual.
      * @param {Viewer} viewer
@@ -380,133 +377,40 @@ export class Image {
         }
     }
     /**
-     * Provide float32 tile data, stored as is (rounded to half floats
-     * in an r16float atlas): contrast limits are in the data's units. Labels
-     * don't take it.
+     * Provide the data of a tile, and its shape. Colors also need `channels` (3 or 4),
+     * and have straight alpha. What the data means depends on its type:
+     *
+     * - `Uint8Array`: in an r16float atlas, the full range maps to [0, 1]. An r8unorm
+     *   one and those of labels store it as is.
+     * - `Uint16Array`: the same in an r16float atlas. Others store it as is, so that
+     *   contrast limits are in the data's units.
+     * - `Uint32Array`: for labels.
+     * - `Float32Array`: stored as is (rounded to half floats in an r16float atlas), so
+     *   contrast limits are in the data's units. Labels don't take it.
+     * - `Uint8Array` with `channels`: for an rgba8unorm atlas. The full range maps to
+     *   [0, 1].
+     * - `Float32Array` with `channels`: for an rgba16float atlas, with alpha in 0 to 1.
+     *   They're rounded to half floats, and contrast limits are in the data's units.
+     *
+     * Types that these hold exactly are converted: other integers for labels, and
+     * `Int8Array`, `Int16Array` and `Float16Array` to float32 for the rest.
+     * `Uint8ClampedArray` is the same as `Uint8Array`.
+     *
+     * It's an error if the atlas doesn't take the data, or if a label doesn't fit in
+     * it; r32uint ones hold all.
      * @param {number} lod
      * @param {number} t
      * @param {number} z
      * @param {number} y
      * @param {number} x
-     * @param {Float32Array} data
+     * @param {Uint8Array | Uint8ClampedArray | Uint16Array | Uint32Array | Float32Array | Int8Array | Int16Array | Int32Array | BigInt64Array | BigUint64Array} data
      * @param {number} z_shape
      * @param {number} y_shape
      * @param {number} x_shape
+     * @param {number | null} [channels]
      */
-    setChunkDataF32(lod, t, z, y, x, data, z_shape, y_shape, x_shape) {
-        const ptr0 = passArrayF32ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsimage_setChunkDataF32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide color tile data for an rgba8unorm atlas: `channels` (3 or 4) bytes
-     * per voxel, with straight alpha. For the contrast limits, 0 to 255 maps to
-     * [0, 1].
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Uint8Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     * @param {number} channels
-     */
-    setChunkDataRgba8(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
-        const ptr0 = passArray8ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsimage_setChunkDataRgba8(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape, channels);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide color tile data for an rgba16float atlas: `channels` (3 or 4) values
-     * per voxel, with straight alpha in 0 to 1. They're rounded to half floats,
-     * and contrast limits are in the data's units.
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Float32Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     * @param {number} channels
-     */
-    setChunkDataRgbaF32(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
-        const ptr0 = passArrayF32ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsimage_setChunkDataRgbaF32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape, channels);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide uint16 tile data. In an r16float atlas, the full u16 range
-     * maps to [0, 1]. Others store it as is, so that contrast limits are in the
-     * data's units. It's an error if a label doesn't fit in the atlas.
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Uint16Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     */
-    setChunkDataU16(lod, t, z, y, x, data, z_shape, y_shape, x_shape) {
-        const ptr0 = passArray16ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsimage_setChunkDataU16(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide uint32 tile data for labels. It's an error if one doesn't fit in the
-     * atlas; r32uint ones hold all.
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Uint32Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     */
-    setChunkDataU32(lod, t, z, y, x, data, z_shape, y_shape, x_shape) {
-        const ptr0 = passArray32ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsimage_setChunkDataU32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide uint8 tile data. In an r16float atlas, the full u8 range maps to
-     * [0, 1]. An r8unorm one and those of labels store it as is.
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Uint8Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     */
-    setChunkDataU8(lod, t, z, y, x, data, z_shape, y_shape, x_shape) {
-        const ptr0 = passArray8ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsimage_setChunkDataU8(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
+    setChunkData(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
+        const ret = wasm.jsimage_setChunkData(this.__wbg_ptr, lod, t, z, y, x, data, z_shape, y_shape, x_shape, isLikeNone(channels) ? Number.MAX_SAFE_INTEGER : (channels) >>> 0);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -566,7 +470,7 @@ export class Image {
     }
     /**
      * Show timepoint `t`, the `t` of `wantedKeys()` and
-     * `setChunkData*`. Tiles of other timepoints stay cached.
+     * `setChunkData()`. Tiles of other timepoints stay cached.
      * @param {number} t
      */
     setDesiredTimepoint(t) {
@@ -794,14 +698,11 @@ export class LabelVolume {
      * r32float holds uint16 and float32 data exactly at twice the
      * memory. r16unorm holds uint16 data exactly at no extra memory;
      * where the device doesn't support it, it means r32float.
-     * Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
-     * r8unorm holds uint8 data exactly at half the memory, and takes it through
-     * `setChunkDataU8` too.
-     * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
-     * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
-     * apply to each channel.
-     * Those for labels hold IDs up to 255, 65535 and 4294967295, through
-     * `setChunkDataU8`, `setChunkDataU16` and `setChunkDataU32`.
+     * r8unorm holds uint8 data exactly at half the memory.
+     * With rgba8unorm and rgba16float, contrast limits and the colormap apply to
+     * each channel.
+     * Those for labels hold IDs up to 255, 65535 and 4294967295.
+     * `setChunkData` tells which data each takes.
      *
      * This takes the `LevelMetadata` objects: make new ones for another visual.
      * @param {Viewer} viewer
@@ -856,133 +757,40 @@ export class LabelVolume {
         }
     }
     /**
-     * Provide float32 tile data, stored as is (rounded to half floats
-     * in an r16float atlas): contrast limits are in the data's units. Labels
-     * don't take it.
+     * Provide the data of a tile, and its shape. Colors also need `channels` (3 or 4),
+     * and have straight alpha. What the data means depends on its type:
+     *
+     * - `Uint8Array`: in an r16float atlas, the full range maps to [0, 1]. An r8unorm
+     *   one and those of labels store it as is.
+     * - `Uint16Array`: the same in an r16float atlas. Others store it as is, so that
+     *   contrast limits are in the data's units.
+     * - `Uint32Array`: for labels.
+     * - `Float32Array`: stored as is (rounded to half floats in an r16float atlas), so
+     *   contrast limits are in the data's units. Labels don't take it.
+     * - `Uint8Array` with `channels`: for an rgba8unorm atlas. The full range maps to
+     *   [0, 1].
+     * - `Float32Array` with `channels`: for an rgba16float atlas, with alpha in 0 to 1.
+     *   They're rounded to half floats, and contrast limits are in the data's units.
+     *
+     * Types that these hold exactly are converted: other integers for labels, and
+     * `Int8Array`, `Int16Array` and `Float16Array` to float32 for the rest.
+     * `Uint8ClampedArray` is the same as `Uint8Array`.
+     *
+     * It's an error if the atlas doesn't take the data, or if a label doesn't fit in
+     * it; r32uint ones hold all.
      * @param {number} lod
      * @param {number} t
      * @param {number} z
      * @param {number} y
      * @param {number} x
-     * @param {Float32Array} data
+     * @param {Uint8Array | Uint8ClampedArray | Uint16Array | Uint32Array | Float32Array | Int8Array | Int16Array | Int32Array | BigInt64Array | BigUint64Array} data
      * @param {number} z_shape
      * @param {number} y_shape
      * @param {number} x_shape
+     * @param {number | null} [channels]
      */
-    setChunkDataF32(lod, t, z, y, x, data, z_shape, y_shape, x_shape) {
-        const ptr0 = passArrayF32ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jslabelvolume_setChunkDataF32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide color tile data for an rgba8unorm atlas: `channels` (3 or 4) bytes
-     * per voxel, with straight alpha. For the contrast limits, 0 to 255 maps to
-     * [0, 1].
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Uint8Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     * @param {number} channels
-     */
-    setChunkDataRgba8(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
-        const ptr0 = passArray8ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jslabelvolume_setChunkDataRgba8(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape, channels);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide color tile data for an rgba16float atlas: `channels` (3 or 4) values
-     * per voxel, with straight alpha in 0 to 1. They're rounded to half floats,
-     * and contrast limits are in the data's units.
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Float32Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     * @param {number} channels
-     */
-    setChunkDataRgbaF32(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
-        const ptr0 = passArrayF32ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jslabelvolume_setChunkDataRgbaF32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape, channels);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide uint16 tile data. In an r16float atlas, the full u16 range
-     * maps to [0, 1]. Others store it as is, so that contrast limits are in the
-     * data's units. It's an error if a label doesn't fit in the atlas.
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Uint16Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     */
-    setChunkDataU16(lod, t, z, y, x, data, z_shape, y_shape, x_shape) {
-        const ptr0 = passArray16ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jslabelvolume_setChunkDataU16(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide uint32 tile data for labels. It's an error if one doesn't fit in the
-     * atlas; r32uint ones hold all.
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Uint32Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     */
-    setChunkDataU32(lod, t, z, y, x, data, z_shape, y_shape, x_shape) {
-        const ptr0 = passArray32ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jslabelvolume_setChunkDataU32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide uint8 tile data. In an r16float atlas, the full u8 range maps to
-     * [0, 1]. An r8unorm one and those of labels store it as is.
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Uint8Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     */
-    setChunkDataU8(lod, t, z, y, x, data, z_shape, y_shape, x_shape) {
-        const ptr0 = passArray8ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jslabelvolume_setChunkDataU8(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
+    setChunkData(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
+        const ret = wasm.jslabelvolume_setChunkData(this.__wbg_ptr, lod, t, z, y, x, data, z_shape, y_shape, x_shape, isLikeNone(channels) ? Number.MAX_SAFE_INTEGER : (channels) >>> 0);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -1032,7 +840,7 @@ export class LabelVolume {
     }
     /**
      * Show timepoint `t`, the `t` of `wantedKeys()` and
-     * `setChunkData*`. Tiles of other timepoints stay cached.
+     * `setChunkData()`. Tiles of other timepoints stay cached.
      * @param {number} t
      */
     setDesiredTimepoint(t) {
@@ -1228,14 +1036,11 @@ export class Labels {
      * r32float holds uint16 and float32 data exactly at twice the
      * memory. r16unorm holds uint16 data exactly at no extra memory;
      * where the device doesn't support it, it means r32float.
-     * Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
-     * r8unorm holds uint8 data exactly at half the memory, and takes it through
-     * `setChunkDataU8` too.
-     * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
-     * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
-     * apply to each channel.
-     * Those for labels hold IDs up to 255, 65535 and 4294967295, through
-     * `setChunkDataU8`, `setChunkDataU16` and `setChunkDataU32`.
+     * r8unorm holds uint8 data exactly at half the memory.
+     * With rgba8unorm and rgba16float, contrast limits and the colormap apply to
+     * each channel.
+     * Those for labels hold IDs up to 255, 65535 and 4294967295.
+     * `setChunkData` tells which data each takes.
      *
      * This takes the `LevelMetadata` objects: make new ones for another visual.
      * @param {Viewer} viewer
@@ -1290,133 +1095,40 @@ export class Labels {
         }
     }
     /**
-     * Provide float32 tile data, stored as is (rounded to half floats
-     * in an r16float atlas): contrast limits are in the data's units. Labels
-     * don't take it.
+     * Provide the data of a tile, and its shape. Colors also need `channels` (3 or 4),
+     * and have straight alpha. What the data means depends on its type:
+     *
+     * - `Uint8Array`: in an r16float atlas, the full range maps to [0, 1]. An r8unorm
+     *   one and those of labels store it as is.
+     * - `Uint16Array`: the same in an r16float atlas. Others store it as is, so that
+     *   contrast limits are in the data's units.
+     * - `Uint32Array`: for labels.
+     * - `Float32Array`: stored as is (rounded to half floats in an r16float atlas), so
+     *   contrast limits are in the data's units. Labels don't take it.
+     * - `Uint8Array` with `channels`: for an rgba8unorm atlas. The full range maps to
+     *   [0, 1].
+     * - `Float32Array` with `channels`: for an rgba16float atlas, with alpha in 0 to 1.
+     *   They're rounded to half floats, and contrast limits are in the data's units.
+     *
+     * Types that these hold exactly are converted: other integers for labels, and
+     * `Int8Array`, `Int16Array` and `Float16Array` to float32 for the rest.
+     * `Uint8ClampedArray` is the same as `Uint8Array`.
+     *
+     * It's an error if the atlas doesn't take the data, or if a label doesn't fit in
+     * it; r32uint ones hold all.
      * @param {number} lod
      * @param {number} t
      * @param {number} z
      * @param {number} y
      * @param {number} x
-     * @param {Float32Array} data
+     * @param {Uint8Array | Uint8ClampedArray | Uint16Array | Uint32Array | Float32Array | Int8Array | Int16Array | Int32Array | BigInt64Array | BigUint64Array} data
      * @param {number} z_shape
      * @param {number} y_shape
      * @param {number} x_shape
+     * @param {number | null} [channels]
      */
-    setChunkDataF32(lod, t, z, y, x, data, z_shape, y_shape, x_shape) {
-        const ptr0 = passArrayF32ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jslabels_setChunkDataF32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide color tile data for an rgba8unorm atlas: `channels` (3 or 4) bytes
-     * per voxel, with straight alpha. For the contrast limits, 0 to 255 maps to
-     * [0, 1].
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Uint8Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     * @param {number} channels
-     */
-    setChunkDataRgba8(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
-        const ptr0 = passArray8ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jslabels_setChunkDataRgba8(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape, channels);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide color tile data for an rgba16float atlas: `channels` (3 or 4) values
-     * per voxel, with straight alpha in 0 to 1. They're rounded to half floats,
-     * and contrast limits are in the data's units.
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Float32Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     * @param {number} channels
-     */
-    setChunkDataRgbaF32(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
-        const ptr0 = passArrayF32ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jslabels_setChunkDataRgbaF32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape, channels);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide uint16 tile data. In an r16float atlas, the full u16 range
-     * maps to [0, 1]. Others store it as is, so that contrast limits are in the
-     * data's units. It's an error if a label doesn't fit in the atlas.
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Uint16Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     */
-    setChunkDataU16(lod, t, z, y, x, data, z_shape, y_shape, x_shape) {
-        const ptr0 = passArray16ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jslabels_setChunkDataU16(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide uint32 tile data for labels. It's an error if one doesn't fit in the
-     * atlas; r32uint ones hold all.
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Uint32Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     */
-    setChunkDataU32(lod, t, z, y, x, data, z_shape, y_shape, x_shape) {
-        const ptr0 = passArray32ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jslabels_setChunkDataU32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide uint8 tile data. In an r16float atlas, the full u8 range maps to
-     * [0, 1]. An r8unorm one and those of labels store it as is.
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Uint8Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     */
-    setChunkDataU8(lod, t, z, y, x, data, z_shape, y_shape, x_shape) {
-        const ptr0 = passArray8ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jslabels_setChunkDataU8(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
+    setChunkData(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
+        const ret = wasm.jslabels_setChunkData(this.__wbg_ptr, lod, t, z, y, x, data, z_shape, y_shape, x_shape, isLikeNone(channels) ? Number.MAX_SAFE_INTEGER : (channels) >>> 0);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -1476,7 +1188,7 @@ export class Labels {
     }
     /**
      * Show timepoint `t`, the `t` of `wantedKeys()` and
-     * `setChunkData*`. Tiles of other timepoints stay cached.
+     * `setChunkData()`. Tiles of other timepoints stay cached.
      * @param {number} t
      */
     setDesiredTimepoint(t) {
@@ -2989,14 +2701,11 @@ export class Volume {
      * r32float holds uint16 and float32 data exactly at twice the
      * memory. r16unorm holds uint16 data exactly at no extra memory;
      * where the device doesn't support it, it means r32float.
-     * Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
-     * r8unorm holds uint8 data exactly at half the memory, and takes it through
-     * `setChunkDataU8` too.
-     * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
-     * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
-     * apply to each channel.
-     * Those for labels hold IDs up to 255, 65535 and 4294967295, through
-     * `setChunkDataU8`, `setChunkDataU16` and `setChunkDataU32`.
+     * r8unorm holds uint8 data exactly at half the memory.
+     * With rgba8unorm and rgba16float, contrast limits and the colormap apply to
+     * each channel.
+     * Those for labels hold IDs up to 255, 65535 and 4294967295.
+     * `setChunkData` tells which data each takes.
      *
      * This takes the `LevelMetadata` objects: make new ones for another visual.
      * @param {Viewer} viewer
@@ -3051,133 +2760,40 @@ export class Volume {
         }
     }
     /**
-     * Provide float32 tile data, stored as is (rounded to half floats
-     * in an r16float atlas): contrast limits are in the data's units. Labels
-     * don't take it.
+     * Provide the data of a tile, and its shape. Colors also need `channels` (3 or 4),
+     * and have straight alpha. What the data means depends on its type:
+     *
+     * - `Uint8Array`: in an r16float atlas, the full range maps to [0, 1]. An r8unorm
+     *   one and those of labels store it as is.
+     * - `Uint16Array`: the same in an r16float atlas. Others store it as is, so that
+     *   contrast limits are in the data's units.
+     * - `Uint32Array`: for labels.
+     * - `Float32Array`: stored as is (rounded to half floats in an r16float atlas), so
+     *   contrast limits are in the data's units. Labels don't take it.
+     * - `Uint8Array` with `channels`: for an rgba8unorm atlas. The full range maps to
+     *   [0, 1].
+     * - `Float32Array` with `channels`: for an rgba16float atlas, with alpha in 0 to 1.
+     *   They're rounded to half floats, and contrast limits are in the data's units.
+     *
+     * Types that these hold exactly are converted: other integers for labels, and
+     * `Int8Array`, `Int16Array` and `Float16Array` to float32 for the rest.
+     * `Uint8ClampedArray` is the same as `Uint8Array`.
+     *
+     * It's an error if the atlas doesn't take the data, or if a label doesn't fit in
+     * it; r32uint ones hold all.
      * @param {number} lod
      * @param {number} t
      * @param {number} z
      * @param {number} y
      * @param {number} x
-     * @param {Float32Array} data
+     * @param {Uint8Array | Uint8ClampedArray | Uint16Array | Uint32Array | Float32Array | Int8Array | Int16Array | Int32Array | BigInt64Array | BigUint64Array} data
      * @param {number} z_shape
      * @param {number} y_shape
      * @param {number} x_shape
+     * @param {number | null} [channels]
      */
-    setChunkDataF32(lod, t, z, y, x, data, z_shape, y_shape, x_shape) {
-        const ptr0 = passArrayF32ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsvolume_setChunkDataF32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide color tile data for an rgba8unorm atlas: `channels` (3 or 4) bytes
-     * per voxel, with straight alpha. For the contrast limits, 0 to 255 maps to
-     * [0, 1].
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Uint8Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     * @param {number} channels
-     */
-    setChunkDataRgba8(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
-        const ptr0 = passArray8ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsvolume_setChunkDataRgba8(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape, channels);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide color tile data for an rgba16float atlas: `channels` (3 or 4) values
-     * per voxel, with straight alpha in 0 to 1. They're rounded to half floats,
-     * and contrast limits are in the data's units.
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Float32Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     * @param {number} channels
-     */
-    setChunkDataRgbaF32(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
-        const ptr0 = passArrayF32ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsvolume_setChunkDataRgbaF32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape, channels);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide uint16 tile data. In an r16float atlas, the full u16 range
-     * maps to [0, 1]. Others store it as is, so that contrast limits are in the
-     * data's units. It's an error if a label doesn't fit in the atlas.
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Uint16Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     */
-    setChunkDataU16(lod, t, z, y, x, data, z_shape, y_shape, x_shape) {
-        const ptr0 = passArray16ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsvolume_setChunkDataU16(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide uint32 tile data for labels. It's an error if one doesn't fit in the
-     * atlas; r32uint ones hold all.
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Uint32Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     */
-    setChunkDataU32(lod, t, z, y, x, data, z_shape, y_shape, x_shape) {
-        const ptr0 = passArray32ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsvolume_setChunkDataU32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
-     * Provide uint8 tile data. In an r16float atlas, the full u8 range maps to
-     * [0, 1]. An r8unorm one and those of labels store it as is.
-     * @param {number} lod
-     * @param {number} t
-     * @param {number} z
-     * @param {number} y
-     * @param {number} x
-     * @param {Uint8Array} data
-     * @param {number} z_shape
-     * @param {number} y_shape
-     * @param {number} x_shape
-     */
-    setChunkDataU8(lod, t, z, y, x, data, z_shape, y_shape, x_shape) {
-        const ptr0 = passArray8ToWasm0(data, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.jsvolume_setChunkDataU8(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
+    setChunkData(lod, t, z, y, x, data, z_shape, y_shape, x_shape, channels) {
+        const ret = wasm.jsvolume_setChunkData(this.__wbg_ptr, lod, t, z, y, x, data, z_shape, y_shape, x_shape, isLikeNone(channels) ? Number.MAX_SAFE_INTEGER : (channels) >>> 0);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -3227,7 +2843,7 @@ export class Volume {
     }
     /**
      * Show timepoint `t`, the `t` of `wantedKeys()` and
-     * `setChunkData*`. Tiles of other timepoints stay cached.
+     * `setChunkData()`. Tiles of other timepoints stay cached.
      * @param {number} t
      */
     setDesiredTimepoint(t) {
@@ -3389,6 +3005,10 @@ function __wbg_get_imports() {
         },
         __wbg___wbindgen_is_undefined_35bb9f4c7fd651d5: function(arg0) {
             const ret = arg0 === undefined;
+            return ret;
+        },
+        __wbg___wbindgen_jsval_eq_c0ed08b3e0f393b9: function(arg0, arg1) {
+            const ret = arg0 === arg1;
             return ret;
         },
         __wbg___wbindgen_number_get_f73a1244370fcc2c: function(arg0, arg1) {
@@ -3556,6 +3176,10 @@ function __wbg_get_imports() {
             const ret = arg0[arg1 >>> 0];
             return ret;
         },
+        __wbg_get_dcf82ab8aad1a593: function() { return handleError(function (arg0, arg1) {
+            const ret = Reflect.get(arg0, arg1);
+            return ret;
+        }, arguments); },
         __wbg_get_unchecked_1dfe6d05ad91d9b7: function(arg0, arg1) {
             const ret = arg0[arg1 >>> 0];
             return ret;
@@ -3570,6 +3194,36 @@ function __wbg_get_imports() {
         },
         __wbg_height_aef2a2eb10d0d530: function(arg0) {
             const ret = arg0.height;
+            return ret;
+        },
+        __wbg_instanceof_BigInt64Array_3c0624a41eba2aa8: function(arg0) {
+            let result;
+            try {
+                result = arg0 instanceof BigInt64Array;
+            } catch (_) {
+                result = false;
+            }
+            const ret = result;
+            return ret;
+        },
+        __wbg_instanceof_BigUint64Array_e02091c3b3511166: function(arg0) {
+            let result;
+            try {
+                result = arg0 instanceof BigUint64Array;
+            } catch (_) {
+                result = false;
+            }
+            const ret = result;
+            return ret;
+        },
+        __wbg_instanceof_Float32Array_3cc6d04a6a12262f: function(arg0) {
+            let result;
+            try {
+                result = arg0 instanceof Float32Array;
+            } catch (_) {
+                result = false;
+            }
+            const ret = result;
             return ret;
         },
         __wbg_instanceof_GpuAdapter_fb230cdccb184887: function(arg0) {
@@ -3622,10 +3276,80 @@ function __wbg_get_imports() {
             const ret = result;
             return ret;
         },
+        __wbg_instanceof_Int16Array_fadd97c832a8cb92: function(arg0) {
+            let result;
+            try {
+                result = arg0 instanceof Int16Array;
+            } catch (_) {
+                result = false;
+            }
+            const ret = result;
+            return ret;
+        },
+        __wbg_instanceof_Int32Array_d0b4b9933e2ea52d: function(arg0) {
+            let result;
+            try {
+                result = arg0 instanceof Int32Array;
+            } catch (_) {
+                result = false;
+            }
+            const ret = result;
+            return ret;
+        },
+        __wbg_instanceof_Int8Array_3c69be156f5273a3: function(arg0) {
+            let result;
+            try {
+                result = arg0 instanceof Int8Array;
+            } catch (_) {
+                result = false;
+            }
+            const ret = result;
+            return ret;
+        },
         __wbg_instanceof_Object_03924e0dbda74bd8: function(arg0) {
             let result;
             try {
                 result = arg0 instanceof Object;
+            } catch (_) {
+                result = false;
+            }
+            const ret = result;
+            return ret;
+        },
+        __wbg_instanceof_Uint16Array_eff9727946f92ab9: function(arg0) {
+            let result;
+            try {
+                result = arg0 instanceof Uint16Array;
+            } catch (_) {
+                result = false;
+            }
+            const ret = result;
+            return ret;
+        },
+        __wbg_instanceof_Uint32Array_6aece1e91fed8df4: function(arg0) {
+            let result;
+            try {
+                result = arg0 instanceof Uint32Array;
+            } catch (_) {
+                result = false;
+            }
+            const ret = result;
+            return ret;
+        },
+        __wbg_instanceof_Uint8Array_abd07d4bd221d50b: function(arg0) {
+            let result;
+            try {
+                result = arg0 instanceof Uint8Array;
+            } catch (_) {
+                result = false;
+            }
+            const ret = result;
+            return ret;
+        },
+        __wbg_instanceof_Uint8ClampedArray_6569515946f7e18f: function(arg0) {
+            let result;
+            try {
+                result = arg0 instanceof Uint8ClampedArray;
             } catch (_) {
                 result = false;
             }
@@ -3653,11 +3377,39 @@ function __wbg_get_imports() {
             getDataViewMemory0().setInt32(arg0 + 4 * 1, len1, true);
             getDataViewMemory0().setInt32(arg0 + 4 * 0, ptr1, true);
         },
+        __wbg_length_0adf2f3c5da33087: function(arg0) {
+            const ret = arg0.length;
+            return ret;
+        },
+        __wbg_length_13e61aa81636ec86: function(arg0) {
+            const ret = arg0.length;
+            return ret;
+        },
+        __wbg_length_1c094f6c75753f5f: function(arg0) {
+            const ret = arg0.length;
+            return ret;
+        },
         __wbg_length_2591a0f4f659a55c: function(arg0) {
             const ret = arg0.length;
             return ret;
         },
+        __wbg_length_3a1b902b6cde9e2c: function(arg0) {
+            const ret = arg0.length;
+            return ret;
+        },
         __wbg_length_56fcd3e2b7e0299d: function(arg0) {
+            const ret = arg0.length;
+            return ret;
+        },
+        __wbg_length_911750a64e2f4f88: function(arg0) {
+            const ret = arg0.length;
+            return ret;
+        },
+        __wbg_length_949f85b73ce6595d: function(arg0) {
+            const ret = arg0.length;
+            return ret;
+        },
+        __wbg_length_a4365e969857a2c9: function(arg0) {
             const ret = arg0.length;
             return ret;
         },
@@ -3823,6 +3575,14 @@ function __wbg_get_imports() {
             const ret = new Array();
             return ret;
         },
+        __wbg_new_7a51510df9f459ff: function(arg0) {
+            const ret = new Int32Array(arg0);
+            return ret;
+        },
+        __wbg_new_825ec75a18f83aff: function(arg0) {
+            const ret = new Float32Array(arg0);
+            return ret;
+        },
         __wbg_new_from_slice_269e35316ed2d061: function(arg0, arg1) {
             const ret = new Uint8Array(getArrayU8FromWasm0(arg0, arg1));
             return ret;
@@ -3861,8 +3621,29 @@ function __wbg_get_imports() {
             const ret = arg0.popErrorScope();
             return ret;
         },
+        __wbg_prototypesetcall_2c93ffd83b086335: function(arg0, arg1, arg2) {
+            BigInt64Array.prototype.set.call(getArrayI64FromWasm0(arg0, arg1), arg2);
+        },
+        __wbg_prototypesetcall_303283bf37c9f014: function(arg0, arg1, arg2) {
+            Uint32Array.prototype.set.call(getArrayU32FromWasm0(arg0, arg1), arg2);
+        },
+        __wbg_prototypesetcall_337df880a7679568: function(arg0, arg1, arg2) {
+            Uint8ClampedArray.prototype.set.call(getArrayU8FromWasm0(arg0, arg1), arg2);
+        },
         __wbg_prototypesetcall_5f9bdc8d75e07276: function(arg0, arg1, arg2) {
             Uint8Array.prototype.set.call(getArrayU8FromWasm0(arg0, arg1), arg2);
+        },
+        __wbg_prototypesetcall_ca5e190e7872edac: function(arg0, arg1, arg2) {
+            Uint16Array.prototype.set.call(getArrayU16FromWasm0(arg0, arg1), arg2);
+        },
+        __wbg_prototypesetcall_e8325bfb1e498d1c: function(arg0, arg1, arg2) {
+            Int32Array.prototype.set.call(getArrayI32FromWasm0(arg0, arg1), arg2);
+        },
+        __wbg_prototypesetcall_e8ac1641c06469bb: function(arg0, arg1, arg2) {
+            BigUint64Array.prototype.set.call(getArrayU64FromWasm0(arg0, arg1), arg2);
+        },
+        __wbg_prototypesetcall_fe9d129a614489fa: function(arg0, arg1, arg2) {
+            Float32Array.prototype.set.call(getArrayF32FromWasm0(arg0, arg1), arg2);
         },
         __wbg_pushErrorScope_d3e17b69be8837df: function(arg0, arg1) {
             arg0.pushErrorScope(__wbindgen_enum_GpuErrorFilter[arg1]);
@@ -4459,6 +4240,10 @@ function __wbg_get_imports() {
             const ret = arg0.then(arg1, arg2);
             return ret;
         },
+        __wbg_toStringTag_74b433155c8e5535: function() {
+            const ret = Symbol.toStringTag;
+            return ret;
+        },
         __wbg_unmap_50b3be4aaf23fa39: function(arg0) {
             arg0.unmap();
         },
@@ -4481,12 +4266,12 @@ function __wbg_get_imports() {
             arg0.writeTexture(arg1, arg2, arg3, arg4);
         }, arguments); },
         __wbindgen_cast_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 229, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 227, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue__core_37adf5fa73ae8b92___result__Result_____wasm_bindgen_a0c3c95190c59f21___JsError___true_);
             return ret;
         },
         __wbindgen_cast_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("GPUUncapturedErrorEvent")], shim_idx: 203, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("GPUUncapturedErrorEvent")], shim_idx: 201, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue______true_);
             return ret;
         },
@@ -4745,6 +4530,16 @@ function getArrayF32FromWasm0(ptr, len) {
     return getFloat32ArrayMemory0().subarray(ptr / 4, ptr / 4 + len);
 }
 
+function getArrayI32FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getInt32ArrayMemory0().subarray(ptr / 4, ptr / 4 + len);
+}
+
+function getArrayI64FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getBigInt64ArrayMemory0().subarray(ptr / 8, ptr / 8 + len);
+}
+
 function getArrayJsValueFromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     const mem = getDataViewMemory0();
@@ -4756,14 +4551,40 @@ function getArrayJsValueFromWasm0(ptr, len) {
     return result;
 }
 
+function getArrayU16FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getUint16ArrayMemory0().subarray(ptr / 2, ptr / 2 + len);
+}
+
 function getArrayU32FromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     return getUint32ArrayMemory0().subarray(ptr / 4, ptr / 4 + len);
 }
 
+function getArrayU64FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getBigUint64ArrayMemory0().subarray(ptr / 8, ptr / 8 + len);
+}
+
 function getArrayU8FromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     return getUint8ArrayMemory0().subarray(ptr / 1, ptr / 1 + len);
+}
+
+let cachedBigInt64ArrayMemory0 = null;
+function getBigInt64ArrayMemory0() {
+    if (cachedBigInt64ArrayMemory0 === null || cachedBigInt64ArrayMemory0.byteLength === 0) {
+        cachedBigInt64ArrayMemory0 = new BigInt64Array(wasm.memory.buffer);
+    }
+    return cachedBigInt64ArrayMemory0;
+}
+
+let cachedBigUint64ArrayMemory0 = null;
+function getBigUint64ArrayMemory0() {
+    if (cachedBigUint64ArrayMemory0 === null || cachedBigUint64ArrayMemory0.byteLength === 0) {
+        cachedBigUint64ArrayMemory0 = new BigUint64Array(wasm.memory.buffer);
+    }
+    return cachedBigUint64ArrayMemory0;
 }
 
 let cachedDataViewMemory0 = null;
@@ -4780,6 +4601,14 @@ function getFloat32ArrayMemory0() {
         cachedFloat32ArrayMemory0 = new Float32Array(wasm.memory.buffer);
     }
     return cachedFloat32ArrayMemory0;
+}
+
+let cachedInt32ArrayMemory0 = null;
+function getInt32ArrayMemory0() {
+    if (cachedInt32ArrayMemory0 === null || cachedInt32ArrayMemory0.byteLength === 0) {
+        cachedInt32ArrayMemory0 = new Int32Array(wasm.memory.buffer);
+    }
+    return cachedInt32ArrayMemory0;
 }
 
 function getStringFromWasm0(ptr, len) {
@@ -4849,13 +4678,6 @@ function makeMutClosure(arg0, arg1, f) {
     };
     CLOSURE_DTORS.register(real, state, state);
     return real;
-}
-
-function passArray16ToWasm0(arg, malloc) {
-    const ptr = malloc(arg.length * 2, 2) >>> 0;
-    getUint16ArrayMemory0().set(arg, ptr / 2);
-    WASM_VECTOR_LEN = arg.length;
-    return ptr;
 }
 
 function passArray32ToWasm0(arg, malloc) {
@@ -4966,8 +4788,11 @@ function __wbg_finalize_init(instance, module) {
     wasmInstance = instance;
     wasm = instance.exports;
     wasmModule = module;
+    cachedBigInt64ArrayMemory0 = null;
+    cachedBigUint64ArrayMemory0 = null;
     cachedDataViewMemory0 = null;
     cachedFloat32ArrayMemory0 = null;
+    cachedInt32ArrayMemory0 = null;
     cachedUint16ArrayMemory0 = null;
     cachedUint32ArrayMemory0 = null;
     cachedUint8ArrayMemory0 = null;

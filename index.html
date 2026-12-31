@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-37dde0bf.js";
+            window.path_to_searchindex_js = "searchindex-ef58b12a.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -220,9 +220,9 @@
 <p>Loading and drawing are separate. A visual publishes the tiles it <strong>wants</strong>, most urgent first. Your app looks at that list, gets the data however it likes, and pushes it back:</p>
 <pre><code class="language-python">for lod, t, z, y, x, priority in volume.wanted_keys():
     data = load_tile(lod, t, z, y, x)          # threads, asyncio, a cache...
-    volume.set_chunk_data_u16(lod, t, z, y, x, data)
+    volume.set_chunk_data(lod, t, z, y, x, data)
 </code></pre>
-<p>The renderer never calls your code. Nothing has to be cancelled either: tiles that aren’t needed anymore are no longer in the list. It works the same in JavaScript, with <code>wantedKeys()</code> and <code>setChunkDataU16()</code>.</p>
+<p>The renderer never calls your code. Nothing has to be cancelled either: tiles that aren’t needed anymore are no longer in the list. It works the same in JavaScript, with <code>wantedKeys()</code> and <code>setChunkData()</code>.</p>
 <p>Tiles have a time point (<code>t</code>) and three spatial axes. Each visual shows one channel, or RGB(A) colors. For more channels, add a visual for each and blend them with <code>Additive</code>.</p>
 <h3 id="only-whats-visible-is-on-the-gpu"><a class="header" href="#only-whats-visible-is-on-the-gpu">Only what’s visible is on the GPU</a></h3>
 <p>Tiles go in a fixed-size texture, the <strong>atlas</strong>. A small <strong>page table</strong> says where each one is, or which coarser tile to use instead. So a volume is one or two draw calls, however many tiles it has, and can have trillions of voxels, if the data has a proper multiscale pyramid. See <a href="./virtual-textures.html#limits">Virtual Textures</a>.</p>

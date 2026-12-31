@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-37dde0bf.js";
+            window.path_to_searchindex_js = "searchindex-ef58b12a.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -221,9 +221,9 @@
 <p>Loading and drawing are separate. A visual publishes the tiles it <strong>wants</strong>, most urgent first. Your app looks at that list, gets the data however it likes, and pushes it back:</p>
 <pre><code class="language-python">for lod, t, z, y, x, priority in volume.wanted_keys():
     data = load_tile(lod, t, z, y, x)          # threads, asyncio, a cache...
-    volume.set_chunk_data_u16(lod, t, z, y, x, data)
+    volume.set_chunk_data(lod, t, z, y, x, data)
 </code></pre>
-<p>The renderer never calls your code. Nothing has to be cancelled either: tiles that aren’t needed anymore are no longer in the list. It works the same in JavaScript, with <code>wantedKeys()</code> and <code>setChunkDataU16()</code>.</p>
+<p>The renderer never calls your code. Nothing has to be cancelled either: tiles that aren’t needed anymore are no longer in the list. It works the same in JavaScript, with <code>wantedKeys()</code> and <code>setChunkData()</code>.</p>
 <p>Tiles have a time point (<code>t</code>) and three spatial axes. Each visual shows one channel, or RGB(A) colors. For more channels, add a visual for each and blend them with <code>Additive</code>.</p>
 <h3 id="only-whats-visible-is-on-the-gpu"><a class="header" href="#only-whats-visible-is-on-the-gpu">Only what’s visible is on the GPU</a></h3>
 <p>Tiles go in a fixed-size texture, the <strong>atlas</strong>. A small <strong>page table</strong> says where each one is, or which coarser tile to use instead. So a volume is one or two draw calls, however many tiles it has, and can have trillions of voxels, if the data has a proper multiscale pyramid. See <a href="#limits">Virtual Textures</a>.</p>
@@ -727,7 +727,7 @@ Atlas slot index → 3D atlas sample
 <li><strong>Upload arrived tiles</strong> — moves tiles that were pushed to the <code>TileLoader</code> into atlas slots, and updates the page table. That’s 32 MB per frame, unless you change it. What takes longer was done when they were pushed, usually in other threads: padding them to the size of a slot, and finding their lowest and highest value. Tiles in another format, or larger than their level’s tile size, are left out with a warning in the log, and not asked for again.</li>
 <li><strong>Publish wanted tiles</strong> — lists the key <code>(lod, t, z, y, x)</code> of each tile that’s missing, with a priority (lower = more urgent). There are at most 512 at a time, counting those that wait for step 3.</li>
 </ol>
-<p>Loading is <strong>pull-based</strong>: the engine only publishes what it wants; the app polls that set and pushes tiles back, with no engine callback on the hot path and implicit cancellation (a tile that leaves the view simply drops out of the set). The poll-loop API — <code>wanted_keys()</code> / <code>wantedKeys()</code> and <code>set_chunk_data_u16()</code> / <code>setChunkDataU16()</code> — is covered in the <a href="#tile-loading">Python API</a> and <a href="#tile-loading-1">JavaScript API</a>.</p>
+<p>Loading is <strong>pull-based</strong>: the engine only publishes what it wants; the app polls that set and pushes tiles back, with no engine callback on the hot path and implicit cancellation (a tile that leaves the view simply drops out of the set). The poll-loop API — <code>wanted_keys()</code> / <code>wantedKeys()</code> and <code>set_chunk_data()</code> / <code>setChunkData()</code> — is covered in the <a href="#tile-loading">Python API</a> and <a href="#tile-loading-1">JavaScript API</a>.</p>
 <h2 id="lod-selection-and-fallback"><a class="header" href="#lod-selection-and-fallback">LOD Selection and Fallback</a></h2>
 <p>A volume is described as an array of <code>LevelMetadata</code> (one per resolution level, level 0 finest; see the API pages for the constructor). Bovista picks the finest level whose voxels are at least a pixel large on screen, or the coarsest if none are.</p>
 <p>Only what makes a difference counts, for levels that aren’t scaled the same along each axis:</p>
@@ -789,7 +789,7 @@ for (var lod = ideal_lod; lod &lt;= max_lod; lod++) {
 <tr><td><code>PageTable</code></td><td>GPU indirection: maps <code>(lod, t, z, y, x)</code> → atlas slot</td></tr>
 <tr><td><code>TileLoader</code></td><td>Has the tiles that are wanted, and takes and prepares those that are pushed, from any thread</td></tr>
 <tr><td>Wanted set</td><td>Engine-published set of desired tiles; the loader polls it via <code>wanted_keys()</code></td></tr>
-<tr><td><code>set_chunk_data_u16()</code></td><td>Pushes arrived tile data to the <code>TileLoader</code></td></tr>
+<tr><td><code>set_chunk_data()</code></td><td>Pushes arrived tile data to the <code>TileLoader</code></td></tr>
 </tbody>
 </table>
 </div>
@@ -962,9 +962,9 @@ loaded, visible = image.get_stats()               # tile counts
 <h2 id="labels"><a class="header" href="#labels"><code>Labels</code></a></h2>
 <p>A slice of a label image. It’s an <code>Image</code> in every other way, but each ID has its own color, and 0 is transparent.</p>
 <pre><code class="language-python">labels = bv.Labels(viewer, levels, max_tiles=500)
-labels.set_chunk_data_u16(lod, t, z, y, x, array)  # or _u8, or _u32
-labels.set_label_seed(0.5)                         # shuffle the colors
-labels.set_label_table(rgba_bytes)                 # or choose them: `bytes`, 4 per ID, from 0; alpha 0 hides one
+labels.set_chunk_data(lod, t, z, y, x, array)  # uint8, uint16 or uint32
+labels.set_label_seed(0.5)                     # shuffle the colors
+labels.set_label_table(rgba_bytes)             # or choose them: `bytes`, 4 per ID, from 0; alpha 0 hides one
 </code></pre>
 <p>IDs are always exact. The default atlas format, <code>"r16uint"</code>, holds those up to 65,535. For higher ones, use <code>atlas_format="r32uint"</code>, at twice the memory, and for those up to 255, <code>"r8uint"</code>, at half of it. Pushing an ID that doesn’t fit raises a <code>ValueError</code>. Labels don’t take the formats of images, nor the other way around.</p>
 <h2 id="volume"><a class="header" href="#volume"><code>Volume</code></a></h2>
@@ -1077,7 +1077,7 @@ viewer.add(custom)
 <p>Bovista uses a <strong>pull</strong> model: each frame it publishes the tiles it wants, sorted by priority, and the application polls that set and pushes data back. There is no loader callback and no hot-path FFI; cancellation is implicit, since keys that leave the wanted set are never re-fetched.</p>
 <ul>
 <li><code>image.wanted_keys()</code> (the same on every tiled visual) returns a list of <code>(lod, t, z, y, x, priority)</code> tuples the most urgent first: those of coarse levels, to have something to show soon. <code>t</code> is the timepoint. <code>priority</code> is how many timepoints ahead it is.</li>
-<li><code>image.set_chunk_data_u16(lod, t, z, y, x, array)</code> pushes a tile back. There’s one for each kind of data; see below. Pushing one that’s loaded replaces it, such as after an edit. One that’s larger than its level’s <code>chunk_size</code> is dropped.</li>
+<li><code>image.set_chunk_data(lod, t, z, y, x, array)</code> pushes a tile back: a NumPy array of <code>uint8</code>, <code>uint16</code>, <code>uint32</code> or <code>float32</code>, shaped <code>(z, y, x)</code>, or <code>(z, y, x, 3 or 4)</code> for colors. See below for which. Pushing one that’s loaded replaces it, such as after an edit. One that’s larger than its level’s <code>chunk_size</code> is dropped.</li>
 <li><code>image.set_desired_timepoint(t)</code> chooses the timepoint to show, from 0. Tiles of others stay cached. Until all of its own are there, coarser ones stand in.</li>
 <li><code>image.set_prefetch(lookahead, t_count)</code> also asks for the next <code>lookahead</code> timepoints, of <code>t_count</code> in all, for smooth playback. They come after those of the timepoint that’s shown, and only as far as the atlas has room.</li>
 <li>Pushing a tile gets it ready for the GPU, so do that in the threads that load them. Other Python threads go on in the meantime.</li>
@@ -1088,20 +1088,21 @@ viewer.add(custom)
 <div class="table-wrapper">
 <table>
 <thead>
-<tr><th><code>atlas_format</code></th><th>Push with</th><th>Contrast limits</th></tr>
+<tr><th><code>atlas_format</code></th><th>Takes</th><th>Contrast limits</th></tr>
 </thead>
 <tbody>
-<tr><td><code>"r16float"</code> (default)</td><td><code>set_chunk_data_u16</code>, <code>set_chunk_data_u8</code></td><td>0–1 for the whole range of the type</td></tr>
-<tr><td></td><td><code>set_chunk_data_f32</code>, rounded to half floats</td><td>the data’s units</td></tr>
-<tr><td><code>"r8unorm"</code></td><td><code>set_chunk_data_u8</code>; exact, at half the memory. Others are rounded</td><td>the data’s units</td></tr>
-<tr><td><code>"r16unorm"</code></td><td><code>set_chunk_data_u16</code>; exact. <code>set_chunk_data_f32</code> is rounded</td><td>the data’s units</td></tr>
-<tr><td><code>"r32float"</code></td><td><code>set_chunk_data_f32</code>, <code>set_chunk_data_u16</code>; exact, at twice the memory</td><td>the data’s units</td></tr>
-<tr><td><code>"rgba8unorm"</code></td><td><code>set_chunk_data_rgba8</code>: <code>uint8</code>, <code>(z, y, x, 3 or 4)</code></td><td>0–1, for each channel</td></tr>
-<tr><td><code>"rgba16float"</code></td><td><code>set_chunk_data_rgba_f32</code>: <code>float32</code>, <code>(z, y, x, 3 or 4)</code></td><td>the data’s units, for each channel</td></tr>
-<tr><td><code>"r8uint"</code>, <code>"r16uint"</code> (default), <code>"r32uint"</code>: only for labels</td><td><code>set_chunk_data_u8</code>, <code>set_chunk_data_u16</code>, <code>set_chunk_data_u32</code>, if the IDs fit</td><td>none</td></tr>
+<tr><td><code>"r16float"</code> (default)</td><td><code>uint16</code>, <code>uint8</code></td><td>0–1 for the whole range of the type</td></tr>
+<tr><td></td><td><code>float32</code>, rounded to half floats</td><td>the data’s units</td></tr>
+<tr><td><code>"r8unorm"</code></td><td><code>uint8</code>; exact, at half the memory. Others are rounded</td><td>the data’s units</td></tr>
+<tr><td><code>"r16unorm"</code></td><td><code>uint16</code>; exact. <code>float32</code> is rounded</td><td>the data’s units</td></tr>
+<tr><td><code>"r32float"</code></td><td><code>float32</code>, <code>uint16</code>; exact, at twice the memory</td><td>the data’s units</td></tr>
+<tr><td><code>"rgba8unorm"</code></td><td><code>uint8</code> colors, <code>(z, y, x, 3 or 4)</code></td><td>0–1, for each channel</td></tr>
+<tr><td><code>"rgba16float"</code></td><td><code>float32</code> colors, <code>(z, y, x, 3 or 4)</code></td><td>the data’s units, for each channel</td></tr>
+<tr><td><code>"r8uint"</code>, <code>"r16uint"</code> (default), <code>"r32uint"</code>: only for labels</td><td><code>uint8</code>, <code>uint16</code>, <code>uint32</code>, if the IDs fit</td><td>none</td></tr>
 </tbody>
 </table>
 </div>
+<p>Other types are converted if that keeps every value: any integers for labels, and <code>int8</code>, <code>int16</code> and <code>float16</code> to <code>float32</code> for the rest, so contrast limits are then in the data’s units. Convert others yourself, such as <code>float64</code> with <code>.astype(np.float32)</code>; they’re a <code>TypeError</code>.</p>
 <p>Colors have straight alpha, and the colormap applies to each channel. On GPUs without 16-bit normalized textures, <code>"r16unorm"</code> becomes <code>"r32float"</code>.</p>
 <h3 id="tiles-in-memory"><a class="header" href="#tiles-in-memory">Tiles in memory</a></h3>
 <p>When tiles are already in memory, a frame can be completed before it’s drawn: call <code>viewer.prepare()</code>, push what <code>wanted_keys()</code> returns, and repeat until it’s empty. <a href="https://github.com/aganders3/bovista/tree/main/napari-bovista"><code>napari-bovista</code></a> works this way.</p>
@@ -1112,7 +1113,7 @@ def poll_tiles():
         level = zarr_levels[lod]
         cd, ch, cw = level.chunks
         data = level[z*cd:(z+1)*cd, y*ch:(y+1)*ch, x*cw:(x+1)*cw]
-        image.set_chunk_data_u16(lod, t, z, y, x, np.asarray(data, dtype=np.uint16))
+        image.set_chunk_data(lod, t, z, y, x, np.asarray(data, dtype=np.uint16))
 </code></pre>
 <h3 id="loading-in-the-background"><a class="header" href="#loading-in-the-background">Loading in the background</a></h3>
 <p>Reading takes a while, so do it in other threads. One looks at <code>wanted_keys()</code> now and then, and has a pool load what’s new in it. It remembers what’s on its way, so nothing is loaded twice, and waits before it tries a tile that failed again.</p>
@@ -1148,7 +1149,7 @@ class TileLoader:
     def load(self, key):
         try:
             data = np.asarray(self.read_tile(*key), dtype=np.uint16)
-            self.visual.set_chunk_data_u16(*key, data)
+            self.visual.set_chunk_data(*key, data)
         except Exception as error:
             print(f"Tile {key} failed: {error}")
             self.retry_at[key] = time.monotonic() + 5
@@ -1288,7 +1289,7 @@ function loadTiles() {
         if (loading.has(key)) continue;
         loading.add(key);
         fetchTile(lod, t, z, y, x)  // yours
-            .then(({ data, shape: [d, h, w] }) =&gt; image.setChunkDataU16(lod, t, z, y, x, data, d, h, w))
+            .then(({ data, shape: [d, h, w] }) =&gt; image.setChunkData(lod, t, z, y, x, data, d, h, w))
             .catch((error) =&gt; {
                 console.error(`Tile ${key} failed:`, error);
                 return new Promise((resolve) =&gt; setTimeout(resolve, 5000));  // before it's tried again
@@ -1304,22 +1305,23 @@ function frame() {
 }
 requestAnimationFrame(frame);
 </code></pre>
-<p>After the tile’s key come the data and its shape:</p>
+<p>After the tile’s key come the data and its shape. Colors also need their number of channels, 3 or 4, after that. Which data a visual takes depends on its atlas format:</p>
 <div class="table-wrapper">
 <table>
 <thead>
-<tr><th>Method</th><th>Data</th><th>Atlas formats</th></tr>
+<tr><th>Data</th><th>Atlas formats</th></tr>
 </thead>
 <tbody>
-<tr><td><code>setChunkDataU8</code></td><td><code>Uint8Array</code></td><td><code>r16float</code>, <code>r8unorm</code>, and those of labels</td></tr>
-<tr><td><code>setChunkDataU16</code></td><td><code>Uint16Array</code></td><td><code>r16float</code>, <code>r16unorm</code>, <code>r32float</code>, those of labels, and <code>r8unorm</code>, rounded</td></tr>
-<tr><td><code>setChunkDataU32</code></td><td><code>Uint32Array</code></td><td>those of labels: <code>r8uint</code>, <code>r16uint</code> and <code>r32uint</code></td></tr>
-<tr><td><code>setChunkDataF32</code></td><td><code>Float32Array</code></td><td><code>r16float</code>, <code>r32float</code>, and <code>r16unorm</code> and <code>r8unorm</code>, rounded</td></tr>
-<tr><td><code>setChunkDataRgba8</code></td><td><code>Uint8Array</code>; the number of channels (3 or 4) comes after the shape</td><td><code>rgba8unorm</code></td></tr>
-<tr><td><code>setChunkDataRgbaF32</code></td><td><code>Float32Array</code>; the same</td><td><code>rgba16float</code></td></tr>
+<tr><td><code>Uint8Array</code></td><td><code>r16float</code>, <code>r8unorm</code>, and those of labels</td></tr>
+<tr><td><code>Uint16Array</code></td><td><code>r16float</code>, <code>r16unorm</code>, <code>r32float</code>, those of labels, and <code>r8unorm</code>, rounded</td></tr>
+<tr><td><code>Uint32Array</code></td><td>those of labels: <code>r8uint</code>, <code>r16uint</code> and <code>r32uint</code></td></tr>
+<tr><td><code>Float32Array</code></td><td><code>r16float</code>, <code>r32float</code>, and <code>r16unorm</code> and <code>r8unorm</code>, rounded</td></tr>
+<tr><td><code>Uint8Array</code> of colors</td><td><code>rgba8unorm</code></td></tr>
+<tr><td><code>Float32Array</code> of colors</td><td><code>rgba16float</code></td></tr>
 </tbody>
 </table>
 </div>
+<p>Other types are converted if that keeps every value: any integers for labels, and <code>Int8Array</code>, <code>Int16Array</code> and <code>Float16Array</code> to <code>Float32Array</code> for the rest. A <code>Uint8ClampedArray</code> is the same as a <code>Uint8Array</code>. Others, such as <code>Float64Array</code>, are an error.</p>
 <p><a href="#atlas-formats">Atlas formats</a> has more about them. It’s an error if a tile’s length doesn’t match its shape, or if a label doesn’t fit in the format.</p>
 <h2 id="geometry"><a class="header" href="#geometry">Geometry</a></h2>
 <p>Colors are 0–1. All but <code>Points</code> and <code>Lines</code> have an alpha, and <code>setTransform</code>, <code>setOpacity</code>, <code>setBlendMode</code>, <code>setClipRegion</code> and <code>setScreenSpace(true)</code>, which takes positions as pixels from the top left, where clip regions in world space have no effect. Their data can be replaced at any time with <code>setData</code>. The arrays are <code>Float32Array</code>, except as noted.</p>

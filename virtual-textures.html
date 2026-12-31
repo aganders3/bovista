@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-37dde0bf.js";
+            window.path_to_searchindex_js = "searchindex-ef58b12a.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -203,7 +203,7 @@ Atlas slot index → 3D atlas sample
 <li><strong>Upload arrived tiles</strong> — moves tiles that were pushed to the <code>TileLoader</code> into atlas slots, and updates the page table. That’s 32 MB per frame, unless you change it. What takes longer was done when they were pushed, usually in other threads: padding them to the size of a slot, and finding their lowest and highest value. Tiles in another format, or larger than their level’s tile size, are left out with a warning in the log, and not asked for again.</li>
 <li><strong>Publish wanted tiles</strong> — lists the key <code>(lod, t, z, y, x)</code> of each tile that’s missing, with a priority (lower = more urgent). There are at most 512 at a time, counting those that wait for step 3.</li>
 </ol>
-<p>Loading is <strong>pull-based</strong>: the engine only publishes what it wants; the app polls that set and pushes tiles back, with no engine callback on the hot path and implicit cancellation (a tile that leaves the view simply drops out of the set). The poll-loop API — <code>wanted_keys()</code> / <code>wantedKeys()</code> and <code>set_chunk_data_u16()</code> / <code>setChunkDataU16()</code> — is covered in the <a href="./12-python.html#tile-loading">Python API</a> and <a href="./13-wasm.html#tile-loading">JavaScript API</a>.</p>
+<p>Loading is <strong>pull-based</strong>: the engine only publishes what it wants; the app polls that set and pushes tiles back, with no engine callback on the hot path and implicit cancellation (a tile that leaves the view simply drops out of the set). The poll-loop API — <code>wanted_keys()</code> / <code>wantedKeys()</code> and <code>set_chunk_data()</code> / <code>setChunkData()</code> — is covered in the <a href="./12-python.html#tile-loading">Python API</a> and <a href="./13-wasm.html#tile-loading">JavaScript API</a>.</p>
 <h2 id="lod-selection-and-fallback"><a class="header" href="#lod-selection-and-fallback">LOD Selection and Fallback</a></h2>
 <p>A volume is described as an array of <code>LevelMetadata</code> (one per resolution level, level 0 finest; see the API pages for the constructor). Bovista picks the finest level whose voxels are at least a pixel large on screen, or the coarsest if none are.</p>
 <p>Only what makes a difference counts, for levels that aren’t scaled the same along each axis:</p>
@@ -265,7 +265,7 @@ for (var lod = ideal_lod; lod &lt;= max_lod; lod++) {
 <tr><td><code>PageTable</code></td><td>GPU indirection: maps <code>(lod, t, z, y, x)</code> → atlas slot</td></tr>
 <tr><td><code>TileLoader</code></td><td>Has the tiles that are wanted, and takes and prepares those that are pushed, from any thread</td></tr>
 <tr><td>Wanted set</td><td>Engine-published set of desired tiles; the loader polls it via <code>wanted_keys()</code></td></tr>
-<tr><td><code>set_chunk_data_u16()</code></td><td>Pushes arrived tile data to the <code>TileLoader</code></td></tr>
+<tr><td><code>set_chunk_data()</code></td><td>Pushes arrived tile data to the <code>TileLoader</code></td></tr>
 </tbody>
 </table>
 </div>
