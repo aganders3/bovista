@@ -33,8 +33,6 @@ const MIN_TILE_BYTES: usize = 512 << 10;
 /// most recent prepare.
 #[derive(Default, Clone, Debug)]
 pub struct PrepareStats {
-    /// Frame number this snapshot covers.
-    pub frame: u64,
     /// Tiles taken from the loader and successfully written.
     pub tiles_installed: usize,
     /// Tiles taken from the loader but dropped (no longer visible, or `alloc_or_evict` returned
@@ -214,7 +212,6 @@ pub struct VirtualTextureData {
     /// example's render loop to print `[perf]` lines.
     pub stats: PrepareStats,
 
-    pub max_tiles: usize,
     frame_counter: u64,
 
     /// Visible tile spatial keys. All entries have `t = 0` — this set is
@@ -471,7 +468,6 @@ impl VirtualTextureData {
             lru_map: HashMap::new(),
             rejected: HashSet::new(),
             stats: PrepareStats::default(),
-            max_tiles,
             frame_counter: 0,
             visible_tile_keys: HashSet::new(),
             clip_bounds: Vec::new(),
@@ -1311,7 +1307,7 @@ impl VirtualTextureData {
     pub(crate) fn prepare(
         &mut self, queue: &Queue, frame_number: u64, camera: CameraInfo, slice: Option<SlicePlane>,
     ) {
-        self.stats = PrepareStats { frame: frame_number, ..Default::default() };
+        self.stats = PrepareStats::default();
         self.frame_counter = frame_number;
         let started = web_time::Instant::now();
         self.choose_visible(&View { camera, slice });

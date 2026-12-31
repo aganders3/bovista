@@ -227,18 +227,8 @@ impl PyViewer {
         width: u32,
         height: u32,
     ) -> PyResult<()> {
-        let limits = adapter.limits();
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("Bovista Device"),
-            required_features: adapter.features() & bovista_core::visuals::OPTIONAL_FEATURES,
-            required_limits: wgpu::Limits {
-                max_buffer_size: limits.max_buffer_size,
-                ..wgpu::Limits::default().using_resolution(limits)
-            },
-            memory_hints: Default::default(),
-            trace: wgpu::Trace::Off,
-        }))
-        .map_err(|e| runtime_error(format!("Failed to create device: {e}")))?;
+        let (device, queue) = pollster::block_on(bovista_core::request_device(adapter))
+            .map_err(|e| runtime_error(format!("Failed to create device: {e}")))?;
         check_canvas_size(&device, width, height)?;
         // Without this, wgpu panics.
         let first_error = self.gpu_error.clone();

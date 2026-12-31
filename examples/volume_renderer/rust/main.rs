@@ -34,7 +34,7 @@
 use std::sync::{Arc, Mutex};
 
 use bovista::prelude::*;
-use bovista::{AtlasOptions, Volume, VolumeDebug, VolumeRendering};
+use bovista::{AtlasOptions, Camera, Volume, VolumeDebug, VolumeRendering};
 use winit::keyboard::Key;
 
 #[path = "../../common/app.rs"]
@@ -50,7 +50,7 @@ mod ome_zarr;
 #[path = "../../common/volume_mode.rs"]
 mod volume_mode;
 
-use app::{BuildCtx, ExampleApp, FrameCtx, SecondaryButton};
+use app::{BuildCtx, ExampleApp, SecondaryButton};
 use volume_mode::{VolumeMode, VolumeSettings};
 
 const DEFAULT_ZARR: &str =
@@ -145,7 +145,7 @@ impl ExampleApp for VolumeRenderer {
         );
     }
 
-    fn on_key(&mut self, key: &Key, _ctx: &mut FrameCtx) {
+    fn on_key(&mut self, key: &Key, _camera: &mut Camera) {
         let Some(ch) = app::char_key(key) else { return };
         match ch {
             'm' | 'M' => {
@@ -243,14 +243,7 @@ impl ExampleApp for VolumeRenderer {
         }
     }
 
-    fn on_secondary_drag(
-        &mut self,
-        dx: f32,
-        dy: f32,
-        _shift: bool,
-        _btn: SecondaryButton,
-        _ctx: &mut FrameCtx,
-    ) {
+    fn on_secondary_drag(&mut self, dx: f32, dy: f32, _shift: bool, _btn: SecondaryButton) {
         // Window / level on either right- or middle-drag (the volume has no
         // slice plane to rotate): horizontal = level (slide the window),
         // vertical = width (widen / narrow). Mirrors the slice renderer.

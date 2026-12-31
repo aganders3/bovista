@@ -28,7 +28,7 @@
 use std::sync::{Arc, Mutex};
 
 use bovista::prelude::*;
-use bovista::{AtlasOptions, Image, SlicePlane};
+use bovista::{AtlasOptions, Camera, Image, SlicePlane};
 use winit::keyboard::Key;
 
 #[path = "../../common/app.rs"]
@@ -42,7 +42,7 @@ mod loader;
 #[path = "../../common/ome_zarr.rs"]
 mod ome_zarr;
 
-use app::{BuildCtx, ExampleApp, FrameCtx, SecondaryButton};
+use app::{BuildCtx, ExampleApp, SecondaryButton};
 
 const DEFAULT_ZARR: &str =
     "https://ome-zarr-scivis.s3.us-east-1.amazonaws.com/v0.5/96x2/marmoset_neurons.ome.zarr";
@@ -123,7 +123,7 @@ impl ExampleApp for SliceRenderer {
         self.apply_slice_plane();
     }
 
-    fn on_key(&mut self, key: &Key, _ctx: &mut FrameCtx) {
+    fn on_key(&mut self, key: &Key, camera: &mut Camera) {
         let Some(ch) = app::char_key(key) else { return };
         match ch {
             '[' => {
@@ -141,11 +141,11 @@ impl ExampleApp for SliceRenderer {
                 println!("[slice] lod_bias = {:+.1}", self.lod_bias);
             }
             'p' | 'P' => {
-                let mode = match _ctx.camera.projection_mode {
+                let mode = match camera.projection_mode {
                     bovista::ProjectionMode::Perspective => bovista::ProjectionMode::Orthographic,
                     bovista::ProjectionMode::Orthographic => bovista::ProjectionMode::Perspective,
                 };
-                _ctx.camera.set_projection_mode(mode);
+                camera.set_projection_mode(mode);
                 println!("[slice] projection = {:?}", mode);
             }
             'd' | 'D' => {
@@ -169,14 +169,7 @@ impl ExampleApp for SliceRenderer {
         }
     }
 
-    fn on_secondary_drag(
-        &mut self,
-        dx: f32,
-        dy: f32,
-        shift: bool,
-        btn: SecondaryButton,
-        _ctx: &mut FrameCtx,
-    ) {
+    fn on_secondary_drag(&mut self, dx: f32, dy: f32, shift: bool, btn: SecondaryButton) {
         match btn {
             SecondaryButton::Right => {
                 // Rotate slice (Shift = X axis, else Y axis) + horizontal offset.

@@ -10,8 +10,6 @@
 //!
 //! `#[path]`-included into each example binary; self-contained (no `super::`).
 
-#![allow(dead_code)]
-
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
