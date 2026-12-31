@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-7fd131c1.js";
+            window.path_to_searchindex_js = "searchindex-05655cc5.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -421,6 +421,7 @@ server = serve(viewer)  # open server.url
 <p>Use <em>Copy view-only link</em> in the panel, <code>server.view_url</code>, or the link that <code>python -m napari_bovista.web</code> prints for it. Up to 20 pages can watch at once.</p>
 <img src="images/napari-phone.jpg" alt="A phone that follows the presenter" width="260">
 <p>Each follows your view until someone moves it there. Then that page has a camera of its own, which doesn’t affect yours. <em>Follow the presenter</em> brings yours back, and so does switching between 2D and 3D, turning on the grid, or changing the order of axes. Sliders, 2D or 3D, layers and colors are always yours, because napari loads one slice for everyone. The server refuses anything else from those pages.</p>
+<p>For pages that can’t draw and get video instead, your computer draws each one, up to 4K. All of them together get at most half of its time, so with many of them, video slows down before napari does.</p>
 <p>Each page that draws loads its own chunks of multiscale layers. If the data is far away, more people watching means more to download.</p>
 <h2 id="with-tailscale"><a class="header" href="#with-tailscale">With Tailscale</a></h2>
 <p>Tailscale can open the page to your tailnet, with a certificate that browsers trust. While napari runs, run this with the port that’s in its link:</p>
