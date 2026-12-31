@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-9d171e8f.js";
+            window.path_to_searchindex_js = "searchindex-ce822c0b.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -251,7 +251,7 @@ viewer.prepare()                 # update wanted_keys() without drawing
     volume_size=(depth, height, width),   # voxels at this LOD
     chunk_size=(cd, ch, cw),              # tile size at this LOD; tiles at the end may be smaller
     voxel_size=(vz, vy, vx),             # physical size per voxel (e.g. µm)
-    translation=(tz, ty, tx),            # optional origin offset
+    translation=(tz, ty, tx),            # optional: where it starts; only used for the first level
 )
 </code></pre>
 <p>Levels can have different chunk sizes. The atlas has slots of the largest, so they had better be similar. Making a visual raises a <code>ValueError</code> if a size is 0, or if chunks are too large or too many for the GPU: see <a href="./virtual-textures.html#limits">Limits</a>.</p>
