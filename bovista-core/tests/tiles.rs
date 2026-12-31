@@ -107,6 +107,37 @@ fn volumes_are_as_fine_as_the_screen() {
 }
 
 #[test]
+fn volumes_change_little_by_little_as_they_turn() {
+    let Some(r) = renderer() else { return };
+    // Longer along z, so that they need finer levels from the side.
+    let mut levels = pyramid(1024, 5, 64);
+    for level in &mut levels {
+        level.volume_size.0 /= 2;
+        level.voxel_size.0 *= 1.3;
+    }
+    let mut camera = Camera::new(1.0);
+    camera.target = Vec3::new(512.0, 512.0, 333.0);
+    (camera.near, camera.far) = (1.0, 10_000.0);
+    for tiles in [150, 600] { // more would be ideal
+        let mut volume = Volume::new(&r, levels.clone(), AtlasOptions::new(tiles)).unwrap();
+        let mut last: Option<BTreeSet<_>> = None;
+        for degrees in 0..180 {
+            let angle = (degrees as f32 / 2.0).to_radians();
+            camera.position = camera.target + Vec3::new(angle.sin(), 0.0, angle.cos()) * 900.0;
+            volume.prepare(r.device(), r.queue(), &CameraInfo::new(&camera, 1000, 1000));
+            let shown: BTreeSet<_> =
+                volume.visible_spatial_keys().iter().map(|key| (key.lod_level, key.z, key.y, key.x)).collect();
+            assert!((tiles / 2..=tiles).contains(&shown.len()), "{} of {tiles} at {degrees}", shown.len());
+            if let Some(last) = last {
+                let new = shown.difference(&last).count();
+                assert!(new <= tiles / 4, "{new} new ones of {tiles} at {degrees}");
+            }
+            last = Some(shown);
+        }
+    }
+}
+
+#[test]
 fn long_voxels_need_finer_levels_from_the_side() {
     let Some(r) = renderer() else { return };
     // Four times as long along z, in all levels.
