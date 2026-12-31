@@ -173,31 +173,27 @@ def static_page(monkeypatch, tmp_path):
 
 
 # -- mouse ---------------------------------------------------------------------
-LEFT, NONE = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
+LEFT, RIGHT, NONE = Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton, Qt.MouseButton.NoButton
+NO_KEYS = Qt.KeyboardModifier.NoModifier
 
 
-def send_mouse(viewer, kind, x, y, button=NONE, buttons=NONE):
+def send_mouse(viewer, kind, x, y, button=NONE, buttons=NONE, modifiers=NO_KEYS):
     widget = canvas_of(viewer).native
     widget._translator._last_move_time = 0  # moves are throttled
     pos = QPointF(x, y)
-    QApplication.sendEvent(
-        widget, QMouseEvent(kind, pos, pos, button, buttons, Qt.KeyboardModifier.NoModifier)
-    )
+    QApplication.sendEvent(widget, QMouseEvent(kind, pos, pos, button, buttons, modifiers))
 
 
-def drag(viewer, *points):
-    send_mouse(viewer, QEvent.Type.MouseButtonPress, *points[0], LEFT, LEFT)
+def drag(viewer, *points, button=LEFT, modifiers=NO_KEYS):
+    send_mouse(viewer, QEvent.Type.MouseButtonPress, *points[0], button, button, modifiers)
     for point in points[1:]:
-        send_mouse(viewer, QEvent.Type.MouseMove, *point, NONE, LEFT)
-    send_mouse(viewer, QEvent.Type.MouseButtonRelease, *points[-1], LEFT)
+        send_mouse(viewer, QEvent.Type.MouseMove, *point, NONE, button, modifiers)
+    send_mouse(viewer, QEvent.Type.MouseButtonRelease, *points[-1], button, NONE, modifiers)
 
 
-def wheel(viewer, x, y, notches):
+def wheel(viewer, x, y, notches, modifiers=NO_KEYS):
     pos = QPointF(x, y)
     QApplication.sendEvent(
         canvas_of(viewer).native,
-        QWheelEvent(
-            pos, pos, QPoint(), QPoint(0, 120 * notches), NONE,
-            Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False,
-        ),
+        QWheelEvent(pos, pos, QPoint(), QPoint(0, 120 * notches), NONE, modifiers, Qt.ScrollPhase.NoScrollPhase, False),
     )

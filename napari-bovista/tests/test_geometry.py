@@ -27,6 +27,21 @@ def lit(viewer):
 
 
 # -- points -----------------------------------------------------------------------
+def test_light_on_spherical_points(viewer):
+    """It comes from the top right, halfway towards the viewer."""
+    viewer.add_points([[20, 30]], size=30, face_color=[0.5, 0.5, 0.5, 1], border_width=0, shading='spherical')
+    rows, cols = np.mgrid[:200, :300] + 0.5
+    right, up = (cols - 150) / 75, (100 - rows) / 75
+    distance = np.hypot(right, up)
+    towards = np.sqrt(1 - distance.clip(0, 1) ** 2)
+    facing = ((right + up + towards) / 3**0.5).clip(0)
+    # where the reflection points at the viewer
+    highlight = (2 * facing * towards - 1 / 3**0.5).clip(0) ** 80
+    expected = (0.5 * (0.3 + facing) + highlight).clip(0, 1) * 255
+    error = np.abs(shoot(viewer) - expected[..., None]).max(axis=-1)
+    assert error[distance < 0.95].max() <= 3
+
+
 def test_points(viewer):
     layer = viewer.add_points(
         [[10, 10], [30, 50]], size=[10, 6], face_color=['red', 'blue'], border_color='lime', border_width=0.2
@@ -280,6 +295,54 @@ def test_surface_shading_and_edges(viewer):
     layer.normals.face.visible = True
     image = shoot(viewer)
     assert ((image[..., 2] > 200) & (image[..., 1] < 100)).sum() > 50
+
+
+@pytest.mark.parametrize('angles', [(0, 0, 0), (20, 50, -30)])
+def test_light_on_surfaces(viewer, angles):
+    """It's behind the viewer, above and to the right, as in napari, wherever they look from."""
+    camera = viewer.scene.camera
+    viewer.add_image(np.zeros((9, 9, 9)), visible=False)
+    viewer.dims.ndisplay = 3
+    camera.angles, camera.center, camera.zoom = angles, (0, 0, 0), 5
+    away, up = np.array(camera.view_direction), np.array(camera.up_direction)
+    right = np.array(viewer.canvas_to_world((100, 151), (0, 0))) - viewer.canvas_to_world((100, 150), (0, 0))
+    right /= np.linalg.norm(right)
+    for tilt_up in (-1, 0, 1):
+        for tilt_right in (-1, 0, 1):
+            normal = -away + tilt_up * up + tilt_right * right
+            normal /= np.linalg.norm(normal)
+            side = np.cross(normal, up)
+            other = np.cross(normal, side)
+            corners = 10 * np.array([-side - other, side - other, side + other, -side + other])
+            for faces in (FACES, FACES[:, ::-1]):  # both sides are lit
+                layer = viewer.add_surface((corners, faces), colormap='gray', contrast_limits=(-2, -1), shading='flat')
+                facing = normal @ (up + right - away) / 3**0.5
+                assert shoot(viewer)[100, 150] == pytest.approx(255 * (0.25 + 0.7 * max(facing, 0)), abs=2)
+                viewer.layers.remove(layer)
+
+
+@pytest.mark.parametrize('shading', ['flat', 'smooth'])
+def test_light_on_stretched_surfaces(viewer, shading):
+    """It's the same whether the layer is stretched or its vertices are."""
+    y, x = (g.ravel().astype(float) for g in np.mgrid[:21, :21])
+    dome = np.stack([-0.05 * ((y - 10) ** 2 + (x - 10) ** 2), y, x], axis=1)
+    i = np.arange(441).reshape(21, 21)
+    a, b, c, d = (q.ravel() for q in (i[:-1, :-1], i[1:, :-1], i[1:, 1:], i[:-1, 1:]))
+    faces = np.concatenate([np.stack([a, b, c], 1), np.stack([a, c, d], 1)])
+    viewer.dims.ndisplay = 3
+    scale = np.array([4, 1, 2])
+    images = []
+    for vertices, layer_scale in ((dome, scale), (dome * scale, (1, 1, 1))):
+        layer = viewer.add_surface(
+            (vertices, faces), scale=layer_scale, colormap='gray', contrast_limits=(-1000, -999), shading=shading
+        )
+        viewer.scene.camera.center, viewer.scene.camera.zoom = (-10, 10, 20), 4
+        viewer.scene.camera.angles = (0, 30, 0)
+        images.append(shoot(viewer))
+        viewer.layers.remove(layer)
+    assert len(np.unique(images[0])) > 20
+    # smooth normals are averages over triangles, whose areas change
+    assert np.abs(images[0] - images[1]).max() <= (2 if shading == 'flat' else 12)
 
 
 # -- all of them --------------------------------------------------------------------
