@@ -451,91 +451,93 @@
 <a href=#451 id=451 data-nosnippet>451</a>    <span class="kw">const </span>GLASS: DepthUse = DepthUse::Writes { see_through: <span class="bool-val">true </span>};
 <a href=#452 id=452 data-nosnippet>452</a>    <span class="kw">const </span>FOG: DepthUse = DepthUse::Reads;
 <a href=#453 id=453 data-nosnippet>453</a>
-<a href=#454 id=454 data-nosnippet>454</a>    <span class="doccomment">/// (in_order, solids, whether any is see-through, readers) of each wave.
-<a href=#455 id=455 data-nosnippet>455</a>    </span><span class="kw">fn </span>waves(visuals: <span class="kw-2">&amp;</span>[(<span class="prelude-ty">Option</span>&lt;Viewport&gt;, DepthUse)]) -&gt; Vec&lt;(Vec&lt;usize&gt;, Vec&lt;usize&gt;, bool, Vec&lt;usize&gt;)&gt; {
-<a href=#456 id=456 data-nosnippet>456</a>        plan_waves(visuals.iter().enumerate().map(|(i, <span class="kw-2">&amp;</span>(viewport, depth_use))| (i, viewport, depth_use)))
-<a href=#457 id=457 data-nosnippet>457</a>            .into_iter()
-<a href=#458 id=458 data-nosnippet>458</a>            .map(|w| (w.in_order, w.solids, !w.see_through.is_empty(), w.readers))
-<a href=#459 id=459 data-nosnippet>459</a>            .collect()
-<a href=#460 id=460 data-nosnippet>460</a>    }
-<a href=#461 id=461 data-nosnippet>461</a>
-<a href=#462 id=462 data-nosnippet>462</a>    <span class="attr">#[test]
-<a href=#463 id=463 data-nosnippet>463</a>    </span><span class="kw">fn </span>readers_come_after_what_they_read() {
-<a href=#464 id=464 data-nosnippet>464</a>        <span class="macro">assert_eq!</span>(
-<a href=#465 id=465 data-nosnippet>465</a>            waves(<span class="kw-2">&amp;</span>[(<span class="prelude-val">None</span>, FOG), (<span class="prelude-val">None</span>, SOLID), (<span class="prelude-val">None</span>, FOG), (<span class="prelude-val">None</span>, GLASS)]),
-<a href=#466 id=466 data-nosnippet>466</a>            [(<span class="macro">vec!</span>[], <span class="macro">vec!</span>[<span class="number">1</span>, <span class="number">3</span>], <span class="bool-val">true</span>, <span class="macro">vec!</span>[<span class="number">0</span>, <span class="number">2</span>])]
-<a href=#467 id=467 data-nosnippet>467</a>        );
-<a href=#468 id=468 data-nosnippet>468</a>        <span class="macro">assert_eq!</span>(waves(<span class="kw-2">&amp;</span>[(<span class="prelude-val">None</span>, SOLID), (<span class="prelude-val">None</span>, FOG)]), [(<span class="macro">vec!</span>[], <span class="macro">vec!</span>[<span class="number">0</span>], <span class="bool-val">false</span>, <span class="macro">vec!</span>[<span class="number">1</span>])]);
-<a href=#469 id=469 data-nosnippet>469</a>        <span class="macro">assert_eq!</span>(waves(<span class="kw-2">&amp;</span>[]), []);
-<a href=#470 id=470 data-nosnippet>470</a>    }
-<a href=#471 id=471 data-nosnippet>471</a>
-<a href=#472 id=472 data-nosnippet>472</a>    <span class="attr">#[test]
-<a href=#473 id=473 data-nosnippet>473</a>    </span><span class="kw">fn </span>nothing_passes_what_is_drawn_in_order() {
-<a href=#474 id=474 data-nosnippet>474</a>        <span class="macro">assert_eq!</span>(
-<a href=#475 id=475 data-nosnippet>475</a>            waves(<span class="kw-2">&amp;</span>[(<span class="prelude-val">None</span>, ORDERED), (<span class="prelude-val">None</span>, FOG), (<span class="prelude-val">None</span>, ORDERED), (<span class="prelude-val">None</span>, ORDERED), (<span class="prelude-val">None</span>, SOLID)]),
-<a href=#476 id=476 data-nosnippet>476</a>            [(<span class="macro">vec!</span>[<span class="number">0</span>], <span class="macro">vec!</span>[], <span class="bool-val">false</span>, <span class="macro">vec!</span>[<span class="number">1</span>]), (<span class="macro">vec!</span>[<span class="number">2</span>, <span class="number">3</span>], <span class="macro">vec!</span>[<span class="number">4</span>], <span class="bool-val">false</span>, <span class="macro">vec!</span>[])]
-<a href=#477 id=477 data-nosnippet>477</a>        );
-<a href=#478 id=478 data-nosnippet>478</a>    }
-<a href=#479 id=479 data-nosnippet>479</a>
-<a href=#480 id=480 data-nosnippet>480</a>    <span class="attr">#[test]
-<a href=#481 id=481 data-nosnippet>481</a>    </span><span class="kw">fn </span>waves_know_if_they_can_be_hidden() {
-<a href=#482 id=482 data-nosnippet>482</a>        <span class="kw">let </span>additive = DepthUse::InOrder { tests_depth: <span class="bool-val">true </span>};
-<a href=#483 id=483 data-nosnippet>483</a>        <span class="kw">for </span>(depth_use, expected) <span class="kw">in </span>[(ORDERED, <span class="bool-val">false</span>), (additive, <span class="bool-val">true</span>), (SOLID, <span class="bool-val">true</span>), (FOG, <span class="bool-val">true</span>)] {
-<a href=#484 id=484 data-nosnippet>484</a>            <span class="macro">assert_eq!</span>(plan_waves([(<span class="number">0</span>, <span class="prelude-val">None</span>, depth_use)].into_iter())[<span class="number">0</span>].uses_depth, expected);
-<a href=#485 id=485 data-nosnippet>485</a>        }
-<a href=#486 id=486 data-nosnippet>486</a>    }
-<a href=#487 id=487 data-nosnippet>487</a>
-<a href=#488 id=488 data-nosnippet>488</a>    <span class="attr">#[test]
-<a href=#489 id=489 data-nosnippet>489</a>    </span><span class="kw">fn </span>no_more_layers_than_surfaces() {
-<a href=#490 id=490 data-nosnippet>490</a>        <span class="kw">let </span>pictures = Wave { drawn_once: <span class="macro">vec!</span>[<span class="macro">vec!</span>[<span class="number">0</span>], <span class="macro">vec!</span>[<span class="number">1</span>, <span class="number">2</span>]], ..Wave::default() };
-<a href=#491 id=491 data-nosnippet>491</a>        <span class="macro">assert_eq!</span>([<span class="number">1</span>, <span class="number">8</span>].map(|limit| pictures.count_layers(limit)), [<span class="number">1</span>, <span class="number">2</span>]);
-<a href=#492 id=492 data-nosnippet>492</a>        <span class="kw">let </span>with_others = Wave { see_through: <span class="macro">vec!</span>[<span class="number">3</span>], ..pictures };
-<a href=#493 id=493 data-nosnippet>493</a>        <span class="macro">assert_eq!</span>(with_others.count_layers(<span class="number">8</span>), <span class="number">8</span>);
-<a href=#494 id=494 data-nosnippet>494</a>    }
-<a href=#495 id=495 data-nosnippet>495</a>
-<a href=#496 id=496 data-nosnippet>496</a>    <span class="attr">#[test]
-<a href=#497 id=497 data-nosnippet>497</a>    </span><span class="kw">fn </span>pictures_are_shared_by_visuals_that_are_apart() {
-<a href=#498 id=498 data-nosnippet>498</a>        <span class="kw">let </span>part = |x| <span class="prelude-val">Some</span>(Viewport { x, y: <span class="number">0</span>, width: <span class="number">10</span>, height: <span class="number">10 </span>});
-<a href=#499 id=499 data-nosnippet>499</a>        <span class="kw">let </span>groups = |viewports: <span class="kw-2">&amp;</span>[<span class="prelude-ty">Option</span>&lt;Viewport&gt;]| group_apart(viewports.iter().copied().enumerate());
-<a href=#500 id=500 data-nosnippet>500</a>        <span class="macro">assert_eq!</span>(groups(<span class="kw-2">&amp;</span>[part(<span class="number">0</span>), part(<span class="number">10</span>), part(<span class="number">20</span>)]), [<span class="macro">vec!</span>[<span class="number">0</span>, <span class="number">1</span>, <span class="number">2</span>]]);
-<a href=#501 id=501 data-nosnippet>501</a>        <span class="macro">assert_eq!</span>(groups(<span class="kw-2">&amp;</span>[part(<span class="number">0</span>), part(<span class="number">9</span>), part(<span class="number">0</span>), part(<span class="number">10</span>)]), [<span class="macro">vec!</span>[<span class="number">0</span>, <span class="number">3</span>], <span class="macro">vec!</span>[<span class="number">1</span>], <span class="macro">vec!</span>[<span class="number">2</span>]]);
-<a href=#502 id=502 data-nosnippet>502</a>        <span class="macro">assert_eq!</span>(groups(<span class="kw-2">&amp;</span>[<span class="prelude-val">None</span>, part(<span class="number">0</span>), <span class="prelude-val">None</span>]), [<span class="macro">vec!</span>[<span class="number">0</span>], <span class="macro">vec!</span>[<span class="number">1</span>], <span class="macro">vec!</span>[<span class="number">2</span>]]);
-<a href=#503 id=503 data-nosnippet>503</a>    }
-<a href=#504 id=504 data-nosnippet>504</a>
-<a href=#505 id=505 data-nosnippet>505</a>    <span class="attr">#[test]
-<a href=#506 id=506 data-nosnippet>506</a>    </span><span class="kw">fn </span>viewports_are_planned_apart() {
-<a href=#507 id=507 data-nosnippet>507</a>        <span class="kw">let </span>part = |x| <span class="prelude-val">Some</span>(Viewport { x, y: <span class="number">0</span>, width: <span class="number">10</span>, height: <span class="number">10 </span>});
-<a href=#508 id=508 data-nosnippet>508</a>        <span class="macro">assert_eq!</span>(
-<a href=#509 id=509 data-nosnippet>509</a>            waves(<span class="kw-2">&amp;</span>[
-<a href=#510 id=510 data-nosnippet>510</a>                (part(<span class="number">0</span>), FOG), (part(<span class="number">0</span>), ORDERED), (part(<span class="number">10</span>), FOG), (part(<span class="number">10</span>), SOLID),
-<a href=#511 id=511 data-nosnippet>511</a>                (<span class="prelude-val">None</span>, ORDERED), (part(<span class="number">10</span>), SOLID),
-<a href=#512 id=512 data-nosnippet>512</a>            ]),
-<a href=#513 id=513 data-nosnippet>513</a>            [
-<a href=#514 id=514 data-nosnippet>514</a>                (<span class="macro">vec!</span>[], <span class="macro">vec!</span>[<span class="number">3</span>], <span class="bool-val">false</span>, <span class="macro">vec!</span>[<span class="number">0</span>, <span class="number">2</span>]),
-<a href=#515 id=515 data-nosnippet>515</a>                <span class="comment">// The whole canvas is above both.
-<a href=#516 id=516 data-nosnippet>516</a>                </span>(<span class="macro">vec!</span>[<span class="number">1</span>, <span class="number">4</span>], <span class="macro">vec!</span>[<span class="number">5</span>], <span class="bool-val">false</span>, <span class="macro">vec!</span>[]),
-<a href=#517 id=517 data-nosnippet>517</a>            ]
-<a href=#518 id=518 data-nosnippet>518</a>        );
-<a href=#519 id=519 data-nosnippet>519</a>    }
-<a href=#520 id=520 data-nosnippet>520</a>
-<a href=#521 id=521 data-nosnippet>521</a>    <span class="attr">#[test]
-<a href=#522 id=522 data-nosnippet>522</a>    </span><span class="kw">fn </span>test_scene_add_remove() {
-<a href=#523 id=523 data-nosnippet>523</a>        <span class="kw">let </span><span class="kw-2">mut </span>scene = Scene::new();
-<a href=#524 id=524 data-nosnippet>524</a>        <span class="macro">assert_eq!</span>(scene.len(), <span class="number">0</span>);
-<a href=#525 id=525 data-nosnippet>525</a>        <span class="macro">assert!</span>(scene.is_empty());
-<a href=#526 id=526 data-nosnippet>526</a>
-<a href=#527 id=527 data-nosnippet>527</a>        <span class="kw">let </span>[first, second] = [(); <span class="number">2</span>].map(|<span class="kw">_</span>| share(DummyVisual(Base::new(<span class="string">"dummy"</span>))));
-<a href=#528 id=528 data-nosnippet>528</a>        scene.add(first.clone());
-<a href=#529 id=529 data-nosnippet>529</a>        scene.add(second.clone());
-<a href=#530 id=530 data-nosnippet>530</a>        scene.add_in_viewport(first.clone(), Viewport { x: <span class="number">0</span>, y: <span class="number">0</span>, width: <span class="number">1</span>, height: <span class="number">1 </span>});
-<a href=#531 id=531 data-nosnippet>531</a>        <span class="macro">assert_eq!</span>(scene.len(), <span class="number">3</span>);
-<a href=#532 id=532 data-nosnippet>532</a>        <span class="macro">assert!</span>(!scene.is_empty());
-<a href=#533 id=533 data-nosnippet>533</a>
-<a href=#534 id=534 data-nosnippet>534</a>        <span class="macro">assert!</span>(scene.remove(<span class="kw-2">&amp;</span>first)); <span class="comment">// from both
-<a href=#535 id=535 data-nosnippet>535</a>        </span><span class="macro">assert!</span>(!scene.remove(<span class="kw-2">&amp;</span>first));
-<a href=#536 id=536 data-nosnippet>536</a>        <span class="macro">assert_eq!</span>(scene.len(), <span class="number">1</span>);
-<a href=#537 id=537 data-nosnippet>537</a>        <span class="macro">assert!</span>(scene.remove(<span class="kw-2">&amp;</span>second));
-<a href=#538 id=538 data-nosnippet>538</a>        <span class="macro">assert!</span>(scene.is_empty());
-<a href=#539 id=539 data-nosnippet>539</a>    }
-<a href=#540 id=540 data-nosnippet>540</a>}
+<a href=#454 id=454 data-nosnippet>454</a>    <span class="doccomment">/// (in_order, solids, whether any is see-through, readers)
+<a href=#455 id=455 data-nosnippet>455</a>    </span><span class="kw">type </span>Summary = (Vec&lt;usize&gt;, Vec&lt;usize&gt;, bool, Vec&lt;usize&gt;);
+<a href=#456 id=456 data-nosnippet>456</a>
+<a href=#457 id=457 data-nosnippet>457</a>    <span class="kw">fn </span>waves(visuals: <span class="kw-2">&amp;</span>[(<span class="prelude-ty">Option</span>&lt;Viewport&gt;, DepthUse)]) -&gt; Vec&lt;Summary&gt; {
+<a href=#458 id=458 data-nosnippet>458</a>        plan_waves(visuals.iter().enumerate().map(|(i, <span class="kw-2">&amp;</span>(viewport, depth_use))| (i, viewport, depth_use)))
+<a href=#459 id=459 data-nosnippet>459</a>            .into_iter()
+<a href=#460 id=460 data-nosnippet>460</a>            .map(|w| (w.in_order, w.solids, !w.see_through.is_empty(), w.readers))
+<a href=#461 id=461 data-nosnippet>461</a>            .collect()
+<a href=#462 id=462 data-nosnippet>462</a>    }
+<a href=#463 id=463 data-nosnippet>463</a>
+<a href=#464 id=464 data-nosnippet>464</a>    <span class="attr">#[test]
+<a href=#465 id=465 data-nosnippet>465</a>    </span><span class="kw">fn </span>readers_come_after_what_they_read() {
+<a href=#466 id=466 data-nosnippet>466</a>        <span class="macro">assert_eq!</span>(
+<a href=#467 id=467 data-nosnippet>467</a>            waves(<span class="kw-2">&amp;</span>[(<span class="prelude-val">None</span>, FOG), (<span class="prelude-val">None</span>, SOLID), (<span class="prelude-val">None</span>, FOG), (<span class="prelude-val">None</span>, GLASS)]),
+<a href=#468 id=468 data-nosnippet>468</a>            [(<span class="macro">vec!</span>[], <span class="macro">vec!</span>[<span class="number">1</span>, <span class="number">3</span>], <span class="bool-val">true</span>, <span class="macro">vec!</span>[<span class="number">0</span>, <span class="number">2</span>])]
+<a href=#469 id=469 data-nosnippet>469</a>        );
+<a href=#470 id=470 data-nosnippet>470</a>        <span class="macro">assert_eq!</span>(waves(<span class="kw-2">&amp;</span>[(<span class="prelude-val">None</span>, SOLID), (<span class="prelude-val">None</span>, FOG)]), [(<span class="macro">vec!</span>[], <span class="macro">vec!</span>[<span class="number">0</span>], <span class="bool-val">false</span>, <span class="macro">vec!</span>[<span class="number">1</span>])]);
+<a href=#471 id=471 data-nosnippet>471</a>        <span class="macro">assert_eq!</span>(waves(<span class="kw-2">&amp;</span>[]), []);
+<a href=#472 id=472 data-nosnippet>472</a>    }
+<a href=#473 id=473 data-nosnippet>473</a>
+<a href=#474 id=474 data-nosnippet>474</a>    <span class="attr">#[test]
+<a href=#475 id=475 data-nosnippet>475</a>    </span><span class="kw">fn </span>nothing_passes_what_is_drawn_in_order() {
+<a href=#476 id=476 data-nosnippet>476</a>        <span class="macro">assert_eq!</span>(
+<a href=#477 id=477 data-nosnippet>477</a>            waves(<span class="kw-2">&amp;</span>[(<span class="prelude-val">None</span>, ORDERED), (<span class="prelude-val">None</span>, FOG), (<span class="prelude-val">None</span>, ORDERED), (<span class="prelude-val">None</span>, ORDERED), (<span class="prelude-val">None</span>, SOLID)]),
+<a href=#478 id=478 data-nosnippet>478</a>            [(<span class="macro">vec!</span>[<span class="number">0</span>], <span class="macro">vec!</span>[], <span class="bool-val">false</span>, <span class="macro">vec!</span>[<span class="number">1</span>]), (<span class="macro">vec!</span>[<span class="number">2</span>, <span class="number">3</span>], <span class="macro">vec!</span>[<span class="number">4</span>], <span class="bool-val">false</span>, <span class="macro">vec!</span>[])]
+<a href=#479 id=479 data-nosnippet>479</a>        );
+<a href=#480 id=480 data-nosnippet>480</a>    }
+<a href=#481 id=481 data-nosnippet>481</a>
+<a href=#482 id=482 data-nosnippet>482</a>    <span class="attr">#[test]
+<a href=#483 id=483 data-nosnippet>483</a>    </span><span class="kw">fn </span>waves_know_if_they_can_be_hidden() {
+<a href=#484 id=484 data-nosnippet>484</a>        <span class="kw">let </span>additive = DepthUse::InOrder { tests_depth: <span class="bool-val">true </span>};
+<a href=#485 id=485 data-nosnippet>485</a>        <span class="kw">for </span>(depth_use, expected) <span class="kw">in </span>[(ORDERED, <span class="bool-val">false</span>), (additive, <span class="bool-val">true</span>), (SOLID, <span class="bool-val">true</span>), (FOG, <span class="bool-val">true</span>)] {
+<a href=#486 id=486 data-nosnippet>486</a>            <span class="macro">assert_eq!</span>(plan_waves([(<span class="number">0</span>, <span class="prelude-val">None</span>, depth_use)].into_iter())[<span class="number">0</span>].uses_depth, expected);
+<a href=#487 id=487 data-nosnippet>487</a>        }
+<a href=#488 id=488 data-nosnippet>488</a>    }
+<a href=#489 id=489 data-nosnippet>489</a>
+<a href=#490 id=490 data-nosnippet>490</a>    <span class="attr">#[test]
+<a href=#491 id=491 data-nosnippet>491</a>    </span><span class="kw">fn </span>no_more_layers_than_surfaces() {
+<a href=#492 id=492 data-nosnippet>492</a>        <span class="kw">let </span>pictures = Wave { drawn_once: <span class="macro">vec!</span>[<span class="macro">vec!</span>[<span class="number">0</span>], <span class="macro">vec!</span>[<span class="number">1</span>, <span class="number">2</span>]], ..Wave::default() };
+<a href=#493 id=493 data-nosnippet>493</a>        <span class="macro">assert_eq!</span>([<span class="number">1</span>, <span class="number">8</span>].map(|limit| pictures.count_layers(limit)), [<span class="number">1</span>, <span class="number">2</span>]);
+<a href=#494 id=494 data-nosnippet>494</a>        <span class="kw">let </span>with_others = Wave { see_through: <span class="macro">vec!</span>[<span class="number">3</span>], ..pictures };
+<a href=#495 id=495 data-nosnippet>495</a>        <span class="macro">assert_eq!</span>(with_others.count_layers(<span class="number">8</span>), <span class="number">8</span>);
+<a href=#496 id=496 data-nosnippet>496</a>    }
+<a href=#497 id=497 data-nosnippet>497</a>
+<a href=#498 id=498 data-nosnippet>498</a>    <span class="attr">#[test]
+<a href=#499 id=499 data-nosnippet>499</a>    </span><span class="kw">fn </span>pictures_are_shared_by_visuals_that_are_apart() {
+<a href=#500 id=500 data-nosnippet>500</a>        <span class="kw">let </span>part = |x| <span class="prelude-val">Some</span>(Viewport { x, y: <span class="number">0</span>, width: <span class="number">10</span>, height: <span class="number">10 </span>});
+<a href=#501 id=501 data-nosnippet>501</a>        <span class="kw">let </span>groups = |viewports: <span class="kw-2">&amp;</span>[<span class="prelude-ty">Option</span>&lt;Viewport&gt;]| group_apart(viewports.iter().copied().enumerate());
+<a href=#502 id=502 data-nosnippet>502</a>        <span class="macro">assert_eq!</span>(groups(<span class="kw-2">&amp;</span>[part(<span class="number">0</span>), part(<span class="number">10</span>), part(<span class="number">20</span>)]), [<span class="macro">vec!</span>[<span class="number">0</span>, <span class="number">1</span>, <span class="number">2</span>]]);
+<a href=#503 id=503 data-nosnippet>503</a>        <span class="macro">assert_eq!</span>(groups(<span class="kw-2">&amp;</span>[part(<span class="number">0</span>), part(<span class="number">9</span>), part(<span class="number">0</span>), part(<span class="number">10</span>)]), [<span class="macro">vec!</span>[<span class="number">0</span>, <span class="number">3</span>], <span class="macro">vec!</span>[<span class="number">1</span>], <span class="macro">vec!</span>[<span class="number">2</span>]]);
+<a href=#504 id=504 data-nosnippet>504</a>        <span class="macro">assert_eq!</span>(groups(<span class="kw-2">&amp;</span>[<span class="prelude-val">None</span>, part(<span class="number">0</span>), <span class="prelude-val">None</span>]), [<span class="macro">vec!</span>[<span class="number">0</span>], <span class="macro">vec!</span>[<span class="number">1</span>], <span class="macro">vec!</span>[<span class="number">2</span>]]);
+<a href=#505 id=505 data-nosnippet>505</a>    }
+<a href=#506 id=506 data-nosnippet>506</a>
+<a href=#507 id=507 data-nosnippet>507</a>    <span class="attr">#[test]
+<a href=#508 id=508 data-nosnippet>508</a>    </span><span class="kw">fn </span>viewports_are_planned_apart() {
+<a href=#509 id=509 data-nosnippet>509</a>        <span class="kw">let </span>part = |x| <span class="prelude-val">Some</span>(Viewport { x, y: <span class="number">0</span>, width: <span class="number">10</span>, height: <span class="number">10 </span>});
+<a href=#510 id=510 data-nosnippet>510</a>        <span class="macro">assert_eq!</span>(
+<a href=#511 id=511 data-nosnippet>511</a>            waves(<span class="kw-2">&amp;</span>[
+<a href=#512 id=512 data-nosnippet>512</a>                (part(<span class="number">0</span>), FOG), (part(<span class="number">0</span>), ORDERED), (part(<span class="number">10</span>), FOG), (part(<span class="number">10</span>), SOLID),
+<a href=#513 id=513 data-nosnippet>513</a>                (<span class="prelude-val">None</span>, ORDERED), (part(<span class="number">10</span>), SOLID),
+<a href=#514 id=514 data-nosnippet>514</a>            ]),
+<a href=#515 id=515 data-nosnippet>515</a>            [
+<a href=#516 id=516 data-nosnippet>516</a>                (<span class="macro">vec!</span>[], <span class="macro">vec!</span>[<span class="number">3</span>], <span class="bool-val">false</span>, <span class="macro">vec!</span>[<span class="number">0</span>, <span class="number">2</span>]),
+<a href=#517 id=517 data-nosnippet>517</a>                <span class="comment">// The whole canvas is above both.
+<a href=#518 id=518 data-nosnippet>518</a>                </span>(<span class="macro">vec!</span>[<span class="number">1</span>, <span class="number">4</span>], <span class="macro">vec!</span>[<span class="number">5</span>], <span class="bool-val">false</span>, <span class="macro">vec!</span>[]),
+<a href=#519 id=519 data-nosnippet>519</a>            ]
+<a href=#520 id=520 data-nosnippet>520</a>        );
+<a href=#521 id=521 data-nosnippet>521</a>    }
+<a href=#522 id=522 data-nosnippet>522</a>
+<a href=#523 id=523 data-nosnippet>523</a>    <span class="attr">#[test]
+<a href=#524 id=524 data-nosnippet>524</a>    </span><span class="kw">fn </span>test_scene_add_remove() {
+<a href=#525 id=525 data-nosnippet>525</a>        <span class="kw">let </span><span class="kw-2">mut </span>scene = Scene::new();
+<a href=#526 id=526 data-nosnippet>526</a>        <span class="macro">assert_eq!</span>(scene.len(), <span class="number">0</span>);
+<a href=#527 id=527 data-nosnippet>527</a>        <span class="macro">assert!</span>(scene.is_empty());
+<a href=#528 id=528 data-nosnippet>528</a>
+<a href=#529 id=529 data-nosnippet>529</a>        <span class="kw">let </span>[first, second] = [(); <span class="number">2</span>].map(|<span class="kw">_</span>| share(DummyVisual(Base::new(<span class="string">"dummy"</span>))));
+<a href=#530 id=530 data-nosnippet>530</a>        scene.add(first.clone());
+<a href=#531 id=531 data-nosnippet>531</a>        scene.add(second.clone());
+<a href=#532 id=532 data-nosnippet>532</a>        scene.add_in_viewport(first.clone(), Viewport { x: <span class="number">0</span>, y: <span class="number">0</span>, width: <span class="number">1</span>, height: <span class="number">1 </span>});
+<a href=#533 id=533 data-nosnippet>533</a>        <span class="macro">assert_eq!</span>(scene.len(), <span class="number">3</span>);
+<a href=#534 id=534 data-nosnippet>534</a>        <span class="macro">assert!</span>(!scene.is_empty());
+<a href=#535 id=535 data-nosnippet>535</a>
+<a href=#536 id=536 data-nosnippet>536</a>        <span class="macro">assert!</span>(scene.remove(<span class="kw-2">&amp;</span>first)); <span class="comment">// from both
+<a href=#537 id=537 data-nosnippet>537</a>        </span><span class="macro">assert!</span>(!scene.remove(<span class="kw-2">&amp;</span>first));
+<a href=#538 id=538 data-nosnippet>538</a>        <span class="macro">assert_eq!</span>(scene.len(), <span class="number">1</span>);
+<a href=#539 id=539 data-nosnippet>539</a>        <span class="macro">assert!</span>(scene.remove(<span class="kw-2">&amp;</span>second));
+<a href=#540 id=540 data-nosnippet>540</a>        <span class="macro">assert!</span>(scene.is_empty());
+<a href=#541 id=541 data-nosnippet>541</a>    }
+<a href=#542 id=542 data-nosnippet>542</a>}
 </code></pre></div></section></main></body></html>

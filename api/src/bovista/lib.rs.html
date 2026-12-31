@@ -53,52 +53,51 @@
 <a href=#53 id=53 data-nosnippet>53</a>//! use bovista::visual::CameraInfo;
 <a href=#54 id=54 data-nosnippet>54</a>//! use bovista::{Camera, Points, Renderer, Scene};
 <a href=#55 id=55 data-nosnippet>55</a>//!
-<a href=#56 id=56 data-nosnippet>56</a>//! # async fn example(device: wgpu::Device, queue: wgpu::Queue, surface_format: wgpu::TextureFormat,
-<a href=#57 id=57 data-nosnippet>57</a>//! #     color_view: wgpu::TextureView) {
-<a href=#58 id=58 data-nosnippet>58</a>//! // Request `visuals::OPTIONAL_FEATURES` too, as far as the adapter has them.
-<a href=#59 id=59 data-nosnippet>59</a>//! let renderer = Renderer::new(device, queue, surface_format).await;
-<a href=#60 id=60 data-nosnippet>60</a>//! let mut scene = Scene::new();
-<a href=#61 id=61 data-nosnippet>61</a>//! let (width, height) = (800, 600);
-<a href=#62 id=62 data-nosnippet>62</a>//! let camera = Camera::new(width as f32 / height as f32);
-<a href=#63 id=63 data-nosnippet>63</a>//! let depth_view = renderer.create_depth_texture(width, height);
-<a href=#64 id=64 data-nosnippet>64</a>//!
-<a href=#65 id=65 data-nosnippet>65</a>//! // Keep a clone of what `share` returns to change the visual later.
-<a href=#66 id=66 data-nosnippet>66</a>//! let points = bovista::scene::share(Points::test_cube(&amp;renderer, 10));
-<a href=#67 id=67 data-nosnippet>67</a>//! scene.add(points.clone());
-<a href=#68 id=68 data-nosnippet>68</a>//!
-<a href=#69 id=69 data-nosnippet>69</a>//! // Per frame:
-<a href=#70 id=70 data-nosnippet>70</a>//! renderer.update_camera(&amp;camera);
-<a href=#71 id=71 data-nosnippet>71</a>//! scene.prepare(renderer.device(), renderer.queue(), &amp;CameraInfo::new(&amp;camera, width, height));
-<a href=#72 id=72 data-nosnippet>72</a>//! renderer.render(&amp;scene, &amp;color_view, &amp;depth_view, wgpu::Color::BLACK);
-<a href=#73 id=73 data-nosnippet>73</a>//! # }
-<a href=#74 id=74 data-nosnippet>74</a>//! ```
-<a href=#75 id=75 data-nosnippet>75</a>//!
-<a href=#76 id=76 data-nosnippet>76</a>//! ## Other languages
-<a href=#77 id=77 data-nosnippet>77</a>//!
-<a href=#78 id=78 data-nosnippet>78</a>//! The same renderer is the `bovista` package for Python, on PyPI, and for browsers, on npm.
-<a href=#79 id=79 data-nosnippet>79</a>//! Both are thin wrappers around this crate, in the same repository.
-<a href=#80 id=80 data-nosnippet>80</a>
-<a href=#81 id=81 data-nosnippet>81</a></span><span class="kw">pub mod </span>camera;
-<a href=#82 id=82 data-nosnippet>82</a><span class="kw">pub mod </span>packing;
-<a href=#83 id=83 data-nosnippet>83</a><span class="kw">pub mod </span>renderer;
-<a href=#84 id=84 data-nosnippet>84</a><span class="kw">pub mod </span>scene;
-<a href=#85 id=85 data-nosnippet>85</a><span class="kw">pub mod </span>transparency;
-<a href=#86 id=86 data-nosnippet>86</a><span class="kw">pub mod </span>visual;
-<a href=#87 id=87 data-nosnippet>87</a><span class="kw">pub mod </span>visuals;
-<a href=#88 id=88 data-nosnippet>88</a>
-<a href=#89 id=89 data-nosnippet>89</a><span class="kw">pub use </span>camera::{Camera, FrustumPlanes, ProjectionMode};
-<a href=#90 id=90 data-nosnippet>90</a><span class="kw">pub use </span>renderer::{CameraUniforms, Renderer};
-<a href=#91 id=91 data-nosnippet>91</a><span class="kw">pub use </span>packing::TileLoader;
-<a href=#92 id=92 data-nosnippet>92</a><span class="kw">pub use </span>scene::{Scene, Viewport};
-<a href=#93 id=93 data-nosnippet>93</a><span class="kw">pub use </span>transparency::Transparency;
-<a href=#94 id=94 data-nosnippet>94</a><span class="kw">pub use </span>visual::{BlendMode, DepthUse, Styled, Transform, VertexAttribute, VertexBufferLayout, VertexFormat, Visual};
-<a href=#95 id=95 data-nosnippet>95</a><span class="kw">pub use </span>visuals::{
-<a href=#96 id=96 data-nosnippet>96</a>    AtlasOptions, ClipRegion, ClipSpace, Custom, Geometry, Image, LabelColors, LabelVolume, Labels, Lines, LodLevelConfig, Markers,
-<a href=#97 id=97 data-nosnippet>97</a>    Mesh, Points, Segments, SlicePlane, Sliced, Sprites, SurfaceColor, Tiled, Volume, VolumeDebug, VolumeRendering,
-<a href=#98 id=98 data-nosnippet>98</a>};
-<a href=#99 id=99 data-nosnippet>99</a>
-<a href=#100 id=100 data-nosnippet>100</a><span class="doccomment">/// The traits with the methods of visuals.
-<a href=#101 id=101 data-nosnippet>101</a></span><span class="kw">pub mod </span>prelude {
-<a href=#102 id=102 data-nosnippet>102</a>    <span class="kw">pub use crate</span>::{Geometry, LabelColors, Sliced, Styled, Tiled, Visual};
-<a href=#103 id=103 data-nosnippet>103</a>}
+<a href=#56 id=56 data-nosnippet>56</a>//! # async fn example(adapter: wgpu::Adapter, surface_format: wgpu::TextureFormat, color_view: wgpu::TextureView) {
+<a href=#57 id=57 data-nosnippet>57</a>//! let (device, queue) = bovista::request_device(&amp;adapter).await.expect("a device");
+<a href=#58 id=58 data-nosnippet>58</a>//! let renderer = Renderer::new(device, queue, surface_format).await;
+<a href=#59 id=59 data-nosnippet>59</a>//! let mut scene = Scene::new();
+<a href=#60 id=60 data-nosnippet>60</a>//! let (width, height) = (800, 600);
+<a href=#61 id=61 data-nosnippet>61</a>//! let camera = Camera::new(width as f32 / height as f32);
+<a href=#62 id=62 data-nosnippet>62</a>//! let depth_view = renderer.create_depth_texture(width, height);
+<a href=#63 id=63 data-nosnippet>63</a>//!
+<a href=#64 id=64 data-nosnippet>64</a>//! // Keep a clone of what `share` returns to change the visual later.
+<a href=#65 id=65 data-nosnippet>65</a>//! let points = bovista::scene::share(Points::test_cube(&amp;renderer, 10));
+<a href=#66 id=66 data-nosnippet>66</a>//! scene.add(points.clone());
+<a href=#67 id=67 data-nosnippet>67</a>//!
+<a href=#68 id=68 data-nosnippet>68</a>//! // Per frame:
+<a href=#69 id=69 data-nosnippet>69</a>//! renderer.update_camera(&amp;camera);
+<a href=#70 id=70 data-nosnippet>70</a>//! scene.prepare(renderer.device(), renderer.queue(), &amp;CameraInfo::new(&amp;camera, width, height));
+<a href=#71 id=71 data-nosnippet>71</a>//! renderer.render(&amp;scene, &amp;color_view, &amp;depth_view, wgpu::Color::BLACK);
+<a href=#72 id=72 data-nosnippet>72</a>//! # }
+<a href=#73 id=73 data-nosnippet>73</a>//! ```
+<a href=#74 id=74 data-nosnippet>74</a>//!
+<a href=#75 id=75 data-nosnippet>75</a>//! ## Other languages
+<a href=#76 id=76 data-nosnippet>76</a>//!
+<a href=#77 id=77 data-nosnippet>77</a>//! The same renderer is the `bovista` package for Python, on PyPI, and for browsers, on npm.
+<a href=#78 id=78 data-nosnippet>78</a>//! Both are thin wrappers around this crate, in the same repository.
+<a href=#79 id=79 data-nosnippet>79</a>
+<a href=#80 id=80 data-nosnippet>80</a></span><span class="kw">pub mod </span>camera;
+<a href=#81 id=81 data-nosnippet>81</a><span class="kw">pub mod </span>packing;
+<a href=#82 id=82 data-nosnippet>82</a><span class="kw">pub mod </span>renderer;
+<a href=#83 id=83 data-nosnippet>83</a><span class="kw">pub mod </span>scene;
+<a href=#84 id=84 data-nosnippet>84</a><span class="kw">pub mod </span>transparency;
+<a href=#85 id=85 data-nosnippet>85</a><span class="kw">pub mod </span>visual;
+<a href=#86 id=86 data-nosnippet>86</a><span class="kw">pub mod </span>visuals;
+<a href=#87 id=87 data-nosnippet>87</a>
+<a href=#88 id=88 data-nosnippet>88</a><span class="kw">pub use </span>camera::{Camera, FrustumPlanes, ProjectionMode};
+<a href=#89 id=89 data-nosnippet>89</a><span class="kw">pub use </span>renderer::{request_device, CameraUniforms, Renderer};
+<a href=#90 id=90 data-nosnippet>90</a><span class="kw">pub use </span>packing::TileLoader;
+<a href=#91 id=91 data-nosnippet>91</a><span class="kw">pub use </span>scene::{Scene, Viewport};
+<a href=#92 id=92 data-nosnippet>92</a><span class="kw">pub use </span>transparency::Transparency;
+<a href=#93 id=93 data-nosnippet>93</a><span class="kw">pub use </span>visual::{BlendMode, DepthUse, Styled, Transform, VertexAttribute, VertexBufferLayout, VertexFormat, Visual};
+<a href=#94 id=94 data-nosnippet>94</a><span class="kw">pub use </span>visuals::{
+<a href=#95 id=95 data-nosnippet>95</a>    AtlasOptions, ClipRegion, ClipSpace, Custom, Geometry, Image, LabelColors, LabelVolume, Labels, Lines, LodLevelConfig, Markers,
+<a href=#96 id=96 data-nosnippet>96</a>    Mesh, Points, Segments, SlicePlane, Sliced, Sprites, SurfaceColor, Tiled, Volume, VolumeDebug, VolumeRendering,
+<a href=#97 id=97 data-nosnippet>97</a>};
+<a href=#98 id=98 data-nosnippet>98</a>
+<a href=#99 id=99 data-nosnippet>99</a><span class="doccomment">/// The traits with the methods of visuals.
+<a href=#100 id=100 data-nosnippet>100</a></span><span class="kw">pub mod </span>prelude {
+<a href=#101 id=101 data-nosnippet>101</a>    <span class="kw">pub use crate</span>::{Geometry, LabelColors, Sliced, Styled, Tiled, Visual};
+<a href=#102 id=102 data-nosnippet>102</a>}
 </code></pre></div></section></main></body></html>

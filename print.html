@@ -29,7 +29,7 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="custom-e21a0c71.css">
+        <link rel="stylesheet" href="custom-c668bf12.css">
 
 
         <!-- Provide site root and default themes to javascript -->
@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-5770a534.js";
+            window.path_to_searchindex_js = "searchindex-85468366.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -1449,7 +1449,7 @@ python -m napari_bovista.web
 <p><code>.github/workflows/packages.yml</code> runs the tests and builds all of them for each pull request, and tries the wheels on macOS, Windows and Linux. On <code>main</code>, it only runs the Rust tests and lints. For a tag that starts with <code>v</code>, it also publishes them.</p>
 <h3 id="releases"><a class="header" href="#releases">Releases</a></h3>
 <ol>
-<li>Set the new version in the three files above, and run <code>cargo update --workspace</code> for <code>Cargo.lock</code>. If <code>napari-bovista</code> needs the new <code>bovista</code>, raise that in its <code>pyproject.toml</code> too. Update the version of <code>cargo add</code> in Getting Started.</li>
+<li>Set the new version in the three files above, and run <code>cargo update --workspace</code> for <code>Cargo.lock</code>. Set it in <code>napari-bovista/pyproject.toml</code> too, which requires exactly that version of <code>bovista</code>. Update the version of <code>cargo add</code> in Getting Started.</li>
 <li>Merge that, and push a tag of the merged commit with the same version: <code>git tag v0.1.0-alpha.2 &amp;&amp; git push origin v0.1.0-alpha.2</code>.</li>
 <li>When all the tests have passed, CI publishes to crates.io, npm and PyPI, then makes the GitHub release.</li>
 </ol>

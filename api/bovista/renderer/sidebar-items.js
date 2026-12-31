@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["CameraUniforms","Renderer"]};
+window.SIDEBAR_ITEMS = {"fn":["request_device"],"struct":["CameraUniforms","Renderer"]};
