@@ -196,6 +196,32 @@ fn prefetching_stops_when_the_atlas_is_full() {
 }
 
 #[test]
+fn what_was_shown_last_stays_loaded() {
+    let Some(r) = renderer() else { return };
+    // room for two of the four slabs of 16 tiles
+    let mut image = image(&r, pyramid(64, 1, 16), 32, 0.0);
+    let (pending, wanted) = handles(&image);
+    let mut fetched = |slab: u32| {
+        image.set_slice_z(slab as f32 * 16.0 + 8.0);
+        let mut count = 0;
+        for _ in 0..5 {
+            image.prepare(r.device(), r.queue(), &view_of(64, 64));
+            for key in keys(&wanted) {
+                count += 1;
+                push_tile(&pending, &wanted, key, tile(16));
+            }
+        }
+        count
+    };
+    assert_eq!([0, 1].map(&mut fetched), [16, 16]);
+    assert_eq!(fetched(0), 0); // now it's 1 that wasn't shown for longest
+    assert_eq!(fetched(2), 16);
+    assert_eq!(fetched(0), 0);
+    assert_eq!(fetched(1), 16); // instead of 2
+    assert_eq!(fetched(0), 0);
+}
+
+#[test]
 fn more_in_view_than_fits_is_not_fetched_over_and_over() {
     let Some(r) = renderer() else { return };
     let camera = view_of(64, 64);
@@ -645,6 +671,54 @@ fn levels_can_have_chunks_of_different_sizes() {
             }
         }
     }
+}
+
+#[test]
+fn levels_can_have_any_size() {
+    let Some(r) = renderer() else { return };
+    // so that each is 1.6 or 2.46 times as coarse, and tiles don't line up
+    for size in [40, 26] {
+        let mut levels = pyramid(64, 2, 16);
+        let scale = 64.0 / size as f32;
+        levels[1].volume_size = (size, size, size);
+        levels[1].voxel_size = (scale, scale, scale);
+        levels[1].scale_factor = scale;
+        for bias in [0.0, -1.3] {
+            check_brightness(&r, image(&r, levels.clone(), 200, 8.0), &levels, bias);
+            let volume = Volume::new(&r, levels.clone(), AtlasOptions::new(200)).unwrap();
+            check_brightness(&r, volume, &levels, bias);
+        }
+    }
+}
+
+/// Loads levels 0 and 1, though the latter only on the left, and then looks at level 2.
+fn check_finer_tiles<T: Tiled + 'static>(r: &Renderer, mut visual: T) {
+    visual.set_display_colors(true);
+    let (pending, wanted) = (visual.pending_chunks(), visual.wanted_handle());
+    for (bias, level, tiles_across, value) in [(0.0, 0, 4, 0.75), (-1.0, 1, 1, 0.25)] {
+        visual.set_lod_bias(bias);
+        for _ in 0..20 {
+            visual.prepare(r.device(), r.queue(), &view_of(64, 64));
+            for key in keys(&wanted).into_iter().filter(|key| key.lod_level == level && key.x < tiles_across) {
+                let data = half::f16::from_f32(value).to_le_bytes().repeat(16 * 16 * 16);
+                push_tile(&pending, &wanted, key, TileData { data, ..tile(16) });
+            }
+        }
+    }
+    visual.set_lod_bias(-2.0);
+    visual.prepare(r.device(), r.queue(), &view_of(64, 64));
+    assert_eq!(visual.current_t_load_status(), (0, 1));
+    let name = visual.name().to_owned();
+    let [left, right] = drawn(r, share(visual), [[10, 20], [50, 20]]).map(|color| f32::from(color[0]) / 255.0);
+    assert!((left - 0.25).abs() < 0.01 && (right - 0.75).abs() < 0.01, "{name}: {left} and {right}");
+}
+
+#[test]
+fn finer_tiles_show_until_the_right_ones_come() {
+    let Some(r) = renderer() else { return };
+    let levels = pyramid(64, 3, 16);
+    check_finer_tiles(&r, image(&r, levels.clone(), 200, 8.0));
+    check_finer_tiles(&r, Volume::new(&r, levels, AtlasOptions::new(200)).unwrap());
 }
 
 #[test]
