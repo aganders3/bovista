@@ -22,7 +22,7 @@ from collections import OrderedDict
 from concurrent.futures import Future
 from contextlib import nullcontext
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
@@ -36,6 +36,9 @@ MAX_LEVELS = 16  # bovista's VT_MAX_LODS
 # How much a multiscale layer keeps of the stored chunks it read last, see PyramidSource.
 BLOCK_CACHE_BYTES = 2**28
 
+Kind = Literal['values', 'colors', 'labels']
+"""What voxels are. Colors have an axis of their own, the last. Labels are the indices napari makes of them."""
+
 _ATLAS_FORMATS = {
     np.dtype(dtype): name for dtype, name in (
         (bool, 'r8unorm'), (np.uint8, 'r8unorm'), (np.uint16, 'r16unorm'),
@@ -44,18 +47,14 @@ _ATLAS_FORMATS = {
 }
 
 
-def _atlas_format(dtype: Any) -> str:
-    """The smallest of bovista's voxel formats that's exact, or 32-bit floats."""
-    return _ATLAS_FORMATS.get(np.dtype(dtype), 'r32float')
-
-
-def _label_format(dtype: Any) -> str:
-    """For the indices that napari makes of labels. Those that are floats are integers too."""
-    return {1: 'r8uint', 2: 'r16uint'}.get(np.dtype(dtype).itemsize, 'r32uint')
-
-
-def _color_format(dtype: Any) -> str:
-    return 'rgba8unorm' if dtype in (bool, np.uint8) else 'rgba16float'
+def _atlas_format(kind: Kind, dtype: Any) -> str:
+    """The smallest of bovista's voxel formats that's exact, or floats."""
+    dtype = np.dtype(dtype)
+    if kind == 'colors':
+        return 'rgba8unorm' if dtype in (bool, np.uint8) else 'rgba16float'
+    if kind == 'labels':  # those that are floats are integers too
+        return {1: 'r8uint', 2: 'r16uint'}.get(dtype.itemsize, 'r32uint')
+    return _ATLAS_FORMATS.get(dtype, 'r32float')
 
 
 @dataclass(frozen=True)
@@ -106,15 +105,14 @@ class SliceSource:
 
     Coarser levels are strided views of it, which cost nothing to make. They
     bound the number of chunks in view for arrays larger than the canvas, and
-    skip the same voxels that nearest-neighbour sampling would. With ``channels``,
-    the last axis of the data holds colors. With ``labels``, it holds their indices.
+    skip the same voxels that nearest-neighbour sampling would.
     """
 
     in_memory = True
 
-    def __init__(self, data: np.ndarray, ndisplay: int, *, channels: bool = False, labels: bool = False) -> None:
+    def __init__(self, data: np.ndarray, ndisplay: int, kind: Kind = 'values') -> None:
         data = np.asarray(data)
-        self.data = _reshape_to_3d(data, channels)
+        self.data = _reshape_to_3d(data, kind == 'colors')
         full = self.data.shape[:3]
         tile = _tile_for(full, ndisplay)
         strides = [(1, 1, 1)]
@@ -134,7 +132,7 @@ class SliceSource:
                 for level, st in zip(self._levels, strides, strict=True)
             ),
             tile=tile,
-            atlas_format=(_color_format if channels else _label_format if labels else _atlas_format)(data.dtype),
+            atlas_format=_atlas_format(kind, data.dtype),
         )
 
     def read(self, level: int, z: int, y: int, x: int) -> np.ndarray:
@@ -223,7 +221,9 @@ class PyramidSource:
 
     in_memory = False
 
-    def __init__(self, layer: Any, convert: Callable[[np.ndarray], np.ndarray] | None = None) -> None:
+    def __init__(
+        self, layer: Any, kind: Kind = 'values', convert: Callable[[np.ndarray], np.ndarray] | None = None
+    ) -> None:
         state = layer._slicing_state
         self._request = state._make_slice_request_internal(
             slice_input=state._slice_input,
@@ -234,19 +234,15 @@ class PyramidSource:
         self.point = repr(state.data_slice)  # as text, since NaN isn't equal to itself
         """Where the slider is. It can move within a slice, unlike ``position``."""
         self._convert = convert
-        self._channels = getattr(layer, 'rgb', False)
+        self._channels = kind == 'colors'
         self._displayed = tuple(state._slice_input.displayed)
         locked = layer.locked_data_level
         self._level_indices = (
             list(range(len(layer.data)))[:MAX_LEVELS] if locked is None else [locked]
         )
         dtype = np.dtype(layer.dtype)
-        if self._channels:
-            atlas_format = _color_format(dtype)
-        elif convert is not None:
-            atlas_format = _label_format(convert(np.zeros(1, dtype)).dtype)
-        else:
-            atlas_format = _atlas_format(dtype)
+        # not an array of one, as numba would compile the function again for that
+        converted = dtype if convert is None else convert(dtype.type(0)).dtype
         shapes = [
             _pad_to_3d((int(layer.level_shapes[i][d]) for d in self._displayed), 1)
             for i in self._level_indices
@@ -258,7 +254,7 @@ class PyramidSource:
                 for shape in shapes
             ),
             tile=_tile_for(shapes[0], state._slice_input.ndisplay),
-            atlas_format=atlas_format,
+            atlas_format=_atlas_format(kind, converted),
         )
         self._blocks = _BlockCache()
         self._block_shapes = [

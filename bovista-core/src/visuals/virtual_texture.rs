@@ -4,6 +4,7 @@ use crate::visuals::gpu_structs::{TileData, TileKey, VTLodInfo, AABB, VTUniforms
 use crate::visuals::image::SlicePlane;
 use crate::visuals::atlas::AtlasAllocator;
 use crate::visuals::page_table::{PageTable, MAX_TIMEPOINT};
+use crate::packing::VoxelKind;
 use crate::visuals::tile_border::{padded_tile, LowFaces, ValueRange, NEIGHBORS};
 use glam::{BVec3, DVec3, DVec4, Vec3};
 use std::cmp::Reverse;
@@ -375,9 +376,9 @@ impl VirtualTextureData {
         }
     }
 
-    /// Whether voxels are colors rather than values.
-    pub fn holds_colors(&self) -> bool {
-        self.atlas_format.components() == 4
+    /// What the voxels are.
+    pub(crate) fn kind(&self) -> VoxelKind {
+        VoxelKind::of(self.atlas_format)
     }
 
     fn atlas_usage(
@@ -730,13 +731,13 @@ impl VirtualTextureData {
         }
         let low_faces = (self.apron > 0).then(|| LowFaces::new(data));
         // With an apron, the range is set once that's filled in.
-        let range = if self.apron > 0 { ValueRange::ANY } else { ValueRange::of(&data.data, data.format) };
+        let range = if self.apron > 0 { ValueRange::any(self.kind()) } else { ValueRange::of(&data.data, data.format) };
         self.tile_info.insert(key, TileInfo { range, low_faces });
     }
 
     fn write_page_table_entry(&mut self, queue: &Queue, key: TileKey) {
         let Some(&(atlas_id, slot)) = self.slot_map.get(&key) else { return };
-        let range = self.tile_info.get(&key).map_or(ValueRange::ANY, |info| info.range);
+        let range = self.tile_info.get(&key).map_or(ValueRange::any(self.kind()), |info| info.range);
         let TileKey { lod_level, t, z, y, x } = key;
         self.page_table.update(queue, lod_level, z, y, x, atlas_id, t, self.slot_position(slot), range);
         self.last_written_slot.insert(key.spatial(), (atlas_id, slot));

@@ -112,6 +112,23 @@ fn lut_coord(x: f32) -> f32 {
     return (x * 255.0 + 0.5) / 256.0;
 }
 
+// Position in the colormap of a value.
+fn contrast_normalise(value: f32) -> f32 {
+    return clamp((value - vt.contrast_min) / (vt.contrast_max - vt.contrast_min), 0.0, 1.0);
+}
+
+fn sample_colormap(position: f32) -> vec4f {
+    return textureSampleLevel(colormap, colormap_sampler, vec2f(lut_coord(position), 0.5), 0.0);
+}
+
+// A color with each channel put through the contrast limits, and through that channel of
+// the colormap.
+fn mapped(rgb: vec3f) -> vec3f {
+    return vec3f(sample_colormap(contrast_normalise(rgb.r)).r,
+                 sample_colormap(contrast_normalise(rgb.g)).g,
+                 sample_colormap(contrast_normalise(rgb.b)).b);
+}
+
 // LabelTable mode: colormap entry `id`. The table is 256 texels wide and as
 // many rows as it needs; IDs past the end are background.
 fn lookup_label(id: u32) -> vec4f {
@@ -127,12 +144,6 @@ fn hashed_label(id: u32) -> vec4f {
     h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
     h = (h >> 22u) ^ h;
     return textureLoad(colormap, vec2u(h >> 24u, 0u), 0);
-}
-
-// Whether label `id` isn't background: with a table, that's what has no color there.
-fn is_label(id: u32) -> bool {
-    if vt.color_mode == 2u { return lookup_label(id).a > 0.0; }
-    return id != 0u;
 }
 
 // Color of label `id`, with straight alpha.

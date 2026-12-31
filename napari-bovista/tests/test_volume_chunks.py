@@ -174,7 +174,7 @@ def test_chunks_from_blocks(monkeypatch):
     layer = Image([Stored(data, (100, 90, 70, 3)), Stored(data[::2, ::2, ::2], (128, 128, 128, 3))], rgb=True)
     layer._slice_dims(Dims(ndim=3, ndisplay=3, order=(2, 0, 1)))
     monkeypatch.setattr(chunks, 'BLOCK_CACHE_BYTES', 2 * 100 * 90 * 70 * 3)
-    source = chunks.PyramidSource(layer)
+    source = chunks.PyramidSource(layer, 'colors')
     for level, expected in enumerate((data, data[::2, ::2, ::2])):
         expected = expected.transpose(2, 0, 1, 3)
         for z, y, x in np.ndindex(*(-(-n // 64) for n in expected.shape[:3])):

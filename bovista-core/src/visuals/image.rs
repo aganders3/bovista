@@ -2,6 +2,7 @@ use crate::renderer::Renderer;
 use crate::visual::{Base, CameraInfo, DepthUse, Style, Styled, Visual};
 use crate::transparency::{with_parts, Drawing, Part};
 use crate::visuals::gpu_structs::{compute_plane_aabb_intersection, TileVertex, VTUniforms};
+use crate::packing::VoxelKind;
 use crate::visuals::tiled::{uniform_buffer, AtlasOptions, Tiled, TiledState};
 use crate::visuals::virtual_texture::LodLevelConfig;
 use std::collections::HashMap;
@@ -163,10 +164,9 @@ impl Image {
         let vt_source = [
             include_str!("../shaders/clip_span.wgsl"),
             include_str!("../shaders/vt_common.wgsl"),
-            if is_labels {
-                include_str!("../shaders/slice_labels.wgsl")
-            } else {
-                include_str!("../shaders/slice_values.wgsl")
+            match tiled.vt.kind() {
+                VoxelKind::Ids => include_str!("../shaders/slice_labels.wgsl"),
+                VoxelKind::Values | VoxelKind::Colors => include_str!("../shaders/slice_values.wgsl"),
             },
             include_str!("../shaders/virtual_tile.wgsl"),
         ]

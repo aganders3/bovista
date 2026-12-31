@@ -23,12 +23,6 @@ fn dimmed(voxel: Voxel, scale: f32) -> Voxel { return vec4f(voxel.rgb * scale, v
 
 fn encode_output(c: vec4f) -> vec4f { return c; }
 
-fn mapped(rgb: vec3f) -> vec3f {
-    return vec3f(sample_colormap(contrast_normalise(rgb.r)).r,
-                 sample_colormap(contrast_normalise(rgb.g)).g,
-                 sample_colormap(contrast_normalise(rgb.b)).b);
-}
-
 fn projected_color(voxel: Voxel) -> vec4f {
     return vec4f(mapped(voxel.rgb) * voxel.a, voxel.a);
 }

@@ -1,3 +1,4 @@
+use crate::packing::VoxelKind;
 use crate::renderer::Renderer;
 use crate::visual::{Base, BlendMode, CameraInfo, DepthUse, Style, Styled, Visual};
 use crate::transparency::{with_parts, Drawing, Part, Transparency};
@@ -284,9 +285,8 @@ impl VolumeCore {
         // Grayscale with proportional alpha
         let gray = (0..=255u8).flat_map(|v| [v, v, v, v]).collect();
         let tiled = TiledState::new(device, lod_levels, atlas, is_labels, true, gray)?;
-        let filterable = !is_labels
-            && (tiled.vt.atlas_format != wgpu::TextureFormat::R32Float
-                || device.features().contains(wgpu::Features::FLOAT32_FILTERABLE));
+        let filterable = tiled.vt.atlas_format != wgpu::TextureFormat::R32Float
+            || device.features().contains(wgpu::Features::FLOAT32_FILTERABLE);
 
         let vt_uniform_buffer = uniform_buffer::<VTUniforms>(device, "Volume VT Uniform Buffer");
         let vol_uniform_buffer = uniform_buffer::<VolumeUniforms>(device, "Volume Vol Uniform Buffer");
@@ -348,12 +348,14 @@ impl VolumeCore {
         });
 
         // ── Shader and layout; pipelines are built on first use ──────────────────────────────────────────
-        let voxels = if is_labels {
-            include_str!("../shaders/volume_labels.wgsl")
-        } else if tiled.vt.holds_colors() {
-            concat!(include_str!("../shaders/volume_values.wgsl"), include_str!("../shaders/volume_rgba.wgsl"))
-        } else {
-            concat!(include_str!("../shaders/volume_values.wgsl"), include_str!("../shaders/volume_scalar.wgsl"))
+        let voxels = match tiled.vt.kind() {
+            VoxelKind::Values => {
+                concat!(include_str!("../shaders/volume_values.wgsl"), include_str!("../shaders/volume_scalar.wgsl"))
+            }
+            VoxelKind::Colors => {
+                concat!(include_str!("../shaders/volume_values.wgsl"), include_str!("../shaders/volume_rgba.wgsl"))
+            }
+            VoxelKind::Ids => include_str!("../shaders/volume_labels.wgsl"),
         };
         let shader_source = [
             include_str!("../shaders/clip_span.wgsl"),
@@ -407,7 +409,7 @@ impl VolumeCore {
     fn ensure_pipeline(&mut self, device: &wgpu::Device) {
         let mode = self.style.blend_mode;
         let colormap_alpha = self.mode.colormap_alpha();
-        let see_through = self.style.opacity < 1.0 || self.tiled.vt.holds_colors() || colormap_alpha;
+        let see_through = self.style.opacity < 1.0 || self.tiled.vt.kind() == VoxelKind::Colors || colormap_alpha;
         self.depth_use = self.mode.depth_use(mode, see_through);
         self.pipeline_key = PipelineKey {
             entry: self.mode.fragment_entry(),

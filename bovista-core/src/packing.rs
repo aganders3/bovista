@@ -40,7 +40,7 @@ impl TileLoader {
         let bytes = match self.atlas_format {
             TextureFormat::R16Float => half_floats(data.iter().map(|&v| v as f32 / u8::MAX as f32)),
             TextureFormat::R8Unorm | TextureFormat::R8Uint => data.into_owned(),
-            format if holds_ids(format) => ids(&data, format)?,
+            format if self.kind() == VoxelKind::Ids => ids(&data, format)?,
             _ => return Err("only r16float and r8unorm atlases take uint8 tiles; convert them to float32".into()),
         };
         self.push(key, shape, bytes);
@@ -53,8 +53,8 @@ impl TileLoader {
         self.check_values(shape, data.len())?;
         let bytes = match self.atlas_format {
             TextureFormat::R16Float => half_floats(data.iter().map(|&v| v as f32 / u16::MAX as f32)),
-            TextureFormat::R16Unorm => bytemuck::cast_slice(data).to_vec(),
-            format if holds_ids(format) => ids(data, format)?,
+            TextureFormat::R16Unorm | TextureFormat::R16Uint => bytemuck::cast_slice(data).to_vec(),
+            format if self.kind() == VoxelKind::Ids => ids(data, format)?,
             _ => self.exact(&data.iter().map(|&v| v as f32).collect::<Vec<_>>()),
         };
         self.push(key, shape, bytes);
@@ -64,10 +64,12 @@ impl TileLoader {
     /// For labels only. It's an error if one doesn't fit.
     pub fn push_u32(&self, key: TileKey, shape: [u32; 3], data: &[u32]) -> Result<(), String> {
         self.check_values(shape, data.len())?;
-        if !holds_ids(self.atlas_format) {
-            return Err("only labels take uint32 tiles; convert them to float32".into());
-        }
-        self.push(key, shape, ids(data, self.atlas_format)?);
+        let bytes = match self.atlas_format {
+            TextureFormat::R32Uint => bytemuck::cast_slice(data).to_vec(),
+            format if self.kind() == VoxelKind::Ids => ids(data, format)?,
+            _ => return Err("only labels take uint32 tiles; convert them to float32".into()),
+        };
+        self.push(key, shape, bytes);
         Ok(())
     }
 
@@ -75,7 +77,7 @@ impl TileLoader {
     /// units. Labels don't take it.
     pub fn push_f32(&self, key: TileKey, shape: [u32; 3], data: &[f32]) -> Result<(), String> {
         self.check_values(shape, data.len())?;
-        if holds_ids(self.atlas_format) {
+        if self.kind() == VoxelKind::Ids {
             return Err("labels are integers; convert them to uint8, uint16 or uint32".into());
         }
         self.push(key, shape, self.exact(data));
@@ -104,13 +106,17 @@ impl TileLoader {
         Ok(())
     }
 
+    fn kind(&self) -> VoxelKind {
+        VoxelKind::of(self.atlas_format)
+    }
+
     fn push(&self, key: TileKey, [z_shape, y_shape, x_shape]: [u32; 3], data: Vec<u8>) {
         let tile = TileData { data, z_shape, y_shape, x_shape, format: self.atlas_format };
         push_tile(&self.pending, &self.wanted, key, tile);
     }
 
     fn check_values(&self, shape: [u32; 3], length: usize) -> Result<(), String> {
-        if self.atlas_format.components() == 4 {
+        if self.kind() == VoxelKind::Colors {
             return Err("the atlas holds colors, so tiles need to as well".into());
         }
         check_length(shape, 1, length)
@@ -126,29 +132,39 @@ impl TileLoader {
     }
 }
 
-/// Whether an atlas of this format is for labels.
-pub(crate) fn holds_ids(format: TextureFormat) -> bool {
-    matches!(format, TextureFormat::R8Uint | TextureFormat::R16Uint | TextureFormat::R32Uint)
+/// What the voxels of an atlas are.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) enum VoxelKind {
+    Values,
+    Colors,
+    /// Of labels.
+    Ids,
+}
+
+impl VoxelKind {
+    pub fn of(format: TextureFormat) -> Self {
+        match format {
+            TextureFormat::R8Uint | TextureFormat::R16Uint | TextureFormat::R32Uint => Self::Ids,
+            TextureFormat::Rgba8Unorm | TextureFormat::Rgba16Float => Self::Colors,
+            _ => Self::Values,
+        }
+    }
 }
 
 /// Labels in an atlas's format, if all of them fit.
 fn ids<T: Copy + Ord + Into<u32>>(data: &[T], format: TextureFormat) -> Result<Vec<u8>, String> {
-    let highest = data.iter().copied().max().map_or(0, T::into);
-    let check = |limit: u32, wider: &str| match highest <= limit {
-        true => Ok(()),
-        false => Err(format!("label {highest} doesn't fit in the atlas, which holds up to {limit}; {wider}")),
+    let (limit, size) = match format {
+        TextureFormat::R8Uint => (u8::MAX.into(), 1),
+        TextureFormat::R16Uint => (u16::MAX.into(), 2),
+        _ => (u32::MAX, 4),
     };
-    match format {
-        TextureFormat::R8Uint => {
-            check(u8::MAX.into(), "make it r16uint or r32uint")?;
-            Ok(data.iter().map(|&id| id.into() as u8).collect())
-        }
-        TextureFormat::R16Uint => {
-            check(u16::MAX.into(), "make it r32uint")?;
-            Ok(data.iter().flat_map(|&id| (id.into() as u16).to_le_bytes()).collect())
-        }
-        _ => Ok(data.iter().flat_map(|&id| id.into().to_le_bytes()).collect()),
+    let highest = data.iter().copied().max().map_or(0, T::into);
+    if highest > limit {
+        return Err(format!(
+            "label {highest} doesn't fit in the atlas, which holds up to {limit}; r32uint holds all"
+        ));
     }
+    Ok(data.iter().flat_map(|&id| id.into().to_le_bytes().into_iter().take(size)).collect())
 }
 
 fn check_length(shape: [u32; 3], channels: usize, length: usize) -> Result<(), String> {

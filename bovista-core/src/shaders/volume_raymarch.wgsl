@@ -518,11 +518,6 @@ fn fs_iso_depth(in: VertexOutput) -> WithDepth {
     return with_depth(iso(in));
 }
 
-@fragment
-fn fs_iso_peeled(in: VertexOutput) -> WithDepth {
-    return next_iso(in);
-}
-
 // What a surface looks like. The color is premultiplied.
 struct Look {
     color: vec4f,
@@ -590,7 +585,8 @@ fn first_surface(s: RaySetup) -> Hit {
 
 // The first surface behind depth_from: where the ray gets into another region, unless that's
 // the outside.
-fn next_iso(in: VertexOutput) -> WithDepth {
+@fragment
+fn fs_iso_peeled(in: VertexOutput) -> WithDepth {
     let s = setup_ray_between(in);
     if !s.hit { discard; return WithDepth(); }
     let last = load_depth(depth_from, in.clip_position.xy);
@@ -718,7 +714,7 @@ fn shade(s: RaySetup, hit: Hit) -> vec4f {
     let refl  = reflect(-light, normal);
     let spec  = pow(max(dot(refl, view), 0.0), 32.0);
 
-    let look = surface_look(surface_voxel(surface.voxel, surface_uv, voxel));
+    let look = surface_look(surface.voxel, surface_uv, voxel);
     let color = (look.ambient + 0.7 * ndotl) * look.color.rgb + look.specular * spec * look.color.a;
     return encode_output(vec4f(color, look.color.a) * vol.opacity);
 }

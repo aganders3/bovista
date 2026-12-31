@@ -11,14 +11,6 @@ fn decode(texel: vec4f) -> vec4f {
     return vec4f(texel.rgb * texel.a, texel.a);
 }
 
-// Position in the colormap of a value.
-fn normalised(value: f32) -> f32 {
-    return clamp((value - vt.contrast_min) / (vt.contrast_max - vt.contrast_min), 0.0, 1.0);
-}
-fn sample_colormap(position: f32) -> vec4f {
-    return textureSampleLevel(colormap, colormap_sampler, vec2f(lut_coord(position), 0.5), 0.0);
-}
-
 // Trilinear blend of the voxels of `lod` around `vol_uv`. Tiles have no borders
 // in the atlas, so each voxel is looked up. The ones that aren't resident are
 // left out; `fallback` is for when none is.
@@ -60,21 +52,16 @@ fn voxel_color(found: Sample, vol_uv: vec3f) -> vec4f {
         if vt.interpolate != 0u { value = sample_linear(vol_uv, lod_idx, value); }
     }
 
-    // Rgba: each channel goes through the contrast limits, and through that channel of
-    // the colormap. Colors are display values, so there's nothing to encode.
+    // Colors are display values, so there's nothing to encode.
     if vt.color_mode == 3u {
         if value.a <= 0.0 { return vec4f(0.0); }
-        let rgb = value.rgb / value.a;
-        let mapped = vec3f(sample_colormap(normalised(rgb.r)).r,
-                           sample_colormap(normalised(rgb.g)).g,
-                           sample_colormap(normalised(rgb.b)).b);
-        return vec4f(mapped * value.a, value.a) * vt.opacity;
+        return vec4f(mapped(value.rgb / value.a) * value.a, value.a) * vt.opacity;
     }
 
     // Nothing resident here yet: leave the pixel alone (debug mode tints it).
     if lod_idx < 0 && vt.debug_mode == 0u { return vec4f(0.0); }
 
-    let adjusted = normalised(value.x);
+    let adjusted = contrast_normalise(value.x);
     let color    = sample_colormap(adjusted);
 
     var out: vec4f;

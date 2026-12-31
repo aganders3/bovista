@@ -41,17 +41,9 @@ fn sample_atlas(atlas_id: u32, position: vec3f, last: vec3f, linear: bool) -> Vo
     }
 }
 
-fn contrast_normalise(raw: f32) -> f32 {
-    return clamp((raw - vt.contrast_min) / (vt.contrast_max - vt.contrast_min), 0.0, 1.0);
-}
-
 // The highest that values of a run get to with contrast_normalise.
 fn highest_normalised(run: Run) -> f32 {
     return max(contrast_normalise(run.range.x), contrast_normalise(run.range.y));
-}
-
-fn sample_colormap(adjusted: f32) -> vec4f {
-    return textureSampleLevel(colormap, colormap_sampler, vec2f(lut_coord(adjusted), 0.5), 0.0);
 }
 
 // ── Isosurface ───────────────────────────────────────────────────────────────
@@ -78,7 +70,9 @@ fn sample_field(vol_uv: vec3f, only: u32) -> f32 {
     return contrast_normalise(value(found.voxel));
 }
 
-fn surface_look(voxel: Voxel) -> Look { return Look(surface_color(voxel), 0.2, 0.3); }
+fn surface_look(found: Voxel, vol_uv: vec3f, voxel_size: vec3f) -> Look {
+    return Look(surface_color(surface_voxel(found, vol_uv, voxel_size)), 0.2, 0.3);
+}
 
 // Which of four samples has this value.
 fn index_of(v: Four, wanted: f32) -> i32 {

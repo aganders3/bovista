@@ -2,7 +2,7 @@
 //! [`LabelVolume`](crate::LabelVolume) have in common: they load tiles as they're needed,
 //! and turn voxels into colors.
 
-use crate::packing::{holds_ids, TileLoader};
+use crate::packing::{TileLoader, VoxelKind};
 use crate::visual::{CameraInfo, ColorMode, Style, Styled};
 use crate::visuals::clip_region::{planes_in_uv, ClipSpans};
 use crate::visuals::colormap::ColormapLut;
@@ -65,10 +65,11 @@ impl TiledState {
         is_volume: bool,
         ramp: Vec<u8>,
     ) -> Result<Self, String> {
-        match holds_ids(atlas.format) {
-            false if is_labels => return Err("labels need an r8uint, r16uint or r32uint atlas".into()),
-            true if !is_labels => return Err("r8uint, r16uint and r32uint atlases are for labels".into()),
-            _ => {}
+        if is_labels != (VoxelKind::of(atlas.format) == VoxelKind::Ids) {
+            return Err(match is_labels {
+                true => "labels need an r8uint, r16uint or r32uint atlas".into(),
+                false => "r8uint, r16uint and r32uint atlases are for labels".into(),
+            });
         }
         let format = VirtualTextureData::supported_format(device, atlas.format);
         let vt = if is_volume {
@@ -80,10 +81,10 @@ impl TiledState {
         Ok(Self {
             colormap: ColormapLut::new(device, "Colormap", if is_labels { categorical_colormap() } else { ramp }),
             contrast_limits: (0.0, 1.0),
-            color_mode: match vt.holds_colors() {
-                _ if is_labels => ColorMode::LabelHash,
-                true => ColorMode::Rgba,
-                false => ColorMode::Intensity,
+            color_mode: match vt.kind() {
+                VoxelKind::Values => ColorMode::Intensity,
+                VoxelKind::Colors => ColorMode::Rgba,
+                VoxelKind::Ids => ColorMode::LabelHash,
             },
             label_seed: 0.0,
             display_colors: false,
@@ -127,9 +128,9 @@ impl TiledState {
     /// the atlas count are 1×1×1 dummies created inside `VirtualTextureData`. `filterable` is
     /// whether the atlases are sampled with a filter.
     pub(crate) fn layout_entries(&self, filterable: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
-        let atlas_type = match holds_ids(self.vt.atlas_format) {
-            true => wgpu::TextureSampleType::Uint,
-            false => wgpu::TextureSampleType::Float { filterable },
+        let atlas_type = match self.vt.kind() {
+            VoxelKind::Ids => wgpu::TextureSampleType::Uint,
+            VoxelKind::Values | VoxelKind::Colors => wgpu::TextureSampleType::Float { filterable },
         };
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,

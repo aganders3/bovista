@@ -5,6 +5,7 @@
 //! next tiles: its *apron*. Tiles arrive in any order. So each one takes what it
 //! needs from those that are there, and gives what they lack to those before it.
 
+use crate::packing::VoxelKind;
 use crate::visuals::gpu_structs::TileData;
 
 /// Steps (z, y, x) to the tiles that share a face, an edge or a corner with the
@@ -118,7 +119,12 @@ pub enum ValueRange {
 
 impl ValueRange {
     /// For tiles nobody asked for the range of: they're never skipped.
-    pub const ANY: Self = Self::Values(f32::MIN, f32::MAX);
+    pub(crate) fn any(kind: VoxelKind) -> Self {
+        match kind {
+            VoxelKind::Ids => Self::Ids(u32::MIN, u32::MAX),
+            VoxelKind::Values | VoxelKind::Colors => Self::Values(f32::MIN, f32::MAX),
+        }
+    }
 
     pub fn of(bytes: &[u8], format: wgpu::TextureFormat) -> Self {
         let ids = |(low, high)| Self::Ids(low, high);

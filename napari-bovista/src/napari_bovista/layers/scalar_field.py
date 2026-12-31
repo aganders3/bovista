@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 
-from napari_bovista.chunks import Geometry, PyramidSource, SliceSource
+from napari_bovista.chunks import Geometry, Kind, PyramidSource, SliceSource
 from napari_bovista.layers.base import BovistaBaseLayer
 from napari_bovista.visuals import new_visual, set_clipping_planes, voxel_bytes
 
@@ -58,6 +58,9 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
     def _visual_class(self) -> str:
         """Name of the bovista class to draw with."""
         raise NotImplementedError
+
+    def _voxel_kind(self) -> Kind:
+        return 'values'
 
     def _slice_values(self) -> np.ndarray:
         """The loaded slice, as the values to draw."""
@@ -112,14 +115,13 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         layer = self.layer
         if not layer.multiscale:
             self._source = SliceSource(
-                self._slice_values(), layer._slice_input.ndisplay,
-                channels=getattr(layer, 'rgb', False), labels=self._convert_chunk() is not None,
+                self._slice_values(), layer._slice_input.ndisplay, self._voxel_kind()
             )
             self._slice_id = self._new_slice_id()
             return
 
         previous = self._source
-        source = PyramidSource(layer, self._convert_chunk())
+        source = PyramidSource(layer, self._voxel_kind(), self._convert_chunk())
         if (
             previous is None
             or source.data is not previous.data
