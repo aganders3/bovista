@@ -38,6 +38,7 @@ export const jsimage_setChunkDataF32: (a: number, b: number, c: number, d: numbe
 export const jsimage_setChunkDataRgba8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
 export const jsimage_setChunkDataRgbaF32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
 export const jsimage_setChunkDataU16: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
+export const jsimage_setChunkDataU32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
 export const jsimage_setChunkDataU8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
 export const jsimage_setClipRegion: (a: number, b: number, c: number, d: number) => [number, number];
 export const jsimage_setColormap: (a: number, b: number, c: number) => [number, number];
@@ -68,6 +69,7 @@ export const jslabels_setChunkDataF32: (a: number, b: number, c: number, d: numb
 export const jslabels_setChunkDataRgba8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
 export const jslabels_setChunkDataRgbaF32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
 export const jslabels_setChunkDataU16: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
+export const jslabels_setChunkDataU32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
 export const jslabels_setChunkDataU8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
 export const jslabels_setClipRegion: (a: number, b: number, c: number, d: number) => [number, number];
 export const jslabels_setColormap: (a: number, b: number, c: number) => [number, number];
@@ -100,6 +102,7 @@ export const jslabelvolume_setChunkDataF32: (a: number, b: number, c: number, d:
 export const jslabelvolume_setChunkDataRgba8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
 export const jslabelvolume_setChunkDataRgbaF32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
 export const jslabelvolume_setChunkDataU16: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
+export const jslabelvolume_setChunkDataU32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
 export const jslabelvolume_setChunkDataU8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
 export const jslabelvolume_setClipRegion: (a: number, b: number, c: number, d: number) => [number, number];
 export const jslabelvolume_setColormap: (a: number, b: number, c: number) => [number, number];
@@ -213,6 +216,7 @@ export const jsvolume_setChunkDataF32: (a: number, b: number, c: number, d: numb
 export const jsvolume_setChunkDataRgba8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
 export const jsvolume_setChunkDataRgbaF32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
 export const jsvolume_setChunkDataU16: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
+export const jsvolume_setChunkDataU32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
 export const jsvolume_setChunkDataU8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
 export const jsvolume_setClipRegion: (a: number, b: number, c: number, d: number) => [number, number];
 export const jsvolume_setColormap: (a: number, b: number, c: number) => [number, number];

@@ -313,16 +313,19 @@ export class Image {
     }
     /**
      * `atlas_format` is "r16float" (default), "r32float", "r16unorm" or "r8unorm" for
-     * values, "rgba8unorm" or "rgba16float" for colors.
+     * values, "rgba8unorm" or "rgba16float" for colors, and "r8uint", "r16uint"
+     * (default) or "r32uint" for labels, which can't have any other.
      * r32float holds uint16 and float32 data exactly at twice the
      * memory. r16unorm holds uint16 data exactly at no extra memory;
-     * where the device or visual doesn't support it, it means r32float.
+     * where the device doesn't support it, it means r32float.
      * Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
      * r8unorm holds uint8 data exactly at half the memory, and takes it through
-     * `setChunkDataU8` too; for labels, it means r16float.
+     * `setChunkDataU8` too.
      * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
      * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
-     * apply to each channel. Labels can't be colors.
+     * apply to each channel.
+     * Those for labels hold IDs up to 255, 65535 and 4294967295, through
+     * `setChunkDataU8`, `setChunkDataU16` and `setChunkDataU32`.
      *
      * This takes the `LevelMetadata` objects: make new ones for another visual.
      * @param {Viewer} viewer
@@ -378,7 +381,8 @@ export class Image {
     }
     /**
      * Provide float32 tile data, stored as is (rounded to half floats
-     * in an r16float atlas): contrast limits are in the data's units.
+     * in an r16float atlas): contrast limits are in the data's units. Labels
+     * don't take it.
      * @param {number} lod
      * @param {number} t
      * @param {number} z
@@ -445,8 +449,8 @@ export class Image {
     }
     /**
      * Provide uint16 tile data. In an r16float atlas, the full u16 range
-     * maps to [0, 1], except for labels, whose IDs stay what they are up to 2048.
-     * Others store it as is, so that contrast limits are in the data's units.
+     * maps to [0, 1]. Others store it as is, so that contrast limits are in the
+     * data's units. It's an error if a label doesn't fit in the atlas.
      * @param {number} lod
      * @param {number} t
      * @param {number} z
@@ -466,9 +470,29 @@ export class Image {
         }
     }
     /**
+     * Provide uint32 tile data for labels. It's an error if one doesn't fit in the
+     * atlas; r32uint ones hold all.
+     * @param {number} lod
+     * @param {number} t
+     * @param {number} z
+     * @param {number} y
+     * @param {number} x
+     * @param {Uint32Array} data
+     * @param {number} z_shape
+     * @param {number} y_shape
+     * @param {number} x_shape
+     */
+    setChunkDataU32(lod, t, z, y, x, data, z_shape, y_shape, x_shape) {
+        const ptr0 = passArray32ToWasm0(data, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.jsimage_setChunkDataU32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * Provide uint8 tile data. In an r16float atlas, the full u8 range maps to
-     * [0, 1], except for labels, whose IDs stay what they are. An r8unorm one
-     * stores it as is.
+     * [0, 1]. An r8unorm one and those of labels store it as is.
      * @param {number} lod
      * @param {number} t
      * @param {number} z
@@ -764,16 +788,19 @@ export class LabelVolume {
     }
     /**
      * `atlas_format` is "r16float" (default), "r32float", "r16unorm" or "r8unorm" for
-     * values, "rgba8unorm" or "rgba16float" for colors.
+     * values, "rgba8unorm" or "rgba16float" for colors, and "r8uint", "r16uint"
+     * (default) or "r32uint" for labels, which can't have any other.
      * r32float holds uint16 and float32 data exactly at twice the
      * memory. r16unorm holds uint16 data exactly at no extra memory;
-     * where the device or visual doesn't support it, it means r32float.
+     * where the device doesn't support it, it means r32float.
      * Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
      * r8unorm holds uint8 data exactly at half the memory, and takes it through
-     * `setChunkDataU8` too; for labels, it means r16float.
+     * `setChunkDataU8` too.
      * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
      * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
-     * apply to each channel. Labels can't be colors.
+     * apply to each channel.
+     * Those for labels hold IDs up to 255, 65535 and 4294967295, through
+     * `setChunkDataU8`, `setChunkDataU16` and `setChunkDataU32`.
      *
      * This takes the `LevelMetadata` objects: make new ones for another visual.
      * @param {Viewer} viewer
@@ -829,7 +856,8 @@ export class LabelVolume {
     }
     /**
      * Provide float32 tile data, stored as is (rounded to half floats
-     * in an r16float atlas): contrast limits are in the data's units.
+     * in an r16float atlas): contrast limits are in the data's units. Labels
+     * don't take it.
      * @param {number} lod
      * @param {number} t
      * @param {number} z
@@ -896,8 +924,8 @@ export class LabelVolume {
     }
     /**
      * Provide uint16 tile data. In an r16float atlas, the full u16 range
-     * maps to [0, 1], except for labels, whose IDs stay what they are up to 2048.
-     * Others store it as is, so that contrast limits are in the data's units.
+     * maps to [0, 1]. Others store it as is, so that contrast limits are in the
+     * data's units. It's an error if a label doesn't fit in the atlas.
      * @param {number} lod
      * @param {number} t
      * @param {number} z
@@ -917,9 +945,29 @@ export class LabelVolume {
         }
     }
     /**
+     * Provide uint32 tile data for labels. It's an error if one doesn't fit in the
+     * atlas; r32uint ones hold all.
+     * @param {number} lod
+     * @param {number} t
+     * @param {number} z
+     * @param {number} y
+     * @param {number} x
+     * @param {Uint32Array} data
+     * @param {number} z_shape
+     * @param {number} y_shape
+     * @param {number} x_shape
+     */
+    setChunkDataU32(lod, t, z, y, x, data, z_shape, y_shape, x_shape) {
+        const ptr0 = passArray32ToWasm0(data, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.jslabelvolume_setChunkDataU32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * Provide uint8 tile data. In an r16float atlas, the full u8 range maps to
-     * [0, 1], except for labels, whose IDs stay what they are. An r8unorm one
-     * stores it as is.
+     * [0, 1]. An r8unorm one and those of labels store it as is.
      * @param {number} lod
      * @param {number} t
      * @param {number} z
@@ -1173,16 +1221,19 @@ export class Labels {
     }
     /**
      * `atlas_format` is "r16float" (default), "r32float", "r16unorm" or "r8unorm" for
-     * values, "rgba8unorm" or "rgba16float" for colors.
+     * values, "rgba8unorm" or "rgba16float" for colors, and "r8uint", "r16uint"
+     * (default) or "r32uint" for labels, which can't have any other.
      * r32float holds uint16 and float32 data exactly at twice the
      * memory. r16unorm holds uint16 data exactly at no extra memory;
-     * where the device or visual doesn't support it, it means r32float.
+     * where the device doesn't support it, it means r32float.
      * Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
      * r8unorm holds uint8 data exactly at half the memory, and takes it through
-     * `setChunkDataU8` too; for labels, it means r16float.
+     * `setChunkDataU8` too.
      * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
      * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
-     * apply to each channel. Labels can't be colors.
+     * apply to each channel.
+     * Those for labels hold IDs up to 255, 65535 and 4294967295, through
+     * `setChunkDataU8`, `setChunkDataU16` and `setChunkDataU32`.
      *
      * This takes the `LevelMetadata` objects: make new ones for another visual.
      * @param {Viewer} viewer
@@ -1238,7 +1289,8 @@ export class Labels {
     }
     /**
      * Provide float32 tile data, stored as is (rounded to half floats
-     * in an r16float atlas): contrast limits are in the data's units.
+     * in an r16float atlas): contrast limits are in the data's units. Labels
+     * don't take it.
      * @param {number} lod
      * @param {number} t
      * @param {number} z
@@ -1305,8 +1357,8 @@ export class Labels {
     }
     /**
      * Provide uint16 tile data. In an r16float atlas, the full u16 range
-     * maps to [0, 1], except for labels, whose IDs stay what they are up to 2048.
-     * Others store it as is, so that contrast limits are in the data's units.
+     * maps to [0, 1]. Others store it as is, so that contrast limits are in the
+     * data's units. It's an error if a label doesn't fit in the atlas.
      * @param {number} lod
      * @param {number} t
      * @param {number} z
@@ -1326,9 +1378,29 @@ export class Labels {
         }
     }
     /**
+     * Provide uint32 tile data for labels. It's an error if one doesn't fit in the
+     * atlas; r32uint ones hold all.
+     * @param {number} lod
+     * @param {number} t
+     * @param {number} z
+     * @param {number} y
+     * @param {number} x
+     * @param {Uint32Array} data
+     * @param {number} z_shape
+     * @param {number} y_shape
+     * @param {number} x_shape
+     */
+    setChunkDataU32(lod, t, z, y, x, data, z_shape, y_shape, x_shape) {
+        const ptr0 = passArray32ToWasm0(data, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.jslabels_setChunkDataU32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * Provide uint8 tile data. In an r16float atlas, the full u8 range maps to
-     * [0, 1], except for labels, whose IDs stay what they are. An r8unorm one
-     * stores it as is.
+     * [0, 1]. An r8unorm one and those of labels store it as is.
      * @param {number} lod
      * @param {number} t
      * @param {number} z
@@ -2919,16 +2991,19 @@ export class Volume {
     }
     /**
      * `atlas_format` is "r16float" (default), "r32float", "r16unorm" or "r8unorm" for
-     * values, "rgba8unorm" or "rgba16float" for colors.
+     * values, "rgba8unorm" or "rgba16float" for colors, and "r8uint", "r16uint"
+     * (default) or "r32uint" for labels, which can't have any other.
      * r32float holds uint16 and float32 data exactly at twice the
      * memory. r16unorm holds uint16 data exactly at no extra memory;
-     * where the device or visual doesn't support it, it means r32float.
+     * where the device doesn't support it, it means r32float.
      * Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
      * r8unorm holds uint8 data exactly at half the memory, and takes it through
-     * `setChunkDataU8` too; for labels, it means r16float.
+     * `setChunkDataU8` too.
      * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
      * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
-     * apply to each channel. Labels can't be colors.
+     * apply to each channel.
+     * Those for labels hold IDs up to 255, 65535 and 4294967295, through
+     * `setChunkDataU8`, `setChunkDataU16` and `setChunkDataU32`.
      *
      * This takes the `LevelMetadata` objects: make new ones for another visual.
      * @param {Viewer} viewer
@@ -2984,7 +3059,8 @@ export class Volume {
     }
     /**
      * Provide float32 tile data, stored as is (rounded to half floats
-     * in an r16float atlas): contrast limits are in the data's units.
+     * in an r16float atlas): contrast limits are in the data's units. Labels
+     * don't take it.
      * @param {number} lod
      * @param {number} t
      * @param {number} z
@@ -3051,8 +3127,8 @@ export class Volume {
     }
     /**
      * Provide uint16 tile data. In an r16float atlas, the full u16 range
-     * maps to [0, 1], except for labels, whose IDs stay what they are up to 2048.
-     * Others store it as is, so that contrast limits are in the data's units.
+     * maps to [0, 1]. Others store it as is, so that contrast limits are in the
+     * data's units. It's an error if a label doesn't fit in the atlas.
      * @param {number} lod
      * @param {number} t
      * @param {number} z
@@ -3072,9 +3148,29 @@ export class Volume {
         }
     }
     /**
+     * Provide uint32 tile data for labels. It's an error if one doesn't fit in the
+     * atlas; r32uint ones hold all.
+     * @param {number} lod
+     * @param {number} t
+     * @param {number} z
+     * @param {number} y
+     * @param {number} x
+     * @param {Uint32Array} data
+     * @param {number} z_shape
+     * @param {number} y_shape
+     * @param {number} x_shape
+     */
+    setChunkDataU32(lod, t, z, y, x, data, z_shape, y_shape, x_shape) {
+        const ptr0 = passArray32ToWasm0(data, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.jsvolume_setChunkDataU32(this.__wbg_ptr, lod, t, z, y, x, ptr0, len0, z_shape, y_shape, x_shape);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * Provide uint8 tile data. In an r16float atlas, the full u8 range maps to
-     * [0, 1], except for labels, whose IDs stay what they are. An r8unorm one
-     * stores it as is.
+     * [0, 1]. An r8unorm one and those of labels store it as is.
      * @param {number} lod
      * @param {number} t
      * @param {number} z
@@ -4391,12 +4487,12 @@ function __wbg_get_imports() {
             arg0.writeTexture(arg1, arg2, arg3, arg4);
         }, arguments); },
         __wbindgen_cast_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 229, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 225, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue__core_37adf5fa73ae8b92___result__Result_____wasm_bindgen_a0c3c95190c59f21___JsError___true_);
             return ret;
         },
         __wbindgen_cast_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("GPUUncapturedErrorEvent")], shim_idx: 203, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("GPUUncapturedErrorEvent")], shim_idx: 199, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue______true_);
             return ret;
         },

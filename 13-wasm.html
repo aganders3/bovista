@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-02695fbb.js";
+            window.path_to_searchindex_js = "searchindex-7fd131c1.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -332,15 +332,16 @@ requestAnimationFrame(frame);
 <tr><th>Method</th><th>Data</th><th>Atlas formats</th></tr>
 </thead>
 <tbody>
-<tr><td><code>setChunkDataU8</code></td><td><code>Uint8Array</code></td><td><code>r16float</code>, <code>r8unorm</code></td></tr>
-<tr><td><code>setChunkDataU16</code></td><td><code>Uint16Array</code></td><td><code>r16float</code>, <code>r16unorm</code>, <code>r32float</code>, and <code>r8unorm</code>, rounded</td></tr>
-<tr><td><code>setChunkDataF32</code></td><td><code>Float32Array</code></td><td><code>r16float</code>, <code>r32float</code>, and the others, rounded</td></tr>
+<tr><td><code>setChunkDataU8</code></td><td><code>Uint8Array</code></td><td><code>r16float</code>, <code>r8unorm</code>, and those of labels</td></tr>
+<tr><td><code>setChunkDataU16</code></td><td><code>Uint16Array</code></td><td><code>r16float</code>, <code>r16unorm</code>, <code>r32float</code>, those of labels, and <code>r8unorm</code>, rounded</td></tr>
+<tr><td><code>setChunkDataU32</code></td><td><code>Uint32Array</code></td><td>those of labels: <code>r8uint</code>, <code>r16uint</code> and <code>r32uint</code></td></tr>
+<tr><td><code>setChunkDataF32</code></td><td><code>Float32Array</code></td><td><code>r16float</code>, <code>r32float</code>, and <code>r16unorm</code> and <code>r8unorm</code>, rounded</td></tr>
 <tr><td><code>setChunkDataRgba8</code></td><td><code>Uint8Array</code>; the number of channels (3 or 4) comes after the shape</td><td><code>rgba8unorm</code></td></tr>
 <tr><td><code>setChunkDataRgbaF32</code></td><td><code>Float32Array</code>; the same</td><td><code>rgba16float</code></td></tr>
 </tbody>
 </table>
 </div>
-<p><a href="./12-python.html#atlas-formats">Atlas formats</a> has more about them. It’s an error if a tile’s length doesn’t match its shape.</p>
+<p><a href="./12-python.html#atlas-formats">Atlas formats</a> has more about them. It’s an error if a tile’s length doesn’t match its shape, or if a label doesn’t fit in the format.</p>
 <h2 id="geometry"><a class="header" href="#geometry">Geometry</a></h2>
 <p>Colors are 0–1. All but <code>Points</code> and <code>Lines</code> have an alpha, and <code>setTransform</code>, <code>setOpacity</code>, <code>setBlendMode</code>, <code>setClipRegion</code> and <code>setScreenSpace(true)</code>, which takes positions as pixels from the top left, where clip regions in world space have no effect. Their data can be replaced at any time with <code>setData</code>. The arrays are <code>Float32Array</code>, except as noted.</p>
 <pre><code class="language-javascript">const points = new Points(viewer, positions, colors);     // 3 numbers per point in both

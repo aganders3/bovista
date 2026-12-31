@@ -198,16 +198,19 @@ export class Image {
     getStats(): Uint32Array;
     /**
      * `atlas_format` is "r16float" (default), "r32float", "r16unorm" or "r8unorm" for
-     * values, "rgba8unorm" or "rgba16float" for colors.
+     * values, "rgba8unorm" or "rgba16float" for colors, and "r8uint", "r16uint"
+     * (default) or "r32uint" for labels, which can't have any other.
      * r32float holds uint16 and float32 data exactly at twice the
      * memory. r16unorm holds uint16 data exactly at no extra memory;
-     * where the device or visual doesn't support it, it means r32float.
+     * where the device doesn't support it, it means r32float.
      * Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
      * r8unorm holds uint8 data exactly at half the memory, and takes it through
-     * `setChunkDataU8` too; for labels, it means r16float.
+     * `setChunkDataU8` too.
      * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
      * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
-     * apply to each channel. Labels can't be colors.
+     * apply to each channel.
+     * Those for labels hold IDs up to 255, 65535 and 4294967295, through
+     * `setChunkDataU8`, `setChunkDataU16` and `setChunkDataU32`.
      *
      * This takes the `LevelMetadata` objects: make new ones for another visual.
      */
@@ -229,7 +232,8 @@ export class Image {
     setBlendMode(mode: BlendMode): void;
     /**
      * Provide float32 tile data, stored as is (rounded to half floats
-     * in an r16float atlas): contrast limits are in the data's units.
+     * in an r16float atlas): contrast limits are in the data's units. Labels
+     * don't take it.
      */
     setChunkDataF32(lod: number, t: number, z: number, y: number, x: number, data: Float32Array, z_shape: number, y_shape: number, x_shape: number): void;
     /**
@@ -246,14 +250,18 @@ export class Image {
     setChunkDataRgbaF32(lod: number, t: number, z: number, y: number, x: number, data: Float32Array, z_shape: number, y_shape: number, x_shape: number, channels: number): void;
     /**
      * Provide uint16 tile data. In an r16float atlas, the full u16 range
-     * maps to [0, 1], except for labels, whose IDs stay what they are up to 2048.
-     * Others store it as is, so that contrast limits are in the data's units.
+     * maps to [0, 1]. Others store it as is, so that contrast limits are in the
+     * data's units. It's an error if a label doesn't fit in the atlas.
      */
     setChunkDataU16(lod: number, t: number, z: number, y: number, x: number, data: Uint16Array, z_shape: number, y_shape: number, x_shape: number): void;
     /**
+     * Provide uint32 tile data for labels. It's an error if one doesn't fit in the
+     * atlas; r32uint ones hold all.
+     */
+    setChunkDataU32(lod: number, t: number, z: number, y: number, x: number, data: Uint32Array, z_shape: number, y_shape: number, x_shape: number): void;
+    /**
      * Provide uint8 tile data. In an r16float atlas, the full u8 range maps to
-     * [0, 1], except for labels, whose IDs stay what they are. An r8unorm one
-     * stores it as is.
+     * [0, 1]. An r8unorm one and those of labels store it as is.
      */
     setChunkDataU8(lod: number, t: number, z: number, y: number, x: number, data: Uint8Array, z_shape: number, y_shape: number, x_shape: number): void;
     /**
@@ -368,16 +376,19 @@ export class LabelVolume {
     getStats(): Uint32Array;
     /**
      * `atlas_format` is "r16float" (default), "r32float", "r16unorm" or "r8unorm" for
-     * values, "rgba8unorm" or "rgba16float" for colors.
+     * values, "rgba8unorm" or "rgba16float" for colors, and "r8uint", "r16uint"
+     * (default) or "r32uint" for labels, which can't have any other.
      * r32float holds uint16 and float32 data exactly at twice the
      * memory. r16unorm holds uint16 data exactly at no extra memory;
-     * where the device or visual doesn't support it, it means r32float.
+     * where the device doesn't support it, it means r32float.
      * Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
      * r8unorm holds uint8 data exactly at half the memory, and takes it through
-     * `setChunkDataU8` too; for labels, it means r16float.
+     * `setChunkDataU8` too.
      * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
      * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
-     * apply to each channel. Labels can't be colors.
+     * apply to each channel.
+     * Those for labels hold IDs up to 255, 65535 and 4294967295, through
+     * `setChunkDataU8`, `setChunkDataU16` and `setChunkDataU32`.
      *
      * This takes the `LevelMetadata` objects: make new ones for another visual.
      */
@@ -399,7 +410,8 @@ export class LabelVolume {
     setBlendMode(mode: BlendMode): void;
     /**
      * Provide float32 tile data, stored as is (rounded to half floats
-     * in an r16float atlas): contrast limits are in the data's units.
+     * in an r16float atlas): contrast limits are in the data's units. Labels
+     * don't take it.
      */
     setChunkDataF32(lod: number, t: number, z: number, y: number, x: number, data: Float32Array, z_shape: number, y_shape: number, x_shape: number): void;
     /**
@@ -416,14 +428,18 @@ export class LabelVolume {
     setChunkDataRgbaF32(lod: number, t: number, z: number, y: number, x: number, data: Float32Array, z_shape: number, y_shape: number, x_shape: number, channels: number): void;
     /**
      * Provide uint16 tile data. In an r16float atlas, the full u16 range
-     * maps to [0, 1], except for labels, whose IDs stay what they are up to 2048.
-     * Others store it as is, so that contrast limits are in the data's units.
+     * maps to [0, 1]. Others store it as is, so that contrast limits are in the
+     * data's units. It's an error if a label doesn't fit in the atlas.
      */
     setChunkDataU16(lod: number, t: number, z: number, y: number, x: number, data: Uint16Array, z_shape: number, y_shape: number, x_shape: number): void;
     /**
+     * Provide uint32 tile data for labels. It's an error if one doesn't fit in the
+     * atlas; r32uint ones hold all.
+     */
+    setChunkDataU32(lod: number, t: number, z: number, y: number, x: number, data: Uint32Array, z_shape: number, y_shape: number, x_shape: number): void;
+    /**
      * Provide uint8 tile data. In an r16float atlas, the full u8 range maps to
-     * [0, 1], except for labels, whose IDs stay what they are. An r8unorm one
-     * stores it as is.
+     * [0, 1]. An r8unorm one and those of labels store it as is.
      */
     setChunkDataU8(lod: number, t: number, z: number, y: number, x: number, data: Uint8Array, z_shape: number, y_shape: number, x_shape: number): void;
     /**
@@ -526,16 +542,19 @@ export class Labels {
     getStats(): Uint32Array;
     /**
      * `atlas_format` is "r16float" (default), "r32float", "r16unorm" or "r8unorm" for
-     * values, "rgba8unorm" or "rgba16float" for colors.
+     * values, "rgba8unorm" or "rgba16float" for colors, and "r8uint", "r16uint"
+     * (default) or "r32uint" for labels, which can't have any other.
      * r32float holds uint16 and float32 data exactly at twice the
      * memory. r16unorm holds uint16 data exactly at no extra memory;
-     * where the device or visual doesn't support it, it means r32float.
+     * where the device doesn't support it, it means r32float.
      * Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
      * r8unorm holds uint8 data exactly at half the memory, and takes it through
-     * `setChunkDataU8` too; for labels, it means r16float.
+     * `setChunkDataU8` too.
      * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
      * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
-     * apply to each channel. Labels can't be colors.
+     * apply to each channel.
+     * Those for labels hold IDs up to 255, 65535 and 4294967295, through
+     * `setChunkDataU8`, `setChunkDataU16` and `setChunkDataU32`.
      *
      * This takes the `LevelMetadata` objects: make new ones for another visual.
      */
@@ -557,7 +576,8 @@ export class Labels {
     setBlendMode(mode: BlendMode): void;
     /**
      * Provide float32 tile data, stored as is (rounded to half floats
-     * in an r16float atlas): contrast limits are in the data's units.
+     * in an r16float atlas): contrast limits are in the data's units. Labels
+     * don't take it.
      */
     setChunkDataF32(lod: number, t: number, z: number, y: number, x: number, data: Float32Array, z_shape: number, y_shape: number, x_shape: number): void;
     /**
@@ -574,14 +594,18 @@ export class Labels {
     setChunkDataRgbaF32(lod: number, t: number, z: number, y: number, x: number, data: Float32Array, z_shape: number, y_shape: number, x_shape: number, channels: number): void;
     /**
      * Provide uint16 tile data. In an r16float atlas, the full u16 range
-     * maps to [0, 1], except for labels, whose IDs stay what they are up to 2048.
-     * Others store it as is, so that contrast limits are in the data's units.
+     * maps to [0, 1]. Others store it as is, so that contrast limits are in the
+     * data's units. It's an error if a label doesn't fit in the atlas.
      */
     setChunkDataU16(lod: number, t: number, z: number, y: number, x: number, data: Uint16Array, z_shape: number, y_shape: number, x_shape: number): void;
     /**
+     * Provide uint32 tile data for labels. It's an error if one doesn't fit in the
+     * atlas; r32uint ones hold all.
+     */
+    setChunkDataU32(lod: number, t: number, z: number, y: number, x: number, data: Uint32Array, z_shape: number, y_shape: number, x_shape: number): void;
+    /**
      * Provide uint8 tile data. In an r16float atlas, the full u8 range maps to
-     * [0, 1], except for labels, whose IDs stay what they are. An r8unorm one
-     * stores it as is.
+     * [0, 1]. An r8unorm one and those of labels store it as is.
      */
     setChunkDataU8(lod: number, t: number, z: number, y: number, x: number, data: Uint8Array, z_shape: number, y_shape: number, x_shape: number): void;
     /**
@@ -1207,16 +1231,19 @@ export class Volume {
     getStats(): Uint32Array;
     /**
      * `atlas_format` is "r16float" (default), "r32float", "r16unorm" or "r8unorm" for
-     * values, "rgba8unorm" or "rgba16float" for colors.
+     * values, "rgba8unorm" or "rgba16float" for colors, and "r8uint", "r16uint"
+     * (default) or "r32uint" for labels, which can't have any other.
      * r32float holds uint16 and float32 data exactly at twice the
      * memory. r16unorm holds uint16 data exactly at no extra memory;
-     * where the device or visual doesn't support it, it means r32float.
+     * where the device doesn't support it, it means r32float.
      * Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
      * r8unorm holds uint8 data exactly at half the memory, and takes it through
-     * `setChunkDataU8` too; for labels, it means r16float.
+     * `setChunkDataU8` too.
      * rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
      * through `setChunkDataRgbaF32`. Contrast limits and the colormap then
-     * apply to each channel. Labels can't be colors.
+     * apply to each channel.
+     * Those for labels hold IDs up to 255, 65535 and 4294967295, through
+     * `setChunkDataU8`, `setChunkDataU16` and `setChunkDataU32`.
      *
      * This takes the `LevelMetadata` objects: make new ones for another visual.
      */
@@ -1238,7 +1265,8 @@ export class Volume {
     setBlendMode(mode: BlendMode): void;
     /**
      * Provide float32 tile data, stored as is (rounded to half floats
-     * in an r16float atlas): contrast limits are in the data's units.
+     * in an r16float atlas): contrast limits are in the data's units. Labels
+     * don't take it.
      */
     setChunkDataF32(lod: number, t: number, z: number, y: number, x: number, data: Float32Array, z_shape: number, y_shape: number, x_shape: number): void;
     /**
@@ -1255,14 +1283,18 @@ export class Volume {
     setChunkDataRgbaF32(lod: number, t: number, z: number, y: number, x: number, data: Float32Array, z_shape: number, y_shape: number, x_shape: number, channels: number): void;
     /**
      * Provide uint16 tile data. In an r16float atlas, the full u16 range
-     * maps to [0, 1], except for labels, whose IDs stay what they are up to 2048.
-     * Others store it as is, so that contrast limits are in the data's units.
+     * maps to [0, 1]. Others store it as is, so that contrast limits are in the
+     * data's units. It's an error if a label doesn't fit in the atlas.
      */
     setChunkDataU16(lod: number, t: number, z: number, y: number, x: number, data: Uint16Array, z_shape: number, y_shape: number, x_shape: number): void;
     /**
+     * Provide uint32 tile data for labels. It's an error if one doesn't fit in the
+     * atlas; r32uint ones hold all.
+     */
+    setChunkDataU32(lod: number, t: number, z: number, y: number, x: number, data: Uint32Array, z_shape: number, y_shape: number, x_shape: number): void;
+    /**
      * Provide uint8 tile data. In an r16float atlas, the full u8 range maps to
-     * [0, 1], except for labels, whose IDs stay what they are. An r8unorm one
-     * stores it as is.
+     * [0, 1]. An r8unorm one and those of labels store it as is.
      */
     setChunkDataU8(lod: number, t: number, z: number, y: number, x: number, data: Uint8Array, z_shape: number, y_shape: number, x_shape: number): void;
     /**
@@ -1380,6 +1412,7 @@ export interface InitOutput {
     readonly jsimage_setChunkDataRgba8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
     readonly jsimage_setChunkDataRgbaF32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
     readonly jsimage_setChunkDataU16: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
+    readonly jsimage_setChunkDataU32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
     readonly jsimage_setChunkDataU8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
     readonly jsimage_setClipRegion: (a: number, b: number, c: number, d: number) => [number, number];
     readonly jsimage_setColormap: (a: number, b: number, c: number) => [number, number];
@@ -1410,6 +1443,7 @@ export interface InitOutput {
     readonly jslabels_setChunkDataRgba8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
     readonly jslabels_setChunkDataRgbaF32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
     readonly jslabels_setChunkDataU16: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
+    readonly jslabels_setChunkDataU32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
     readonly jslabels_setChunkDataU8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
     readonly jslabels_setClipRegion: (a: number, b: number, c: number, d: number) => [number, number];
     readonly jslabels_setColormap: (a: number, b: number, c: number) => [number, number];
@@ -1442,6 +1476,7 @@ export interface InitOutput {
     readonly jslabelvolume_setChunkDataRgba8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
     readonly jslabelvolume_setChunkDataRgbaF32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
     readonly jslabelvolume_setChunkDataU16: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
+    readonly jslabelvolume_setChunkDataU32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
     readonly jslabelvolume_setChunkDataU8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
     readonly jslabelvolume_setClipRegion: (a: number, b: number, c: number, d: number) => [number, number];
     readonly jslabelvolume_setColormap: (a: number, b: number, c: number) => [number, number];
@@ -1555,6 +1590,7 @@ export interface InitOutput {
     readonly jsvolume_setChunkDataRgba8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
     readonly jsvolume_setChunkDataRgbaF32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
     readonly jsvolume_setChunkDataU16: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
+    readonly jsvolume_setChunkDataU32: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
     readonly jsvolume_setChunkDataU8: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
     readonly jsvolume_setClipRegion: (a: number, b: number, c: number, d: number) => [number, number];
     readonly jsvolume_setColormap: (a: number, b: number, c: number) => [number, number];

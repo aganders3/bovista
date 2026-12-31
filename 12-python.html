@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-02695fbb.js";
+            window.path_to_searchindex_js = "searchindex-7fd131c1.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -311,11 +311,11 @@ loaded, visible = image.get_stats()               # tile counts
 <h2 id="labels"><a class="header" href="#labels"><code>Labels</code></a></h2>
 <p>A slice of a label image. It’s an <code>Image</code> in every other way, but each ID has its own color, and 0 is transparent.</p>
 <pre><code class="language-python">labels = bv.Labels(viewer, levels, max_tiles=500)
-labels.set_chunk_data_u16(lod, t, z, y, x, array)  # or set_chunk_data_u8; the IDs themselves
+labels.set_chunk_data_u16(lod, t, z, y, x, array)  # or _u8, or _u32
 labels.set_label_seed(0.5)                         # shuffle the colors
 labels.set_label_table(rgba_bytes)                 # or choose them: `bytes`, 4 per ID, from 0; alpha 0 hides one
 </code></pre>
-<p>IDs are exact up to 2048 in the default atlas format. For higher ones, use <code>atlas_format="r32float"</code>, which is exact up to 16,777,216. It takes <code>set_chunk_data_u16</code>, or <code>set_chunk_data_f32</code> for IDs that don’t fit in that. Label visuals make <code>r16float</code> of <code>r8unorm</code>, and <code>r32float</code> of <code>r16unorm</code>.</p>
+<p>IDs are always exact. The default atlas format, <code>"r16uint"</code>, holds those up to 65,535. For higher ones, use <code>atlas_format="r32uint"</code>, at twice the memory, and for those up to 255, <code>"r8uint"</code>, at half of it. Pushing an ID that doesn’t fit raises a <code>ValueError</code>. Labels don’t take the formats of images, nor the other way around.</p>
 <h2 id="volume"><a class="header" href="#volume"><code>Volume</code></a></h2>
 <p>Volumes are ray marched, with the same constructor and tile streaming as <code>Image</code>.</p>
 <pre><code class="language-python">volume = bv.Volume(viewer, levels, max_tiles=2000)
@@ -446,6 +446,7 @@ viewer.add(custom)
 <tr><td><code>"r32float"</code></td><td><code>set_chunk_data_f32</code>, <code>set_chunk_data_u16</code>; exact, at twice the memory</td><td>the data’s units</td></tr>
 <tr><td><code>"rgba8unorm"</code></td><td><code>set_chunk_data_rgba8</code>: <code>uint8</code>, <code>(z, y, x, 3 or 4)</code></td><td>0–1, for each channel</td></tr>
 <tr><td><code>"rgba16float"</code></td><td><code>set_chunk_data_rgba_f32</code>: <code>float32</code>, <code>(z, y, x, 3 or 4)</code></td><td>the data’s units, for each channel</td></tr>
+<tr><td><code>"r8uint"</code>, <code>"r16uint"</code> (default), <code>"r32uint"</code>: only for labels</td><td><code>set_chunk_data_u8</code>, <code>set_chunk_data_u16</code>, <code>set_chunk_data_u32</code>, if the IDs fit</td><td>none</td></tr>
 </tbody>
 </table>
 </div>
