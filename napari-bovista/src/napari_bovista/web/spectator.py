@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from napari_bovista.events import MouseEvent
+    from napari_bovista.web.widgets import Turns
 
 # These come from strangers.
 MAX_SIDE = 8192  # pixels of a page's width and height
@@ -142,23 +143,20 @@ class SpectatorSession(PageSession):
     """What a page can do here are the ``_receive_...`` of this class and its base, which has none that edit."""
 
     def __init__(
-        self, viewer: ViewerModel, send: Callable[[Any], None], size: dict[str, Any], render: str = 'browser'
+        self, viewer: ViewerModel, send: Callable[[Any], None], size: dict[str, Any], render: str = 'browser',
+        turns: Turns | None = None,
     ) -> None:
         self._render = render
         size = _room(size, render)
         shape = size['height'], size['width']
         self.view = View(viewer, shape)
         super().__init__(self.view, send)
-        self._make_canvas(SpectatorCanvas, KeymapHandler(), shape, size['ratio'], render, self._report)
+        self._make_canvas(SpectatorCanvas, KeymapHandler(), shape, size['ratio'], render, self._report, turns)
         self._start()
 
     def close(self) -> None:
         super().close()
         self.view.close()
-
-    def set_share(self, share: float) -> None:
-        """How much of the viewer's time may go to drawing for this page."""
-        self.canvas.native.max_share = share
 
     def _report(self, message: str) -> None:
         self._send({'type': 'notice', 'severity': 'error', 'message': message})

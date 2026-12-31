@@ -22,6 +22,7 @@ from qtpy import QtCore
 from napari_bovista.web.script import download, run_script
 from napari_bovista.web.session import Session, has_window
 from napari_bovista.web.spectator import SpectatorSession
+from napari_bovista.web.widgets import Turns
 
 if TYPE_CHECKING:
     from napari.components import ViewerModel
@@ -36,6 +37,7 @@ SPECTATORS_SHARE = 0.5
 # What one can send, far more than a mouse does. Pages that send more are cut off.
 MAX_MESSAGES_PER_SECOND = 500
 MAX_MESSAGE_BYTES = 2**20
+MAX_PRESENTER_MESSAGE_BYTES = 2**24
 _PING_SECONDS = 20
 
 logger = logging.getLogger(__name__)
@@ -86,6 +88,10 @@ class _Socket(_Access, tornado.websocket.WebSocketHandler):
         # finds spectators that went away without saying so, as only so many fit
         return _PING_SECONDS if self.is_view else None
 
+    @property
+    def max_message_size(self) -> int:
+        return MAX_MESSAGE_BYTES if self.is_view else MAX_PRESENTER_MESSAGE_BYTES
+
     def open(self) -> None:
         self.set_nodelay(True)
 
@@ -97,8 +103,8 @@ class _Socket(_Access, tornado.websocket.WebSocketHandler):
     def on_message(self, message: str | bytes) -> None:
         if self.is_over:
             return
-        if self.is_view and self._is_too_much(message):
-            logger.warning('Cut off a spectator that sent too much')
+        if self.is_view and self._is_too_much():
+            logger.warning('Cut off a spectator that sent too many messages')
             self.end()
             self.on_close()  # it may never answer that
             return
@@ -109,11 +115,11 @@ class _Socket(_Access, tornado.websocket.WebSocketHandler):
             return
         self._server._received.emit(self, message)
 
-    def _is_too_much(self, message: str | bytes) -> bool:
+    def _is_too_much(self) -> bool:
         second = int(time.monotonic())
         self._message_count = self._message_count + 1 if second == self._second else 1
         self._second = second
-        return self._message_count > MAX_MESSAGES_PER_SECOND or len(message) > MAX_MESSAGE_BYTES
+        return self._message_count > MAX_MESSAGES_PER_SECOND
 
     def on_close(self) -> None:
         self._server._received.emit(self, {'type': 'closed'})
@@ -186,6 +192,7 @@ class WebServer(QtCore.QObject):
         self.session: Session | None = None
         self._socket: _Socket | None = None
         self.spectators: dict[_Socket, SpectatorSession] = {}
+        self._spectators_turns = Turns(SPECTATORS_SHARE)
         self._was_shown = False
         self.console: Console | None = None
         if console:
@@ -237,7 +244,6 @@ class WebServer(QtCore.QObject):
                         (f'{prefix}(.*)', _Files, access | {'path': str(STATIC), 'default_filename': 'index.html'}),
                     )
                 ],
-                websocket_max_message_size=2**24,  # of what the page sends
             )
             server = tornado.httpserver.HTTPServer(app)
             server.listen(port, address)
@@ -340,7 +346,7 @@ class WebServer(QtCore.QObject):
                 render = message.get('render')
                 self.spectators[socket] = SpectatorSession(
                     self.viewer, lambda m: self._send(socket, m), message,
-                    render if render in self.view_renders else self.render,
+                    render if render in self.view_renders else self.render, self._spectators_turns,
                 )
                 self._count_spectators()
         except Exception as e:  # noqa: BLE001 - they can send anything
@@ -353,8 +359,6 @@ class WebServer(QtCore.QObject):
         self._count_spectators()
 
     def _count_spectators(self) -> None:
-        for spectator in self.spectators.values():
-            spectator.set_share(SPECTATORS_SHARE / len(self.spectators))
         if self.session is not None:
             self.session.set_spectators(len(self.spectators))
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from functools import partial
 from types import SimpleNamespace
 
 import numpy as np
@@ -250,24 +251,35 @@ def test_drawing_for_others_leaves_time_for_the_viewer(viewer, show, qtbot, serv
     server._on_message(Socket(is_view=False), {'type': 'hello', **SIZE})
     for _ in range(4):
         server._on_message(Socket(is_view=True), {'type': 'hello', **SIZE})
-    assert server.session.canvas.native.max_share == 1
     widgets = [spectator.canvas.native for spectator in server.spectators.values()]
-    assert [widget.max_share for widget in widgets] == [1 / 8] * 4
 
-    widget, times = widgets[0], []
+    def frames(widgets):
+        times = []
 
-    def draw():
-        start = time.perf_counter()
-        time.sleep(0.02)
-        times.append((start, time.perf_counter()))
-        widget.update()  # as if it always moved
-        return b''
+        def draw(widget):
+            start = time.perf_counter()
+            time.sleep(0.02)
+            times.append((widget, start, time.perf_counter()))
+            widget.update()  # as if it always moved
+            return b''
 
-    widget._next_message, widget.max_unanswered = draw, 10**9
-    widget.update()
-    qtbot.waitUntil(lambda: len(times) > 3)
-    rests = [start - end for (_, end), (start, _) in zip(times, times[1:], strict=False)]
-    assert min(rests) > 0.02 * 7 * 0.9
+        for widget in widgets:
+            widget._next_message, widget.max_unanswered = partial(draw, widget), 10**9
+            widget.update()
+        qtbot.waitUntil(lambda: len(times) >= 8)
+        for widget in widgets:
+            widget._next_message = lambda: None
+        return times
+
+    def rests(times):
+        return [start - end for (_, _, end), (_, start, _) in zip(times, times[1:], strict=False)]
+
+    alone = frames(widgets[:1])  # those that don't move don't need any time
+    assert 0.018 < min(rests(alone)) and np.median(rests(alone)) < 0.04
+    together = frames(widgets)
+    assert min(rests(together)) > 0.018
+    assert {widget for widget, *_ in together[:4]} == set(widgets)  # they take turns
+    assert max(rests(frames([server.session.canvas.native]))) < 0.018
 
 
 @pytest.mark.parametrize('size', [{'ratio': float('nan')}, {'width': float('nan')}])
@@ -469,7 +481,7 @@ def test_data_stays_here_if_drawn_here(viewer, monkeypatch, server):
         assert drawn_here.view_renders == ['server']
         assert drawn_here.renders == ['browser', 'server']
         made = []
-        monkeypatch.setattr(module, 'SpectatorSession', lambda *args: made.append(args[-1]) or SimpleNamespace(close=lambda: None))
+        monkeypatch.setattr(module, 'SpectatorSession', lambda *args: made.append(args[3]) or SimpleNamespace(close=lambda: None))
         drawn_here._on_message(Socket(is_view=True), {'type': 'hello', **SIZE, 'render': 'browser'})
         assert made == ['server']
     finally:

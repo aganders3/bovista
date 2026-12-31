@@ -16,6 +16,8 @@ function modifiers(event: Modified) {
   return Object.entries(held).filter(([, isHeld]) => isHeld).map(([name]) => name);
 }
 
+const distance = (a: MouseEvent, b: MouseEvent) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+
 const KEY_NAMES: Record<string, string> = {
   ArrowLeft: 'Left', ArrowRight: 'Right', ArrowUp: 'Up', ArrowDown: 'Down', ' ': 'Space',
 };
@@ -90,7 +92,7 @@ export function useInput(ref: RefObject<HTMLCanvasElement | null>) {
     const sendPress = () => {
       if (!press) return;
       const isSecond = tap && press.timeStamp - tap.timeStamp < 400
-        && Math.hypot(press.clientX - tap.clientX, press.clientY - tap.clientY) < 30;
+        && distance(press, tap) < 30;
       sendMouse(press, isSecond ? 'double_click' : 'press');
       tap = isSecond ? undefined : press;
       press = undefined;
@@ -99,7 +101,7 @@ export function useInput(ref: RefObject<HTMLCanvasElement | null>) {
       const [a, b] = [...fingers.values()];
       return {
         x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2,
-        size: Math.max(Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), 10),
+        size: Math.max(distance(a, b), 10),
       };
     };
 
@@ -121,7 +123,7 @@ export function useInput(ref: RefObject<HTMLCanvasElement | null>) {
       if (event.pointerType !== 'touch') releaseOthers(event);
       if (!isPinching) {
         if (getStore().isViewOnly && !event.buttons) return; // there it only drags
-        if (press && Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) < 5) return;
+        if (press && distance(event, press) < 5) return;
         sendPress();
         sendMouse(event, 'move');
       } else if (fingers.size === 2 && fingers.has(event.pointerId)) {
