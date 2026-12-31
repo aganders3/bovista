@@ -60,7 +60,7 @@ python -m napari_bovista.web
 (cd napari-bovista && pytest)
 ```
 
-The first two steps are for the page, and git ignores what they make. The tests run without a display, but need a GPU.
+The first two steps are for the page, and git ignores what they make. The tests run without a display, but need a GPU. Those in `test_web_page.py` open the page in Chrome, and are skipped if there's none or the page isn't built.
 
 ### The docs
 

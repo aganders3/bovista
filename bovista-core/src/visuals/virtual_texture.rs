@@ -57,6 +57,14 @@ pub fn push_tile(pending: &PendingChunks, wanted: &Wanted, key: TileKey, data: T
     wanted.lock().unwrap().remove(&key);
 }
 
+/// Have tiles wait for another frame, unless a newer version came in the meantime.
+fn put_back(pending: &PendingChunks, tiles: Vec<(TileKey, TileData)>) {
+    let mut pending = pending.lock().unwrap();
+    for (key, data) in tiles {
+        pending.entry(key).or_insert(data);
+    }
+}
+
 /// Per-prepare timing + counts. Refreshed by every `prepare` /
 /// `prepare_volume` call, exposed via `Volume::stats()` /
 /// `Image::stats()` for performance diagnostics. Read it from
@@ -710,13 +718,7 @@ impl VirtualTextureData {
             }
         }
         // Re-queue deferred entries into pending for next frame.
-        if !deferred.is_empty() {
-            let mut guard = self.pending_chunks.lock().unwrap();
-            for (key, data) in deferred {
-                // unless a newer version came in the meantime
-                guard.entry(key).or_insert(data);
-            }
-        }
+        put_back(&self.pending_chunks, deferred);
         self.stats.process_pending_ns = started.elapsed().as_nanos() as u64;
         self.stats.tiles_installed = installed;
         self.stats.tiles_dropped = dropped;
@@ -1421,7 +1423,8 @@ impl VirtualTextureData {
 
 #[cfg(test)]
 mod tests {
-    use super::LodLevelConfig;
+    use super::{put_back, LodLevelConfig, PendingChunks};
+    use crate::visuals::gpu_structs::{TileData, TileKey};
 
     fn level(size: u32, voxel: f32) -> LodLevelConfig {
         LodLevelConfig {
@@ -1453,5 +1456,19 @@ mod tests {
     fn child_tiles_reach_the_end_of_a_rounded_down_level() {
         let (fine, coarse) = (level(513, 1.0), level(256, 2.0));
         assert_eq!(children(&coarse, &fine, 0), [0, 1, 2]);
+    }
+
+    #[test]
+    fn tiles_that_wait_do_not_replace_newer_ones() {
+        let tile = |value: u8| TileData {
+            data: vec![value], z_shape: 1, y_shape: 1, x_shape: 1, format: wgpu::TextureFormat::R8Unorm,
+        };
+        let (edited, other) = (TileKey::new(0, 0, 0, 0, 0), TileKey::new(0, 0, 0, 0, 1));
+        let pending = PendingChunks::default();
+        // comes from another thread, once the old ones were taken out for a frame
+        pending.lock().unwrap().insert(edited, tile(2));
+        put_back(&pending, vec![(edited, tile(1)), (other, tile(1))]);
+        let pending = pending.lock().unwrap();
+        assert_eq!((pending[&edited].data[0], pending[&other].data[0]), (2, 1));
     }
 }

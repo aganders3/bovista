@@ -439,6 +439,30 @@ def test_many_at_once(server, qtbot):
     qtbot.waitUntil(lambda: len(server.spectators) == 2)
 
 
+def test_only_who_has_control_interrupts_the_console(server, qtbot, monkeypatch):
+    calls = []
+    monkeypatch.setattr(server.console, 'interrupt', lambda: calls.append(1))
+    spectator = connect(server, server.view_url, qtbot, 1)
+    first = connect(server, server.url, qtbot, 1)
+    qtbot.waitUntil(lambda: server.session is not None)
+    socket, message = server._socket, json.dumps({'type': 'console_interrupt'})
+
+    async def send(page, *messages):
+        for each in messages:
+            await page.write_message(each)
+
+    run(server, send(spectator, message, json.dumps({'type': 'home'})))  # they stay in order
+    qtbot.waitUntil(lambda: not next(iter(server.spectators.values())).view.is_following)
+    assert not calls
+    run(server, send(first, message))
+    qtbot.waitUntil(lambda: calls == [1])
+
+    connect(server, server.url, qtbot, 1)
+    qtbot.waitUntil(lambda: socket.is_over)
+    socket.on_message(message)  # the page that was replaced takes a while to close
+    assert calls == [1]
+
+
 def test_only_so_many(server, qtbot, monkeypatch):
     from napari_bovista.web import server as module
 
