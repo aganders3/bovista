@@ -22,7 +22,8 @@
 struct VTLodInfo {
     // Number of tiles (ceil) in (x, y, z) at this LOD — used for page-table index.
     grid_dims: vec3<u32>,
-    _pad: u32,
+    // How many tiles the LODs before this one have, which come first in the page table.
+    first_tile: u32,
     // Voxels of this LOD per unit of volume UV.
     uv_to_voxel: vec3<f32>,
     // How far from the camera a slice needs this LOD. Volumes don't use it.
@@ -40,8 +41,8 @@ struct VTUniforms {
     contrast_max: f32,
     // Non-zero enables debug LOD tinting (green=LOD0, red=coarsest).
     debug_mode: u32,
-    // Width of the page table texture (for linear→2D index mapping).
-    page_table_width: u32,
+    // log2 of the page table's width in the lower 16 bits, and of its layers in the others.
+    page_table_shifts: u32,
     // The finest LOD in use in this frame (accounts for lod_bias + camera distance).
     // Volumes start their page-table walk here rather than at LOD 0; slices have `reach`.
     target_lod: u32,
@@ -158,10 +159,12 @@ fn label_color(id: u32) -> vec4f {
 // take long for those.
 fn page_entry(tc: vec3u, lod: i32) -> vec4u {
     let grid = vt.lods[lod].grid_dims;
-    let linear = (tc.z * grid.y + tc.y) * grid.x + tc.x;
-    let width = vt.page_table_width; // a power of two
-    let texel = vec2u(linear & (width - 1u), linear >> firstTrailingBit(width));
-    let entry = textureLoad(page_table, texel, lod, 0);
+    let index = vt.lods[lod].first_tile + (tc.z * grid.y + tc.y) * grid.x + tc.x;
+    let to_row = vt.page_table_shifts & 0xFFFFu;
+    let to_layer = vt.page_table_shifts >> 16u;
+    let row = index >> to_row;
+    let texel = vec2u(index & ((1u << to_row) - 1u), row >> to_layer);
+    let entry = textureLoad(page_table, texel, row & ((1u << to_layer) - 1u), 0);
     let resident = (entry.r >> 31u) & 1u;
     if resident == 0u || (entry.r & 0x1FFFFFFFu) != vt.desired_t { return vec4u(0u); }
     return entry;
