@@ -22,7 +22,7 @@ def make_levels():
     ]
 
 
-def fill(viewer, visual, value, push='set_chunk_data_u8', dtype=np.uint8, shape=(16, 16, 16)):
+def fill(viewer, visual, value, dtype=np.uint8, shape=(16, 16, 16)):
     """Give it the tiles it wants until it has them all."""
     for _ in range(100):
         viewer.prepare()
@@ -30,5 +30,5 @@ def fill(viewer, visual, value, push='set_chunk_data_u8', dtype=np.uint8, shape=
         if not wanted and not visual.pending_count():
             return
         for *key, _priority in wanted:
-            getattr(visual, push)(*key, np.full(shape, value, dtype))
+            visual.set_chunk_data(*key, np.full(shape, value, dtype))
     raise AssertionError('it always wants more')

@@ -141,7 +141,8 @@ fn main() {
 
     let (device, queue) = pollster::block_on(bovista::request_device(&adapter)).expect("request_device failed");
 
-    let surface_format = wgpu::TextureFormat::Bgra8UnormSrgb;
+    // Not an sRGB format: what visuals draw is encoded already.
+    let surface_format = wgpu::TextureFormat::Bgra8Unorm;
     let renderer = pollster::block_on(Renderer::new(device, queue, surface_format));
 
     // Offscreen render targets

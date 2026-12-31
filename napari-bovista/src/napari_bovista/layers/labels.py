@@ -50,8 +50,8 @@ class BovistaLabelsLayer(BovistaScalarFieldLayer):
         if not np.shares_memory(source.data, self.layer._slice.image.view):
             self._on_data_change()
             return
-        for level, z, y, x in source.chunks_touching(event.offset, event.data.shape):
-            self._push(self._visual, source, (level, self._slice_id, z, y, x))
+        # sent once per frame, however many strokes there are; those that weren't yet can wait
+        self._touched.update(self._sent.keys() & source.chunks_touching(event.offset, event.data.shape))
         self.update()
 
     def _apply_colors(self, visual: Any) -> None:

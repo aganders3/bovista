@@ -91,11 +91,11 @@ def test_chunks_are_sent_when_the_page_wants_them(show, qtbot):
     page = show(viewer)
     page.next_frame(qtbot)
     assert list(page.visuals.values()) == ['Image']
-    assert not page.calls('set_chunk_data_u16')
+    assert not page.calls('set_chunk_data')
 
     ((visual_id, _),) = page.frames[-1]['scene']['visuals']
     page.next_frame(qtbot, {str(visual_id): [0, 0, 0, 0, 0, 0]})
-    ((*_, args),) = page.calls('set_chunk_data_u16')
+    ((*_, args),) = page.calls('set_chunk_data')
     assert args[:5] == [0, 0, 0, 0, 0]
     np.testing.assert_array_equal(args[5][0], data)
 
@@ -111,7 +111,7 @@ def test_chunks_are_sent_as_small_as_they_are(show, qtbot, kind, dtype, sent):
     page.next_frame(qtbot)
     (visual_id,) = page.visuals
     page.next_frame(qtbot, {str(visual_id): [0, 0, 0, 0, 0, 0]})
-    (operation,) = [op for op in page.frames[-1]['operations'] if op[2].startswith('set_chunk_data')]
+    (operation,) = [op for op in page.frames[-1]['operations'] if op[2] == 'set_chunk_data']
     assert operation[-1][-1].dtype == sent
 
 
@@ -154,7 +154,7 @@ def test_one_frame_has_a_limited_amount_of_chunks(show, qtbot, monkeypatch):
     while len(sent) < len(keys):
         missing = [k for k in keys if list(k[:5]) not in sent]
         page.next_frame(qtbot, {str(visual_id): [i for k in missing for i in k]})
-        new = [args[:5] for *_, args in page.calls('set_chunk_data_f32')]
+        new = [args[:5] for *_, args in page.calls('set_chunk_data')]
         assert 0 < len(new) <= 3
         sent += new
     assert sorted(sent) == sorted(list(k[:5]) for k in keys)
@@ -181,7 +181,7 @@ def test_no_chunk_is_sent_twice(show, qtbot, monkeypatch):
     keys = [[0, 0, 0, y, x, 0] for y in range(2) for x in range(2)]
     wanted = {str(visual_id): sum(keys, [])}
     page.next_frame(qtbot, wanted)
-    assert not page.calls('set_chunk_data_u8')
+    assert not page.calls('set_chunk_data')
     is_sent.set()
     (adapter,) = page.session.canvas.layer_to_visual.values()
     qtbot.waitUntil(lambda: all(future.done() for future in adapter._loading.values()))
@@ -189,7 +189,7 @@ def test_no_chunk_is_sent_twice(show, qtbot, monkeypatch):
     qtbot.wait(100)
     page.session.receive({'type': 'drawn', 'wanted': {}})
     qtbot.wait(100)
-    sent = [op[-1][:5] for f in page.frames for op in f['operations'] if op[-2] == 'set_chunk_data_u8']
+    sent = [op[-1][:5] for f in page.frames for op in f['operations'] if op[-2] == 'set_chunk_data']
     assert sorted(sent) == [key[:5] for key in keys]
 
 
@@ -212,7 +212,7 @@ def test_late_answers_get_the_slice_that_is_shown(show, qtbot, multiscale):
     page.session.receive({'type': 'drawn', 'wanted': {}})
     qtbot.wait(50)
     ((*key, chunk),) = [
-        op[-1] for f in page.frames for op in f['operations'] if op[-2] == 'set_chunk_data_u8'
+        op[-1] for f in page.frames for op in f['operations'] if op[-2] == 'set_chunk_data'
     ]
     assert adapter._slice_id != before
     assert key == [0, adapter._slice_id, 0, 0, 0]
@@ -226,7 +226,7 @@ def test_chunks_that_come_after_their_visual_is_gone():
     )
     visual = viewer.new_visual('Image', [level], 4, atlas_format='r8unorm')
     viewer.flush()
-    visual.set_chunk_data_u8(0, 0, 0, 0, 0, np.zeros((1, 8, 8), np.uint8))  # from a thread that still has it
+    visual.set_chunk_data(0, 0, 0, 0, 0, np.zeros((1, 8, 8), np.uint8))  # from a thread that still has it
     del visual
     viewer.on_wanted({})
     assert decode(viewer.flush())['operations'][-1][0] == 'delete'

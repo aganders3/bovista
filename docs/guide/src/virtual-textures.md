@@ -32,7 +32,7 @@ This happens in every frame, in `VirtualTextureData`:
 3. **Upload arrived tiles** — moves tiles that were pushed to the `TileLoader` into atlas slots, and updates the page table. That's 32 MB per frame, unless you change it. What takes longer was done when they were pushed, usually in other threads: padding them to the size of a slot, and finding their lowest and highest value. Tiles in another format, or larger than their level's tile size, are left out with a warning in the log, and not asked for again.
 4. **Publish wanted tiles** — lists the key `(lod, t, z, y, x)` of each tile that's missing, with a priority (lower = more urgent). There are at most 512 at a time, counting those that wait for step 3.
 
-Loading is **pull-based**: the engine only publishes what it wants; the app polls that set and pushes tiles back, with no engine callback on the hot path and implicit cancellation (a tile that leaves the view simply drops out of the set). The poll-loop API — `wanted_keys()` / `wantedKeys()` and `set_chunk_data_u16()` / `setChunkDataU16()` — is covered in the [Python API](./12-python.md#tile-loading) and [JavaScript API](./13-wasm.md#tile-loading).
+Loading is **pull-based**: the engine only publishes what it wants; the app polls that set and pushes tiles back, with no engine callback on the hot path and implicit cancellation (a tile that leaves the view simply drops out of the set). The poll-loop API — `wanted_keys()` / `wantedKeys()` and `set_chunk_data()` / `setChunkData()` — is covered in the [Python API](./12-python.md#tile-loading) and [JavaScript API](./13-wasm.md#tile-loading).
 
 ## LOD Selection and Fallback
 
@@ -103,7 +103,7 @@ The web examples have a budget in GB, and use the most tiles whose atlas fits in
 | `PageTable` | GPU indirection: maps `(lod, t, z, y, x)` → atlas slot |
 | `TileLoader` | Has the tiles that are wanted, and takes and prepares those that are pushed, from any thread |
 | Wanted set | Engine-published set of desired tiles; the loader polls it via `wanted_keys()` |
-| `set_chunk_data_u16()` | Pushes arrived tile data to the `TileLoader` |
+| `set_chunk_data()` | Pushes arrived tile data to the `TileLoader` |
 
 ## Limits
 

@@ -52,12 +52,7 @@ class TileLoader:
             if self._stopped.is_set():
                 return
             # The whole range of the type becomes 0 to 1 on the GPU. For labels, IDs stay as they are.
-            if data.dtype == np.uint8:
-                self._visual.set_chunk_data_u8(*key, data)
-            elif data.dtype == np.uint32:
-                self._visual.set_chunk_data_u32(*key, data)
-            else:
-                self._visual.set_chunk_data_u16(*key, data)
+            self._visual.set_chunk_data(*key, data)
             self._failed.pop(key, None)
         except Exception as error:
             _, wait = self._failed.get(key, (0, FIRST_RETRY_SECONDS))

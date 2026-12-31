@@ -190,9 +190,9 @@ A slice of a label image. It's an `Image` in every other way, but each ID has it
 
 ```python
 labels = bv.Labels(viewer, levels, max_tiles=500)
-labels.set_chunk_data_u16(lod, t, z, y, x, array)  # or _u8, or _u32
-labels.set_label_seed(0.5)                         # shuffle the colors
-labels.set_label_table(rgba_bytes)                 # or choose them: `bytes`, 4 per ID, from 0; alpha 0 hides one
+labels.set_chunk_data(lod, t, z, y, x, array)  # uint8, uint16 or uint32
+labels.set_label_seed(0.5)                     # shuffle the colors
+labels.set_label_table(rgba_bytes)             # or choose them: `bytes`, 4 per ID, from 0; alpha 0 hides one
 ```
 
 IDs are always exact. The default atlas format, `"r16uint"`, holds those up to 65,535. For higher ones, use `atlas_format="r32uint"`, at twice the memory, and for those up to 255, `"r8uint"`, at half of it. Pushing an ID that doesn't fit raises a `ValueError`. Labels don't take the formats of images, nor the other way around.
@@ -332,7 +332,7 @@ Formats are `Float32`, `Float32x2`, `Float32x3` and `Float32x4`, and the same wi
 Bovista uses a **pull** model: each frame it publishes the tiles it wants, sorted by priority, and the application polls that set and pushes data back. There is no loader callback and no hot-path FFI; cancellation is implicit, since keys that leave the wanted set are never re-fetched.
 
 - `image.wanted_keys()` (the same on every tiled visual) returns a list of `(lod, t, z, y, x, priority)` tuples the most urgent first: those of coarse levels, to have something to show soon. `t` is the timepoint. `priority` is how many timepoints ahead it is.
-- `image.set_chunk_data_u16(lod, t, z, y, x, array)` pushes a tile back. There's one for each kind of data; see below. Pushing one that's loaded replaces it, such as after an edit. One that's larger than its level's `chunk_size` is dropped.
+- `image.set_chunk_data(lod, t, z, y, x, array)` pushes a tile back: a NumPy array of `uint8`, `uint16`, `uint32` or `float32`, shaped `(z, y, x)`, or `(z, y, x, 3 or 4)` for colors. See below for which. Pushing one that's loaded replaces it, such as after an edit. One that's larger than its level's `chunk_size` is dropped.
 - `image.set_desired_timepoint(t)` chooses the timepoint to show, from 0. Tiles of others stay cached. Until all of its own are there, coarser ones stand in.
 - `image.set_prefetch(lookahead, t_count)` also asks for the next `lookahead` timepoints, of `t_count` in all, for smooth playback. They come after those of the timepoint that's shown, and only as far as the atlas has room.
 - Pushing a tile gets it ready for the GPU, so do that in the threads that load them. Other Python threads go on in the meantime.
@@ -342,16 +342,18 @@ Bovista uses a **pull** model: each frame it publishes the tiles it wants, sorte
 
 `atlas_format`, for the constructors, is how the GPU keeps tiles. It decides which data you can push, and the units of `set_contrast`:
 
-| `atlas_format` | Push with | Contrast limits |
+| `atlas_format` | Takes | Contrast limits |
 |--|--|--|
-| `"r16float"` (default) | `set_chunk_data_u16`, `set_chunk_data_u8` | 0–1 for the whole range of the type |
-| | `set_chunk_data_f32`, rounded to half floats | the data's units |
-| `"r8unorm"` | `set_chunk_data_u8`; exact, at half the memory. Others are rounded | the data's units |
-| `"r16unorm"` | `set_chunk_data_u16`; exact. `set_chunk_data_f32` is rounded | the data's units |
-| `"r32float"` | `set_chunk_data_f32`, `set_chunk_data_u16`; exact, at twice the memory | the data's units |
-| `"rgba8unorm"` | `set_chunk_data_rgba8`: `uint8`, `(z, y, x, 3 or 4)` | 0–1, for each channel |
-| `"rgba16float"` | `set_chunk_data_rgba_f32`: `float32`, `(z, y, x, 3 or 4)` | the data's units, for each channel |
-| `"r8uint"`, `"r16uint"` (default), `"r32uint"`: only for labels | `set_chunk_data_u8`, `set_chunk_data_u16`, `set_chunk_data_u32`, if the IDs fit | none |
+| `"r16float"` (default) | `uint16`, `uint8` | 0–1 for the whole range of the type |
+| | `float32`, rounded to half floats | the data's units |
+| `"r8unorm"` | `uint8`; exact, at half the memory. Others are rounded | the data's units |
+| `"r16unorm"` | `uint16`; exact. `float32` is rounded | the data's units |
+| `"r32float"` | `float32`, `uint16`; exact, at twice the memory | the data's units |
+| `"rgba8unorm"` | `uint8` colors, `(z, y, x, 3 or 4)` | 0–1, for each channel |
+| `"rgba16float"` | `float32` colors, `(z, y, x, 3 or 4)` | the data's units, for each channel |
+| `"r8uint"`, `"r16uint"` (default), `"r32uint"`: only for labels | `uint8`, `uint16`, `uint32`, if the IDs fit | none |
+
+Other types are converted if that keeps every value: any integers for labels, and `int8`, `int16` and `float16` to `float32` for the rest, so contrast limits are then in the data's units. Convert others yourself, such as `float64` with `.astype(np.float32)`; they're a `TypeError`.
 
 Colors have straight alpha, and the colormap applies to each channel. On GPUs without 16-bit normalized textures, `"r16unorm"` becomes `"r32float"`.
 
@@ -367,7 +369,7 @@ def poll_tiles():
         level = zarr_levels[lod]
         cd, ch, cw = level.chunks
         data = level[z*cd:(z+1)*cd, y*ch:(y+1)*ch, x*cw:(x+1)*cw]
-        image.set_chunk_data_u16(lod, t, z, y, x, np.asarray(data, dtype=np.uint16))
+        image.set_chunk_data(lod, t, z, y, x, np.asarray(data, dtype=np.uint16))
 ```
 
 ### Loading in the background
@@ -407,7 +409,7 @@ class TileLoader:
     def load(self, key):
         try:
             data = np.asarray(self.read_tile(*key), dtype=np.uint16)
-            self.visual.set_chunk_data_u16(*key, data)
+            self.visual.set_chunk_data(*key, data)
         except Exception as error:
             print(f"Tile {key} failed: {error}")
             self.retry_at[key] = time.monotonic() + 5

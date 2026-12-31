@@ -145,7 +145,7 @@ class RemoteVisual:
     def __getattr__(self, name: str) -> Any:
         if not name.startswith('set_'):
             raise AttributeError(name)
-        if name.startswith('set_chunk_data_'):
+        if name == 'set_chunk_data':
             return functools.partial(self._supply, name)
         return functools.partial(self._set, name)
 
@@ -287,7 +287,7 @@ class RemoteViewer:
         for _ in range(len(self._operations)):  # leaves what threads add meanwhile
             operation = self._operations.pop(0)
             operations.append(operation)
-            if operation[0] == 'call' and operation[2].startswith('set_chunk_data_'):
+            if operation[0] == 'call' and operation[2] == 'set_chunk_data':
                 reference = self._streaming.get(operation[1])  # gone if a thread was late
                 visual = reference and reference()
                 if visual is not None:

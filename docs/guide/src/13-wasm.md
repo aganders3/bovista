@@ -154,7 +154,7 @@ function loadTiles() {
         if (loading.has(key)) continue;
         loading.add(key);
         fetchTile(lod, t, z, y, x)  // yours
-            .then(({ data, shape: [d, h, w] }) => image.setChunkDataU16(lod, t, z, y, x, data, d, h, w))
+            .then(({ data, shape: [d, h, w] }) => image.setChunkData(lod, t, z, y, x, data, d, h, w))
             .catch((error) => {
                 console.error(`Tile ${key} failed:`, error);
                 return new Promise((resolve) => setTimeout(resolve, 5000));  // before it's tried again
@@ -171,16 +171,18 @@ function frame() {
 requestAnimationFrame(frame);
 ```
 
-After the tile's key come the data and its shape:
+After the tile's key come the data and its shape. Colors also need their number of channels, 3 or 4, after that. Which data a visual takes depends on its atlas format:
 
-| Method | Data | Atlas formats |
-|--------|------|---------------|
-| `setChunkDataU8` | `Uint8Array` | `r16float`, `r8unorm`, and those of labels |
-| `setChunkDataU16` | `Uint16Array` | `r16float`, `r16unorm`, `r32float`, those of labels, and `r8unorm`, rounded |
-| `setChunkDataU32` | `Uint32Array` | those of labels: `r8uint`, `r16uint` and `r32uint` |
-| `setChunkDataF32` | `Float32Array` | `r16float`, `r32float`, and `r16unorm` and `r8unorm`, rounded |
-| `setChunkDataRgba8` | `Uint8Array`; the number of channels (3 or 4) comes after the shape | `rgba8unorm` |
-| `setChunkDataRgbaF32` | `Float32Array`; the same | `rgba16float` |
+| Data | Atlas formats |
+|------|---------------|
+| `Uint8Array` | `r16float`, `r8unorm`, and those of labels |
+| `Uint16Array` | `r16float`, `r16unorm`, `r32float`, those of labels, and `r8unorm`, rounded |
+| `Uint32Array` | those of labels: `r8uint`, `r16uint` and `r32uint` |
+| `Float32Array` | `r16float`, `r32float`, and `r16unorm` and `r8unorm`, rounded |
+| `Uint8Array` of colors | `rgba8unorm` |
+| `Float32Array` of colors | `rgba16float` |
+
+Other types are converted if that keeps every value: any integers for labels, and `Int8Array`, `Int16Array` and `Float16Array` to `Float32Array` for the rest. A `Uint8ClampedArray` is the same as a `Uint8Array`. Others, such as `Float64Array`, are an error.
 
 [Atlas formats](./12-python.md#atlas-formats) has more about them. It's an error if a tile's length doesn't match its shape, or if a label doesn't fit in the format.
 

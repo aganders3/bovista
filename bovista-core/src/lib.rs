@@ -87,7 +87,7 @@ pub mod visuals;
 
 pub use camera::{Camera, FrustumPlanes, ProjectionMode};
 pub use renderer::{request_device, CameraUniforms, Renderer};
-pub use packing::TileLoader;
+pub use packing::{TileLoader, Voxels};
 pub use scene::{Scene, Viewport};
 pub use transparency::Transparency;
 pub use visual::{BlendMode, DepthUse, Styled, Transform, VertexAttribute, VertexBufferLayout, VertexFormat, Visual};
