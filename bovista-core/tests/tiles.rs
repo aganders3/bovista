@@ -11,7 +11,6 @@ use std::sync::{Arc, Mutex};
 use bovista::visual::CameraInfo;
 use bovista::visuals::gpu_structs::{TileData, TileKey};
 use bovista::visuals::page_table::MAX_TIMEPOINT;
-use bovista::visuals::virtual_texture::{push_tile, PendingChunks, Wanted};
 use bovista::prelude::*;
 use bovista::scene::{share, VisualRef};
 use bovista::{
@@ -52,10 +51,10 @@ fn drawn<const N: usize>(r: &Renderer, visual: VisualRef, places: [[u32; 2]; N])
 
 /// Give a visual all that it asks for; see [`push_wanted`].
 fn fill(r: &Renderer, visual: &mut dyn Tiled, levels: &[LodLevelConfig], voxel: impl Fn(u32, f32) -> f32) {
-    let (pending, wanted) = (visual.pending_chunks(), visual.wanted_handle());
+    let loader = visual.loader();
     for _ in 0..20 {
         visual.prepare(r.device(), r.queue(), &view_of(64, 64));
-        push_wanted(&pending, &wanted, levels, &voxel);
+        push_wanted(&loader, levels, &voxel);
     }
     let (loaded, visible) = visual.current_t_load_status();
     assert_eq!(loaded, visible);
@@ -63,10 +62,10 @@ fn fill(r: &Renderer, visual: &mut dyn Tiled, levels: &[LodLevelConfig], voxel: 
 
 /// Give a visual of labels all that it asks for: `id(x, y)` is the label there, in tiles of 16.
 fn fill_labels(r: &Renderer, visual: &mut dyn Tiled, view: &CameraInfo, id: impl Fn(u32, u32) -> u32) {
-    let (loader, wanted) = (visual.loader(), visual.wanted_handle());
+    let loader = visual.loader();
     for _ in 0..20 {
         visual.prepare(r.device(), r.queue(), view);
-        for key in keys(&wanted) {
+        for key in keys(&loader) {
             let rows = (key.y * 16..(key.y + 1) * 16).flat_map(|y| {
                 (key.x * 16..(key.x + 1) * 16).map(move |x| (x, y))
             });
@@ -82,10 +81,6 @@ fn image(r: &Renderer, levels: Vec<LodLevelConfig>, tiles: usize, z: f32) -> Ima
     let mut image = Image::new(r, levels, AtlasOptions::new(tiles)).unwrap();
     image.set_slice_z(z);
     image
-}
-
-fn handles(image: &Image) -> (PendingChunks, Wanted) {
-    (image.pending_chunks(), image.wanted_handle())
 }
 
 #[test]
@@ -107,7 +102,7 @@ fn volumes_are_as_fine_as_the_screen() {
         // as slices are
         let mut image = image(&r, pyramid(512, 5, 16), 2000, 100.0);
         image.prepare(r.device(), r.queue(), &camera);
-        assert_eq!(keys(&image.wanted_handle()).iter().map(|key| key.lod_level).min(), Some(lod));
+        assert_eq!(keys(&image.loader()).iter().map(|key| key.lod_level).min(), Some(lod));
     }
 }
 
@@ -118,16 +113,16 @@ fn prefetching_stops_when_the_atlas_is_full() {
     // 16 tiles are in view, so two timepoints fit, and not the four after them
     let mut image = image(&r, pyramid(64, 1, 16), 32, 8.0);
     image.set_prefetch(4, 100);
-    let (pending, wanted) = handles(&image);
+    let loader = image.loader();
     let mut fetch = |t: u32, frames: usize| {
         image.set_desired_timepoint(t);
         let mut fetched: HashMap<TileKey, usize> = HashMap::new();
         for _ in 0..frames {
             image.prepare(r.device(), r.queue(), &camera);
             assert_eq!(image.stats().tiles_dropped, 0);
-            for key in keys(&wanted) {
+            for key in keys(&loader) {
                 *fetched.entry(key).or_default() += 1;
-                push_tile(&pending, &wanted, key, tile(16));
+                loader.push_tile(key, tile(16));
             }
         }
         assert!(fetched.values().all(|&count| count == 1));
@@ -148,13 +143,13 @@ fn more_in_view_than_fits_is_not_fetched_over_and_over() {
     let Some(r) = renderer() else { return };
     let camera = view_of(64, 64);
     let mut image = image(&r, pyramid(64, 1, 16), 8, 8.0);
-    let (pending, wanted) = handles(&image);
+    let loader = image.loader();
     let mut fetched = 0;
     for _ in 0..20 {
         image.prepare(r.device(), r.queue(), &camera);
-        for key in keys(&wanted) {
+        for key in keys(&loader) {
             fetched += 1;
-            push_tile(&pending, &wanted, key, tile(16));
+            loader.push_tile(key, tile(16));
         }
     }
     assert_eq!(fetched, 8);
@@ -165,8 +160,8 @@ fn hidden_and_removed_visuals_ask_for_nothing() {
     let Some(r) = renderer() else { return };
     let camera = view_of(64, 64);
     let visual = Arc::new(Mutex::new(image(&r, pyramid(64, 1, 16), 32, 8.0)));
-    let wanted = visual.lock().unwrap().wanted_handle();
-    let count = || wanted.lock().unwrap().len();
+    let loader = visual.lock().unwrap().loader();
+    let count = || loader.wanted().len();
     let mut scene = Scene::new();
     scene.add(visual.clone());
     let frame = |scene: &mut Scene| scene.prepare(r.device(), r.queue(), &camera);
@@ -200,7 +195,7 @@ fn prefetching_everything_takes_no_more_than_the_atlas() {
     for (shown, times) in [(0, vec![0, 1, 2]), (u32::MAX, vec![MAX_TIMEPOINT])] {
         image.set_desired_timepoint(shown);
         image.prepare(r.device(), r.queue(), &view_of(64, 64));
-        let wanted: std::collections::BTreeSet<u32> = keys(&image.wanted_handle()).iter().map(|key| key.t).collect();
+        let wanted: std::collections::BTreeSet<u32> = keys(&image.loader()).iter().map(|key| key.t).collect();
         assert_eq!(wanted.into_iter().collect::<Vec<_>>(), times);
     }
 }
@@ -210,18 +205,20 @@ fn coarse_tiles_come_first() {
     let Some(r) = renderer() else { return };
     let camera = view_of(1024, 1024);
     let mut image = image(&r, pyramid(1024, 4, 64), 2000, 500.0);
-    let (pending, wanted) = handles(&image);
+    let loader = image.loader();
     image.prepare(r.device(), r.queue(), &camera);
-    let fetched = keys(&wanted);
+    let fetched = keys(&loader);
     let coarse = fetched.iter().filter(|key| key.lod_level == 3).count();
     assert!(coarse > 0 && coarse <= 16 && fetched.len() > 100);
     assert!(fetched.is_sorted_by_key(|key| std::cmp::Reverse(key.lod_level)));
 
     for key in fetched {
-        push_tile(&pending, &wanted, key, tile(64));
+        loader.push_tile(key, tile(64));
     }
-    image.prepare(r.device(), r.queue(), &camera); // uploads 16
-    assert!(pending.lock().unwrap().keys().all(|key| key.lod_level != 3));
+    image.set_max_bytes_per_frame(Some(8 << 20)); // these are half a megabyte each
+    image.prepare(r.device(), r.queue(), &camera);
+    assert_eq!(image.stats().tiles_installed, 16);
+    assert!(loader.pending_keys().iter().all(|key| key.lod_level != 3));
 }
 
 #[test]
@@ -229,28 +226,28 @@ fn malformed_tiles_are_left_out() {
     let Some(r) = renderer() else { return };
     let camera = view_of(64, 64);
     let mut image = image(&r, pyramid(64, 1, 16), 32, 8.0);
-    let (pending, wanted) = handles(&image);
+    let loader = image.loader();
     let mut frame = || {
         image.prepare(r.device(), r.queue(), &camera);
         (image.stats().tiles_installed, image.stats().page_table_writes, image.get_stats().0)
     };
     frame();
     let key = TileKey::new(0, 0, 0, 0, 0);
-    let is_wanted = || wanted.lock().unwrap().contains_key(&key);
+    let is_wanted = || loader.is_wanted(&key);
     assert!(is_wanted());
     for bad in [
         TileData { data: vec![1, 2, 3], ..tile(16) },
         TileData { x_shape: 32, y_shape: 8, ..tile(16) }, // as many bytes, but too wide
         TileData { format: wgpu::TextureFormat::R32Float, ..tile(16) },
     ] {
-        push_tile(&pending, &wanted, key, bad);
+        loader.push_tile(key, bad);
         assert_eq!(frame(), (0, 0, 0));
         assert!(!is_wanted()); // it would only be the same again
     }
-    push_tile(&pending, &wanted, key, tile(16));
+    loader.push_tile(key, tile(16));
     assert_eq!(frame(), (1, 1, 1));
     // doesn't replace what's there
-    push_tile(&pending, &wanted, key, TileData { data: vec![], ..tile(16) });
+    loader.push_tile(key, TileData { data: vec![], ..tile(16) });
     assert_eq!(frame(), (0, 0, 1));
 }
 
@@ -258,12 +255,12 @@ fn malformed_tiles_are_left_out() {
 fn pushed_tiles_are_not_wanted_any_more() {
     let Some(r) = renderer() else { return };
     let mut image = image(&r, pyramid(64, 1, 16), 32, 8.0);
-    let (pending, wanted) = handles(&image);
+    let loader = image.loader();
     image.prepare(r.device(), r.queue(), &view_of(64, 64));
-    let all = keys(&wanted);
-    push_tile(&pending, &wanted, all[0], tile(16));
-    assert_eq!(keys(&wanted).len(), all.len() - 1);
-    assert!(!keys(&wanted).contains(&all[0]));
+    let all = keys(&loader);
+    loader.push_tile(all[0], tile(16));
+    assert_eq!(keys(&loader).len(), all.len() - 1);
+    assert!(!keys(&loader).contains(&all[0]));
 }
 
 #[test]
@@ -313,7 +310,7 @@ fn volumes_show_from_inside_too() {
     let mut labels = LabelVolume::new(&r, pyramid(64, 1, 16), AtlasOptions::for_labels(64)).unwrap();
     for visual in [&mut volume as &mut dyn Tiled, &mut labels] {
         visual.prepare(r.device(), r.queue(), &view_of(64, 64));
-        let all = keys(&visual.wanted_handle());
+        let all = keys(&visual.loader());
         assert_eq!(all.len(), 64);
         for key in all {
             visual.loader().push_u16(key, [16; 3], &[u16::MAX; 16 * 16 * 16]).unwrap();
@@ -469,8 +466,35 @@ fn prefetching_stays_within_the_timepoints() {
         let mut image = image(&r, pyramid(64, 1, 16), 100, 8.0);
         image.set_prefetch(lookahead, count);
         image.prepare(r.device(), r.queue(), &camera);
-        let times: BTreeSet<u32> = keys(&image.wanted_handle()).iter().map(|key| key.t).collect();
+        let times: BTreeSet<u32> = keys(&image.loader()).iter().map(|key| key.t).collect();
         assert_eq!(times, (0..expected).collect(), "{lookahead} of {count}");
+    }
+}
+
+/// What small tiles count as.
+const SMALL_TILE: usize = 512 << 10;
+
+#[test]
+fn uploads_are_limited_by_their_size() {
+    let Some(r) = renderer() else { return };
+    for (size, limit, expected) in [
+        (16, Some(5 * SMALL_TILE), 5),
+        (16, Some(0), 1), // or nothing would ever show
+        (16, None, 64),
+        (128, Some(32 << 20), 7), // with the apron, they're 4.3 MB each
+    ] {
+        let mut volume = Volume::new(&r, pyramid(4 * size, 1, size), AtlasOptions::new(64)).unwrap();
+        volume.set_max_bytes_per_frame(limit);
+        let (loader, camera) = (volume.loader(), view_of(4 * size, 4 * size));
+        volume.prepare(r.device(), r.queue(), &camera);
+        let wanted = keys(&loader);
+        assert_eq!(wanted.len(), 64);
+        for key in wanted {
+            loader.push_tile(key, tile(size));
+        }
+        volume.prepare(r.device(), r.queue(), &camera);
+        assert_eq!(volume.stats().tiles_installed, expected, "{size}, {limit:?}");
+        assert_eq!(loader.pending_count(), 64 - expected);
     }
 }
 
@@ -478,7 +502,7 @@ fn prefetching_stays_within_the_timepoints() {
 fn check_brightness<T: Tiled + 'static>(r: &Renderer, mut visual: T, levels: &[LodLevelConfig], bias: f32) {
     visual.set_lod_bias(bias);
     visual.set_display_colors(true);
-    visual.set_max_tiles_per_frame(7); // so that neighbors come at different times
+    visual.set_max_bytes_per_frame(Some(7 * SMALL_TILE)); // so that neighbors come at different times
     fill(r, &mut visual, levels, |x, scale| (x as f32 + 0.5) * scale / 64.0);
     let finest = visual.visible_spatial_keys().iter().map(|key| key.lod_level).min();
     assert_eq!(finest, Some(if bias < 0.0 { 1 } else { 0 }));
@@ -534,13 +558,13 @@ fn volumes_show_every_voxel_of_levels_that_are_coarser_along_some_axes() {
         for bright in 16..32 {
             let mut volume = Volume::new(&r, levels.clone(), AtlasOptions::new(200)).unwrap();
             volume.set_lod_bias(bias);
-            let (pending, wanted) = (volume.pending_chunks(), volume.wanted_handle());
+            let loader = volume.loader();
             for _ in 0..20 {
                 volume.prepare(r.device(), r.queue(), &view_of(64, 64));
-                for key in keys(&wanted) {
+                for key in keys(&loader) {
                     let plane = |z| half::f16::from_f32(if key.z * 16 + z == bright { 1.0 } else { 0.0 });
                     let data = (0..16).flat_map(|z| plane(z).to_le_bytes().repeat(16 * 16)).collect();
-                    push_tile(&pending, &wanted, key, TileData { data, ..tile(16) });
+                    loader.push_tile(key, TileData { data, ..tile(16) });
                 }
             }
             let finest = volume.visible_spatial_keys().iter().map(|key| key.lod_level).min();
@@ -558,7 +582,7 @@ fn images_can_be_tiny() {
     for size in [1, 2, 4] {
         let mut image = image(&r, pyramid(size, 1, size), 1, 0.5);
         image.prepare(r.device(), r.queue(), &view_of(size, 64));
-        assert_eq!(keys(&image.wanted_handle()).len(), 1, "{size}");
+        assert_eq!(keys(&image.loader()).len(), 1, "{size}");
     }
 }
 

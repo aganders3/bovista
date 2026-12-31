@@ -108,7 +108,7 @@ image.setClipRegion(region);          // only show what's in a ClipRegion; clear
 image.setLodBias(bias);               // higher for finer levels
 image.setDesiredTimepoint(t);
 image.setPrefetch(lookahead, tCount); // also load the next timepoints, of so many in all
-image.setMaxTilesPerFrame(n);         // uploads; 16 if not set
+image.setMaxBytesPerFrame(n);         // uploads; 32 MB if not set
 image.getStats();                     // [loaded, visible] tiles
 image.pendingCount();                 // tiles to upload; if not 0, draw another frame
 ```

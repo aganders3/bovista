@@ -12,10 +12,10 @@
 #![allow(dead_code)]
 
 use std::error::Error;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, OnceLock};
 
 use bovista::visuals::gpu_structs::{TileData, TileKey};
-use bovista::visuals::virtual_texture::{PendingChunks, Wanted};
+use bovista::TileLoader;
 use bovista::visuals::LodLevelConfig;
 
 use zarrs::array::{Array, ArraySubset};
@@ -55,9 +55,9 @@ pub(crate) struct Level {
 /// the loader, and size the camera.
 pub struct SceneSetup {
     pub lods: Vec<LodLevelConfig>,
-    /// Slot for the visual's `pending_chunks()`; filled in after the visual is
-    /// constructed (the loader threads read it).
-    pub pending_slot: Arc<Mutex<Option<PendingChunks>>>,
+    /// To set to the visual's `loader()` once that's constructed. The loader threads
+    /// wait for it.
+    pub loader: Arc<OnceLock<TileLoader>>,
     /// World-space extents of LOD 0 along (z, y, x). Sizes the camera orbit.
     pub world_extents: (f32, f32, f32),
     /// Default atlas slot count for the visual; CLI `--cache-tiles` overrides.
@@ -67,9 +67,6 @@ pub struct SceneSetup {
     /// Count of tiles in bovista's `wanted` set at a given timepoint. Used by
     /// the progress log.
     pub queue_count_at: Arc<dyn Fn(u32) -> usize + Send + Sync>,
-    /// Slot for the visual's `wanted_handle()` so the loader can read what
-    /// bovista wants. Filled in after the visual is constructed.
-    pub wanted_slot: Arc<Mutex<Option<Wanted>>>,
 }
 
 pub fn open(
@@ -259,16 +256,13 @@ pub fn open(
         )
     };
 
-    // Spawn the pull-based loader pool. Workers read bovista's `wanted` map and
-    // fill `pending_slot`.
-    let pending_slot: Arc<Mutex<Option<PendingChunks>>> = Arc::new(Mutex::new(None));
-    let wanted_slot: Arc<Mutex<Option<Wanted>>> = Arc::new(Mutex::new(None));
+    // Spawn the pull-based loader pool.
+    let loader = Arc::new(OnceLock::new());
 
     let handles = loader::LoaderHandles {
         levels: Arc::new(levels),
         lods: lods.clone(),
-        pending_slot: pending_slot.clone(),
-        wanted_slot: wanted_slot.clone(),
+        loader: loader.clone(),
         tile_hook,
     };
     loader::spawn_workers(handles, max_inflight);
@@ -277,21 +271,13 @@ pub fn open(
 
     Ok(SceneSetup {
         lods,
-        pending_slot,
+        loader: loader.clone(),
         world_extents,
         cache_capacity: 4096,
         n_timepoints,
-        queue_count_at: {
-            let ws = wanted_slot.clone();
-            Arc::new(move |t| {
-                let guard = ws.lock().unwrap();
-                match guard.as_ref() {
-                    Some(w) => w.lock().unwrap().iter().filter(|(k, _)| k.t == t).count(),
-                    None => 0,
-                }
-            })
-        },
-        wanted_slot,
+        queue_count_at: Arc::new(move |t| {
+            loader.get().map_or(0, |loader| loader.wanted().iter().filter(|(key, _)| key.t == t).count())
+        }),
     })
 }
 

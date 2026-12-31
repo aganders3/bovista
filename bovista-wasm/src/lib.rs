@@ -690,8 +690,10 @@ macro_rules! tiled_visual {
             /// sorted by priority.
             #[wasm_bindgen(js_name = wantedKeys)]
             pub fn wanted_keys(&self) -> Vec<u32> {
-                let keys = self.loader.wanted().into_iter();
-                keys.flat_map(|(lod, t, z, y, x, priority)| [lod as u32, t, z, y, x, priority as u32]).collect()
+                let wanted = self.loader.wanted().into_iter();
+                wanted.flat_map(|(TileKey { lod_level, t, z, y, x }, priority)| {
+                    [lod_level as u32, t, z, y, x, priority as u32]
+                }).collect()
             }
 
             /// Number of tiles that were pushed but not uploaded yet. If this is
@@ -741,10 +743,11 @@ macro_rules! tiled_visual {
                 with(&self.visual, |v| v.set_lod_bias(bias))
             }
 
-            /// Tiles uploaded per frame (default 16).
-            #[wasm_bindgen(js_name = setMaxTilesPerFrame)]
-            pub fn set_max_tiles_per_frame(&self, tiles: usize) -> Result<(), JsValue> {
-                with(&self.visual, |v| v.set_max_tiles_per_frame(tiles))
+            /// How much to upload per frame (32 MB by default), or undefined for all that's
+            /// there. At least one tile always goes, and small ones count as 512 KB.
+            #[wasm_bindgen(js_name = setMaxBytesPerFrame)]
+            pub fn set_max_bytes_per_frame(&self, bytes: Option<usize>) -> Result<(), JsValue> {
+                with(&self.visual, |v| v.set_max_bytes_per_frame(bytes))
             }
 
             /// Show timepoint `t`, the `t` of `wantedKeys()` and

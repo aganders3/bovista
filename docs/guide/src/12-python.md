@@ -336,7 +336,8 @@ Bovista uses a **pull** model: each frame it publishes the tiles it wants, sorte
 - `image.set_chunk_data_u16(lod, t, z, y, x, array)` pushes a tile back. There's one for each kind of data; see below. Pushing one that's loaded replaces it, such as after an edit. One that's larger than its level's `chunk_size` is dropped.
 - `image.set_desired_timepoint(t)` chooses the timepoint to show, from 0. Tiles of others stay cached. Until all of its own are there, coarser ones stand in.
 - `image.set_prefetch(lookahead, t_count)` also asks for the next `lookahead` timepoints, of `t_count` in all, for smooth playback. They come after those of the timepoint that's shown, and only as far as the atlas has room.
-- At most 16 tiles are uploaded per frame (`image.set_max_tiles_per_frame(n)`). If `image.pending_count()` is nonzero after a frame, draw another.
+- Pushing a tile gets it ready for the GPU, so do that in the threads that load them. Other Python threads go on in the meantime.
+- At most 32 MB are uploaded per frame (`image.set_max_bytes_per_frame(n)`, or `None` for no limit). Small tiles count as 512 KB. If `image.pending_count()` is nonzero after a frame, draw another.
 
 ### Atlas formats
 

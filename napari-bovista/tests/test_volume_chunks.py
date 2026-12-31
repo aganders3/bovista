@@ -119,7 +119,7 @@ def test_chunks_join_up_in_any_order(qtbot, viewer, monkeypatch, dtype):
     )
     look(viewer)
     shoot(viewer)
-    canvas_of(viewer).layer_to_visual[layer]._visual.set_max_tiles_per_frame(1)
+    canvas_of(viewer).layer_to_visual[layer]._visual.set_max_bytes_per_frame(1)
     wait_until_loaded(qtbot, viewer)
     picture = shoot(viewer)
 

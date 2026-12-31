@@ -3,7 +3,7 @@
 use std::sync::LazyLock;
 
 use bovista::visuals::gpu_structs::{TileData, TileKey};
-use bovista::visuals::virtual_texture::{push_tile, wanted_sorted, PendingChunks, Wanted};
+use bovista::TileLoader;
 use bovista::{LodLevelConfig, Renderer};
 
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -92,24 +92,21 @@ pub fn tile(size: u32) -> TileData {
     }
 }
 
-pub fn keys(wanted: &Wanted) -> Vec<TileKey> {
-    wanted_sorted(wanted)
-        .into_iter()
-        .map(|(lod_level, t, z, y, x, _)| TileKey { lod_level, t, z, y, x })
-        .collect()
+pub fn keys(loader: &TileLoader) -> Vec<TileKey> {
+    loader.wanted().into_iter().map(|(key, _)| key).collect()
 }
 
 /// Give a visual the tiles that it asks for now: `voxel(x, scale)` is what's at `x` along that
 /// axis, in voxels of `scale`.
 pub fn push_wanted(
-    pending: &PendingChunks, wanted: &Wanted, levels: &[LodLevelConfig], voxel: impl Fn(u32, f32) -> f32,
+    loader: &TileLoader, levels: &[LodLevelConfig], voxel: impl Fn(u32, f32) -> f32,
 ) {
-    for key in keys(wanted) {
+    for key in keys(loader) {
         let level = &levels[key.lod_level];
         let size = level.tile_size.2;
         let row = (key.x * size..(key.x + 1) * size)
             .flat_map(|x| half::f16::from_f32(voxel(x, level.voxel_size.2)).to_le_bytes());
         let data = row.collect::<Vec<u8>>().repeat((size * size) as usize);
-        push_tile(pending, wanted, key, TileData { data, ..tile(size) });
+        loader.push_tile(key, TileData { data, ..tile(size) });
     }
 }

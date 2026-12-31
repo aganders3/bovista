@@ -1,15 +1,14 @@
 //! Virtual-texture rendering data: atlas, page table, LOD selection, tile streaming.
 
-use crate::visuals::gpu_structs::{TileData, TileKey, VTLodInfo, AABB, VTUniforms, VT_MAX_LODS};
+use crate::visuals::gpu_structs::{TileKey, VTLodInfo, AABB, VTUniforms, VT_MAX_LODS};
 use crate::visuals::image::SlicePlane;
 use crate::visuals::atlas::AtlasAllocator;
 use crate::visuals::page_table::{PageTable, MAX_TIMEPOINT};
-use crate::packing::VoxelKind;
-use crate::visuals::tile_border::{padded_tile, LowFaces, ValueRange, NEIGHBORS};
+use crate::packing::{TileLoader, VoxelKind};
+use crate::visuals::tile_border::{PreparedTile, Start, TileLayout, ValueRange, NEIGHBORS};
 use glam::{BVec3, DVec3, DVec4, Vec3};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
 use wgpu::{Device, Queue};
 
 /// Maximum number of physical atlas textures a single visual can hold.
@@ -19,51 +18,12 @@ use wgpu::{Device, Queue};
 /// this above 4 requires widening that field (see page_table.rs).
 pub const MAX_ATLAS_COUNT: usize = 4;
 
-/// Tiles installed per prepare unless [`VirtualTextureData::max_tiles_per_frame`]
-/// says otherwise. Each `queue.write_texture` on the GL backend is ~3 ms, so 16
-/// tiles is ~48 ms: enough to keep the render thread responsive while streaming.
-pub const DEFAULT_TILES_PER_FRAME: usize = 16;
+/// Bytes uploaded per prepare, unless [`VirtualTextureData::max_bytes_per_frame`] says
+/// otherwise. That takes 2 to 7 ms on an M-series Mac.
+pub const DEFAULT_BYTES_PER_FRAME: usize = 32 << 20;
 
-/// Type alias for pending chunks queue (can be shared across threads)
-pub type PendingChunks = Arc<Mutex<HashMap<TileKey, TileData>>>;
-
-/// Set of tiles bovista currently wants in the atlas, keyed by full
-/// TileKey, value = priority (lower = more urgent). Rebuilt from
-/// scratch at the end of every prepare; loaders read it to decide
-/// what to fetch.
-pub type Wanted = Arc<Mutex<HashMap<TileKey, i32>>>;
-
-/// Snapshot of the wanted set as `(lod_level, t, z, y, x, priority)`
-/// tuples, sorted by priority (lower = more urgent; 0 = "user is looking
-/// at this t now", positive = prefetch offset), then from coarse to fine. Shared by every language
-/// binding so the sort + projection lives in one place.
-pub fn wanted_sorted(wanted: &Wanted) -> Vec<(usize, u32, u32, u32, u32, i32)> {
-    let w = wanted.lock().unwrap();
-    let mut v: Vec<_> = w.iter()
-        .map(|(k, p)| (k.lod_level, k.t, k.z, k.y, k.x, *p))
-        .collect();
-    v.sort_by_key(|e| (e.5, Reverse(e.0)));
-    v
-}
-
-/// Hand over a tile that was fetched. Use this rather than inserting it into `pending`:
-/// it also takes the tile off the `wanted` list, which is only made again by the next
-/// prepare, so that loaders don't fetch it another time until then.
-pub fn push_tile(pending: &PendingChunks, wanted: &Wanted, key: TileKey, data: TileData) {
-    // Locked in the same order as in `publish_wanted`, which would otherwise put the
-    // key back.
-    let mut pending = pending.lock().unwrap();
-    pending.insert(key, data);
-    wanted.lock().unwrap().remove(&key);
-}
-
-/// Have tiles wait for another frame, unless a newer version came in the meantime.
-fn put_back(pending: &PendingChunks, tiles: Vec<(TileKey, TileData)>) {
-    let mut pending = pending.lock().unwrap();
-    for (key, data) in tiles {
-        pending.entry(key).or_insert(data);
-    }
-}
+/// What a tile counts as at least, since each upload also takes some time of its own.
+const MIN_TILE_BYTES: usize = 512 << 10;
 
 /// Per-prepare timing + counts. Refreshed by every `prepare` /
 /// `prepare_volume` call, exposed via `Volume::stats()` /
@@ -74,12 +34,12 @@ fn put_back(pending: &PendingChunks, tiles: Vec<(TileKey, TileData)>) {
 pub struct PrepareStats {
     /// Frame number this snapshot covers.
     pub frame: u64,
-    /// Tiles drained from `pending_chunks` and successfully written.
+    /// Tiles taken from the loader and successfully written.
     pub tiles_installed: usize,
-    /// Tiles drained from `pending_chunks` but dropped (no longer visible, or `alloc_or_evict` returned
+    /// Tiles taken from the loader but dropped (no longer visible, or `alloc_or_evict` returned
     /// None because no resident slot was lower-priority).
     pub tiles_dropped: usize,
-    /// Wallclock time spent in `process_pending_chunks`.
+    /// Wallclock time spent in `upload_pending`.
     pub process_pending_ns: u64,
     /// Wallclock time spent in `refresh_page_table`.
     pub refresh_page_table_ns: u64,
@@ -91,7 +51,7 @@ pub struct PrepareStats {
     pub page_table_writes: usize,
     /// `slot_map` size at end of prepare (atlas occupancy).
     pub slot_map_len: usize,
-    /// `pending_chunks` size at end of prepare (tiles waiting after
+    /// Tiles pending at the end of prepare (tiles waiting after
     /// any per-frame cap).
     pub pending_len: usize,
 }
@@ -207,8 +167,9 @@ impl LodLevelConfig {
 pub struct VirtualTextureData {
     pub levels: Vec<LodLevelConfig>,
 
-    /// What fits in a slot, besides the apron: the largest tile of any level (z, y, x).
-    slot_size: (u32, u32, u32),
+    /// Has the tiles that are wanted, those that wait to be uploaded, and how they're stored.
+    /// Only volumes have aprons, which make linear filtering work everywhere in a tile.
+    pub loader: TileLoader,
 
     // Physical atlas resources. `atlas_allocators.len() == atlas_count`;
     // `atlas_textures` and `atlas_views` are always MAX_ATLAS_COUNT long —
@@ -218,13 +179,6 @@ pub struct VirtualTextureData {
     pub atlas_textures: Vec<wgpu::Texture>,
     pub atlas_views: Vec<wgpu::TextureView>,
     pub atlas_count: usize,
-    /// Voxel format of the atlas; incoming tiles must match it.
-    /// `R16Float` (2 bytes/voxel) or `R32Float` (exact for u16 and for
-    /// integers up to 2^24, at twice the memory), or `R16Unorm` (2 bytes/voxel,
-    /// exact for u16; see `supported_format`), or `R8Unorm` (1 byte/voxel, exact for
-    /// u8). `Rgba8Unorm` and `Rgba16Float` hold colors with straight alpha, and `R8Uint`,
-    /// `R16Uint` and `R32Uint` the IDs of labels.
-    pub atlas_format: wgpu::TextureFormat,
     pub atlas_cols: u32,
     pub atlas_rows: u32,
     /// Total slot count across every real atlas. With a 4096-slot per-atlas
@@ -236,11 +190,6 @@ pub struct VirtualTextureData {
     // Page table (owns its own texture + view)
     pub page_table: PageTable,
 
-    /// Whether slots have room for one more voxel at the end of each axis, holding
-    /// the start of the next tiles. Linear filtering then works everywhere in a
-    /// tile. Only volumes do this.
-    apron: u32,
-    track_ranges: bool,
     /// What's known about resident tiles besides their slot, for volumes. Has
     /// the same keys as `slot_map`.
     tile_info: HashMap<TileKey, TileInfo>,
@@ -260,17 +209,6 @@ pub struct VirtualTextureData {
     lru_map: HashMap<TileKey, u64>,
     /// Tiles that turned out to be malformed. They aren't asked for again.
     rejected: HashSet<TileKey>,
-
-    /// Tile bytes that have been fetched (by whoever the consumer
-    /// wired up) and are waiting to be uploaded to the atlas. Drained
-    /// at the top of every prepare via `process_pending_chunks`.
-    pub pending_chunks: PendingChunks,
-    /// Set of tiles bovista currently wants resident in the atlas,
-    /// keyed by full TileKey. Value is priority (lower = more urgent;
-    /// 0 means "user is looking at this t now"). Rebuilt atomically
-    /// from scratch at the end of every prepare; loaders read it and
-    /// decide what to fetch and in what order. No callbacks.
-    pub wanted: Wanted,
 
     /// Diagnostic snapshot of the most recent prepare. Read by the
     /// example's render loop to print `[perf]` lines.
@@ -294,16 +232,16 @@ pub struct VirtualTextureData {
     /// Extra (negative) LOD bias applied when the ideal tiles don't fit in the
     /// atlas. Recomputed every prepare; see `fit_visible_to_atlas`.
     fit_bias: f32,
-    /// Upload budget: tiles moved from `pending_chunks` into the atlas per
-    /// prepare. Excess tiles wait for the next one.
-    pub max_tiles_per_frame: usize,
+    /// How much to upload to the atlas per prepare. The rest waits for the next one, but
+    /// at least one tile always goes.
+    pub max_bytes_per_frame: usize,
     target_pixels_per_voxel: f32,
     pub cached_ideal_lod: usize,
     /// Timepoint the caller wants to display. Missing tiles at this t
     /// fall back to coarser LODs via the shader's existing LOD-walk;
     /// the shader's `desired_t` uniform compare also rejects any stale
     /// entries left in the page table from a previous t. As fine tiles
-    /// arrive via `process_pending_chunks` the page table refines.
+    /// arrive via `upload_pending` the page table refines.
     desired_t: u32,
     /// Prefetch the next N timepoints after `desired_t` every prepare. Runs
     /// through the SAME request path as current-t (slot_map check +
@@ -320,8 +258,8 @@ pub struct VirtualTextureData {
 struct TileInfo {
     /// Of its voxels, including the apron.
     range: ValueRange,
-    /// The voxels that go in the aprons of the tiles before this one.
-    low_faces: Option<LowFaces>,
+    /// What goes in the aprons of the tiles before this one.
+    starts: Vec<Start>,
 }
 
 /// Browsers only free textures when they collect garbage, which doesn't take the size of the
@@ -377,7 +315,7 @@ impl VirtualTextureData {
     /// What values in the data's own units are divided by in the atlas. `R16Unorm` and
     /// `R8Unorm` textures hold integers, but shaders read them as 0 to 1.
     pub fn value_scale(&self) -> f32 {
-        match self.atlas_format {
+        match self.atlas_format() {
             wgpu::TextureFormat::R16Unorm => u16::MAX as f32,
             wgpu::TextureFormat::R8Unorm => u8::MAX as f32,
             _ => 1.0,
@@ -386,7 +324,7 @@ impl VirtualTextureData {
 
     /// What the voxels are.
     pub(crate) fn kind(&self) -> VoxelKind {
-        VoxelKind::of(self.atlas_format)
+        VoxelKind::of(self.atlas_format())
     }
 
     fn atlas_usage(
@@ -506,25 +444,26 @@ impl VirtualTextureData {
         let page_table = PageTable::new(device, &lod_levels);
 
         Ok(Self {
-            slot_size,
+            loader: TileLoader::new(TileLayout {
+                format: atlas_format,
+                tile_sizes: lod_levels.iter().map(|level| level.tile_size).collect(),
+                slot_size,
+                apron,
+                track_ranges,
+            }),
             atlas_allocators,
             atlas_textures,
             atlas_views,
             atlas_count,
-            atlas_format,
             atlas_cols: cols,
             atlas_rows: rows,
             atlas_capacity,
             page_table,
-            apron,
-            track_ranges,
             tile_info: HashMap::new(),
             slot_map: HashMap::new(),
             last_written_slot: HashMap::new(),
             lru_map: HashMap::new(),
             rejected: HashSet::new(),
-            pending_chunks: Arc::new(Mutex::new(HashMap::new())),
-            wanted: Arc::new(Mutex::new(HashMap::new())),
             stats: PrepareStats::default(),
             max_tiles,
             frame_counter: 0,
@@ -533,7 +472,7 @@ impl VirtualTextureData {
             over_capacity_warned: false,
             lod_bias: 0.0,
             fit_bias: 0.0,
-            max_tiles_per_frame: DEFAULT_TILES_PER_FRAME,
+            max_bytes_per_frame: DEFAULT_BYTES_PER_FRAME,
             target_pixels_per_voxel: 1.0,
             cached_ideal_lod: 0,
             levels: lod_levels,
@@ -555,7 +494,7 @@ impl VirtualTextureData {
     /// `refresh_page_table` on the next `prepare()` call points the
     /// page table at any resident tiles at `t`. Spatials with no
     /// resident `t` tile fall back through the shader's LOD chain;
-    /// they snap in as fine tiles arrive in `process_pending_chunks`.
+    /// they snap in as fine tiles arrive in `upload_pending`.
     pub fn set_desired_timepoint(&mut self, t: u32) {
         self.desired_t = t.min(MAX_TIMEPOINT);
     }
@@ -563,7 +502,21 @@ impl VirtualTextureData {
     pub fn desired_t(&self) -> u32 { self.desired_t }
 
     /// How many voxels of the next tiles each slot holds, per axis.
-    pub fn apron(&self) -> u32 { self.apron }
+    pub fn apron(&self) -> u32 { self.layout().apron }
+
+    /// Voxel format of the atlas; incoming tiles must match it.
+    /// `R16Float` (2 bytes/voxel) or `R32Float` (exact for u16 and for
+    /// integers up to 2^24, at twice the memory), or `R16Unorm` (2 bytes/voxel,
+    /// exact for u16; see `supported_format`), or `R8Unorm` (1 byte/voxel, exact for
+    /// u8). `Rgba8Unorm` and `Rgba16Float` hold colors with straight alpha, and `R8Uint`,
+    /// `R16Uint` and `R32Uint` the IDs of labels.
+    pub fn atlas_format(&self) -> wgpu::TextureFormat { self.layout().format }
+
+    fn layout(&self) -> &TileLayout { self.loader.layout() }
+
+    fn max_tiles_per_frame(&self) -> usize {
+        (self.max_bytes_per_frame / self.layout().slot_bytes().max(MIN_TILE_BYTES)).max(1)
+    }
 
     /// The box that the volume fills, in its local space.
     pub fn volume_aabb(&self) -> AABB {
@@ -584,8 +537,8 @@ impl VirtualTextureData {
             page_table_width: self.page_table.width,
             target_lod: self.cached_ideal_lod as u32,
             desired_t: self.desired_t(),
-            apron: self.apron,
-            slot_dims: [self.slot_size.2, self.slot_size.1, self.slot_size.0].map(|size| size + self.apron),
+            apron: self.apron(),
+            slot_dims: { let (d, h, w) = self.layout().padded_size(); [w, h, d] },
             lods: self.lod_infos(),
             ..VTUniforms::default()
         }
@@ -605,24 +558,16 @@ impl VirtualTextureData {
 
     /// Ask for nothing until the next prepare.
     pub fn stop_loading(&mut self) {
-        self.wanted.lock().unwrap().clear();
+        self.loader.set_wanted(HashMap::new());
     }
 
-    fn process_pending_chunks(&mut self, queue: &Queue) {
+    fn upload_pending(&mut self, queue: &Queue) {
         let started = web_time::Instant::now();
-        let pending: Vec<(TileKey, TileData)> = {
-            let mut guard = self.pending_chunks.lock().unwrap();
-            guard.drain().collect()
-        };
+        let mut pending = self.loader.take_pending();
         if pending.is_empty() {
             self.stats.process_pending_ns = started.elapsed().as_nanos() as u64;
             return;
         }
-
-        // Cap how many tiles we install per frame. Excess pending tiles
-        // get pushed back into `pending` (HashMap, no dedup needed
-        // since publish_wanted skips pending entries so workers won't
-        // re-fetch them).
 
         // Build the eviction candidate list ONCE
         // (single O(N log N) sort vs O(N) scan per tile).
@@ -644,35 +589,27 @@ impl VirtualTextureData {
         // prefetch entries, current-t tiles starve and `loaded N/M`
         // stays well below M even though the missing tiles are sitting
         // in pending. Coarse tiles come first, as they cover more.
-        let mut pending = pending;
         pending.sort_by_key(|(k, _)| (self.distance(k), Reverse(k.lod_level)));
 
         let mut installed = 0usize;
         let mut dropped = 0usize;
         let mut page_table_writes = 0usize;
-        let mut deferred: Vec<(TileKey, TileData)> = Vec::new();
+        let max_tiles = self.max_tiles_per_frame();
+        let mut deferred: Vec<(TileKey, PreparedTile)> = Vec::new();
         // Written once it's known which tiles there are, so that new neighbors
         // are in each other's aprons from the start.
-        let mut installs: Vec<(TileKey, TileData)> = Vec::new();
+        let mut installs: Vec<(TileKey, PreparedTile)> = Vec::new();
 
-        for (key, data) in pending {
-            // A bad shape can come from a caller that supplies it separately from the
-            // data (the WASM binding), e.g. with transposed axes. Writing that would
-            // panic, which in WASM breaks the viewer for good.
-            if !self.is_well_formed(&key, &data) {
-                log::warn!(
-                    "skipping malformed tile {key:?}: {} bytes, shape {}x{}x{}, {:?}, for slots of {:?}, {:?}",
-                    data.data.len(), data.z_shape, data.y_shape, data.x_shape,
-                    data.format, self.slot_size, self.atlas_format,
-                );
+        for (key, tile) in pending {
+            let Some(mut tile) = tile else {
                 self.rejected.insert(key);
                 dropped += 1;
                 continue;
-            }
-            if installed >= self.max_tiles_per_frame {
+            };
+            if installed >= max_tiles {
                 // Frame budget spent — defer the rest. Lower-priority
                 // tiles fall to the back of next frame's sort.
-                deferred.push((key, data));
+                deferred.push((key, tile));
                 continue;
             }
             self.rejected.remove(&key);
@@ -680,8 +617,8 @@ impl VirtualTextureData {
             // (e.g. painting labels) show without a gap. Loaders are never
             // asked for resident tiles, so this isn't duplicate work.
             if self.slot_map.contains_key(&key) {
-                self.describe_tile(key, &data);
-                installs.push((key, data));
+                self.describe_tile(key, &mut tile);
+                installs.push((key, tile));
                 self.lru_map.insert(key, self.frame_counter);
                 installed += 1;
                 continue;
@@ -696,29 +633,26 @@ impl VirtualTextureData {
             };
 
             self.slot_map.insert(key, (atlas_id, slot));
-            self.describe_tile(key, &data);
-            installs.push((key, data));
+            self.describe_tile(key, &mut tile);
+            installs.push((key, tile));
             self.lru_map.insert(key, self.frame_counter);
             installed += 1;
         }
         let mut atlas_writes = installs.len();
-        for (key, data) in &installs {
-            self.write_tile_to_atlas(queue, *key, data);
+        let new: HashSet<TileKey> = installs.iter().map(|(key, _)| *key).collect();
+        for (key, tile) in installs {
+            self.write_tile_to_atlas(queue, key, tile);
         }
-        if self.apron > 0 {
-            let new: HashSet<TileKey> = installs.iter().map(|(key, _)| *key).collect();
-            for (key, data) in &installs {
-                atlas_writes += self.update_aprons_before(queue, *key, data, &new);
-            }
+        for &key in &new {
+            atlas_writes += self.update_aprons_before(queue, key, &new);
         }
-        for (key, _) in &installs {
+        for &key in &new {
             if key.t == self.desired_t {
-                self.write_page_table_entry(queue, *key);
+                self.write_page_table_entry(queue, key);
                 page_table_writes += 1;
             }
         }
-        // Re-queue deferred entries into pending for next frame.
-        put_back(&self.pending_chunks, deferred);
+        self.loader.put_back(deferred);
         self.stats.process_pending_ns = started.elapsed().as_nanos() as u64;
         self.stats.tiles_installed = installed;
         self.stats.tiles_dropped = dropped;
@@ -727,14 +661,10 @@ impl VirtualTextureData {
     }
 
     /// Note what later tiles and the shader need to know about a new tile.
-    fn describe_tile(&mut self, key: TileKey, data: &TileData) {
-        if !self.track_ranges {
-            return;
+    fn describe_tile(&mut self, key: TileKey, tile: &mut PreparedTile) {
+        if let Some(range) = tile.range {
+            self.tile_info.insert(key, TileInfo { range, starts: std::mem::take(&mut tile.starts) });
         }
-        let low_faces = (self.apron > 0).then(|| LowFaces::new(data));
-        // With an apron, the range is set once that's filled in.
-        let range = if self.apron > 0 { ValueRange::any(self.kind()) } else { ValueRange::of(&data.data, data.format) };
-        self.tile_info.insert(key, TileInfo { range, low_faces });
     }
 
     fn write_page_table_entry(&mut self, queue: &Queue, key: TileKey) {
@@ -747,38 +677,33 @@ impl VirtualTextureData {
 
     /// Put the start of a new tile in the aprons of the tiles before it, except
     /// for `new` ones, which have it already. Returns the number of writes.
-    fn update_aprons_before(
-        &mut self, queue: &Queue, key: TileKey, data: &TileData, new: &HashSet<TileKey>,
-    ) -> usize {
+    fn update_aprons_before(&mut self, queue: &Queue, key: TileKey, new: &HashSet<TileKey>) -> usize {
+        let Some(info) = self.tile_info.get_mut(&key) else { return 0 };
+        let starts = std::mem::take(&mut info.starts);
         let mut writes = 0;
-        for (dz, dy, dx) in NEIGHBORS {
+        for Start { step: (dz, dy, dx), shape, bytes, range } in &starts {
             let (Some(z), Some(y), Some(x)) =
-                (key.z.checked_sub(dz), key.y.checked_sub(dy), key.x.checked_sub(dx)) else { continue };
+                (key.z.checked_sub(*dz), key.y.checked_sub(*dy), key.x.checked_sub(*dx)) else { continue };
             let before = TileKey { z, y, x, ..key };
             let Some(&(atlas_id, slot)) = self.slot_map.get(&before) else { continue };
             if new.contains(&before) {
                 continue;
             }
-            // One voxel thick towards that tile, and all of it in other directions.
-            let shape = (
-                if dz > 0 { 1 } else { data.z_shape },
-                if dy > 0 { 1 } else { data.y_shape },
-                if dx > 0 { 1 } else { data.x_shape },
-            );
             let Some(info) = self.tile_info.get_mut(&before) else { continue };
-            let bytes = LowFaces::block(data, shape);
-            let range = ValueRange::of(&bytes, data.format);
-            info.range = info.range.joined(range);
+            info.range = info.range.joined(*range);
             let mut origin = self.slot_origin(slot);
             let tile_size = self.levels[key.lod_level].tile_size;
             origin.z += dz * tile_size.0;
             origin.y += dy * tile_size.1;
             origin.x += dx * tile_size.2;
-            self.write_block(queue, atlas_id, origin, &bytes, shape);
+            self.write_block(queue, atlas_id, origin, bytes, *shape);
             writes += 1;
             if self.last_written_slot.get(&before.spatial()) == Some(&(atlas_id, slot)) {
                 self.write_page_table_entry(queue, before);
             }
+        }
+        if let Some(info) = self.tile_info.get_mut(&key) {
+            info.starts = starts;
         }
         writes
     }
@@ -794,13 +719,9 @@ impl VirtualTextureData {
 
     /// First texel of a slot in its atlas.
     fn slot_origin(&self, slot: u32) -> wgpu::Origin3d {
-        let (tile_d, tile_h, tile_w) = self.slot_size;
+        let (depth, height, width) = self.layout().padded_size();
         let [x, y, z] = self.slot_position(slot);
-        wgpu::Origin3d {
-            x: x * (tile_w + self.apron),
-            y: y * (tile_h + self.apron),
-            z: z * (tile_d + self.apron),
-        }
+        wgpu::Origin3d { x: x * width, y: y * height, z: z * depth }
     }
 
     /// How many timepoints a tile is from the one that's shown, or `u64::MAX` if it's
@@ -811,20 +732,6 @@ impl VirtualTextureData {
         } else {
             u64::MAX
         }
-    }
-
-    /// Whether a tile has the atlas's format, isn't larger than those of its level, and
-    /// has as many bytes as its shape says.
-    fn is_well_formed(&self, key: &TileKey, data: &TileData) -> bool {
-        let Some(&LodLevelConfig { tile_size: (tile_d, tile_h, tile_w), .. }) = self.levels.get(key.lod_level) else {
-            return false;
-        };
-        let voxels = data.z_shape as usize * data.y_shape as usize * data.x_shape as usize;
-        data.format == self.atlas_format
-            && data.data.len() == voxels * data.bytes_per_voxel() as usize
-            && data.x_shape <= tile_w
-            && data.y_shape <= tile_h
-            && data.z_shape <= tile_d
     }
 
     /// Copy voxels in the atlas's format, shaped (z, y, x), to an atlas.
@@ -842,58 +749,29 @@ impl VirtualTextureData {
             bytes,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: self.atlas_format.block_copy_size(None).map(|voxel| width * voxel),
+                bytes_per_row: Some(width * self.layout().bytes_per_voxel() as u32),
                 rows_per_image: Some(height),
             },
             wgpu::Extent3d { width, height, depth_or_array_layers: depth },
         );
     }
 
-    /// `data` has to be well-formed.
-    fn write_tile_to_atlas(&mut self, queue: &Queue, key: TileKey, data: &TileData) {
+    /// The rest of the slot is overwritten too, or it'd still hold what a previous tile left.
+    fn write_tile_to_atlas(&mut self, queue: &Queue, key: TileKey, mut tile: PreparedTile) {
         let Some(&(atlas_id, slot)) = self.slot_map.get(&key) else { return };
-        let (tile_d, tile_h, tile_w) = self.slot_size;
-        let origin = self.slot_origin(slot);
-        let bpv = data.bytes_per_voxel() as usize;
-
-        if self.apron > 0 {
-            let next = |(dz, dy, dx): (u32, u32, u32)| {
-                let key = TileKey { z: key.z + dz, y: key.y + dy, x: key.x + dx, ..key };
-                self.tile_info.get(&key).and_then(|info| info.low_faces.as_ref())
-            };
-            let bytes = padded_tile(data, self.slot_size, next);
-            if let Some(info) = self.tile_info.get_mut(&key) {
-                info.range = ValueRange::of(&bytes, data.format);
-            }
-            self.write_block(queue, atlas_id, origin, &bytes, (tile_d + 1, tile_h + 1, tile_w + 1));
-            return;
-        }
-
-        // Boundary tiles (z/y/x edge of the volume at this LOD), and those of levels
-        // with smaller chunks, have smaller extent than the slot. Without zero-padding, the
-        // remainder of the slot would still hold whatever a previous
-        // tile left there, and the shader's per-LOD data_scale would
-        // sample into that stale data.
-        let is_full =
-            data.x_shape == tile_w && data.y_shape == tile_h && data.z_shape == tile_d;
-        if is_full {
-            self.write_block(queue, atlas_id, origin, &data.data, (data.z_shape, data.y_shape, data.x_shape));
-        } else {
-            let stride_row_dst = tile_w as usize * bpv;
-            let stride_slice_dst = stride_row_dst * tile_h as usize;
-            let stride_row_src = data.x_shape as usize * bpv;
-            let mut padded = vec![0u8; stride_slice_dst * tile_d as usize];
-            for z in 0..data.z_shape as usize {
-                for y in 0..data.y_shape as usize {
-                    let dst = z * stride_slice_dst + y * stride_row_dst;
-                    let src = z * (data.y_shape as usize) * stride_row_src
-                            + y * stride_row_src;
-                    padded[dst..dst + stride_row_src]
-                        .copy_from_slice(&data.data[src..src + stride_row_src]);
+        if self.layout().apron > 0 {
+            for step in NEIGHBORS {
+                let next = TileKey { z: key.z + step.0, y: key.y + step.1, x: key.x + step.2, ..key };
+                let starts = self.tile_info.get(&next).map_or(&[][..], |info| &info.starts);
+                if let Some(start) = starts.iter().find(|start| start.step == step) {
+                    tile.fill_apron(start, self.layout());
                 }
             }
-            self.write_block(queue, atlas_id, origin, &padded, self.slot_size);
+            if let (Some(info), Some(range)) = (self.tile_info.get_mut(&key), tile.range) {
+                info.range = range;
+            }
         }
+        self.write_block(queue, atlas_id, self.slot_origin(slot), &tile.bytes, self.layout().padded_size());
     }
 
     /// Rebuild `wanted` atomically from current state: every visible
@@ -930,10 +808,7 @@ impl VirtualTextureData {
         }
         // Snapshot pending keys so a worker doesn't re-fetch a tile
         // that's already decoded and waiting in line to install.
-        let pending_keys: HashSet<TileKey> = {
-            let guard = self.pending_chunks.lock().unwrap();
-            guard.keys().copied().collect()
-        };
+        let pending_keys: HashSet<TileKey> = self.loader.pending_keys().into_iter().collect();
 
         // Bound the wanted set so pending doesn't accumulate to host
         // RAM OOM. The earlier `atlas_capacity - pending` cap kept
@@ -950,8 +825,7 @@ impl VirtualTextureData {
         // because the same wanted slots prioritize current-t first.
         //
         // 512 ≈ 2 GB host RAM at 4 MB/tile, well under any sane
-        // budget. The renderer drains 16/frame so 512 is ~1 s of
-        // install buffer.
+        // budget. That's about 1 s of uploads at 60 frames per second.
         const PENDING_TARGET: usize = 512;
         let effective_cap = PENDING_TARGET.saturating_sub(pending_keys.len());
 
@@ -992,12 +866,7 @@ impl VirtualTextureData {
             next.extend(missing.into_iter().map(|key| (key, offset as i32)));
         }
 
-        // Both locked, in this order, so that what's pushed meanwhile isn't asked for
-        // again; see `push_tile`.
-        let pending = self.pending_chunks.lock().unwrap();
-        next.retain(|key, _| !pending.contains_key(key));
-        *self.wanted.lock().unwrap() = next;
-        drop(pending);
+        self.loader.set_wanted(next);
         self.stats.publish_wanted_ns = t0.elapsed().as_nanos() as u64;
     }
 
@@ -1411,20 +1280,19 @@ impl VirtualTextureData {
                 self.lru_map.insert(key, frame_number);
             }
         }
-        self.process_pending_chunks(queue);
+        self.upload_pending(queue);
         self.refresh_page_table(queue);
         // Publish what we want; the loader (whoever wired one up) picks
         // it up on its next poll.
         self.publish_wanted();
         self.stats.slot_map_len = self.slot_map.len();
-        self.stats.pending_len = self.pending_chunks.lock().unwrap().len();
+        self.stats.pending_len = self.loader.pending_count();
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{put_back, LodLevelConfig, PendingChunks};
-    use crate::visuals::gpu_structs::{TileData, TileKey};
+    use super::LodLevelConfig;
 
     fn level(size: u32, voxel: f32) -> LodLevelConfig {
         LodLevelConfig {
@@ -1456,19 +1324,5 @@ mod tests {
     fn child_tiles_reach_the_end_of_a_rounded_down_level() {
         let (fine, coarse) = (level(513, 1.0), level(256, 2.0));
         assert_eq!(children(&coarse, &fine, 0), [0, 1, 2]);
-    }
-
-    #[test]
-    fn tiles_that_wait_do_not_replace_newer_ones() {
-        let tile = |value: u8| TileData {
-            data: vec![value], z_shape: 1, y_shape: 1, x_shape: 1, format: wgpu::TextureFormat::R8Unorm,
-        };
-        let (edited, other) = (TileKey::new(0, 0, 0, 0, 0), TileKey::new(0, 0, 0, 0, 1));
-        let pending = PendingChunks::default();
-        // comes from another thread, once the old ones were taken out for a frame
-        pending.lock().unwrap().insert(edited, tile(2));
-        put_back(&pending, vec![(edited, tile(1)), (other, tile(1))]);
-        let pending = pending.lock().unwrap();
-        assert_eq!((pending[&edited].data[0], pending[&other].data[0]), (2, 1));
     }
 }

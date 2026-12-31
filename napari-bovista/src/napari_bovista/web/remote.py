@@ -255,7 +255,7 @@ class RemoteViewer:
             [tuple(-(-n // t) for n, t in zip(v.volume_size, v.chunk_size, strict=True)) for v in levels],
         )
         # A frame only has so many as it is. If bovista kept some for later ones, nothing would ask for those.
-        visual.set_max_tiles_per_frame(2**31)
+        visual.set_max_bytes_per_frame(None)
         self._streaming[visual_id] = weakref.ref(visual)
         return visual
 

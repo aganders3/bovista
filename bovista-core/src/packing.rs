@@ -4,40 +4,111 @@
 //! it, so this is here once rather than in each language's bindings.
 
 use crate::visuals::gpu_structs::{TileData, TileKey};
-use crate::visuals::virtual_texture::{push_tile, wanted_sorted, PendingChunks, Wanted};
+use crate::visuals::tile_border::{PreparedTile, TileLayout};
 use std::borrow::Cow;
+use std::cmp::Reverse;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use wgpu::TextureFormat;
 
-/// Takes the tiles that a [`Tiled`](crate::Tiled) visual wants as arrays. They're `shape`
-/// voxels along z, y and x, with x varying the fastest.
+/// Knows which tiles a [`Tiled`](crate::Tiled) visual wants, and takes them. Those that are
+/// given as arrays are `shape` voxels along z, y and x, with x varying the fastest.
+///
+/// Pushing a tile also gets it ready for the atlas, which can take longer than the upload.
+/// So do that in the threads that load tiles, not in the one that draws. Clones are for the
+/// same visual.
 #[derive(Clone)]
-pub struct TileLoader {
-    pending: PendingChunks,
-    wanted: Wanted,
-    atlas_format: TextureFormat,
+pub struct TileLoader(Arc<Queue>);
+
+struct Queue {
+    layout: TileLayout,
+    /// Tiles to upload. None are those that can't be.
+    pending: Mutex<HashMap<TileKey, Option<PreparedTile>>>,
+    /// Tiles to load, with the priority. The next prepare makes this again from scratch.
+    wanted: Mutex<HashMap<TileKey, i32>>,
 }
 
 impl TileLoader {
-    pub(crate) fn new(pending: PendingChunks, wanted: Wanted, atlas_format: TextureFormat) -> Self {
-        Self { pending, wanted, atlas_format }
+    pub(crate) fn new(layout: TileLayout) -> Self {
+        Self(Arc::new(Queue { layout, pending: Mutex::default(), wanted: Mutex::default() }))
     }
 
-    /// See [`wanted_sorted`].
-    pub fn wanted(&self) -> Vec<(usize, u32, u32, u32, u32, i32)> {
-        wanted_sorted(&self.wanted)
+    pub(crate) fn layout(&self) -> &TileLayout {
+        &self.0.layout
+    }
+
+    /// The tiles to load, most urgent first, with their priority: 0 if they're for what's shown
+    /// now, or else how many timepoints ahead they are. Coarse ones come before fine ones.
+    pub fn wanted(&self) -> Vec<(TileKey, i32)> {
+        let wanted = self.0.wanted.lock().unwrap();
+        let mut wanted: Vec<_> = wanted.iter().map(|(&key, &priority)| (key, priority)).collect();
+        wanted.sort_by_key(|(key, priority)| (*priority, Reverse(key.lod_level)));
+        wanted
+    }
+
+    /// Whether a tile is still to be loaded. The view can move on in the meantime.
+    pub fn is_wanted(&self, key: &TileKey) -> bool {
+        self.0.wanted.lock().unwrap().contains_key(key)
+    }
+
+    /// Replace what's wanted, except for what was pushed in the meantime.
+    pub(crate) fn set_wanted(&self, mut wanted: HashMap<TileKey, i32>) {
+        // Locked in the same order as in `push_tile`, which could otherwise come in between.
+        let pending = self.0.pending.lock().unwrap();
+        wanted.retain(|key, _| !pending.contains_key(key));
+        *self.0.wanted.lock().unwrap() = wanted;
+    }
+
+    /// Tiles that were pushed but not uploaded yet.
+    pub fn pending_keys(&self) -> Vec<TileKey> {
+        self.0.pending.lock().unwrap().keys().copied().collect()
+    }
+
+    pub(crate) fn take_pending(&self) -> Vec<(TileKey, Option<PreparedTile>)> {
+        self.0.pending.lock().unwrap().drain().collect()
+    }
+
+    /// Keep tiles for the next frame, unless newer ones came for the same keys.
+    pub(crate) fn put_back(&self, tiles: Vec<(TileKey, PreparedTile)>) {
+        let mut pending = self.0.pending.lock().unwrap();
+        for (key, tile) in tiles {
+            pending.entry(key).or_insert(Some(tile));
+        }
     }
 
     /// Number of tiles that were pushed but not uploaded yet. If this is nonzero after a
     /// frame, draw another one to show more of them.
     pub fn pending_count(&self) -> usize {
-        self.pending.lock().unwrap().len()
+        self.0.pending.lock().unwrap().len()
+    }
+
+    /// Hand over a tile that's in the atlas's format already. Other ones, and those that are too
+    /// large, are left out with a warning in the log, and not wanted again.
+    pub fn push_tile(&self, key: TileKey, tile: TileData) {
+        // A bad shape can come from a caller that supplies it separately from the
+        // data (the WASM binding), e.g. with transposed axes. Writing that would
+        // panic, which in WASM breaks the viewer for good.
+        let layout = self.layout();
+        let prepared = if layout.fits(key.lod_level, &tile) {
+            Some(PreparedTile::new(tile, layout))
+        } else {
+            log::warn!(
+                "skipping malformed tile {key:?}: {} bytes, shape {}x{}x{}, {:?}, for slots of {:?}, {:?}",
+                tile.data.len(), tile.z_shape, tile.y_shape, tile.x_shape, tile.format, layout.slot_size, layout.format,
+            );
+            None
+        };
+        let mut pending = self.0.pending.lock().unwrap();
+        pending.insert(key, prepared);
+        // That's only made again by the next prepare, and nobody should load it until then.
+        self.0.wanted.lock().unwrap().remove(&key);
     }
 
     /// In an `R16Float` atlas, the full u8 range maps to 0 to 1. An `R8Unorm` one and those
     /// of labels store it as is. Others don't take it.
     pub fn push_u8(&self, key: TileKey, shape: [u32; 3], data: Cow<[u8]>) -> Result<(), String> {
         self.check_values(shape, data.len())?;
-        let bytes = match self.atlas_format {
+        let bytes = match self.layout().format {
             TextureFormat::R16Float => half_floats(data.iter().map(|&v| v as f32 / u8::MAX as f32)),
             TextureFormat::R8Unorm | TextureFormat::R8Uint => data.into_owned(),
             format if self.kind() == VoxelKind::Ids => ids(&data, format)?,
@@ -51,7 +122,7 @@ impl TileLoader {
     /// that contrast limits are in the data's units. It's an error if a label doesn't fit.
     pub fn push_u16(&self, key: TileKey, shape: [u32; 3], data: &[u16]) -> Result<(), String> {
         self.check_values(shape, data.len())?;
-        let bytes = match self.atlas_format {
+        let bytes = match self.layout().format {
             TextureFormat::R16Float => half_floats(data.iter().map(|&v| v as f32 / u16::MAX as f32)),
             TextureFormat::R16Unorm | TextureFormat::R16Uint => bytemuck::cast_slice(data).to_vec(),
             format if self.kind() == VoxelKind::Ids => ids(data, format)?,
@@ -64,7 +135,7 @@ impl TileLoader {
     /// For labels only. It's an error if one doesn't fit.
     pub fn push_u32(&self, key: TileKey, shape: [u32; 3], data: &[u32]) -> Result<(), String> {
         self.check_values(shape, data.len())?;
-        let bytes = match self.atlas_format {
+        let bytes = match self.layout().format {
             TextureFormat::R32Uint => bytemuck::cast_slice(data).to_vec(),
             format if self.kind() == VoxelKind::Ids => ids(data, format)?,
             _ => return Err("only labels take uint32 tiles; convert them to float32".into()),
@@ -87,7 +158,7 @@ impl TileLoader {
     /// Colors for an `Rgba8Unorm` atlas: `channels` (3 or 4) bytes per voxel, with straight
     /// alpha. For the contrast limits, the full u8 range maps to 0 to 1.
     pub fn push_rgba8(&self, key: TileKey, shape: [u32; 3], channels: usize, data: Cow<[u8]>) -> Result<(), String> {
-        if self.atlas_format != TextureFormat::Rgba8Unorm {
+        if self.layout().format != TextureFormat::Rgba8Unorm {
             return Err("uint8 colors need an rgba8unorm atlas".into());
         }
         check_colors(shape, channels, data.len())?;
@@ -98,7 +169,7 @@ impl TileLoader {
     /// Colors for an `Rgba16Float` atlas: `channels` (3 or 4) values per voxel, with straight
     /// alpha in 0 to 1. The others may have any range.
     pub fn push_rgba_f32(&self, key: TileKey, shape: [u32; 3], channels: usize, data: &[f32]) -> Result<(), String> {
-        if self.atlas_format != TextureFormat::Rgba16Float {
+        if self.layout().format != TextureFormat::Rgba16Float {
             return Err("float32 colors need an rgba16float atlas".into());
         }
         check_colors(shape, channels, data.len())?;
@@ -107,12 +178,11 @@ impl TileLoader {
     }
 
     fn kind(&self) -> VoxelKind {
-        VoxelKind::of(self.atlas_format)
+        VoxelKind::of(self.layout().format)
     }
 
     fn push(&self, key: TileKey, [z_shape, y_shape, x_shape]: [u32; 3], data: Vec<u8>) {
-        let tile = TileData { data, z_shape, y_shape, x_shape, format: self.atlas_format };
-        push_tile(&self.pending, &self.wanted, key, tile);
+        self.push_tile(key, TileData { data, z_shape, y_shape, x_shape, format: self.layout().format });
     }
 
     fn check_values(&self, shape: [u32; 3], length: usize) -> Result<(), String> {
@@ -123,7 +193,7 @@ impl TileLoader {
     }
 
     fn exact(&self, data: &[f32]) -> Vec<u8> {
-        match self.atlas_format {
+        match self.layout().format {
             TextureFormat::R32Float => bytemuck::cast_slice(data).to_vec(),
             TextureFormat::R16Unorm => data.iter().flat_map(|&v| (v.round() as u16).to_le_bytes()).collect(),
             TextureFormat::R8Unorm => data.iter().map(|&v| v.round() as u8).collect(),
@@ -226,15 +296,39 @@ mod tests {
 
     const KEY: TileKey = TileKey { lod_level: 0, t: 0, z: 0, y: 0, x: 0 };
 
+    fn loader(format: TextureFormat) -> TileLoader {
+        let slot_size = (1, 1, 4);
+        let tile_sizes = vec![slot_size];
+        TileLoader::new(TileLayout { format, tile_sizes, slot_size, apron: 0, track_ranges: false })
+    }
+
+    #[test]
+    fn tiles_that_wait_do_not_replace_newer_ones() {
+        let loader = loader(TextureFormat::R8Unorm);
+        let (edited, other) = (KEY, TileKey { x: 1, ..KEY });
+        let push = |key, value| loader.push_u8(key, [1; 3], vec![value].into()).unwrap();
+        push(edited, 1);
+        push(other, 1);
+        let old = loader.take_pending().into_iter().map(|(key, tile)| (key, tile.unwrap())).collect();
+        push(edited, 2); // comes from another thread
+        loader.put_back(old);
+        let pending = loader.0.pending.lock().unwrap();
+        let first = |key| pending[&key].as_ref().unwrap().bytes[0];
+        assert_eq!((first(edited), first(other)), (2, 1));
+    }
+
     /// What's in the atlas after `push`.
     fn pushed(
         format: TextureFormat, push: impl FnOnce(&TileLoader) -> Result<(), String>,
     ) -> Result<Vec<u8>, String> {
-        let loader = TileLoader::new(Default::default(), Default::default(), format);
+        let loader = loader(format);
         push(&loader)?;
-        let tile = loader.pending.lock().unwrap().remove(&KEY).unwrap();
-        assert_eq!(tile.format, format);
-        Ok(tile.data)
+        let [(key, Some(tile))] = &mut loader.take_pending()[..] else { panic!("no tile") };
+        assert_eq!(*key, KEY);
+        let (z, y, x) = tile.shape;
+        assert_eq!((z, y), (1, 1)); // so that all of it comes before what fills the slot
+        tile.bytes.truncate(x as usize * loader.layout().bytes_per_voxel());
+        Ok(std::mem::take(&mut tile.bytes))
     }
 
     fn decode_f16(data: Result<Vec<u8>, String>) -> Vec<f32> {
@@ -284,7 +378,7 @@ mod tests {
     fn other_formats_hold_values_as_they_are() {
         let u16_bytes = |values: [u16; 2]| Ok(bytemuck::cast_slice(&values).to_vec());
         let f32_bytes = |values: [f32; 2]| Ok(bytemuck::cast_slice(&values).to_vec());
-        let shape = [1, 2, 1];
+        let shape = [1, 1, 2];
         assert_eq!(pushed(TextureFormat::R16Unorm, |l| l.push_u16(KEY, shape, &[7, 65535])), u16_bytes([7, 65535]));
         assert_eq!(pushed(TextureFormat::R16Unorm, |l| l.push_f32(KEY, shape, &[6.7, 1e9])), u16_bytes([7, 65535]));
         assert_eq!(pushed(TextureFormat::R32Float, |l| l.push_u16(KEY, shape, &[7, 65535])), f32_bytes([7.0, 65535.0]));
