@@ -3,10 +3,12 @@ name: Tests and packages
 # Runs the tests, packs the crate and the npm package, builds the wheels of bovista and
 # napari-bovista, and checks that they install and start on each system. For a tag like
 # v0.1.0, it also publishes them to crates.io, npm and PyPI, and makes a GitHub release.
+# On main, only the job `rust` runs: the merged commit can differ from what the pull request tested.
 
 on:
   pull_request:
   push:
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
@@ -32,6 +34,11 @@ jobs:
       - name: Lint
         # only what clippy is sure is wrong fails, so that a new version of it can't break this
         run: cargo clippy --workspace --all-targets --locked
+      - name: Lint what's only for browsers
+        # the step above leaves out nearly all of bovista-wasm, and the core's code for browsers
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo clippy -p bovista-wasm --target wasm32-unknown-unknown --locked
 
   python:
     name: tests (Python)
@@ -63,6 +70,7 @@ jobs:
 
   crate-npm:
     name: crate and npm package
+    if: ${{ github.event_name != 'push' || github.ref_type == 'tag' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -106,6 +114,7 @@ jobs:
 
   bovista:
     name: bovista (${{ matrix.name }})
+    if: ${{ github.event_name != 'push' || github.ref_type == 'tag' }}
     strategy:
       fail-fast: false
       matrix:
@@ -132,7 +141,9 @@ jobs:
           if-no-files-found: error
 
   napari-bovista:
-    # pure Python, plus the web page with bovista compiled to WebAssembly
+    # pure Python, plus the web page with bovista compiled to WebAssembly.
+    # The jobs that need this one are skipped with it
+    if: ${{ github.event_name != 'push' || github.ref_type == 'tag' }}
     runs-on: ubuntu-latest
     env:
       STATIC: napari-bovista/src/napari_bovista/web/static

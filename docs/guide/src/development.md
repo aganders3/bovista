@@ -77,7 +77,7 @@ The first two steps are for the page, and git ignores what they make. The tests 
 
 The versions have to match, which CI checks. Python writes `0.1.0-alpha.1` as `0.1.0a1`. Only the core goes to crates.io.
 
-`.github/workflows/packages.yml` runs the tests and builds all of them for each pull request, and tries the wheels on macOS, Windows and Linux. For a tag that starts with `v`, it also publishes them.
+`.github/workflows/packages.yml` runs the tests and builds all of them for each pull request, and tries the wheels on macOS, Windows and Linux. On `main`, it only runs the Rust tests and lints. For a tag that starts with `v`, it also publishes them.
 
 ### Releases
 
