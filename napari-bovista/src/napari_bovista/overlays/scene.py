@@ -113,7 +113,8 @@ class TransformBoxOverlay(InteractionBox):
     def update(self, gpu: Any) -> list[Any]:
         from napari.layers.utils.interaction_box import InteractionBoxHandle
 
-        bounds = self.layer._display_bounding_box_augmented_data_level(self.layer._slice_input.displayed)
+        # of the whole layer, which is where napari looks for the handles
+        bounds = self.layer._display_bounding_box_augmented(list(self.layer._slice_input.displayed))
         selected = self.overlay.selected_handle
         if selected == InteractionBoxHandle.INSIDE:
             selected = slice(None)

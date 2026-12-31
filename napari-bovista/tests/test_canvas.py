@@ -8,6 +8,7 @@ from conftest import (
     drag,
     image_colors,
     send_mouse,
+    set_frame,
     shoot,
     wheel,
 )
@@ -64,6 +65,24 @@ def test_painting_with_the_mouse(viewer):
     after = shoot(viewer)
     assert np.any(after[100, 150] != before[100, 150])
     np.testing.assert_array_equal(after[5, 5], before[5, 5])
+
+
+def test_fast_strokes_go_all_the_way(viewer):
+    layer = viewer.add_labels(np.zeros((40, 60), int))
+    layer.mode = 'paint'
+    layer.brush_size = 1
+    set_frame(viewer)
+    # faster than 100 a second, up to the last one before the release
+    drag(viewer, *[(x, 100) for x in range(50, 251, 10)])
+    np.testing.assert_array_equal(np.flatnonzero(layer.data.any(axis=0))[[0, -1]], [10, 50])
+
+
+def test_the_last_move_arrives_without_another_event(viewer, qtbot):
+    viewer.add_image(np.zeros((40, 60)))
+    for x in (100, 120, 150):
+        send_mouse(viewer, QEvent.Type.MouseMove, x, 100)
+    expected = viewer.canvas_to_world((100, 150), (0, 0))
+    qtbot.waitUntil(lambda: np.allclose(viewer.cursor.position, expected))
 
 
 def test_key_bindings(viewer):

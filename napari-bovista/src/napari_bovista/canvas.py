@@ -497,6 +497,7 @@ class BovistaCanvas:
         if self._disconnected:
             return
         self._disconnected = self._closing = True
+        self._translator.close()
         for layer in list(self.layer_to_visual):
             self._disconnect_layer(layer)
         self.overlays.close()

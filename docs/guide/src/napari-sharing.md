@@ -20,6 +20,8 @@ Use *Copy view-only link* in the panel, `server.view_url`, or the link that `pyt
 
 Each follows your view until someone moves it there. Then that page has a camera of its own, which doesn't affect yours. *Follow the presenter* brings yours back, and so does switching between 2D and 3D, turning on the grid, or changing the order of axes. Sliders, 2D or 3D, layers and colors are always yours, because napari loads one slice for everyone. The server refuses anything else from those pages.
 
+For pages that can't draw and get video instead, your computer draws each one, up to 4K. All of them together get at most half of its time, so with many of them, video slows down before napari does.
+
 Each page that draws loads its own chunks of multiscale layers. If the data is far away, more people watching means more to download.
 
 ## With Tailscale

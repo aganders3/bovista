@@ -18,6 +18,8 @@ it happens. Kept in step with the same module in napari-pygfx.
 
 from __future__ import annotations
 
+import math
+import sys
 from collections.abc import Callable
 from timeit import default_timer
 from typing import Any
@@ -249,7 +251,8 @@ class QtEventTranslator:
     Mirrors vispy's ``BaseCanvasBackend`` state machine:
 
     * a press starts a drag (``press_event``) unless one is already active;
-    * moves are throttled to 100 Hz and carry the drag's button;
+    * moves are throttled to 100 Hz and carry the drag's button. Unlike with vispy, the last
+      one always arrives: soon after, or before whatever comes next;
     * a release of the drag's button ends the drag;
     * when no button is held, moves break the ``last_event`` chain so
       memory doesn't grow while hovering.
@@ -270,6 +273,14 @@ class QtEventTranslator:
         self.press_event: MouseEvent | None = None
         self.last_event: MouseEvent | None = None
         self._last_move_time = 0.0
+        self._pending_move: dict[str, Any] | None = None
+        self._move_timer = QtCore.QTimer()
+        self._move_timer.setSingleShot(True)
+        self._move_timer.timeout.connect(self._on_move_timer)
+
+    def close(self) -> None:
+        self._move_timer.stop()
+        self._pending_move = None
 
     # -- mouse ---------------------------------------------------------
     def _common(self, ev: Any) -> dict[str, Any]:
@@ -283,6 +294,7 @@ class QtEventTranslator:
         }
 
     def mouse_press(self, ev: Any) -> MouseEvent:
+        self.flush()
         kw = self._common(ev)
         kw['button'] = BUTTONMAP.get(ev.button(), 0)
         event = self.events.mouse_press(**kw)
@@ -291,12 +303,22 @@ class QtEventTranslator:
         self.last_event = event
         return event
 
-    def mouse_move(self, ev: Any, *, force: bool = False) -> MouseEvent | None:
-        now = default_timer()
-        if not force and now - self._last_move_time < self.MOVE_THROTTLE_S:
+    def mouse_move(self, ev: Any) -> MouseEvent | None:
+        self._pending_move = self._common(ev)
+        wait = self.MOVE_THROTTLE_S - (default_timer() - self._last_move_time)
+        if wait <= 0:
+            return self.flush()
+        self._pending_move['native'] = None  # Qt's own event doesn't last
+        if not self._move_timer.isActive():
+            self._move_timer.start(math.ceil(1000 * wait))
+        return None
+
+    def flush(self) -> MouseEvent | None:
+        """Deliver the last move, if it's still pending. All other events do this first."""
+        if self._pending_move is None:
             return None
-        self._last_move_time = now
-        kw = self._common(ev)
+        kw, self._pending_move = self._pending_move, None
+        self._last_move_time = default_timer()
         if self.press_event is None:
             if self.last_event is not None:
                 self.last_event._forget_last_event()
@@ -306,7 +328,14 @@ class QtEventTranslator:
         self.last_event = event
         return event
 
+    def _on_move_timer(self) -> None:
+        try:
+            self.flush()
+        except Exception:  # noqa: BLE001 - whatever a tool raises; PyQt could end the process
+            sys.excepthook(*sys.exc_info())
+
     def mouse_release(self, ev: Any) -> MouseEvent:
+        self.flush()
         kw = self._common(ev)
         kw['button'] = BUTTONMAP.get(ev.button(), 0)
         event = self.events.mouse_release(**kw)
@@ -316,6 +345,7 @@ class QtEventTranslator:
         return event
 
     def mouse_double_click(self, ev: Any) -> MouseEvent:
+        self.flush()
         kw = self._common(ev)
         kw['button'] = BUTTONMAP.get(ev.button(), 0)
         event = self.events.mouse_double_click(**kw)
@@ -324,6 +354,7 @@ class QtEventTranslator:
 
     def mouse_wheel(self, ev: Any) -> MouseEvent:
         delta = ev.angleDelta()
+        self.flush()
         kw = self._common(ev)
         kw['delta'] = (delta.x() / 120.0, delta.y() / 120.0)
         return self.events.mouse_wheel(**kw)
@@ -336,6 +367,7 @@ class QtEventTranslator:
         ``canvas._scene_canvas._backend._keyEvent(canvas._scene_canvas.events.key_press, qevent)``;
         exposing it here means neither needs patching.
         """
+        self.flush()
         event = emitter(
             native=ev,
             key=qt_key(ev),

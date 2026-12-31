@@ -514,6 +514,17 @@ def test_new_layers_keep_the_units(show):
         np.testing.assert_array_equal(viewer.layers[-1].scale, (2, 1, 1))
 
 
+def test_new_layers_can_have_fewer_axes_than_others(show):
+    viewer = ViewerModel()
+    viewer.add_image(np.zeros((5, 20, 30)), units=('s', 'um', 'um'))
+    flat = viewer.add_image(np.zeros((20, 30)), units='um')
+    page = show(viewer)
+    for kind in ('points', 'shapes'):
+        viewer.layers.selection.active = flat
+        page.command('new_layer', kind=kind)
+        assert (viewer.layers[-1].ndim, viewer.layers[-1].units) == (2, flat.units)
+
+
 def test_transparency(show, qtbot):
     def chosen(page):
         return [choice['setting'] for choice in page.state['transparencies'] if choice['chosen']]
@@ -883,6 +894,16 @@ def test_console(console):
 def test_console_goes_on(console, code):
     assert run(console, code)
     assert run(console, '1') == [{'kind': 'text', 'text': 'Out[2]: 1\n'}]
+
+
+def test_console_ignores_what_comes_after_it_was_cleared(console):
+    run(console, 'import sys, threading; output = sys.stdout')
+    console.receive({'type': 'console_clear'})
+    count = len(console.messages)
+    console._shell.user_ns['output'].write('late')
+    console._flush()
+    assert len(console.messages) == count
+    assert run(console, 'print(1)') == [{'kind': 'text', 'text': '1\n'}]
 
 
 def test_console_plots(console):

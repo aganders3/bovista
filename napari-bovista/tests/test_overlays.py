@@ -166,6 +166,18 @@ def test_transform_box_only_in_2d(viewer):
     assert not shoot(viewer).any()
 
 
+def test_transform_box_is_around_all_levels(viewer):
+    data = np.zeros((400, 600), 'u1')
+    layer = viewer.add_image([data, data[::2, ::2], data[::4, ::4]], multiscale=True)
+    layer.mode = 'transform'
+    boxes = []
+    for zoom in (0.4, 0.1):  # different levels
+        viewer.scene.camera.zoom = zoom
+        rows, columns = np.nonzero(is_color(shoot(viewer), (0, 0, 255)))
+        boxes.append((np.ptp(columns) + 1) / zoom)
+    assert boxes == pytest.approx([600, 600], rel=0.15)
+
+
 def test_scene_axes(viewer):
     set_frame(viewer)
     viewer.scene.overlays.axes.visible = True

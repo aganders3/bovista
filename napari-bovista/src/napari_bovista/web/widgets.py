@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import logging
+import math
+import time
+from collections import deque
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -21,6 +24,41 @@ logger = logging.getLogger(__name__)
 SHARPEN_AFTER_MS = 150
 
 
+class Turns:
+    """Lets widgets draw one after another, and keeps some of the thread's time for others."""
+
+    def __init__(self, share: float = 1.0) -> None:
+        """``share`` is how much of the time drawing may take, for all the widgets together."""
+        self._share = share
+        self._waiting: deque[PageWidget] = deque()
+        self._rests_until = 0.0
+        self._timer = QtCore.QTimer()
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._next)
+
+    def ask(self, widget: PageWidget) -> None:
+        if widget not in self._waiting:
+            self._waiting.append(widget)
+            self._schedule()
+
+    def give_up(self, widget: PageWidget) -> None:
+        if widget in self._waiting:
+            self._waiting.remove(widget)
+
+    def _schedule(self) -> None:
+        self._timer.start(max(0, math.ceil(1000 * (self._rests_until - time.perf_counter()))))
+
+    def _next(self) -> None:
+        if not self._waiting:
+            return
+        start = time.perf_counter()
+        self._waiting.popleft().send_next()
+        end = time.perf_counter()
+        self._rests_until = end + (end - start) * (1 / self._share - 1)
+        if self._waiting:
+            self._schedule()
+
+
 class PageWidget(CanvasWidget):
     """Sends a frame whenever something changed and the page can keep up.
 
@@ -32,18 +70,17 @@ class PageWidget(CanvasWidget):
     """How many messages can be on their way before the page has answered."""
 
     def __init__(
-        self, *args: Any, send: Callable[[bytes | None], None], ratio: float, report: Callable[[str], None]
+        self, *args: Any, send: Callable[[bytes | None], None], ratio: float, report: Callable[[str], None],
+        turns: Turns,
     ) -> None:
         self._send = send
         self._ratio = ratio
         self._report = report
         self._needs_frame = False
         self._unanswered = 0
+        self._turns = turns
         self._error = ''
         super().__init__(*args)
-        self._timer = QtCore.QTimer(self)
-        self._timer.setSingleShot(True)
-        self._timer.timeout.connect(self._send_next)
 
     @property
     def is_behind(self) -> bool:
@@ -63,9 +100,10 @@ class PageWidget(CanvasWidget):
 
     def _continue(self) -> None:
         if self._unanswered < self.max_unanswered:
-            self._timer.start(0)
+            self._turns.ask(self)
 
-    def _send_next(self) -> None:
+    def send_next(self) -> None:
+        """Draw and send a frame, when it's this widget's turn."""
         if self._unanswered >= self.max_unanswered:
             return
         try:
@@ -84,7 +122,7 @@ class PageWidget(CanvasWidget):
         raise NotImplementedError
 
     def release_gpu(self) -> None:
-        self._timer.stop()  # or the next frame would bring it back
+        self._turns.give_up(self)  # or the next frame would bring it back
         super().release_gpu()
 
     def on_drawn(self, answer: dict[str, Any]) -> None:
