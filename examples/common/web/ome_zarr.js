@@ -33,9 +33,6 @@ export async function openOmeZarr({ url, zarrVersion }) {
             translation: translation ? spatial(translation) : [0, 0, 0],
         };
     });
-    for (const level of levels) {
-        level.scaleFactor = Math.max(...level.voxelSize.map((size, axis) => size / levels[0].voxelSize[axis]));
-    }
 
     const readVoxels = (array, channel, t, ranges, signal) => {
         const index = { t, c: channel, z: ranges[0], y: ranges[1], x: ranges[2] };

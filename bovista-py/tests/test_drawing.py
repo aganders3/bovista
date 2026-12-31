@@ -304,7 +304,7 @@ def test_empty_windows_do_no_harm(viewer, size):
 
 
 def level(volume=(32, 32, 32), chunk=(16, 16, 16)):
-    return bv.LevelMetadata(volume, chunk, (1, 1, 1), 1)
+    return bv.LevelMetadata(volume, chunk, (1, 1, 1))
 
 
 @pytest.mark.parametrize('cls', [bv.Image, bv.Labels, bv.Volume, bv.LabelVolume])

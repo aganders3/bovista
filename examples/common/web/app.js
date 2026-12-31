@@ -153,7 +153,7 @@ export class App {
         for (let channel = 0; channel < channels; channel++) {
             // The visual takes these, so they can't be shared.
             const metadata = levels.map(level => new this.bovista.LevelMetadata(
-                level.volumeSize, tileSize, level.voxelSize, level.scaleFactor, level.translation,
+                level.volumeSize, tileSize, level.voxelSize, level.translation,
             ));
             const visual = this.#example.createVisual(this, metadata, maxTiles, channel);
             if (channels > 1) visual.setBlendMode(Additive);

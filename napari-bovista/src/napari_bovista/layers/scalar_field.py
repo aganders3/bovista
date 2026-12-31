@@ -152,13 +152,11 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
 
         self._cancel_loading()
         self._failed.clear()
-        finest = geometry.levels[0].voxel_size[2]
         levels = [
             bovista.LevelMetadata(
                 volume_size=level.shape,
                 chunk_size=geometry.tile,
                 voxel_size=level.voxel_size,
-                scale_factor=max(level.voxel_size) / finest,
                 # napari puts voxel centers on integers
                 translation=(-0.5, -0.5, -0.5),
             )

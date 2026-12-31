@@ -6,7 +6,7 @@ use crate::visuals::atlas::AtlasAllocator;
 use crate::visuals::page_table::{PageTable, MAX_TIMEPOINT};
 use crate::packing::VoxelKind;
 use crate::visuals::tile_border::{padded_tile, LowFaces, ValueRange, NEIGHBORS};
-use glam::{BVec3, DVec3, DVec4, Vec3};
+use glam::{BVec3, DVec3, DVec4, Vec2, Vec3};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -98,13 +98,6 @@ pub struct LodLevelConfig {
     pub tile_size: (u32, u32, u32),
     /// Physical size of each voxel at this LOD level (Z, Y, X) in world units
     pub voxel_size: (f32, f32, f32),
-    /// Effective resolution ratio relative to LOD 0 (1.0, 2.0, 4.0, ...).
-    /// For isotropic downsampling this equals the per-axis ratio. For anisotropic
-    /// downsampling (e.g. 2× in XY but not Z) use max(sz_i/sz_0, sy_i/sy_0, sx_i/sx_0).
-    /// TODO: replace with per-axis (f32, f32, f32) and make `select_lod_at`
-    /// weight the axes by the projected viewing direction so LOD selection is
-    /// accurate regardless of orientation.
-    pub scale_factor: f32,
     /// Translation offset (Z, Y, X) in world units - for mapping data space to world space
     pub translation: (f32, f32, f32),
 }
@@ -289,7 +282,6 @@ pub struct VirtualTextureData {
     /// Upload budget: tiles moved from `pending_chunks` into the atlas per
     /// prepare. Excess tiles wait for the next one.
     pub max_tiles_per_frame: usize,
-    target_pixels_per_voxel: f32,
     pub cached_ideal_lod: usize,
     /// Timepoint the caller wants to display. Missing tiles at this t
     /// fall back to coarser LODs via the shader's existing LOD-walk;
@@ -526,7 +518,6 @@ impl VirtualTextureData {
             lod_bias: 0.0,
             fit_bias: 0.0,
             max_tiles_per_frame: DEFAULT_TILES_PER_FRAME,
-            target_pixels_per_voxel: 1.0,
             cached_ideal_lod: 0,
             levels: lod_levels,
             desired_t: 0,
@@ -1129,42 +1120,28 @@ impl VirtualTextureData {
         }
     }
 
-    /// The LOD that's fine enough at `position`, going by how large LOD 0's voxels
-    /// would be there on screen.
-    fn select_lod_at(&self, position: Vec3, camera_info: &crate::visual::CameraInfo) -> usize {
-        let lod0 = &self.levels[0];
-        let tile_world_size = lod0.tile_size.2 as f32 * lod0.voxel_size.2;
+    /// The LOD that's fine enough at `position`: see [`finest_useful`]. `across` is the direction
+    /// in which it doesn't matter how large voxels are, in world space.
+    fn select_lod_at(&self, position: Vec3, across: Vec3, camera_info: &crate::visual::CameraInfo) -> usize {
         // Tile geometry and camera are in the visual's local space; sizes on
         // screen depend on world units.
-        let tile_world_size =
-            camera_info.model.transform_vector3(Vec3::X * tile_world_size).length();
-        let screen_pixels = match camera_info.projection_mode {
+        let axes = [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| camera_info.model.transform_vector3(axis));
+        let pixels_per_unit = match camera_info.projection_mode {
             crate::ProjectionMode::Perspective => {
                 let distance = camera_info
                     .model
                     .transform_vector3(position - camera_info.position)
                     .length();
                 // Not infinitely large, however close it is, so that the biases count.
-                let distance = distance.max(tile_world_size * 0.1);
-                let focal_length = camera_info.viewport_height as f32
-                    / (2.0 * (camera_info.fov_y / 2.0).tan());
-                (tile_world_size / distance) * focal_length
+                let lod0 = &self.levels[0];
+                let tile_width = axes[0].length() * lod0.tile_size.2 as f32 * lod0.voxel_size.2;
+                let distance = distance.max(tile_width * 0.1);
+                camera_info.viewport_height as f32 / (2.0 * (camera_info.fov_y / 2.0).tan()) / distance
             }
-            crate::ProjectionMode::Orthographic => {
-                (tile_world_size / camera_info.ortho_height) * camera_info.viewport_height as f32
-            }
+            crate::ProjectionMode::Orthographic => camera_info.viewport_height as f32 / camera_info.ortho_height,
         };
-
-        let voxels_per_tile = lod0.tile_size.2 as f32;
-        let pixels_per_voxel = screen_pixels / voxels_per_tile;
-        let target = self.target_pixels_per_voxel * 2.0_f32.powf(-(self.lod_bias + self.fit_bias));
-
-        for (lod, level) in self.levels.iter().enumerate() {
-            if pixels_per_voxel * level.scale_factor >= target {
-                return lod;
-            }
-        }
-        self.levels.len() - 1
+        let bias = 2.0_f32.powf(self.lod_bias + self.fit_bias);
+        finest_useful(&self.levels, axes, across, pixels_per_unit * bias)
     }
 
     /// Where a tile is, or for the last one along an axis, what it stands for.
@@ -1258,7 +1235,11 @@ impl VirtualTextureData {
 
         // Project the camera position onto the slice plane.
         let center_point = camera_info.position - plane_normal * signed_dist;
-        let ideal_lod = self.select_lod_at(center_point, camera_info);
+        // Voxels show their sides along the slice, whatever it's seen from.
+        let (a, b) = plane_normal.any_orthonormal_pair();
+        let model = &camera_info.model;
+        let world_normal = model.transform_vector3(a).cross(model.transform_vector3(b));
+        let ideal_lod = self.select_lod_at(center_point, world_normal, camera_info);
         self.cached_ideal_lod = ideal_lod;
 
         // Hierarchical traversal from the coarsest LOD down to ideal_lod.
@@ -1355,7 +1336,13 @@ impl VirtualTextureData {
             }
 
             // How fine does the camera need this tile?
-            let ideal_for_tile = self.select_lod_at((aabb.min + aabb.max) * 0.5, camera_info);
+            let center = (aabb.min + aabb.max) * 0.5;
+            let view = match camera_info.projection_mode {
+                crate::ProjectionMode::Perspective => center - camera_info.position,
+                crate::ProjectionMode::Orthographic => camera_info.target - camera_info.position,
+            };
+            let view = camera_info.model.transform_vector3(view);
+            let ideal_for_tile = self.select_lod_at(center, view, camera_info);
 
             if lod <= ideal_for_tile {
                 // Current LOD is fine enough (camera is far away enough) — use this tile.
@@ -1419,16 +1406,88 @@ impl VirtualTextureData {
     }
 }
 
+/// The first level that shows more than the one after it: along some axes its voxels are
+/// smaller, and those are still at least a pixel large. It's the last level if there's none.
+///
+/// Voxels are measured across `direction`, by the longest side of an ellipsoid that fills them. So
+/// for cubes, it's the same from everywhere. `axes` are the data's x, y and z in the world.
+fn finest_useful(levels: &[LodLevelConfig], axes: [Vec3; 3], direction: Vec3, pixels_per_unit: f32) -> usize {
+    // For rounding, also in the voxel sizes of levels that aren't scaled along an axis.
+    const TOLERANCE: f32 = 1e-3;
+    let (right, up) = direction.normalize_or(Vec3::Z).any_orthonormal_pair();
+    let axes = axes.map(|axis| Vec2::new(axis.dot(right), axis.dot(up)) * pixels_per_unit);
+    let is_useful = |level: &LodLevelConfig, next: &LodLevelConfig| {
+        let sizes = |level: &LodLevelConfig| [level.voxel_size.2, level.voxel_size.1, level.voxel_size.0];
+        let (mut xx, mut xy, mut yy) = (0.0, 0.0, 0.0);
+        for ((axis, size), next_size) in axes.iter().zip(sizes(level)).zip(sizes(next)) {
+            if next_size > size * (1.0 + TOLERANCE) {
+                let side = *axis * size;
+                xx += side.x * side.x;
+                xy += side.x * side.y;
+                yy += side.y * side.y;
+            }
+        }
+        let longest_squared = (xx + yy) / 2.0 + (((xx - yy) / 2.0).powi(2) + xy * xy).sqrt();
+        longest_squared.sqrt() >= 1.0 - TOLERANCE
+    };
+    levels.windows(2).position(|pair| is_useful(&pair[0], &pair[1])).unwrap_or(levels.len() - 1)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::LodLevelConfig;
+    use super::{finest_useful, LodLevelConfig};
+    use glam::{Quat, Vec3};
+
+    const AXES: [Vec3; 3] = [Vec3::X, Vec3::Y, Vec3::Z];
+
+    /// Levels with voxels of these sizes, along z, y and x.
+    fn levels(voxel_sizes: &[(f32, f32, f32)]) -> Vec<LodLevelConfig> {
+        voxel_sizes.iter().map(|&voxel_size| LodLevelConfig { voxel_size, ..level(256, 1.0) }).collect()
+    }
+
+    #[test]
+    fn cubes_are_as_large_from_everywhere() {
+        let cubes = levels(&[(1.0, 1.0, 1.0), (2.0, 2.0, 2.0), (4.0, 4.0, 4.0)]);
+        for i in 0..50 {
+            let direction = Quat::from_rotation_x(i as f32) * Quat::from_rotation_y(i as f32 * 0.7) * Vec3::Z;
+            for (pixels, expected) in [(2.0, 0), (1.0, 0), (0.99, 1), (0.5, 1), (0.49, 2), (0.01, 2)] {
+                assert_eq!(finest_useful(&cubes, AXES, direction, pixels), expected, "{direction}, {pixels}");
+            }
+        }
+    }
+
+    #[test]
+    fn levels_that_only_help_along_the_view_are_left_out() {
+        // Voxels are five times as long along z, in all levels.
+        let long = levels(&[(5.0, 1.0, 1.0), (10.0, 2.0, 2.0), (20.0, 4.0, 4.0), (40.0, 8.0, 8.0)]);
+        assert_eq!(finest_useful(&long, AXES, Vec3::Z, 0.25), 2);
+        assert_eq!(finest_useful(&long, AXES, Vec3::X, 0.25), 0); // 1.25 pixels
+        // It's the same if the visual is what makes them longer.
+        let cubes = levels(&[(1.0, 1.0, 1.0), (2.0, 2.0, 2.0), (4.0, 4.0, 4.0), (8.0, 8.0, 8.0)]);
+        let axes = [Vec3::X, Vec3::Y, Vec3::Z * 5.0];
+        assert_eq!(finest_useful(&cubes, axes, Vec3::Z, 0.25), 2);
+        assert_eq!(finest_useful(&cubes, axes, Vec3::X, 0.25), 0);
+    }
+
+    #[test]
+    fn axes_that_a_level_does_not_refine_do_not_count() {
+        // Only scaled along y and x until voxels are about cubes, as is common for microscopes.
+        let mixed = levels(&[(5.0, 1.0, 1.0), (5.0, 2.0, 2.0), (5.0, 4.0, 4.0), (10.0, 8.0, 8.0)]);
+        for direction in [Vec3::X, Vec3::Y, Vec3::Z] {
+            assert_eq!(finest_useful(&mixed, AXES, direction, 1.0), 0);
+            assert_eq!(finest_useful(&mixed, AXES, direction, 0.5), 1);
+            assert_eq!(finest_useful(&mixed, AXES, direction, 0.25), 2);
+        }
+        // Here z has 1 pixel, but y and x have less.
+        assert_eq!(finest_useful(&mixed, AXES, Vec3::X, 0.2), 2);
+        assert_eq!(finest_useful(&mixed, AXES, Vec3::Z, 0.2), 3);
+    }
 
     fn level(size: u32, voxel: f32) -> LodLevelConfig {
         LodLevelConfig {
             volume_size: (1, 1, size),
             tile_size: (1, 1, 256),
             voxel_size: (1.0, 1.0, voxel),
-            scale_factor: voxel,
             translation: (0.0, 0.0, 0.0),
         }
     }

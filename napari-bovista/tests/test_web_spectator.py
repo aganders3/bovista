@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import time
 from functools import partial
@@ -12,6 +13,7 @@ import numpy as np
 import pytest
 from conftest import SIZE, decode, socket_url
 from napari.components import ViewerModel
+from tornado.websocket import WebSocketClosedError
 
 from napari_bovista.transparency import set_transparency
 from napari_bovista.web.session import PageSession, Session
@@ -462,9 +464,11 @@ def test_floods_are_cut_off(server, qtbot, monkeypatch):
 
     async def flood():
         await fine.write_message(json.dumps({'type': 'home'}))
-        for _ in range(200):
-            await fast.write_message(json.dumps({'type': 'home'}))
-        await large.write_message(json.dumps({'type': 'error', 'message': 'x' * 2**20}))
+        with contextlib.suppress(WebSocketClosedError):  # it can be cut off before all are written
+            for _ in range(200):
+                await fast.write_message(json.dumps({'type': 'home'}))
+        with contextlib.suppress(WebSocketClosedError):
+            await large.write_message(json.dumps({'type': 'error', 'message': 'x' * 2**20}))
 
     run(server, flood())
     qtbot.waitUntil(lambda: len(server.spectators) == 1)

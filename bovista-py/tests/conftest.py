@@ -17,8 +17,8 @@ def viewer():
 
 def make_levels():
     return [
-        bv.LevelMetadata((32, 32, 32), (16, 16, 16), (1, 1, 1), 1),
-        bv.LevelMetadata((16, 16, 16), (16, 16, 16), (2, 2, 2), 2),
+        bv.LevelMetadata((32, 32, 32), (16, 16, 16), (1, 1, 1)),
+        bv.LevelMetadata((16, 16, 16), (16, 16, 16), (2, 2, 2)),
     ]
 
 

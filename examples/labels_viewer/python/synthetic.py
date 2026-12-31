@@ -44,7 +44,6 @@ class SyntheticLabels:
                 volume_size=level.shape,
                 chunk_size=(self.TILE,) * 3,
                 voxel_size=(2.0**i,) * 3,
-                scale_factor=2.0**i,
                 translation=(0.0, 0.0, 0.0),
             )
             for i, level in enumerate(self.pyramid)

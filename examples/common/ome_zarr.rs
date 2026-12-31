@@ -122,7 +122,6 @@ pub fn open(
     }
 
     let mut levels: Vec<Level> = Vec::with_capacity(datasets_meta.len());
-    let mut lod0_voxel_zyx: (f64, f64, f64) = (1.0, 1.0, 1.0);
     let mut lods: Vec<LodLevelConfig> = Vec::with_capacity(datasets_meta.len());
 
     // Determine z/y/x indices using the LOD 0 array.
@@ -192,16 +191,6 @@ pub fn open(
         let vs_y = *scale.get(y_idx).unwrap_or(&1.0);
         let vs_x = *scale.get(x_idx).unwrap_or(&1.0);
 
-        let scale_factor = if i == 0 {
-            lod0_voxel_zyx = (vs_z, vs_y, vs_x);
-            1.0
-        } else {
-            let rz = vs_z / lod0_voxel_zyx.0;
-            let ry = vs_y / lod0_voxel_zyx.1;
-            let rx = vs_x / lod0_voxel_zyx.2;
-            rz.max(ry).max(rx) as f32
-        };
-
         // Center the world frame on the LOD-0 volume center.
         let (translation, voxel_size) = if i == 0 {
             let tz = -(vz as f64 * vs_z) / 2.0;
@@ -220,7 +209,6 @@ pub fn open(
             volume_size: (vz as u32, vy as u32, vx as u32),
             tile_size: (tile_z, tile_y, tile_x),
             voxel_size,
-            scale_factor,
             translation,
         });
 
@@ -244,8 +232,8 @@ pub fn open(
     );
     for (i, l) in lods.iter().enumerate() {
         println!(
-            "  LOD {}: vol {}×{}×{} voxels, voxel size {:?}, scale {:.2}×",
-            i, l.volume_size.0, l.volume_size.1, l.volume_size.2, l.voxel_size, l.scale_factor
+            "  LOD {}: vol {}×{}×{} voxels, voxel size {:?}",
+            i, l.volume_size.0, l.volume_size.1, l.volume_size.2, l.voxel_size
         );
     }
 
