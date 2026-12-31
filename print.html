@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-c4cf5d0e.js";
+            window.path_to_searchindex_js = "searchindex-9d171e8f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -730,6 +730,11 @@ Atlas slot index → 3D atlas sample
 <p>Loading is <strong>pull-based</strong>: the engine only publishes what it wants; the app polls that set and pushes tiles back, with no engine callback on the hot path and implicit cancellation (a tile that leaves the view simply drops out of the set). The poll-loop API — <code>wanted_keys()</code> / <code>wantedKeys()</code> and <code>set_chunk_data_u16()</code> / <code>setChunkDataU16()</code> — is covered in the <a href="#tile-loading">Python API</a> and <a href="#tile-loading-1">JavaScript API</a>.</p>
 <h2 id="lod-selection-and-fallback"><a class="header" href="#lod-selection-and-fallback">LOD Selection and Fallback</a></h2>
 <p>A volume is described as an array of <code>LevelMetadata</code> (one per resolution level, level 0 finest; see the API pages for the constructor). Bovista picks the finest level whose voxels are at least a pixel large on screen, or the coarsest if none are.</p>
+<p>Only what makes a difference counts, for levels that aren’t scaled the same along each axis:</p>
+<ul>
+<li><strong>Axes that are finer than in the next level.</strong> Pyramids for microscopes often scale only x and y at first, as voxels are longer along z. How long they are doesn’t matter then, since going to a finer level wouldn’t change it.</li>
+<li><strong>What can be seen of a voxel.</strong> For a slice, that’s its sides along the slice. For a volume, it’s what isn’t along the view. So long voxels need finer levels from the side than from the end, and turning the view can load other ones. With voxels that are cubes, it doesn’t.</li>
+</ul>
 <p>Levels needn’t differ by a factor of two, and each can have its own tile size. Slots in the atlas have the size of the largest, so similar ones waste the least memory.</p>
 <p>When a tile is absent at the ideal LOD, the shader looks for the nearest coarser one that’s there:</p>
 <pre><code class="language-wgsl">// simplified from sample_vvt in virtual_tile.wgsl
@@ -895,13 +900,12 @@ viewer.prepare()                 # update wanted_keys() without drawing
     volume_size=(depth, height, width),   # voxels at this LOD
     chunk_size=(cd, ch, cw),              # tile size at this LOD; tiles at the end may be smaller
     voxel_size=(vz, vy, vx),             # physical size per voxel (e.g. µm)
-    scale_factor=1.0,                     # relative to level 0 (finest)
     translation=(tz, ty, tx),            # optional origin offset
 )
 </code></pre>
 <p>Levels can have different chunk sizes. The atlas has slots of the largest, so they had better be similar. Making a visual raises a <code>ValueError</code> if a size is 0, or if chunks are too large or too many for the GPU: see <a href="#limits">Limits</a>.</p>
 <p>All sizes use <code>(depth/z, height/y, width/x)</code> ordering to match OME-Zarr / NumPy convention.</p>
-<p><code>scale_factor</code> is a scalar the LOD selector uses to estimate how many screen pixels a voxel covers at this level. For isotropic 2× downsampling use <code>2.0</code>, <code>4.0</code>, etc. For anisotropic downsampling (e.g. 2× in XY but not Z), use <code>max(vz_i/vz_0, vy_i/vy_0, vx_i/vx_0)</code> — the largest factor across any axis. This biases toward finer LODs, which is correct for a freely-rotating viewer. A future improvement would make LOD selection view-direction-aware.</p>
+<p>Levels don’t have to be scaled the same along each axis. Which one is shown depends on how large the sides of its voxels are on screen: see <a href="#lod-selection-and-fallback">LOD Selection and Fallback</a>.</p>
 <h2 id="image"><a class="header" href="#image"><code>Image</code></a></h2>
 <p>Renders arbitrary-orientation slice planes through a multi-resolution volume.</p>
 <pre><code class="language-python">image = bv.Image(
@@ -1211,13 +1215,11 @@ viewer.takeError();                  // the GPU's first error since the last cal
     [depth, height, width],               // voxels at this level
     [chunkD, chunkH, chunkW],             // size of a tile
     [voxelD, voxelH, voxelW],             // size of a voxel
-    scaleFactor,                          // relative to level 0, the finest
     [translateD, translateH, translateW]  // offset
 );
-level.volume_size;  // and chunk_size, voxel_size, scale_factor, translation
+level.volume_size;  // and chunk_size, voxel_size, translation
 </code></pre>
 <p>A visual uses up the levels it’s made with, so make new ones for the next.</p>
-<p>If levels aren’t scaled the same in each direction, use the largest factor of the three.</p>
 <h2 id="images-labels-and-volumes"><a class="header" href="#images-labels-and-volumes">Images, labels and volumes</a></h2>
 <p>These load in tiles, and have the same constructor:</p>
 <pre><code class="language-javascript">const image = new Image(viewer, levels, maxTiles, atlasCount, atlasFormat);  // the last two are optional

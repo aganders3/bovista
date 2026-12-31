@@ -1709,17 +1709,15 @@ export class LevelMetadata {
      *   [1024, 1024, 1024],   // volume_size:  voxel counts along z, y, x
      *   [64, 64, 64],         // chunk_size:   tile voxel counts
      *   [1.0, 1.0, 1.0],      // voxel_size:   world-space units per voxel
-     *   1.0,                  // scale_factor: relative to LOD 0
      *   [0.0, 0.0, 0.0],      // translation:  world-space origin offset
      * );
      * ```
      * @param {Uint32Array} volume_size
      * @param {Uint32Array} chunk_size
      * @param {Float32Array} voxel_size
-     * @param {number} scale_factor
      * @param {Float32Array} translation
      */
-    constructor(volume_size, chunk_size, voxel_size, scale_factor, translation) {
+    constructor(volume_size, chunk_size, voxel_size, translation) {
         const ptr0 = passArray32ToWasm0(volume_size, wasm.__wbindgen_malloc);
         const len0 = WASM_VECTOR_LEN;
         const ptr1 = passArray32ToWasm0(chunk_size, wasm.__wbindgen_malloc);
@@ -1728,21 +1726,13 @@ export class LevelMetadata {
         const len2 = WASM_VECTOR_LEN;
         const ptr3 = passArrayF32ToWasm0(translation, wasm.__wbindgen_malloc);
         const len3 = WASM_VECTOR_LEN;
-        const ret = wasm.jslevelmetadata_new(ptr0, len0, ptr1, len1, ptr2, len2, scale_factor, ptr3, len3);
+        const ret = wasm.jslevelmetadata_new(ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
         this.__wbg_ptr = ret[0];
         LevelMetadataFinalization.register(this, this.__wbg_ptr, this);
         return this;
-    }
-    /**
-     * How much larger its voxels are than those of the finest level.
-     * @returns {number}
-     */
-    get scale_factor() {
-        const ret = wasm.jslevelmetadata_scale_factor(this.__wbg_ptr);
-        return ret;
     }
     /**
      * Where the first voxel starts, as `[z, y, x]` in world-space units.

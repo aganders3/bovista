@@ -727,20 +727,15 @@ export class LevelMetadata {
      *   [1024, 1024, 1024],   // volume_size:  voxel counts along z, y, x
      *   [64, 64, 64],         // chunk_size:   tile voxel counts
      *   [1.0, 1.0, 1.0],      // voxel_size:   world-space units per voxel
-     *   1.0,                  // scale_factor: relative to LOD 0
      *   [0.0, 0.0, 0.0],      // translation:  world-space origin offset
      * );
      * ```
      */
-    constructor(volume_size: Uint32Array, chunk_size: Uint32Array, voxel_size: Float32Array, scale_factor: number, translation: Float32Array);
+    constructor(volume_size: Uint32Array, chunk_size: Uint32Array, voxel_size: Float32Array, translation: Float32Array);
     /**
      * Chunk shape as `[z, y, x]` voxel counts.
      */
     readonly chunk_size: Uint32Array;
-    /**
-     * How much larger its voxels are than those of the finest level.
-     */
-    readonly scale_factor: number;
     /**
      * Where the first voxel starts, as `[z, y, x]` in world-space units.
      */
@@ -1498,8 +1493,7 @@ export interface InitOutput {
     readonly jslabelvolume_setTransform: (a: number, b: number, c: number) => [number, number];
     readonly jslabelvolume_wantedKeys: (a: number) => [number, number];
     readonly jslevelmetadata_chunk_size: (a: number) => [number, number];
-    readonly jslevelmetadata_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];
-    readonly jslevelmetadata_scale_factor: (a: number) => number;
+    readonly jslevelmetadata_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly jslevelmetadata_translation: (a: number) => [number, number];
     readonly jslevelmetadata_volume_size: (a: number) => [number, number];
     readonly jslevelmetadata_voxel_size: (a: number) => [number, number];

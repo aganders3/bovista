@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-c4cf5d0e.js";
+            window.path_to_searchindex_js = "searchindex-9d171e8f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -251,13 +251,12 @@ viewer.prepare()                 # update wanted_keys() without drawing
     volume_size=(depth, height, width),   # voxels at this LOD
     chunk_size=(cd, ch, cw),              # tile size at this LOD; tiles at the end may be smaller
     voxel_size=(vz, vy, vx),             # physical size per voxel (e.g. µm)
-    scale_factor=1.0,                     # relative to level 0 (finest)
     translation=(tz, ty, tx),            # optional origin offset
 )
 </code></pre>
 <p>Levels can have different chunk sizes. The atlas has slots of the largest, so they had better be similar. Making a visual raises a <code>ValueError</code> if a size is 0, or if chunks are too large or too many for the GPU: see <a href="./virtual-textures.html#limits">Limits</a>.</p>
 <p>All sizes use <code>(depth/z, height/y, width/x)</code> ordering to match OME-Zarr / NumPy convention.</p>
-<p><code>scale_factor</code> is a scalar the LOD selector uses to estimate how many screen pixels a voxel covers at this level. For isotropic 2× downsampling use <code>2.0</code>, <code>4.0</code>, etc. For anisotropic downsampling (e.g. 2× in XY but not Z), use <code>max(vz_i/vz_0, vy_i/vy_0, vx_i/vx_0)</code> — the largest factor across any axis. This biases toward finer LODs, which is correct for a freely-rotating viewer. A future improvement would make LOD selection view-direction-aware.</p>
+<p>Levels don’t have to be scaled the same along each axis. Which one is shown depends on how large the sides of its voxels are on screen: see <a href="./virtual-textures.html#lod-selection-and-fallback">LOD Selection and Fallback</a>.</p>
 <h2 id="image"><a class="header" href="#image"><code>Image</code></a></h2>
 <p>Renders arbitrary-orientation slice planes through a multi-resolution volume.</p>
 <pre><code class="language-python">image = bv.Image(

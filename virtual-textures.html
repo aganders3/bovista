@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-c4cf5d0e.js";
+            window.path_to_searchindex_js = "searchindex-9d171e8f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -206,6 +206,11 @@ Atlas slot index → 3D atlas sample
 <p>Loading is <strong>pull-based</strong>: the engine only publishes what it wants; the app polls that set and pushes tiles back, with no engine callback on the hot path and implicit cancellation (a tile that leaves the view simply drops out of the set). The poll-loop API — <code>wanted_keys()</code> / <code>wantedKeys()</code> and <code>set_chunk_data_u16()</code> / <code>setChunkDataU16()</code> — is covered in the <a href="./12-python.html#tile-loading">Python API</a> and <a href="./13-wasm.html#tile-loading">JavaScript API</a>.</p>
 <h2 id="lod-selection-and-fallback"><a class="header" href="#lod-selection-and-fallback">LOD Selection and Fallback</a></h2>
 <p>A volume is described as an array of <code>LevelMetadata</code> (one per resolution level, level 0 finest; see the API pages for the constructor). Bovista picks the finest level whose voxels are at least a pixel large on screen, or the coarsest if none are.</p>
+<p>Only what makes a difference counts, for levels that aren’t scaled the same along each axis:</p>
+<ul>
+<li><strong>Axes that are finer than in the next level.</strong> Pyramids for microscopes often scale only x and y at first, as voxels are longer along z. How long they are doesn’t matter then, since going to a finer level wouldn’t change it.</li>
+<li><strong>What can be seen of a voxel.</strong> For a slice, that’s its sides along the slice. For a volume, it’s what isn’t along the view. So long voxels need finer levels from the side than from the end, and turning the view can load other ones. With voxels that are cubes, it doesn’t.</li>
+</ul>
 <p>Levels needn’t differ by a factor of two, and each can have its own tile size. Slots in the atlas have the size of the largest, so similar ones waste the least memory.</p>
 <p>When a tile is absent at the ideal LOD, the shader looks for the nearest coarser one that’s there:</p>
 <pre><code class="language-wgsl">// simplified from sample_vvt in virtual_tile.wgsl
