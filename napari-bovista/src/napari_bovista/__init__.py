@@ -15,7 +15,7 @@ from napari_bovista._install import install, uninstall
 from napari_bovista.colormaps import see_through
 from napari_bovista.transparency import set_transparency
 
-__version__ = '0.1.0a2'
+__version__ = '0.1.0a3'
 __all__ = ['BovistaCanvas', 'install', 'see_through', 'set_transparency', 'uninstall']
 
 

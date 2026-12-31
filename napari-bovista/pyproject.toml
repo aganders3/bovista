@@ -19,7 +19,7 @@ classifiers = [
 # Not a Qt binding: napari's window has one already, and a second can break it
 dependencies = [
     "av>=14",
-    "bovista>=0.1.0a1",
+    "bovista>=0.1.0a3",
     "ipython>=8",
     "napari>=0.10",
     "numpy",
