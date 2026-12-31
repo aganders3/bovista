@@ -20,7 +20,7 @@ from qtpy import QtCore, QtGui
 from napari_bovista.canvas import BovistaCanvas
 from napari_bovista.transparency import choices, transparency_of
 from napari_bovista.web import commands, controls
-from napari_bovista.web.widgets import RemoteWidget, VideoWidget
+from napari_bovista.web.widgets import RemoteWidget, Turns, VideoWidget
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -153,14 +153,16 @@ class PageSession:
 
     def _make_canvas(
         self, canvas_class: type[BovistaCanvas], keys: KeymapHandler, size: tuple[int, int], ratio: float, render: str,
-        report: Callable[[str], None] = show_error,
+        report: Callable[[str], None] = show_error, turns: Turns | None = None,
     ) -> None:
         """``render`` is where frames are drawn: in the 'browser', or here, on the 'server'.
 
-        ``report`` tells the user what goes wrong with that.
+        ``report`` tells the user what goes wrong with that. Canvases that share a limit on their time
+        have the same ``turns``.
         """
         widget = functools.partial(
-            {'browser': RemoteWidget, 'server': VideoWidget}[render], send=self._send_frame, ratio=ratio, report=report
+            {'browser': RemoteWidget, 'server': VideoWidget}[render], send=self._send_frame, ratio=ratio, report=report,
+            turns=turns or Turns(),
         )
         self.canvas = canvas_class(self.viewer, keys, size=size, widget_class=widget)
 

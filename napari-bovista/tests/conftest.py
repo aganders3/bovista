@@ -178,7 +178,6 @@ LEFT, NONE = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
 
 def send_mouse(viewer, kind, x, y, button=NONE, buttons=NONE):
     widget = canvas_of(viewer).native
-    widget._translator._last_move_time = 0  # moves are throttled
     pos = QPointF(x, y)
     QApplication.sendEvent(
         widget, QMouseEvent(kind, pos, pos, button, buttons, Qt.KeyboardModifier.NoModifier)

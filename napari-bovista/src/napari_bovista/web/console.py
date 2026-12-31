@@ -151,7 +151,9 @@ class Console:
 
     def _receive_clear(self, message: dict[str, Any]) -> None:
         if not self._is_running:
-            self.cells.clear()
+            with self._lock:
+                self.cells.clear()
+                self._unsent = []
             self.send_all()
 
     # -- running ---------------------------------------------------------------------
@@ -258,6 +260,8 @@ class Console:
             if not self._unsent:
                 return
             outputs, self._unsent = self._unsent, []
+            if not self.cells:
+                return  # a thread went on after they were cleared
             cell = self.cells[-1]
             for output in outputs:
                 _add(cell['outputs'], **output)

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
+from functools import partial
 from types import SimpleNamespace
 
 import numpy as np
@@ -160,7 +162,6 @@ def test_changes_of_the_view_bring_it_back(viewer, show, qtbot):
     for change in (
         lambda: setattr(viewer.dims, 'ndisplay', 3), viewer.dims.roll, lambda: setattr(viewer.canvas.grid, 'enabled', True),
     ):
-        qtbot.wait(30)  # moves that come faster are left out
         page.drag((10, 10), (100, 80))
         assert not page.session.view.is_following
         change()
@@ -236,6 +237,49 @@ def test_refuses_the_rest(viewer, show, message):
 def test_size_has_limits(viewer, show):
     page = show(viewer, SpectatorSession, {'width': 10**9, 'height': -5, 'ratio': 10**9})
     assert max(page.session.canvas.native.physical_size()) <= 8192
+    page.session.close()
+    for size in ({'width': 10**9, 'height': 10**9, 'ratio': 2}, {'width': 2560, 'height': 1440, 'ratio': 2}):
+        session = SpectatorSession(viewer, lambda message: None, size, 'server')
+        width, height = session.canvas.native.physical_size()
+        session._receive_resize({'type': 'resize', **size})
+        assert session.canvas.native.physical_size() == (width, height)
+        session.close()
+        assert 0.99 < width * height / (3840 * 2160) < 1.01
+
+
+def test_drawing_for_others_leaves_time_for_the_viewer(viewer, show, qtbot, server):
+    server._on_message(Socket(is_view=False), {'type': 'hello', **SIZE})
+    for _ in range(4):
+        server._on_message(Socket(is_view=True), {'type': 'hello', **SIZE})
+    widgets = [spectator.canvas.native for spectator in server.spectators.values()]
+
+    def frames(widgets):
+        times = []
+
+        def draw(widget):
+            start = time.perf_counter()
+            time.sleep(0.02)
+            times.append((widget, start, time.perf_counter()))
+            widget.update()  # as if it always moved
+            return b''
+
+        for widget in widgets:
+            widget._next_message, widget.max_unanswered = partial(draw, widget), 10**9
+            widget.update()
+        qtbot.waitUntil(lambda: len(times) >= 8)
+        for widget in widgets:
+            widget._next_message = lambda: None
+        return times
+
+    def rests(times):
+        return [start - end for (_, _, end), (_, start, _) in zip(times, times[1:], strict=False)]
+
+    alone = frames(widgets[:1])  # those that don't move don't need any time
+    assert 0.018 < min(rests(alone)) and np.median(rests(alone)) < 0.04
+    together = frames(widgets)
+    assert min(rests(together)) > 0.018
+    assert {widget for widget, *_ in together[:4]} == set(widgets)  # they take turns
+    assert max(rests(frames([server.session.canvas.native]))) < 0.018
 
 
 @pytest.mark.parametrize('size', [{'ratio': float('nan')}, {'width': float('nan')}])
@@ -410,6 +454,24 @@ def test_only_so_many(server, qtbot, monkeypatch):
     assert future.result() == ({'type': 'full'}, None)  # and closed, so it can't try again later
 
 
+def test_floods_are_cut_off(server, qtbot, monkeypatch):
+    from napari_bovista.web import server as module
+
+    monkeypatch.setattr(module, 'MAX_MESSAGES_PER_SECOND', 50)
+    fine, fast, large = (connect(server, server.view_url, qtbot, i) for i in (1, 2, 3))
+
+    async def flood():
+        await fine.write_message(json.dumps({'type': 'home'}))
+        for _ in range(200):
+            await fast.write_message(json.dumps({'type': 'home'}))
+        await large.write_message(json.dumps({'type': 'error', 'message': 'x' * 2**20}))
+
+    run(server, flood())
+    qtbot.waitUntil(lambda: len(server.spectators) == 1)
+    (session,) = server.spectators.values()
+    qtbot.waitUntil(lambda: not session.view.is_following)
+
+
 def test_data_stays_here_if_drawn_here(viewer, monkeypatch, server):
     from napari_bovista.web import server as module
 
@@ -419,7 +481,7 @@ def test_data_stays_here_if_drawn_here(viewer, monkeypatch, server):
         assert drawn_here.view_renders == ['server']
         assert drawn_here.renders == ['browser', 'server']
         made = []
-        monkeypatch.setattr(module, 'SpectatorSession', lambda *args: made.append(args[-1]) or SimpleNamespace(close=lambda: None))
+        monkeypatch.setattr(module, 'SpectatorSession', lambda *args: made.append(args[3]) or SimpleNamespace(close=lambda: None))
         drawn_here._on_message(Socket(is_view=True), {'type': 'hello', **SIZE, 'render': 'browser'})
         assert made == ['server']
     finally:
@@ -450,7 +512,6 @@ def test_label_tools_act_once(viewer, make_viewer, show, has_window):
 
     def click(x, y, button=0, bit=1):
         for event, buttons in (('move', 0), ('press', bit), ('release', 0)):
-            page.session.canvas._translator._last_move_time = 0  # moves are throttled
             page.session.receive({
                 'type': 'mouse', 'event': event, 'x': x, 'y': y, 'button': -1 if event == 'move' else button,
                 'buttons': buttons,

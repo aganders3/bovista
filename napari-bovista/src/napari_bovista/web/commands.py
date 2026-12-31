@@ -101,10 +101,11 @@ class Commands:
         add = {'points': viewer.add_points, 'shapes': viewer.add_shapes}[kind]
         # like napari's own buttons
         if viewer.layers.selection:
-            scale = viewer.layers.get_extent(viewer.layers.selection).step
+            extent = viewer.layers.get_extent(viewer.layers.selection)
+            scale, units = extent.step, extent.units
         else:
-            scale = (1,) * max(viewer.dims.ndim, 2)
-        layer = add(ndim=len(scale), scale=scale, units=viewer.layers.extent.units)
+            scale, units = (1,) * max(viewer.dims.ndim, 2), viewer.layers.extent.units
+        layer = add(ndim=len(scale), scale=scale, units=units)
         layer.mode = {'points': 'add', 'shapes': 'add_rectangle'}[kind]
 
     # -- one layer ---------------------------------------------------------------------
