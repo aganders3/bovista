@@ -1,6 +1,6 @@
 //! Virtual-texture rendering data: atlas, page table, LOD selection, tile streaming.
 
-use crate::visuals::gpu_structs::{TileData, TileKey, VTLodInfo, AABB, VTUniforms, VT_MAX_LODS};
+use crate::visuals::gpu_structs::{compute_plane_aabb_intersection, TileData, TileKey, VTLodInfo, AABB, VTUniforms, VT_MAX_LODS};
 use crate::visuals::image::SlicePlane;
 use crate::visuals::atlas::AtlasAllocator;
 use crate::visuals::page_table::{PageTable, MAX_TIMEPOINT};
@@ -290,7 +290,11 @@ pub struct VirtualTextureData {
     /// Upload budget: tiles moved from `pending_chunks` into the atlas per
     /// prepare. Excess tiles wait for the next one.
     pub max_tiles_per_frame: usize,
+    /// The finest level in use.
     pub cached_ideal_lod: usize,
+    /// How far from the camera a slice needs each level, but the last: see `level_reaches`.
+    /// Volumes have none.
+    reaches: Vec<f32>,
     /// Timepoint the caller wants to display. Missing tiles at this t
     /// fall back to coarser LODs via the shader's existing LOD-walk;
     /// the shader's `desired_t` uniform compare also rejects any stale
@@ -527,6 +531,7 @@ impl VirtualTextureData {
             fit_bias: 0.0,
             max_tiles_per_frame: DEFAULT_TILES_PER_FRAME,
             cached_ideal_lod: 0,
+            reaches: Vec::new(),
             levels: lod_levels,
             desired_t: 0,
             prefetch_lookahead: 0,
@@ -1101,6 +1106,9 @@ impl VirtualTextureData {
                 info.uv_to_voxel[a] = base_dims[a] as f32 * base_voxel[a] / voxel[a];
             }
         }
+        for (info, &reach) in lods.iter_mut().zip(&self.reaches) {
+            info.reach = reach;
+        }
         lods
     }
 
@@ -1122,28 +1130,33 @@ impl VirtualTextureData {
         }
     }
 
-    /// The LOD that's fine enough at `position`: see [`finest_useful`]. `across` is the direction
-    /// in which it doesn't matter how large voxels are, in world space.
-    fn select_lod_at(&self, position: Vec3, across: Vec3, camera_info: &crate::visual::CameraInfo) -> usize {
-        // Tile geometry and camera are in the visual's local space; sizes on
-        // screen depend on world units.
-        let axes = [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| camera_info.model.transform_vector3(axis));
-        let pixels_per_unit = match camera_info.projection_mode {
+    /// The data's x, y and z in the world, where sizes on screen come from. Tiles and the camera
+    /// are in the visual's local space.
+    fn world_axes(camera_info: &crate::visual::CameraInfo) -> [Vec3; 3] {
+        [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| camera_info.model.transform_vector3(axis))
+    }
+
+    /// Pixels per unit of the world, at a distance of 1 in perspective. More with the biases.
+    fn pixel_scale(&self, camera_info: &crate::visual::CameraInfo) -> f32 {
+        let height = match camera_info.projection_mode {
+            crate::ProjectionMode::Perspective => 2.0 * (camera_info.fov_y / 2.0).tan(),
+            crate::ProjectionMode::Orthographic => camera_info.ortho_height,
+        };
+        camera_info.viewport_height as f32 / height * 2.0_f32.powf(self.lod_bias + self.fit_bias)
+    }
+
+    /// What to divide [`Self::pixel_scale`] by for something at `distance`, in the world.
+    fn shrinking(&self, distance: f32, camera_info: &crate::visual::CameraInfo) -> f32 {
+        match camera_info.projection_mode {
             crate::ProjectionMode::Perspective => {
-                let distance = camera_info
-                    .model
-                    .transform_vector3(position - camera_info.position)
-                    .length();
                 // Not infinitely large, however close it is, so that the biases count.
                 let lod0 = &self.levels[0];
-                let tile_width = axes[0].length() * lod0.tile_size.2 as f32 * lod0.voxel_size.2;
-                let distance = distance.max(tile_width * 0.1);
-                camera_info.viewport_height as f32 / (2.0 * (camera_info.fov_y / 2.0).tan()) / distance
+                let tile_width = camera_info.model.transform_vector3(Vec3::X).length()
+                    * lod0.tile_size.2 as f32 * lod0.voxel_size.2;
+                distance.max(tile_width * 0.1)
             }
-            crate::ProjectionMode::Orthographic => camera_info.viewport_height as f32 / camera_info.ortho_height,
-        };
-        let bias = 2.0_f32.powf(self.lod_bias + self.fit_bias);
-        finest_useful(&self.levels, axes, across, pixels_per_unit * bias)
+            crate::ProjectionMode::Orthographic => 1.0,
+        }
     }
 
     /// Where a tile is, or for the last one along an axis, what it stands for.
@@ -1223,147 +1236,82 @@ impl VirtualTextureData {
         min_dist <= epsilon && max_dist >= -epsilon
     }
 
-    fn update_visible_tiles(
-        &mut self,
-        slice_plane: &SlicePlane,
-        camera_info: &crate::visual::CameraInfo,
-    ) {
-        self.visible_tile_keys.clear();
-
-        let plane_normal = Vec3::from_array(slice_plane.normal);
-        let plane_point = Vec3::from_array(slice_plane.position);
-        // Signed distance: positive = camera on the normal-facing side.
-        let signed_dist = (camera_info.position - plane_point).dot(plane_normal);
-
-        // Project the camera position onto the slice plane.
-        let center_point = camera_info.position - plane_normal * signed_dist;
+    /// Tiles near the camera are finer than those far away, as slices can be seen at an angle.
+    fn update_visible_tiles(&mut self, slice_plane: &SlicePlane, camera_info: &crate::visual::CameraInfo) {
         // Voxels show their sides along the slice, whatever it's seen from.
-        let (a, b) = plane_normal.any_orthonormal_pair();
+        let (a, b) = Vec3::from(slice_plane.normal).any_orthonormal_pair();
         let model = &camera_info.model;
         let world_normal = model.transform_vector3(a).cross(model.transform_vector3(b));
-        let ideal_lod = self.select_lod_at(center_point, world_normal, camera_info);
-        self.cached_ideal_lod = ideal_lod;
+        let scale = self.pixel_scale(camera_info);
+        self.reaches = level_reaches(&self.levels, Self::world_axes(camera_info), world_normal, scale);
 
-        // Hierarchical traversal from the coarsest LOD down to ideal_lod.
-        let start_lod = self.levels.len() - 1;
-        let start_level = &self.levels[start_lod];
-        let start_grid = start_level.grid_size();
-        let mut active_regions: Vec<(usize, u32, u32, u32)> = Vec::new();
-
-        for tz in 0..start_grid.0 {
-            for ty in 0..start_grid.1 {
-                for tx in 0..start_grid.2 {
-                    let aabb = self.compute_tile_aabb(start_lod, (tz, ty, tx));
-                    if self.is_in_view(&aabb, camera_info) && Self::plane_aabb_intersection(slice_plane, &aabb) {
-                        active_regions.push((start_lod, tz, ty, tx));
-                    }
-                }
+        let forward = model.transform_vector3(camera_info.target - camera_info.position).normalize_or(Vec3::NEG_Z);
+        let depth = |point: Vec3| model.transform_vector3(point - camera_info.position).dot(forward);
+        self.show_tiles_in_view(camera_info, |vt, tile| {
+            if !Self::plane_aabb_intersection(slice_plane, tile) {
+                return None;
             }
-        }
-
-        // Coarsest tiles as fallback coverage, so there's something to show
-        // until the ideal ones arrive. Intermediate LODs are left out: they'd
-        // inflate the visible count far above max_tiles.
-        for &(lod, tz, ty, tx) in &active_regions {
-            self.visible_tile_keys.insert(TileKey::new(lod, 0, tz, ty, tx));
-        }
-
-        for current_lod in (ideal_lod..start_lod).rev() {
-            // Children on a parent's edge can belong to two parents.
-            let mut next_regions = HashSet::new();
-            for &(parent_lod, pz, py, px) in &active_regions {
-                for child in self.levels[parent_lod].child_tiles(&self.levels[current_lod], (pz, py, px)) {
-                    let region = (current_lod, child.0, child.1, child.2);
-                    if next_regions.contains(&region) {
-                        continue;
-                    }
-                    let aabb = self.compute_tile_aabb(current_lod, child);
-                    if self.is_in_view(&aabb, camera_info) && Self::plane_aabb_intersection(slice_plane, &aabb) {
-                        next_regions.insert(region);
-                    }
-                }
-            }
-            active_regions = next_regions.into_iter().collect();
-        }
-
-        // Add the ideal_lod tiles — these are the ones we actually want to display.
-        for &(lod, tz, ty, tx) in &active_regions {
-            self.visible_tile_keys.insert(TileKey::new(lod, 0, tz, ty, tx));
-        }
+            // The nearest part of the slice in this tile is at one of its corners.
+            let nearest = match compute_plane_aabb_intersection(slice_plane, tile) {
+                Some((corners, _)) => corners.iter().map(|corner| depth(corner.position.into())).fold(f32::MAX, f32::min),
+                None => depth((tile.min + tile.max) / 2.0), // it only touches the tile
+            };
+            let nearest = vt.shrinking(nearest, camera_info);
+            Some(vt.reaches.iter().position(|&reach| reach >= nearest).unwrap_or(vt.reaches.len()))
+        });
     }
 
-    fn update_visible_tiles_volume(
+    fn update_visible_tiles_volume(&mut self, camera_info: &crate::visual::CameraInfo) {
+        let axes = Self::world_axes(camera_info);
+        let scale = self.pixel_scale(camera_info);
+        self.show_tiles_in_view(camera_info, |vt, tile| {
+            let center = (tile.min + tile.max) * 0.5;
+            let to_center = camera_info.model.transform_vector3(center - camera_info.position);
+            let view = match camera_info.projection_mode {
+                crate::ProjectionMode::Perspective => to_center,
+                crate::ProjectionMode::Orthographic => {
+                    camera_info.model.transform_vector3(camera_info.target - camera_info.position)
+                }
+            };
+            Some(finest_useful(&vt.levels, axes, view, scale / vt.shrinking(to_center.length(), camera_info)))
+        });
+    }
+
+    /// Have the tiles in view be the visible ones, each part of the data at the level that
+    /// `level_for` chooses for its tile, or not at all if it's `None`. The coarsest tiles are
+    /// always kept, to show until finer ones arrive.
+    fn show_tiles_in_view(
         &mut self,
         camera_info: &crate::visual::CameraInfo,
+        level_for: impl Fn(&Self, &AABB) -> Option<usize>,
     ) {
-        self.visible_tile_keys.clear();
-
-        // Seed the stack from the coarsest (single or few tile) LOD.
         let coarsest = self.levels.len() - 1;
-        let coarse_grid = self.levels[coarsest].grid_size();
-        let mut stack: Vec<(usize, u32, u32, u32)> = Vec::with_capacity(
-            (coarse_grid.0 * coarse_grid.1 * coarse_grid.2) as usize,
-        );
-        for tz in 0..coarse_grid.0 {
-            for ty in 0..coarse_grid.1 {
-                for tx in 0..coarse_grid.2 {
-                    stack.push((coarsest, tz, ty, tx));
-                }
-            }
-        }
-
-        // Per-tile LOD selection: refine a tile only when its ideal LOD is finer than its
-        // current LOD. Tiles close to the camera get refined; distant tiles stay coarse.
-        // The coarsest tiles are always kept, to show until finer ones arrive.
+        let (grid_z, grid_y, grid_x) = self.levels[coarsest].grid_size();
+        let mut stack: Vec<(usize, (u32, u32, u32))> = (0..grid_z)
+            .flat_map(|z| (0..grid_y).flat_map(move |y| (0..grid_x).map(move |x| (coarsest, (z, y, x)))))
+            .collect();
+        let mut visible = HashSet::new();
         let mut seen = HashSet::new();
-        while let Some((lod, tz, ty, tx)) = stack.pop() {
+        while let Some((lod, tile)) = stack.pop() {
             // Children on a parent's edge can belong to two parents.
-            if !seen.insert((lod, tz, ty, tx)) {
+            if !seen.insert((lod, tile)) {
                 continue;
             }
-            let aabb = self.compute_tile_aabb(lod, (tz, ty, tx));
-
+            let aabb = self.compute_tile_aabb(lod, tile);
             if !self.is_in_view(&aabb, camera_info) {
                 continue;
             }
-
-            if lod == coarsest {
-                self.visible_tile_keys.insert(TileKey::new(lod, 0, tz, ty, tx));
+            let Some(ideal) = level_for(self, &aabb) else { continue };
+            if lod <= ideal || lod == coarsest {
+                visible.insert(TileKey::new(lod, 0, tile.0, tile.1, tile.2));
             }
-
-            if lod == 0 {
-                // Already at finest LOD — just mark it.
-                self.visible_tile_keys.insert(TileKey::new(lod, 0, tz, ty, tx));
-                continue;
-            }
-
-            // How fine does the camera need this tile?
-            let center = (aabb.min + aabb.max) * 0.5;
-            let view = match camera_info.projection_mode {
-                crate::ProjectionMode::Perspective => center - camera_info.position,
-                crate::ProjectionMode::Orthographic => camera_info.target - camera_info.position,
-            };
-            let view = camera_info.model.transform_vector3(view);
-            let ideal_for_tile = self.select_lod_at(center, view, camera_info);
-
-            if lod <= ideal_for_tile {
-                // Current LOD is fine enough (camera is far away enough) — use this tile.
-                self.visible_tile_keys.insert(TileKey::new(lod, 0, tz, ty, tx));
-            } else {
-                // Need finer data — push children of the next finer LOD.
-                stack.extend(
-                    self.levels[lod]
-                        .child_tiles(&self.levels[lod - 1], (tz, ty, tx))
-                        .into_iter()
-                        .map(|(z, y, x)| (lod - 1, z, y, x)),
-                );
+            if lod > ideal {
+                let children = self.levels[lod].child_tiles(&self.levels[lod - 1], tile);
+                stack.extend(children.into_iter().map(|child| (lod - 1, child)));
             }
         }
-
-        // The shader looks from here to coarser LODs first. Starting at the
-        // finest one in use keeps the coarse fallback from hiding finer tiles.
-        self.cached_ideal_lod =
-            self.visible_tile_keys.iter().map(|k| k.lod_level).min().unwrap_or(coarsest);
+        self.cached_ideal_lod = visible.iter().map(|key| key.lod_level).min().unwrap_or(coarsest);
+        self.visible_tile_keys = visible;
     }
 
     pub(crate) fn prepare_volume(
@@ -1408,20 +1356,36 @@ impl VirtualTextureData {
     }
 }
 
+/// For rounding, also in the voxel sizes of levels that aren't scaled along an axis.
+const TOLERANCE: f32 = 1e-3;
+
 /// The first level that shows more than the one after it: along some axes its voxels are
 /// smaller, and those are still at least a pixel large. It's the last level if there's none.
+/// See [`longest_sides`].
+fn finest_useful(levels: &[LodLevelConfig], axes: [Vec3; 3], direction: Vec3, pixels_per_unit: f32) -> usize {
+    longest_sides(levels, axes, direction)
+        .position(|side| side * pixels_per_unit >= 1.0 - TOLERANCE)
+        .unwrap_or(levels.len() - 1)
+}
+
+/// How far away each level but the last is still useful, if there are `scale` pixels per unit at
+/// a distance of 1. The one to use somewhere is the first that reaches it, or else the last.
+fn level_reaches(levels: &[LodLevelConfig], axes: [Vec3; 3], direction: Vec3, scale: f32) -> Vec<f32> {
+    longest_sides(levels, axes, direction).map(|side| side * scale / (1.0 - TOLERANCE)).collect()
+}
+
+/// How large the voxels of each level but the last are, along the axes where the next level's
+/// are larger.
 ///
 /// Voxels are measured across `direction`, by the longest side of an ellipsoid that fills them. So
 /// for cubes, it's the same from everywhere. `axes` are the data's x, y and z in the world.
-fn finest_useful(levels: &[LodLevelConfig], axes: [Vec3; 3], direction: Vec3, pixels_per_unit: f32) -> usize {
-    // For rounding, also in the voxel sizes of levels that aren't scaled along an axis.
-    const TOLERANCE: f32 = 1e-3;
+fn longest_sides(levels: &[LodLevelConfig], axes: [Vec3; 3], direction: Vec3) -> impl Iterator<Item = f32> + '_ {
     let (right, up) = direction.normalize_or(Vec3::Z).any_orthonormal_pair();
-    let axes = axes.map(|axis| Vec2::new(axis.dot(right), axis.dot(up)) * pixels_per_unit);
-    let is_useful = |level: &LodLevelConfig, next: &LodLevelConfig| {
-        let sizes = |level: &LodLevelConfig| [level.voxel_size.2, level.voxel_size.1, level.voxel_size.0];
+    let axes = axes.map(|axis| Vec2::new(axis.dot(right), axis.dot(up)));
+    levels.windows(2).map(move |pair| {
+        let [sizes, next_sizes] = [&pair[0], &pair[1]].map(|level| [level.voxel_size.2, level.voxel_size.1, level.voxel_size.0]);
         let (mut xx, mut xy, mut yy) = (0.0, 0.0, 0.0);
-        for ((axis, size), next_size) in axes.iter().zip(sizes(level)).zip(sizes(next)) {
+        for ((axis, size), next_size) in axes.iter().zip(sizes).zip(next_sizes) {
             if next_size > size * (1.0 + TOLERANCE) {
                 let side = *axis * size;
                 xx += side.x * side.x;
@@ -1429,10 +1393,9 @@ fn finest_useful(levels: &[LodLevelConfig], axes: [Vec3; 3], direction: Vec3, pi
                 yy += side.y * side.y;
             }
         }
-        let longest_squared = (xx + yy) / 2.0 + (((xx - yy) / 2.0).powi(2) + xy * xy).sqrt();
-        longest_squared.sqrt() >= 1.0 - TOLERANCE
-    };
-    levels.windows(2).position(|pair| is_useful(&pair[0], &pair[1])).unwrap_or(levels.len() - 1)
+        let longest_squared: f32 = (xx + yy) / 2.0 + (((xx - yy) / 2.0_f32).powi(2) + xy * xy).sqrt();
+        longest_squared.sqrt()
+    })
 }
 
 #[cfg(test)]

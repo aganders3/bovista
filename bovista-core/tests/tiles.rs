@@ -487,6 +487,64 @@ fn slices_seen_edge_on_fit_in_the_atlas() {
     assert!(visible <= 60, "{visible} tiles");
 }
 
+/// Low above a slice at z = 8 of a pyramid of 1024 voxels, looking along y to the horizon.
+fn low_camera() -> Camera {
+    let mut camera = Camera::new(1.0);
+    camera.position = Vec3::new(512.0, -20.0, 48.0);
+    camera.target = Vec3::new(512.0, 180.0, 8.0);
+    camera.up = Vec3::Z;
+    (camera.near, camera.far) = (1.0, 5000.0);
+    camera
+}
+
+#[test]
+fn slices_are_coarser_further_away() {
+    let Some(r) = renderer() else { return };
+    let mut image = image(&r, pyramid(1024, 5, 16), 10_000, 8.0);
+    image.prepare(r.device(), r.queue(), &CameraInfo::new(&low_camera(), 256, 256));
+    let mut nearest: BTreeMap<usize, u32> = BTreeMap::new();
+    for key in image.visible_spatial_keys() {
+        let y = key.y * (16 << key.lod_level);
+        nearest.entry(key.lod_level).and_modify(|nearest| *nearest = y.min(*nearest)).or_insert(y);
+    }
+    nearest.remove(&4); // also there to show while others load
+    assert_eq!(nearest.keys().copied().collect::<Vec<_>>(), [0, 1, 2], "{nearest:?}");
+    assert!(nearest.values().is_sorted_by(|a, b| a < b), "{nearest:?}");
+}
+
+#[test]
+fn slices_show_the_level_that_each_pixel_needs() {
+    let Some(r) = renderer() else { return };
+    let levels = pyramid(1024, 5, 16);
+    let view = CameraInfo::new(&low_camera(), 256, 256);
+    let mut image = image(&r, levels.clone(), 10_000, 8.0);
+    image.set_display_colors(true);
+    image.set_max_tiles_per_frame(usize::MAX);
+    let (pending, wanted) = handles(&image);
+    // First with finer levels, which stay loaded.
+    for bias in [2.0, 0.0] {
+        image.set_lod_bias(bias);
+        for _ in 0..20 {
+            image.prepare(r.device(), r.queue(), &view);
+            push_wanted(&pending, &wanted, &levels, |_, scale| scale.log2() / 4.0);
+        }
+        let (loaded, visible) = image.current_t_load_status();
+        assert_eq!(loaded, visible);
+    }
+
+    let (texture, color, depth) = canvas(&r, 256);
+    let mut scene = Scene::new();
+    scene.add(share(image));
+    r.update_camera(&low_camera());
+    scene.prepare(r.device(), r.queue(), &view);
+    r.render(&scene, &color, &depth, wgpu::Color::TRANSPARENT);
+    let pixels = pixels(&r, &texture);
+    let column: Vec<u8> = (0..256).rev().map(|y| pixels[y * 256 + 128]).filter(|p| p[3] > 0).map(|p| p[0]).collect();
+    let mut shown: Vec<u8> = column.iter().map(|&value| (f32::from(value) / 255.0 * 4.0).round() as u8).collect();
+    shown.dedup();
+    assert_eq!(shown, [0, 1, 2]); // from the bottom of the canvas to the horizon
+}
+
 #[test]
 fn prefetching_stays_within_the_timepoints() {
     let Some(r) = renderer() else { return };
