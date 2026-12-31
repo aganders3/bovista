@@ -107,6 +107,37 @@ fn volumes_are_as_fine_as_the_screen() {
 }
 
 #[test]
+fn volumes_change_little_by_little_as_they_turn() {
+    let Some(r) = renderer() else { return };
+    // Longer along z, so that they need finer levels from the side.
+    let mut levels = pyramid(1024, 5, 64);
+    for level in &mut levels {
+        level.volume_size.0 /= 2;
+        level.voxel_size.0 *= 1.3;
+    }
+    let mut camera = Camera::new(1.0);
+    camera.target = Vec3::new(512.0, 512.0, 333.0);
+    (camera.near, camera.far) = (1.0, 10_000.0);
+    for tiles in [150, 600] { // more would be ideal
+        let mut volume = Volume::new(&r, levels.clone(), AtlasOptions::new(tiles)).unwrap();
+        let mut last: Option<BTreeSet<_>> = None;
+        for degrees in 0..180 {
+            let angle = (degrees as f32 / 2.0).to_radians();
+            camera.position = camera.target + Vec3::new(angle.sin(), 0.0, angle.cos()) * 900.0;
+            volume.prepare(r.device(), r.queue(), &CameraInfo::new(&camera, 1000, 1000));
+            let shown: BTreeSet<_> =
+                volume.visible_spatial_keys().iter().map(|key| (key.lod_level, key.z, key.y, key.x)).collect();
+            assert!((tiles / 2..=tiles).contains(&shown.len()), "{} of {tiles} at {degrees}", shown.len());
+            if let Some(last) = last {
+                let new = shown.difference(&last).count();
+                assert!(new <= tiles / 4, "{new} new ones of {tiles} at {degrees}");
+            }
+            last = Some(shown);
+        }
+    }
+}
+
+#[test]
 fn long_voxels_need_finer_levels_from_the_side() {
     let Some(r) = renderer() else { return };
     // Four times as long along z, in all levels.
@@ -169,15 +200,15 @@ fn what_was_shown_last_stays_loaded() {
     let Some(r) = renderer() else { return };
     // room for two of the four slabs of 16 tiles
     let mut image = image(&r, pyramid(64, 1, 16), 32, 0.0);
-    let (pending, wanted) = handles(&image);
+    let loader = image.loader();
     let mut fetched = |slab: u32| {
         image.set_slice_z(slab as f32 * 16.0 + 8.0);
         let mut count = 0;
         for _ in 0..5 {
             image.prepare(r.device(), r.queue(), &view_of(64, 64));
-            for key in keys(&wanted) {
+            for key in keys(&loader) {
                 count += 1;
-                push_tile(&pending, &wanted, key, tile(16));
+                loader.push_tile(key, tile(16));
             }
         }
         count
@@ -651,7 +682,6 @@ fn levels_can_have_any_size() {
         let scale = 64.0 / size as f32;
         levels[1].volume_size = (size, size, size);
         levels[1].voxel_size = (scale, scale, scale);
-        levels[1].scale_factor = scale;
         for bias in [0.0, -1.3] {
             check_brightness(&r, image(&r, levels.clone(), 200, 8.0), &levels, bias);
             let volume = Volume::new(&r, levels.clone(), AtlasOptions::new(200)).unwrap();
@@ -663,14 +693,14 @@ fn levels_can_have_any_size() {
 /// Loads levels 0 and 1, though the latter only on the left, and then looks at level 2.
 fn check_finer_tiles<T: Tiled + 'static>(r: &Renderer, mut visual: T) {
     visual.set_display_colors(true);
-    let (pending, wanted) = (visual.pending_chunks(), visual.wanted_handle());
+    let loader = visual.loader();
     for (bias, level, tiles_across, value) in [(0.0, 0, 4, 0.75), (-1.0, 1, 1, 0.25)] {
         visual.set_lod_bias(bias);
         for _ in 0..20 {
             visual.prepare(r.device(), r.queue(), &view_of(64, 64));
-            for key in keys(&wanted).into_iter().filter(|key| key.lod_level == level && key.x < tiles_across) {
+            for key in keys(&loader).into_iter().filter(|key| key.lod_level == level && key.x < tiles_across) {
                 let data = half::f16::from_f32(value).to_le_bytes().repeat(16 * 16 * 16);
-                push_tile(&pending, &wanted, key, TileData { data, ..tile(16) });
+                loader.push_tile(key, TileData { data, ..tile(16) });
             }
         }
     }
