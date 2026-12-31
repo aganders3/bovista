@@ -42,7 +42,7 @@ viewer.add(volume)
 # Load what it wants, most urgent first. In an app, do that in other threads.
 for lod, t, z, y, x, priority in volume.wanted_keys():
     data = fetch_tile(lod, t, z, y, x)        # uint16 numpy array
-    volume.set_chunk_data_u16(lod, t, z, y, x, data)
+    volume.set_chunk_data(lod, t, z, y, x, data)
 ```
 
 The guide has [a loader with threads](https://aganders3.github.io/bovista/12-python.html#loading-in-the-background).

@@ -146,33 +146,33 @@ def test_labels_are_exact_or_refused(viewer, cls):
     for label in (2**24, 2**24 + 1, 2**32 - 1):
         visual = cls(viewer, make_levels(), max_tiles=50, atlas_format='r32uint')
         viewer.add(visual)
-        fill(viewer, visual, label, 'set_chunk_data_u32', np.uint32)
+        fill(viewer, visual, label, np.uint32)
         colors.append(tuple(color_at(viewer)))
         viewer.remove(visual)
     assert len(set(colors)) == 3
 
     tile = np.full((16, 16, 16), 65535, np.uint32)
     visual = cls(viewer, make_levels(), max_tiles=50)
-    visual.set_chunk_data_u32(0, 0, 0, 0, 0, tile)
+    visual.set_chunk_data(0, 0, 0, 0, 0, tile)
     with pytest.raises(ValueError, match='65536.*r32uint'):
-        visual.set_chunk_data_u32(0, 0, 0, 0, 0, tile + 1)
+        visual.set_chunk_data(0, 0, 0, 0, 0, tile + 1)
     with pytest.raises(ValueError, match='labels'):
         cls(viewer, make_levels(), max_tiles=50, atlas_format='r16float')
 
 
-@pytest.mark.parametrize(('atlas_format', 'push', 'dtype', 'value', 'shape'), [
-    ('r8unorm', 'set_chunk_data_u8', np.uint8, 255, (16, 16, 16)),
-    ('r16float', 'set_chunk_data_u16', np.uint16, 65535, (16, 16, 16)),
-    ('r16unorm', 'set_chunk_data_u16', np.uint16, 65535, (16, 16, 16)),
-    ('r32float', 'set_chunk_data_f32', np.float32, 1, (16, 16, 16)),
-    ('rgba8unorm', 'set_chunk_data_rgba8', np.uint8, 255, (16, 16, 16, 4)),
-    ('rgba16float', 'set_chunk_data_rgba_f32', np.float32, 1, (16, 16, 16, 3)),
+@pytest.mark.parametrize(('atlas_format', 'dtype', 'value', 'shape'), [
+    ('r8unorm', np.uint8, 255, (16, 16, 16)),
+    ('r16float', np.uint16, 65535, (16, 16, 16)),
+    ('r16unorm', np.uint16, 65535, (16, 16, 16)),
+    ('r32float', np.float32, 1, (16, 16, 16)),
+    ('rgba8unorm', np.uint8, 255, (16, 16, 16, 4)),
+    ('rgba16float', np.float32, 1, (16, 16, 16, 3)),
 ])
-def test_every_kind_of_data(viewer, atlas_format, push, dtype, value, shape):
+def test_every_kind_of_data(viewer, atlas_format, dtype, value, shape):
     image = bv.Image(viewer, make_levels(), max_tiles=50, atlas_format=atlas_format)
     viewer.add(image)
     image.set_contrast(0, 1 if atlas_format in ('r16float', 'r32float') or 'rgba' in atlas_format else value)
-    fill(viewer, image, value, push, dtype, shape)
+    fill(viewer, image, value, dtype, shape)
     assert color_at(viewer) == WHITE
 
 
@@ -183,7 +183,7 @@ def test_arrays_can_have_any_layout(viewer):
     data[..., 8:] = 255  # the right half of each tile
     viewer.prepare()
     for *key, _ in image.wanted_keys():
-        image.set_chunk_data_u8(*key, data)
+        image.set_chunk_data(*key, data)
     assert color_at(viewer, (32, 32 + 12)) == WHITE
     assert color_at(viewer, (32, 32 + 4))[:3] == [0, 0, 0]
 
@@ -327,8 +327,13 @@ def test_mistakes_are_errors(viewer):
         image.set_colormap(np.zeros((255, 4), np.uint8))
     with pytest.raises(ValueError):
         image.set_transform(np.eye(3, dtype='f4'))
+    for shape, dtype in (((16,) * 3, 'f8'), ((16,) * 3, 'i2'), ((16,) * 3, '>u2'), ((16, 16), 'u1'), ((16, 16, 16, 3), 'u2')):
+        with pytest.raises(TypeError, match='uint8'):
+            image.set_chunk_data(0, 0, 0, 0, 0, np.zeros(shape, dtype))
     with pytest.raises(TypeError):
-        image.set_chunk_data_u8(0, 0, 0, 0, 0, np.zeros((16, 16, 16), 'f8'))
+        image.set_chunk_data(0, 0, 0, 0, 0, [[[1]]])
+    with pytest.raises(ValueError, match='rgba8unorm'):
+        image.set_chunk_data(0, 0, 0, 0, 0, np.zeros((16, 16, 16, 3), 'u1'))
     with pytest.raises(TypeError):
         viewer.add('something else')
     with pytest.raises(ValueError):
@@ -392,7 +397,7 @@ def test_visuals_can_be_used_while_drawing(viewer):
                     points.set_data(np.full((n, 3), 1e3, 'f4'), color[:, 0], color, color, color[:, 0], np.zeros(n, 'u4'))
                 image.get_stats()
                 for *key, _ in image.wanted_keys():
-                    image.set_chunk_data_u8(*key, np.full((16, 16, 16), 255, np.uint8))
+                    image.set_chunk_data(*key, np.full((16, 16, 16), 255, np.uint8))
         except Exception as error:
             errors.append(error)
 

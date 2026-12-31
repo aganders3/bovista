@@ -28,7 +28,7 @@ const operations = {
     }
     const last = args.at(-1);
     // Python's arrays know their shape, those here need it as arguments
-    if (name.startsWith('set_chunk_data')) args = [...args, ...last.shape];
+    if (name === 'set_chunk_data') args = [...args, ...last.shape];
     if (name === 'set_texture') args = last ? [last, last.shape[1], last.shape[0]] : [undefined, 0, 0];
     findMethod(visuals.get(id), name)(...args);
   },

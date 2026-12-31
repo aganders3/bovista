@@ -44,10 +44,10 @@ Loading and drawing are separate. A visual publishes the tiles it **wants**, mos
 ```python
 for lod, t, z, y, x, priority in volume.wanted_keys():
     data = load_tile(lod, t, z, y, x)          # threads, asyncio, a cache...
-    volume.set_chunk_data_u16(lod, t, z, y, x, data)
+    volume.set_chunk_data(lod, t, z, y, x, data)
 ```
 
-The renderer never calls your code. Nothing has to be cancelled either: tiles that aren't needed anymore are no longer in the list. It works the same in JavaScript, with `wantedKeys()` and `setChunkDataU16()`.
+The renderer never calls your code. Nothing has to be cancelled either: tiles that aren't needed anymore are no longer in the list. It works the same in JavaScript, with `wantedKeys()` and `setChunkData()`.
 
 Tiles have a time point (`t`) and three spatial axes. Each visual shows one channel, or RGB(A) colors. For more channels, add a visual for each and blend them with `Additive`.
 

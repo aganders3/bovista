@@ -19,6 +19,15 @@ MAX_CHUNKS_2D = 512
 # Multiscale 2D: leave room for the chunks of this many recently viewed slices.
 CACHED_SLICES = 8
 
+# How chunks are sent, by the format they're for. Others get float32.
+CHUNK_DTYPES = {
+    'r8unorm': np.uint8,
+    'r8uint': np.uint8,
+    'r16unorm': np.uint16,
+    'r16uint': np.uint16,
+    'r32uint': np.uint32,
+}
+
 # bovista tags chunks with a "timepoint" and shows one at a time. Here each
 # distinct slice of the data gets its own, so stale chunks are never shown.
 MAX_SLICE_IDS = 8192
@@ -274,14 +283,8 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         """Hand over a chunk. Also called from worker threads."""
         level, _, z, y, x = key
         data = source.read(level, z, y, x)
-        if source.geometry.atlas_format in ('r8unorm', 'r8uint'):
-            visual.set_chunk_data_u8(*key, np.ascontiguousarray(data, dtype=np.uint8))
-        elif source.geometry.atlas_format in ('r16unorm', 'r16uint'):
-            visual.set_chunk_data_u16(*key, np.ascontiguousarray(data, dtype=np.uint16))
-        elif source.geometry.atlas_format == 'r32uint':
-            visual.set_chunk_data_u32(*key, np.ascontiguousarray(data, dtype=np.uint32))
-        else:
-            visual.set_chunk_data_f32(*key, np.ascontiguousarray(data, dtype=np.float32))
+        dtype = CHUNK_DTYPES.get(source.geometry.atlas_format, np.float32)
+        visual.set_chunk_data(*key, np.ascontiguousarray(data, dtype=dtype))
 
     def _load(self, wanted: list[ChunkKey]) -> None:
         """Start loading chunks in worker threads, most urgent first."""

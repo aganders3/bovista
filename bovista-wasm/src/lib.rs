@@ -4,7 +4,7 @@
 //! wasm-bindgen. Empty on other targets, where visuals are shared in another way.
 #![cfg(target_arch = "wasm32")]
 
-use bovista_core::packing::{self, TileLoader};
+use bovista_core::packing::{self, TileLoader, Voxels};
 use bovista_core::prelude::*;
 use bovista_core::scene::{borrow_mut, share, Shared};
 use bovista_core::visuals::custom;
@@ -626,6 +626,33 @@ macro_rules! styled_methods {
     )+};
 }
 
+/// Hand over a tile, whatever the type of its array.
+fn push(
+    loader: &TileLoader, key: TileKey, shape: [u32; 3], data: &JsValue, channels: Option<usize>,
+) -> Result<(), String> {
+    if let Some(data) = data.dyn_ref::<js_sys::Uint8Array>() {
+        let data = data.to_vec().into();
+        loader.push(key, shape, match channels {
+            None => Voxels::U8(data),
+            Some(channels) => Voxels::ColorsU8(data, channels),
+        })
+    } else if let Some(data) = data.dyn_ref::<js_sys::Float32Array>() {
+        let data = data.to_vec();
+        loader.push(key, shape, match channels {
+            None => Voxels::F32(&data),
+            Some(channels) => Voxels::ColorsF32(&data, channels),
+        })
+    } else if channels.is_some() {
+        Err("colors have to be a Uint8Array or Float32Array".into())
+    } else if let Some(data) = data.dyn_ref::<js_sys::Uint16Array>() {
+        loader.push(key, shape, Voxels::U16(&data.to_vec()))
+    } else if let Some(data) = data.dyn_ref::<js_sys::Uint32Array>() {
+        loader.push(key, shape, Voxels::U32(&data.to_vec()))
+    } else {
+        Err("a tile has to be a Uint8Array, Uint16Array, Uint32Array or Float32Array".into())
+    }
+}
+
 /// For those that load tiles, with the class to make them.
 macro_rules! tiled_visual {
     ($doc:literal, $class:ident, $js_name:literal, $rust:ty, $atlas_format:literal) => {
@@ -646,14 +673,11 @@ macro_rules! tiled_visual {
             /// r32float holds uint16 and float32 data exactly at twice the
             /// memory. r16unorm holds uint16 data exactly at no extra memory;
             /// where the device doesn't support it, it means r32float.
-            /// Both take tiles through `setChunkDataF32` and `setChunkDataU16`.
-            /// r8unorm holds uint8 data exactly at half the memory, and takes it through
-            /// `setChunkDataU8` too.
-            /// rgba8unorm takes them through `setChunkDataRgba8`, and rgba16float
-            /// through `setChunkDataRgbaF32`. Contrast limits and the colormap then
-            /// apply to each channel.
-            /// Those for labels hold IDs up to 255, 65535 and 4294967295, through
-            /// `setChunkDataU8`, `setChunkDataU16` and `setChunkDataU32`.
+            /// r8unorm holds uint8 data exactly at half the memory.
+            /// With rgba8unorm and rgba16float, contrast limits and the colormap apply to
+            /// each channel.
+            /// Those for labels hold IDs up to 255, 65535 and 4294967295.
+            /// `setChunkData` tells which data each takes.
             ///
             /// This takes the `LevelMetadata` objects: make new ones for another visual.
             #[wasm_bindgen(constructor)]
@@ -740,7 +764,7 @@ macro_rules! tiled_visual {
             }
 
             /// Show timepoint `t`, the `t` of `wantedKeys()` and
-            /// `setChunkData*`. Tiles of other timepoints stay cached.
+            /// `setChunkData()`. Tiles of other timepoints stay cached.
             #[wasm_bindgen(js_name = setDesiredTimepoint)]
             pub fn set_desired_timepoint(&self, t: u32) -> Result<(), JsValue> {
                 with(&self.visual, |v| v.set_desired_timepoint(t))
@@ -755,80 +779,33 @@ macro_rules! tiled_visual {
                 with(&self.visual, |v| v.set_prefetch(lookahead, t_count))
             }
 
-            /// Provide uint8 tile data. In an r16float atlas, the full u8 range maps to
-            /// [0, 1]. An r8unorm one and those of labels store it as is.
-            #[wasm_bindgen(js_name = setChunkDataU8)]
+            /// Provide the data of a tile, and its shape. Colors also need `channels` (3 or 4),
+            /// and have straight alpha. What the data means depends on its type:
+            ///
+            /// - `Uint8Array`: in an r16float atlas, the full range maps to [0, 1]. An r8unorm
+            ///   one and those of labels store it as is.
+            /// - `Uint16Array`: the same in an r16float atlas. Others store it as is, so that
+            ///   contrast limits are in the data's units.
+            /// - `Uint32Array`: for labels.
+            /// - `Float32Array`: stored as is (rounded to half floats in an r16float atlas), so
+            ///   contrast limits are in the data's units. Labels don't take it.
+            /// - `Uint8Array` with `channels`: for an rgba8unorm atlas. The full range maps to
+            ///   [0, 1].
+            /// - `Float32Array` with `channels`: for an rgba16float atlas, with alpha in 0 to 1.
+            ///   They're rounded to half floats, and contrast limits are in the data's units.
+            ///
+            /// It's an error if the atlas doesn't take the data, or if a label doesn't fit in
+            /// it; r32uint ones hold all.
+            #[wasm_bindgen(js_name = setChunkData)]
             #[allow(clippy::too_many_arguments)]
-            pub fn set_chunk_data_u8(
+            pub fn set_chunk_data(
                 &self, lod: usize, t: u32, z: u32, y: u32, x: u32,
-                data: Vec<u8>, z_shape: u32, y_shape: u32, x_shape: u32,
+                #[wasm_bindgen(unchecked_param_type = "Uint8Array | Uint16Array | Uint32Array | Float32Array")]
+                data: &JsValue,
+                z_shape: u32, y_shape: u32, x_shape: u32, channels: Option<usize>,
             ) -> Result<(), JsValue> {
                 let key = TileKey::new(lod, t, z, y, x);
-                self.loader.push_u8(key, [z_shape, y_shape, x_shape], data.into()).map_err(js_error)
-            }
-
-            /// Provide uint16 tile data. In an r16float atlas, the full u16 range
-            /// maps to [0, 1]. Others store it as is, so that contrast limits are in the
-            /// data's units. It's an error if a label doesn't fit in the atlas.
-            #[wasm_bindgen(js_name = setChunkDataU16)]
-            #[allow(clippy::too_many_arguments)]
-            pub fn set_chunk_data_u16(
-                &self, lod: usize, t: u32, z: u32, y: u32, x: u32,
-                data: &[u16], z_shape: u32, y_shape: u32, x_shape: u32,
-            ) -> Result<(), JsValue> {
-                let key = TileKey::new(lod, t, z, y, x);
-                self.loader.push_u16(key, [z_shape, y_shape, x_shape], data).map_err(js_error)
-            }
-
-            /// Provide uint32 tile data for labels. It's an error if one doesn't fit in the
-            /// atlas; r32uint ones hold all.
-            #[wasm_bindgen(js_name = setChunkDataU32)]
-            #[allow(clippy::too_many_arguments)]
-            pub fn set_chunk_data_u32(
-                &self, lod: usize, t: u32, z: u32, y: u32, x: u32,
-                data: &[u32], z_shape: u32, y_shape: u32, x_shape: u32,
-            ) -> Result<(), JsValue> {
-                let key = TileKey::new(lod, t, z, y, x);
-                self.loader.push_u32(key, [z_shape, y_shape, x_shape], data).map_err(js_error)
-            }
-
-            /// Provide float32 tile data, stored as is (rounded to half floats
-            /// in an r16float atlas): contrast limits are in the data's units. Labels
-            /// don't take it.
-            #[wasm_bindgen(js_name = setChunkDataF32)]
-            #[allow(clippy::too_many_arguments)]
-            pub fn set_chunk_data_f32(
-                &self, lod: usize, t: u32, z: u32, y: u32, x: u32,
-                data: &[f32], z_shape: u32, y_shape: u32, x_shape: u32,
-            ) -> Result<(), JsValue> {
-                let key = TileKey::new(lod, t, z, y, x);
-                self.loader.push_f32(key, [z_shape, y_shape, x_shape], data).map_err(js_error)
-            }
-
-            /// Provide color tile data for an rgba8unorm atlas: `channels` (3 or 4) bytes
-            /// per voxel, with straight alpha. For the contrast limits, 0 to 255 maps to
-            /// [0, 1].
-            #[wasm_bindgen(js_name = setChunkDataRgba8)]
-            #[allow(clippy::too_many_arguments)]
-            pub fn set_chunk_data_rgba8(
-                &self, lod: usize, t: u32, z: u32, y: u32, x: u32,
-                data: Vec<u8>, z_shape: u32, y_shape: u32, x_shape: u32, channels: usize,
-            ) -> Result<(), JsValue> {
-                let key = TileKey::new(lod, t, z, y, x);
-                self.loader.push_rgba8(key, [z_shape, y_shape, x_shape], channels, data.into()).map_err(js_error)
-            }
-
-            /// Provide color tile data for an rgba16float atlas: `channels` (3 or 4) values
-            /// per voxel, with straight alpha in 0 to 1. They're rounded to half floats,
-            /// and contrast limits are in the data's units.
-            #[wasm_bindgen(js_name = setChunkDataRgbaF32)]
-            #[allow(clippy::too_many_arguments)]
-            pub fn set_chunk_data_rgba_f32(
-                &self, lod: usize, t: u32, z: u32, y: u32, x: u32,
-                data: &[f32], z_shape: u32, y_shape: u32, x_shape: u32, channels: usize,
-            ) -> Result<(), JsValue> {
-                let key = TileKey::new(lod, t, z, y, x);
-                self.loader.push_rgba_f32(key, [z_shape, y_shape, x_shape], channels, data).map_err(js_error)
+                push(&self.loader, key, [z_shape, y_shape, x_shape], data, channels).map_err(js_error)
             }
         }
     };

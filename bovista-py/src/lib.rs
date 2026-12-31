@@ -8,7 +8,7 @@
 // by the macro, not us, so silence it module-wide.
 #![allow(clippy::useless_conversion)]
 
-use bovista_core::packing::{self, TileLoader};
+use bovista_core::packing::{self, TileLoader, Voxels};
 use bovista_core::prelude::*;
 use bovista_core::scene::{borrow, borrow_mut, share, Shared};
 use bovista_core::visuals::custom;
@@ -22,9 +22,10 @@ use bovista_core::{
 };
 use numpy::ndarray::Dimension;
 use numpy::{
-    PyArray1, PyArray3, PyArrayMethods, PyReadonlyArray, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3,
-    PyReadonlyArray4, PyReadonlyArrayDyn, PyUntypedArrayMethods,
+    PyArray1, PyArray3, PyUntypedArray, PyArrayMethods, PyReadonlyArray, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3,
+    PyReadonlyArrayDyn, PyUntypedArrayMethods,
 };
+use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use std::borrow::Cow;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -854,7 +855,7 @@ fn styled<T: Styled + 'static>(visual: &Shared<T>) -> PyClassInitializer<PyStyle
 }
 
 /// A visual that loads tiles as they're needed: it says which with `wanted_keys()`, and takes
-/// them with `set_chunk_data_*`. It keeps up to `max_tiles` in `atlas_count` textures of this
+/// them with `set_chunk_data()`. It keeps up to `max_tiles` in `atlas_count` textures of this
 /// `atlas_format`:
 ///
 /// - "r16float", the default, takes all but colors.
@@ -932,7 +933,7 @@ impl PyTiledVisual {
     }
 
     /// Show timepoint `t`, the `t` of `wanted_keys()` and
-    /// `set_chunk_data_*`. Tiles of other timepoints stay cached.
+    /// `set_chunk_data()`. Tiles of other timepoints stay cached.
     fn set_desired_timepoint(&self, t: u32) -> PyResult<()> {
         with(&self.visual, |v| v.set_desired_timepoint(t))
     }
@@ -944,70 +945,65 @@ impl PyTiledVisual {
         with(&self.visual, |v| v.set_prefetch(lookahead, t_count))
     }
 
-    /// Provide uint8 tile data, shaped (z, y, x). In an r16float atlas, the full u8 range
-    /// maps to [0, 1]. An r8unorm one and those of labels store it as is.
-    fn set_chunk_data_u8(
-        &self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, data: PyReadonlyArray3<u8>,
-    ) -> PyResult<()> {
-        let key = TileKey { lod_level, t, z, y, x };
-        let (shape, values) = (tile_shape(data.shape()), values(&data));
-        data.py().allow_threads(|| self.loader.push_u8(key, shape, values)).map_err(value_error)
-    }
-
-    /// Provide uint16 tile data, shaped (z, y, x). In an r16float atlas, the full u16 range
-    /// maps to [0, 1]. Others store it as is, so that contrast limits are in the data's
-    /// units. It's a ValueError if a label doesn't fit in the atlas.
-    fn set_chunk_data_u16(
-        &self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, data: PyReadonlyArray3<u16>,
-    ) -> PyResult<()> {
-        let key = TileKey { lod_level, t, z, y, x };
-        let (shape, values) = (tile_shape(data.shape()), values(&data));
-        data.py().allow_threads(|| self.loader.push_u16(key, shape, &values)).map_err(value_error)
-    }
-
-    /// Provide uint32 tile data for labels, shaped (z, y, x). It's a ValueError if one
-    /// doesn't fit in the atlas; r32uint ones hold all.
-    fn set_chunk_data_u32(
-        &self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, data: PyReadonlyArray3<u32>,
-    ) -> PyResult<()> {
-        let key = TileKey { lod_level, t, z, y, x };
-        let (shape, values) = (tile_shape(data.shape()), values(&data));
-        data.py().allow_threads(|| self.loader.push_u32(key, shape, &values)).map_err(value_error)
-    }
-
-    /// Provide float32 tile data, shaped (z, y, x) and stored as is (rounded to half floats
-    /// in an r16float atlas): contrast limits are in the data's units. Labels don't take it.
-    fn set_chunk_data_f32(
-        &self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, data: PyReadonlyArray3<f32>,
-    ) -> PyResult<()> {
-        let key = TileKey { lod_level, t, z, y, x };
-        let (shape, values) = (tile_shape(data.shape()), values(&data));
-        data.py().allow_threads(|| self.loader.push_f32(key, shape, &values)).map_err(value_error)
-    }
-
-    /// Provide color tile data for an rgba8unorm atlas: uint8, shaped (z, y, x,
-    /// 3 or 4), with straight alpha. For the contrast limits, the full u8 range
-    /// maps to [0, 1].
-    fn set_chunk_data_rgba8(
-        &self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, data: PyReadonlyArray4<u8>,
+    /// Provide the data of a tile: an array shaped (z, y, x), or for colors, (z, y, x, 3 or
+    /// 4), with straight alpha. What it means depends on its dtype:
+    ///
+    /// - uint8: in an r16float atlas, the full range maps to [0, 1]. An r8unorm one and those
+    ///   of labels store it as is.
+    /// - uint16: the same in an r16float atlas. Others store it as is, so that contrast
+    ///   limits are in the data's units.
+    /// - uint32: for labels.
+    /// - float32: stored as is (rounded to half floats in an r16float atlas), so contrast
+    ///   limits are in the data's units. Labels don't take it.
+    /// - uint8 colors: for an rgba8unorm atlas. The full range maps to [0, 1].
+    /// - float32 colors: for an rgba16float atlas, with alpha in 0 to 1. They're rounded to
+    ///   half floats, and contrast limits are in the data's units.
+    ///
+    /// Other arrays are a TypeError. It's a ValueError if the atlas doesn't take the data, or
+    /// if a label doesn't fit in it; r32uint ones hold all.
+    fn set_chunk_data(
+        &self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, data: &Bound<'_, PyUntypedArray>,
     ) -> PyResult<()> {
         let key = TileKey { lod_level, t, z, y, x };
         let shape = data.shape();
-        let (channels, shape, values) = (shape[3], tile_shape(shape), values(&data));
-        data.py().allow_threads(|| self.loader.push_rgba8(key, shape, channels, values)).map_err(value_error)
+        let channels = match shape.len() {
+            3 => None,
+            4 => Some(shape[3]),
+            _ => return Err(not_a_tile(data)),
+        };
+        let push = |voxels: Voxels| {
+            data.py().allow_threads(|| self.loader.push(key, tile_shape(shape), voxels)).map_err(value_error)
+        };
+        if let Ok(data) = data.extract::<PyReadonlyArrayDyn<u8>>() {
+            let data = values(&data);
+            push(match channels {
+                None => Voxels::U8(data),
+                Some(channels) => Voxels::ColorsU8(data, channels),
+            })
+        } else if let Ok(data) = data.extract::<PyReadonlyArrayDyn<f32>>() {
+            let data = values(&data);
+            push(match channels {
+                None => Voxels::F32(&data),
+                Some(channels) => Voxels::ColorsF32(&data, channels),
+            })
+        } else if channels.is_some() {
+            Err(not_a_tile(data))
+        } else if let Ok(data) = data.extract::<PyReadonlyArrayDyn<u16>>() {
+            push(Voxels::U16(&values(&data)))
+        } else if let Ok(data) = data.extract::<PyReadonlyArrayDyn<u32>>() {
+            push(Voxels::U32(&values(&data)))
+        } else {
+            Err(not_a_tile(data))
+        }
     }
+}
 
-    /// Provide color tile data for an rgba16float atlas: float32, shaped (z, y,
-    /// x, 3 or 4), with straight alpha in 0 to 1. It's rounded to half floats,
-    /// and contrast limits are in the data's units.
-    fn set_chunk_data_rgba_f32(
-        &self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, data: PyReadonlyArray4<f32>,
-    ) -> PyResult<()> {
-        let key = TileKey { lod_level, t, z, y, x };
-        let shape = data.shape();
-        let (channels, shape, values) = (shape[3], tile_shape(shape), values(&data));
-        data.py().allow_threads(|| self.loader.push_rgba_f32(key, shape, channels, &values)).map_err(value_error)
-    }
+fn not_a_tile(data: &Bound<'_, PyUntypedArray>) -> PyErr {
+    PyTypeError::new_err(format!(
+        "a tile has to be uint8, uint16, uint32 or float32, shaped (z, y, x), or for colors, uint8 or float32, \
+         shaped (z, y, x, 3 or 4), not {}, shaped {:?}",
+        data.dtype(), data.shape(),
+    ))
 }
 
 /// Make a visual with the arguments that all with tiles have.

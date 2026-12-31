@@ -12,6 +12,7 @@ use bovista::visual::CameraInfo;
 use bovista::visuals::gpu_structs::{TileData, TileKey};
 use bovista::visuals::page_table::MAX_TIMEPOINT;
 use bovista::prelude::*;
+use bovista::packing::Voxels;
 use bovista::scene::{share, VisualRef};
 use bovista::{
     AtlasOptions, Camera, ClipRegion, ClipSpace, Image, LabelVolume, Labels, Lines, LodLevelConfig, Points,
@@ -70,7 +71,7 @@ fn fill_labels(r: &Renderer, visual: &mut dyn Tiled, view: &CameraInfo, id: impl
                 (key.x * 16..(key.x + 1) * 16).map(move |x| (x, y))
             });
             let slice: Vec<u32> = rows.map(|(x, y)| id(x, y)).collect();
-            loader.push_u32(key, [16; 3], &slice.repeat(16)).unwrap();
+            loader.push(key, [16; 3], Voxels::U32(&slice.repeat(16))).unwrap();
         }
     }
     let (loaded, visible) = visual.current_t_load_status();
@@ -476,7 +477,7 @@ fn volumes_show_from_inside_too() {
         let all = keys(&visual.loader());
         assert_eq!(all.len(), 64);
         for key in all {
-            visual.loader().push_u16(key, [16; 3], &[u16::MAX; 16 * 16 * 16]).unwrap();
+            visual.loader().push(key, [16; 3], Voxels::U16(&[u16::MAX; 16 * 16 * 16])).unwrap();
         }
     }
 

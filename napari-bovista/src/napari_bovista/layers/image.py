@@ -69,10 +69,10 @@ class BovistaImageLayer(BovistaScalarFieldLayer):
         level, _, z, y, x = key
         data = source.read(level, z, y, x)
         if source.geometry.atlas_format == 'rgba8unorm':
-            visual.set_chunk_data_rgba8(*key, np.ascontiguousarray(to_uint8(data)))
+            visual.set_chunk_data(*key, np.ascontiguousarray(to_uint8(data)))
         else:
             data = np.divide(data, color_scale(data.dtype), dtype=np.float32, casting='unsafe')
-            visual.set_chunk_data_rgba_f32(*key, np.ascontiguousarray(data))
+            visual.set_chunk_data(*key, np.ascontiguousarray(data))
 
     def _voxel_kind(self) -> Kind:
         return 'colors' if self.layer.rgb else 'values'

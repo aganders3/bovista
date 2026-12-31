@@ -86,7 +86,7 @@ function fill(visual, push) {
 
 const fillWith = (visual, value) => {
   const data = new Uint8Array(16 ** 3).fill(value);
-  fill(visual, (...key) => visual.setChunkDataU8(...key, data, 16, 16, 16));
+  fill(visual, (...key) => visual.setChunkData(...key, data, 16, 16, 16));
 };
 
 // ── Tests ───────────────────────────────────────────────────────────────────
@@ -358,6 +358,29 @@ tests['see-through surfaces are sorted'] = async () => {
   viewer.setTransparency({ type: 'inOrder' });
 };
 
+tests['tiles can be of every type'] = async () => {
+  const kinds = [
+    [Image, 'r8unorm', Uint8Array, 255, 255],
+    [Image, 'r16float', Uint16Array, 65535, 1],
+    [Image, 'r32float', Uint16Array, 65535, 65535],
+    [Image, 'r32float', Float32Array, 1, 1],
+    [Image, 'rgba8unorm', Uint8Array, 255, 1, 4],
+    [Image, 'rgba16float', Float32Array, 1, 1, 3],
+  ];
+  for (const [Class, format, Data, value, high, channels] of kinds) {
+    const visual = new Class(viewer, makeLevels(), 50, 1, format);
+    visual.addTo(viewer);
+    visual.setContrast(0, high);
+    const data = new Data(16 ** 3 * (channels ?? 1)).fill(value);
+    fill(visual, (...key) => visual.setChunkData(...key, data, 16, 16, 16, channels));
+    equal(await colorAt(CENTER), WHITE, `${Data.name} in ${format}, the center`);
+    visual.removeFrom(viewer);
+  }
+  const labels = new Labels(viewer, makeLevels(), 50, 1, 'r32uint');
+  labels.setChunkData(0, 0, 0, 0, 0, new Uint32Array(16 ** 3).fill(2 ** 32 - 1), 16, 16, 16);
+  equal(labels.pendingCount(), 1, 'labels that wait');
+};
+
 tests['mistakes are errors'] = async () => {
   const level = (volume, chunk) => [new LevelMetadata(volume, chunk, [1, 1, 1], [0, 0, 0])];
   for (const Class of [Image, Labels, Volume, LabelVolume]) {
@@ -371,7 +394,11 @@ tests['mistakes are errors'] = async () => {
   const image = new Image(viewer, makeLevels(), 10);
   fails(() => image.setColormap(new Uint8Array(1020)), 'a colormap of 255 colors');
   fails(() => image.setTransform(new Float32Array(9)), 'a matrix of 3 by 3');
-  fails(() => image.setChunkDataU8(0, 0, 0, 0, 0, new Uint8Array(10), 16, 16, 16), 'a tile that is too short');
+  fails(() => image.setChunkData(0, 0, 0, 0, 0, new Uint8Array(10), 16, 16, 16), 'a tile that is too short');
+  const voxels = 16 ** 3;
+  fails(() => image.setChunkData(0, 0, 0, 0, 0, new Float64Array(voxels), 16, 16, 16), 'a tile of doubles');
+  fails(() => image.setChunkData(0, 0, 0, 0, 0, new Uint32Array(voxels), 16, 16, 16), 'IDs for an image');
+  fails(() => image.setChunkData(0, 0, 0, 0, 0, new Uint8Array(voxels * 3), 16, 16, 16, 3), 'colors for an image of values');
   fails(() => new LevelMetadata([1, 1], [1, 1, 1], [1, 1, 1], [0, 0, 0]), 'a size with 2 numbers');
 };
 
