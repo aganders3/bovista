@@ -668,7 +668,8 @@ impl PyViewer {
 /// - `volume_size`: how many voxels it has
 /// - `chunk_size`: how many voxels its tiles have. Those at the end may be smaller
 /// - `voxel_size`: how large a voxel is in the world
-/// - `translation`: where the first voxel starts in the world
+/// - `translation`: where the first voxel starts in the world. All levels start where the
+///   first one does, so it's only used there
 #[pyclass(name = "LevelMetadata")]
 #[derive(Clone)]
 pub struct PyLevelMetadata {

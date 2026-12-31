@@ -102,7 +102,7 @@ level = bv.LevelMetadata(
     volume_size=(depth, height, width),   # voxels at this LOD
     chunk_size=(cd, ch, cw),              # tile size at this LOD; tiles at the end may be smaller
     voxel_size=(vz, vy, vx),             # physical size per voxel (e.g. µm)
-    translation=(tz, ty, tx),            # optional origin offset
+    translation=(tz, ty, tx),            # optional: where it starts; only used for the first level
 )
 ```
 

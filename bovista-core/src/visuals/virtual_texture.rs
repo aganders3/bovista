@@ -66,7 +66,8 @@ pub struct LodLevelConfig {
     pub tile_size: (u32, u32, u32),
     /// Physical size of each voxel at this LOD level (Z, Y, X) in world units
     pub voxel_size: (f32, f32, f32),
-    /// Translation offset (Z, Y, X) in world units - for mapping data space to world space
+    /// Where the first voxel starts (Z, Y, X) in world units. All levels start where the first
+    /// one does, so it's only used there.
     pub translation: (f32, f32, f32),
 }
 
@@ -1034,7 +1035,8 @@ impl VirtualTextureData {
         let (tz, ty, tx) = tile_pos;
         let (tile_size_z, tile_size_y, tile_size_x) = level.tile_size;
         let (voxel_z, voxel_y, voxel_x) = level.voxel_size;
-        let (trans_z, trans_y, trans_x) = level.translation;
+        // All levels start where the first does, as in the shaders.
+        let (trans_z, trans_y, trans_x) = self.levels[0].translation;
 
         let min = Vec3::new(
             tx as f32 * tile_size_x as f32 * voxel_x + trans_x,
