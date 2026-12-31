@@ -28,7 +28,7 @@ Because the indirection is resolved in the shader, both `Image` and the volume v
 This happens in every frame, in `VirtualTextureData`:
 
 1. **LOD selection** — the size of a voxel on screen selects the ideal LOD (biased by `lod_bias`) for each part of a slice or volume.
-2. **Tile visibility** — finds which tiles of those LODs are in view, and on the slice plane for slices. The coarsest tiles in view are always included, as a fallback. If all of them don't fit in the atlas, coarser LODs are used where that's seen the least.
+2. **Tile visibility** — finds which tiles of those LODs are in view, and on the slice plane for slices. The coarsest tiles in view are always included, as a fallback. If all of them don't fit in the atlas, coarser LODs are used where that's seen the least. If not even the coarsest tiles fit, only those nearest to the camera's target show. Until the view or the settings change, this isn't done again.
 3. **Upload arrived tiles** — moves tiles that were pushed to the `TileLoader` into atlas slots, and updates the page table. That's 32 MB per frame, unless you change it. What takes longer was done when they were pushed, usually in other threads: padding them to the size of a slot, and finding their lowest and highest value. Tiles in another format, or larger than their level's tile size, are left out with a warning in the log, and not asked for again.
 4. **Publish wanted tiles** — lists the key `(lod, t, z, y, x)` of each tile that's missing, with a priority (lower = more urgent). There are at most 512 at a time, counting those that wait for step 3.
 

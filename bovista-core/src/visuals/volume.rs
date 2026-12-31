@@ -511,7 +511,7 @@ impl Visual for VolumeCore {
         self.mirrored = camera_info.view_proj.as_dmat4().determinant() > 0.0;
 
         self.tiled.frame_number += 1;
-        self.tiled.vt.prepare_volume(queue, self.tiled.frame_number, camera_info);
+        self.tiled.vt.prepare(queue, self.tiled.frame_number, camera_info.clone(), None);
 
         let vt = &self.tiled.vt;
         let vol_aabb = vt.volume_aabb();

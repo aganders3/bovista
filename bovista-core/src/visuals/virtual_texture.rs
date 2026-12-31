@@ -1,6 +1,7 @@
 //! Virtual-texture rendering data: atlas, page table, LOD selection, tile streaming.
 
 use crate::visuals::gpu_structs::{compute_plane_aabb_intersection, TileKey, VTLodInfo, AABB, VTUniforms, VT_MAX_LODS};
+use crate::visual::CameraInfo;
 use crate::visuals::image::SlicePlane;
 use crate::visuals::atlas::AtlasAllocator;
 use crate::visuals::page_table::{PageTable, MAX_TIMEPOINT};
@@ -8,7 +9,7 @@ use crate::packing::{TileLoader, VoxelKind};
 use crate::visuals::tile_border::{PreparedTile, Start, TileLayout, ValueRange, NEIGHBORS};
 use glam::{BVec3, DVec3, DVec4, Vec2, Vec3};
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use wgpu::{Device, Queue};
 
 /// Maximum number of physical atlas textures a single visual can hold.
@@ -39,6 +40,11 @@ pub struct PrepareStats {
     /// Tiles taken from the loader but dropped (no longer visible, or `alloc_or_evict` returned
     /// None because no resident slot was lower-priority).
     pub tiles_dropped: usize,
+    /// Wallclock time spent in `choose_visible`.
+    pub choose_visible_ns: u64,
+    /// How many ways to choose the visible tiles were tried, to find one that fits in the atlas.
+    /// It's 0 if nothing changed, or if not even the coarsest tiles fit.
+    pub choices: usize,
     /// Wallclock time spent in `upload_pending`.
     pub process_pending_ns: u64,
     /// Wallclock time spent in `refresh_page_table`.
@@ -218,9 +224,8 @@ pub struct VirtualTextureData {
     pub visible_tile_keys: HashSet<TileKey>,
     /// Tiles behind any of these planes, in local space, aren't visible.
     pub(crate) clip_bounds: Vec<DVec4>,
-    /// Latch so we warn at most once per under→over transition when the
-    /// visible working set can't fit in the atlas (guaranteed thrash),
-    /// instead of spamming every prepare.
+    /// Whether there was a warning that not even the coarsest tiles in view fit in the atlas,
+    /// so that there's only one each time that starts.
     over_capacity_warned: bool,
     pub lod_bias: f32,
     /// How much coarser tiles are than ideal so that they fit in the atlas, in steps of
@@ -228,6 +233,8 @@ pub struct VirtualTextureData {
     fit_steps: u32,
     /// The tiles that finer ones are shown for: see `STICKINESS`.
     refined: HashSet<(usize, (u32, u32, u32))>,
+    /// What the visible tiles were chosen for, if choosing again would give the same.
+    settled_for: Option<Situation>,
     /// How much to upload to the atlas per prepare. The rest waits for the next one, but
     /// at least one tile always goes.
     pub max_bytes_per_frame: usize,
@@ -472,6 +479,7 @@ impl VirtualTextureData {
             lod_bias: 0.0,
             fit_steps: 0,
             refined: HashSet::new(),
+            settled_for: None,
             max_bytes_per_frame: DEFAULT_BYTES_PER_FRAME,
             cached_ideal_lod: 0,
             reaches: Vec::new(),
@@ -787,25 +795,6 @@ impl VirtualTextureData {
             .min((self.t_count - 1).saturating_sub(self.desired_t))
             .min(self.atlas_capacity as u32);
 
-        // If the visible working set alone exceeds the atlas, not every
-        // visible tile can be resident at once — they evict each other and
-        // get re-requested every frame (the "loaded plateaus below visible,
-        // pending churns" thrash). Warn once per under→over transition so
-        // the caller knows to raise max_tiles / atlas_count / VRAM budget.
-        let visible = self.visible_tile_keys.len();
-        if visible > self.atlas_capacity {
-            if !self.over_capacity_warned {
-                log::warn!(
-                    "VT thrash: {visible} tiles visible but atlas holds only {} \
-                     (max_tiles={}). Visible tiles can't all stay resident — raise \
-                     max_tiles / atlas_count (or the VRAM budget) above {visible}.",
-                    self.atlas_capacity, self.max_tiles,
-                );
-                self.over_capacity_warned = true;
-            }
-        } else {
-            self.over_capacity_warned = false;
-        }
         // Snapshot pending keys so a worker doesn't re-fetch a tile
         // that's already decoded and waiting in line to install.
         let pending_keys: HashSet<TileKey> = self.loader.pending_keys().into_iter().collect();
@@ -985,12 +974,36 @@ impl VirtualTextureData {
         lods
     }
 
-    /// Choose tiles with `choose`, as fine as fits in the atlas. Otherwise they'd evict each other
+    /// Choose the visible tiles, as fine as fits in the atlas. Otherwise they'd evict each other
     /// and be re-requested every frame.
     ///
     /// Going a whole level coarser at once would leave most of the atlas empty, and be seen
     /// everywhere. In small steps, only the tiles that are the least too coarse change.
-    fn fit_visible_to_atlas(&mut self, choose: impl Fn(&mut Self, usize) -> Option<ChosenTiles>) {
+    fn choose_visible(&mut self, view: &View) {
+        let situation =
+            Situation { view: view.clone(), clip_bounds: self.clip_bounds.clone(), lod_bias: self.lod_bias };
+        if self.settled_for.as_ref() == Some(&situation) {
+            return;
+        }
+        let last_steps = self.fit_steps;
+        let chosen = if let Some(coarsest) = self.coarsest_in_view(view) {
+            self.over_capacity_warned = false;
+            self.fit_visible_to_atlas(&coarsest, view)
+        } else {
+            self.warn_over_capacity();
+            self.nearest_that_fit(view)
+        };
+        let last_level = self.levels.len() - 1;
+        self.cached_ideal_lod = chosen.visible.iter().map(|key| key.lod_level).min().unwrap_or(last_level);
+        self.visible_tile_keys = chosen.visible;
+        // The choice also depends on the last one.
+        let is_settled = self.fit_steps == last_steps && self.refined == chosen.refined;
+        self.refined = chosen.refined;
+        self.settled_for = is_settled.then_some(situation);
+    }
+
+    /// `coarsest` are the coarsest tiles in view, which have to fit.
+    fn fit_visible_to_atlas(&mut self, coarsest: &[(u32, u32, u32)], view: &View) -> ChosenTiles {
         // 16 halvings of resolution; beyond that the pyramid is simply too shallow.
         const MAX_STEPS: u32 = 16 * FIT_STEPS_PER_LEVEL;
         // It hardly changes from one frame to the next, so start with the last one's. To get
@@ -998,32 +1011,71 @@ impl VirtualTextureData {
         let capacity = self.atlas_capacity;
         while self.fit_steps > 0 {
             self.fit_steps -= 1;
-            if choose(self, capacity - capacity / 10).is_none() {
+            if self.choose_tiles(coarsest, view, capacity - capacity / 10).is_none() {
                 self.fit_steps += 1;
                 break;
             }
         }
-        let chosen = loop {
+        loop {
             let limit = if self.fit_steps < MAX_STEPS { capacity } else { usize::MAX };
-            match choose(self, limit) {
+            match self.choose_tiles(coarsest, view, limit) {
                 Some(chosen) => break chosen,
                 None => self.fit_steps += 1,
             }
+        }
+    }
+
+    /// As many of the coarsest tiles as fit in the atlas, around what the camera looks at. So
+    /// they stay the same when it turns around that.
+    fn nearest_that_fit(&mut self, view: &View) -> ChosenTiles {
+        let last_level = self.levels.len() - 1;
+        let target = view.camera.target;
+        let scale = Vec3::from(Self::world_axes(&view.camera).map(|axis| axis.length()));
+        // As bits, since those of positive numbers have the same order, and floats have none.
+        let distance = |tiles: TileBox| {
+            let aabb = self.box_aabb(last_level, tiles);
+            ((target.clamp(aabb.min, aabb.max) - target) * scale).length_squared().to_bits()
         };
-        let coarsest = self.levels.len() - 1;
-        self.cached_ideal_lod = chosen.visible.iter().map(|key| key.lod_level).min().unwrap_or(coarsest);
-        self.visible_tile_keys = chosen.visible;
-        self.refined = chosen.refined;
+        // The nearest first, so that it's done once enough were found.
+        let whole = self.whole_grid(last_level);
+        let mut boxes = BinaryHeap::from([Reverse((distance(whole), whole))]);
+        let mut visible = HashSet::with_capacity(self.atlas_capacity);
+        while visible.len() < self.atlas_capacity {
+            let Some(Reverse((_, tiles))) = boxes.pop() else { break };
+            if !self.may_show(&self.box_aabb(last_level, tiles), view) {
+                continue;
+            }
+            match tiles.halves() {
+                Some(halves) => boxes.extend(halves.map(|half| Reverse((distance(half), half)))),
+                None => {
+                    let [z, y, x] = tiles.start;
+                    visible.insert(TileKey::new(last_level, 0, z, y, x));
+                }
+            }
+        }
+        self.reaches.fill(0.0); // slices only need the last level
+        ChosenTiles { visible, refined: HashSet::new() }
+    }
+
+    fn warn_over_capacity(&mut self) {
+        if !self.over_capacity_warned {
+            log::warn!(
+                "Not even the coarsest tiles in view fit in the atlas, which has room for {}. The others \
+                 don't show. Allow for more tiles, or add coarser levels.",
+                self.atlas_capacity,
+            );
+            self.over_capacity_warned = true;
+        }
     }
 
     /// The data's x, y and z in the world, where sizes on screen come from. Tiles and the camera
     /// are in the visual's local space.
-    fn world_axes(camera_info: &crate::visual::CameraInfo) -> [Vec3; 3] {
+    fn world_axes(camera_info: &CameraInfo) -> [Vec3; 3] {
         [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| camera_info.model.transform_vector3(axis))
     }
 
     /// Pixels per unit of the world, at a distance of 1 in perspective. More with the biases.
-    fn pixel_scale(&self, camera_info: &crate::visual::CameraInfo) -> f32 {
+    fn pixel_scale(&self, camera_info: &CameraInfo) -> f32 {
         let height = match camera_info.projection_mode {
             crate::ProjectionMode::Perspective => 2.0 * (camera_info.fov_y / 2.0).tan(),
             crate::ProjectionMode::Orthographic => camera_info.ortho_height,
@@ -1032,7 +1084,7 @@ impl VirtualTextureData {
     }
 
     /// What to divide [`Self::pixel_scale`] by for something at `distance`, in the world.
-    fn shrinking(&self, distance: f32, camera_info: &crate::visual::CameraInfo) -> f32 {
+    fn shrinking(&self, distance: f32, camera_info: &CameraInfo) -> f32 {
         match camera_info.projection_mode {
             crate::ProjectionMode::Perspective => {
                 // Not infinitely large, however close it is, so that the biases count.
@@ -1084,7 +1136,7 @@ impl VirtualTextureData {
     }
 
     /// Whether any of a tile, or of the voxels next to it, may be on screen and in the clip region.
-    fn is_in_view(&self, tile: &AABB, camera_info: &crate::visual::CameraInfo) -> bool {
+    fn is_in_view(&self, tile: &AABB, camera_info: &CameraInfo) -> bool {
         let margin = (tile.max - tile.min) * 0.05;
         let (min, max) = (tile.min - margin, tile.max + margin);
         camera_info.frustum.contains_aabb_xy(min, max)
@@ -1123,13 +1175,63 @@ impl VirtualTextureData {
         min_dist <= epsilon && max_dist >= -epsilon
     }
 
+    /// Whether any of a box of tiles may show.
+    fn may_show(&self, tiles: &AABB, view: &View) -> bool {
+        self.is_in_view(tiles, &view.camera)
+            && view.slice.as_ref().is_none_or(|plane| Self::plane_aabb_intersection(plane, tiles))
+    }
+
+    fn whole_grid(&self, lod_level: usize) -> TileBox {
+        TileBox { start: [0; 3], end: self.levels[lod_level].grid_size().into() }
+    }
+
+    fn box_aabb(&self, lod_level: usize, tiles: TileBox) -> AABB {
+        let first = self.compute_tile_aabb(lod_level, tiles.start.into());
+        let last = self.compute_tile_aabb(lod_level, tiles.end.map(|end| end - 1).into());
+        AABB::new(first.min, last.max)
+    }
+
+    /// The tiles of the last level that are in view, or nothing if they don't fit in the atlas.
+    /// That level can still have millions, so this halves boxes of them, and leaves out those
+    /// that aren't in view as a whole.
+    fn coarsest_in_view(&self, view: &View) -> Option<Vec<(u32, u32, u32)>> {
+        let last_level = self.levels.len() - 1;
+        let mut found = Vec::new();
+        let mut boxes = vec![self.whole_grid(last_level)];
+        while let Some(tiles) = boxes.pop() {
+            if !self.may_show(&self.box_aabb(last_level, tiles), view) {
+                continue;
+            }
+            if let Some(halves) = tiles.halves() {
+                boxes.extend(halves);
+            } else if found.len() < self.atlas_capacity {
+                found.push(tiles.start.into());
+            } else {
+                return None;
+            }
+        }
+        Some(found)
+    }
+
+    /// Choose a level for each part of what's in view, or nothing if that takes more tiles
+    /// than `limit`. For `coarsest`, see [`Self::fit_visible_to_atlas`].
+    fn choose_tiles(&mut self, coarsest: &[(u32, u32, u32)], view: &View, limit: usize) -> Option<ChosenTiles> {
+        self.stats.choices += 1;
+        match &view.slice {
+            Some(plane) => self.choose_tiles_slice(coarsest, view, plane, limit),
+            None => self.choose_tiles_volume(coarsest, view, limit),
+        }
+    }
+
     /// Tiles near the camera are finer than those far away, as slices can be seen at an angle.
-    fn choose_tiles(
+    fn choose_tiles_slice(
         &mut self,
+        coarsest: &[(u32, u32, u32)],
+        view: &View,
         slice_plane: &SlicePlane,
-        camera_info: &crate::visual::CameraInfo,
         limit: usize,
     ) -> Option<ChosenTiles> {
+        let camera_info = &view.camera;
         // Voxels show their sides along the slice, whatever it's seen from.
         let (a, b) = Vec3::from(slice_plane.normal).any_orthonormal_pair();
         let model = &camera_info.model;
@@ -1139,66 +1241,58 @@ impl VirtualTextureData {
 
         let forward = model.transform_vector3(camera_info.target - camera_info.position).normalize_or(Vec3::NEG_Z);
         let depth = |point: Vec3| model.transform_vector3(point - camera_info.position).dot(forward);
-        self.tiles_in_view(camera_info, limit, |vt, tile, _| {
-            if !Self::plane_aabb_intersection(slice_plane, tile) {
-                return None;
-            }
+        self.tiles_in_view(coarsest, view, limit, |vt, tile, _| {
             // The nearest part of the slice in this tile is at one of its corners.
             let nearest = match compute_plane_aabb_intersection(slice_plane, tile) {
                 Some((corners, _)) => corners.iter().map(|corner| depth(corner.position.into())).fold(f32::MAX, f32::min),
                 None => depth((tile.min + tile.max) / 2.0), // it only touches the tile
             };
             let nearest = vt.shrinking(nearest, camera_info);
-            Some(vt.reaches.iter().position(|&reach| reach >= nearest).unwrap_or(vt.reaches.len()))
+            vt.reaches.iter().position(|&reach| reach >= nearest).unwrap_or(vt.reaches.len())
         })
     }
 
-    fn choose_tiles_volume(&self, camera_info: &crate::visual::CameraInfo, limit: usize) -> Option<ChosenTiles> {
+    fn choose_tiles_volume(&self, coarsest: &[(u32, u32, u32)], view: &View, limit: usize) -> Option<ChosenTiles> {
+        let camera_info = &view.camera;
         let axes = Self::world_axes(camera_info);
         let scale = self.pixel_scale(camera_info);
-        self.tiles_in_view(camera_info, limit, |vt, tile, is_refined| {
+        self.tiles_in_view(coarsest, view, limit, |vt, tile, is_refined| {
             let scale = if is_refined { scale * STICKINESS } else { scale };
             let center = (tile.min + tile.max) * 0.5;
             let to_center = camera_info.model.transform_vector3(center - camera_info.position);
-            let view = match camera_info.projection_mode {
+            let direction = match camera_info.projection_mode {
                 crate::ProjectionMode::Perspective => to_center,
                 crate::ProjectionMode::Orthographic => {
                     camera_info.model.transform_vector3(camera_info.target - camera_info.position)
                 }
             };
-            Some(finest_useful(&vt.levels, axes, view, scale / vt.shrinking(to_center.length(), camera_info)))
+            finest_useful(&vt.levels, axes, direction, scale / vt.shrinking(to_center.length(), camera_info))
         })
     }
 
     /// The tiles in view, each part of the data at the level that `level_for` chooses for its
-    /// tile, or not at all if it's `None`. It's also told if finer tiles were shown for that one.
-    /// The coarsest tiles are always there, to show until finer ones arrive. If there are more
-    /// than `limit`, it's `None`.
+    /// tile. It's also told if finer tiles were shown for that one. The coarsest tiles are
+    /// always there, to show until finer ones arrive. If there are more than `limit`, it's `None`.
     fn tiles_in_view(
         &self,
-        camera_info: &crate::visual::CameraInfo,
+        coarsest: &[(u32, u32, u32)],
+        view: &View,
         limit: usize,
-        level_for: impl Fn(&Self, &AABB, bool) -> Option<usize>,
+        level_for: impl Fn(&Self, &AABB, bool) -> usize,
     ) -> Option<ChosenTiles> {
-        let coarsest = self.levels.len() - 1;
-        let (grid_z, grid_y, grid_x) = self.levels[coarsest].grid_size();
-        let mut stack: Vec<(usize, (u32, u32, u32))> = (0..grid_z)
-            .flat_map(|z| (0..grid_y).flat_map(move |y| (0..grid_x).map(move |x| (coarsest, (z, y, x)))))
-            .collect();
-        let mut visible = HashSet::new();
+        let last_level = self.levels.len() - 1;
+        let mut stack: Vec<(usize, (u32, u32, u32))> = coarsest.iter().map(|&tile| (last_level, tile)).collect();
+        let mut visible = HashSet::with_capacity(coarsest.len());
         let mut refined = HashSet::new();
         let mut seen = HashSet::new();
         while let Some((lod, tile)) = stack.pop() {
-            // Children on a parent's edge can belong to two parents.
-            if !seen.insert((lod, tile)) {
-                continue;
-            }
             let aabb = self.compute_tile_aabb(lod, tile);
-            if !self.is_in_view(&aabb, camera_info) {
+            // Children on a parent's edge can belong to two parents.
+            if lod < last_level && !(seen.insert((lod, tile)) && self.may_show(&aabb, view)) {
                 continue;
             }
-            let Some(ideal) = level_for(self, &aabb, self.refined.contains(&(lod, tile))) else { continue };
-            if lod <= ideal || lod == coarsest {
+            let ideal = level_for(self, &aabb, self.refined.contains(&(lod, tile)));
+            if lod <= ideal || lod == last_level {
                 visible.insert(TileKey::new(lod, 0, tile.0, tile.1, tile.2));
                 if visible.len() > limit {
                     return None;
@@ -1213,35 +1307,15 @@ impl VirtualTextureData {
         Some(ChosenTiles { visible, refined })
     }
 
-    pub(crate) fn prepare_volume(
-        &mut self,
-        queue: &Queue,
-        frame_number: u64,
-        camera_info: &crate::visual::CameraInfo,
-    ) {
-        self.prepare_visible(queue, frame_number, |vt, limit| vt.choose_tiles_volume(camera_info, limit));
-    }
-
+    /// With a `slice`, only what's on it is visible.
     pub(crate) fn prepare(
-        &mut self,
-        queue: &Queue,
-        slice_plane: &SlicePlane,
-        frame_number: u64,
-        camera_info: &crate::visual::CameraInfo,
-    ) {
-        self.prepare_visible(queue, frame_number, |vt, limit| vt.choose_tiles(slice_plane, camera_info, limit));
-    }
-
-    /// `choose` is as for `fit_visible_to_atlas`.
-    fn prepare_visible(
-        &mut self,
-        queue: &Queue,
-        frame_number: u64,
-        choose: impl Fn(&mut Self, usize) -> Option<ChosenTiles>,
+        &mut self, queue: &Queue, frame_number: u64, camera: CameraInfo, slice: Option<SlicePlane>,
     ) {
         self.stats = PrepareStats { frame: frame_number, ..Default::default() };
         self.frame_counter = frame_number;
-        self.fit_visible_to_atlas(choose);
+        let started = web_time::Instant::now();
+        self.choose_visible(&View { camera, slice });
+        self.stats.choose_visible_ns = started.elapsed().as_nanos() as u64;
         // Touch LRU for displayed slots (at desired_t — anything else
         // is shader-filtered out by the page-table t-compare).
         for spatial in &self.visible_tile_keys {
@@ -1258,6 +1332,44 @@ impl VirtualTextureData {
         self.stats.slot_map_len = self.slot_map.len();
         self.stats.pending_len = self.loader.pending_count();
     }
+}
+
+/// Tiles of a level next to each other, from `start` to before `end` (z, y, x).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct TileBox {
+    start: [u32; 3],
+    end: [u32; 3],
+}
+
+impl TileBox {
+    /// Cut across the longest side, unless it's a single tile.
+    fn halves(self) -> Option<[Self; 2]> {
+        let size = |axis: usize| self.end[axis] - self.start[axis];
+        let axis = (0..3).max_by_key(|&axis| size(axis))?;
+        if size(axis) == 1 {
+            return None;
+        }
+        let (mut first, mut second) = (self, self);
+        first.end[axis] = self.start[axis] + size(axis) / 2;
+        second.start[axis] = first.end[axis];
+        Some([first, second])
+    }
+}
+
+/// Where something is seen from, in its local space.
+#[derive(Clone, PartialEq)]
+struct View {
+    camera: CameraInfo,
+    /// The only part that shows, or all of the volume.
+    slice: Option<SlicePlane>,
+}
+
+/// All that visible tiles depend on, besides the last ones.
+#[derive(PartialEq)]
+struct Situation {
+    view: View,
+    clip_bounds: Vec<DVec4>,
+    lod_bias: f32,
 }
 
 /// What to show, as chosen for a frame.

@@ -160,7 +160,7 @@ impl Default for Transform {
 }
 
 /// Information about the current camera and viewport for LOD selection and culling
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CameraInfo {
     /// Camera position in world space
     pub position: glam::Vec3,

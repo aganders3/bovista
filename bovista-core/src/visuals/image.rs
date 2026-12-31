@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use wgpu::RenderPass;
 
 /// Slice plane defined by position and normal vector
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SlicePlane {
     pub position: [f32; 3],
     pub normal: [f32; 3],
@@ -264,7 +264,7 @@ impl Visual for Image {
 
         // The slice plane, tiles and culling are all in local space.
         let local_camera = camera_info.in_local_space(&self.style.transform);
-        self.tiled.vt.prepare(queue, &self.slice.plane, self.tiled.frame_number, &local_camera);
+        self.tiled.vt.prepare(queue, self.tiled.frame_number, local_camera, Some(self.slice.plane));
 
         let vol_aabb = self.tiled.vt.volume_aabb();
         let uniforms =

@@ -254,7 +254,7 @@ impl Default for Camera {
 /// ax + by + cz + d = 0
 ///
 /// Points are inside the frustum if they're on the positive side of all planes.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FrustumPlanes {
     /// Left plane (points to the right are inside)
     pub left: Vec4,
