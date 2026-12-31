@@ -84,6 +84,8 @@ jobs:
           python=$(sed 's/-alpha\./a/; s/-beta\./b/; s/-rc\./rc/' <<< "$crate")
           test "$crate" = "$npm" || { echo "::error::the crate is $crate, but the npm package is $npm"; exit 1; }
           test "$python" = "$napari" || { echo "::error::the crate is $crate, but napari-bovista is $napari"; exit 1; }
+          needs=$(sed -n 's/^    "bovista==\([^"]*\)".*/\1/p' napari-bovista/pyproject.toml)
+          test "$python" = "$needs" || { echo "::error::the crate is $crate, but napari-bovista needs bovista ${needs:-of any version}"; exit 1; }
           if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$crate" ]; then
             echo "::error::the tag is $GITHUB_REF_NAME, but the packages are $crate"; exit 1
           fi
