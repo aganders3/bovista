@@ -576,6 +576,26 @@ fn everything_shows_if_levels_are_rounded_down() {
 }
 
 #[test]
+fn slices_between_tiles_show_the_finest_level() {
+    let Some(r) = renderer() else { return };
+    // As in OME-Zarr, where a level's translation is the center of its first voxel.
+    let mut levels = pyramid(64, 3, 16);
+    for level in &mut levels {
+        let center = (level.voxel_size.0 - 1.0) / 2.0;
+        level.translation = (center, center, center);
+    }
+    for bias in [0.0, -1.0] {
+        let mut image = image(&r, levels.clone(), 200, 32.0);
+        image.set_lod_bias(bias);
+        image.set_display_colors(true);
+        fill(&r, &mut image, &levels, |_, scale| scale / 4.0);
+        let [color] = drawn(&r, share(image), [[20, 20]]);
+        let expected = if bias < 0.0 { 128 } else { 64 };
+        assert!(color[0].abs_diff(expected) < 3, "bias {bias}: {color:?}, not {expected}");
+    }
+}
+
+#[test]
 fn volumes_show_every_voxel_of_levels_that_are_coarser_along_some_axes() {
     let Some(r) = renderer() else { return };
     let mut levels = pyramid(64, 2, 16);

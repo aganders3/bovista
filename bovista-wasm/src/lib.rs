@@ -439,7 +439,7 @@ impl JsLevelMetadata {
     ///   [1024, 1024, 1024],   // volume_size:  voxel counts along z, y, x
     ///   [64, 64, 64],         // chunk_size:   tile voxel counts
     ///   [1.0, 1.0, 1.0],      // voxel_size:   world-space units per voxel
-    ///   [0.0, 0.0, 0.0],      // translation:  world-space origin offset
+    ///   [0.0, 0.0, 0.0],      // translation:  where it starts in the world; only used for the first level
     /// );
     /// ```
     #[wasm_bindgen(constructor)]
