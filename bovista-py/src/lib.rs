@@ -877,7 +877,8 @@ impl PyTiledVisual {
     /// Returned as `[(lod, t, z, y, x, priority), ...]` sorted by
     /// priority (lower = more urgent), and then from coarse to fine.
     fn wanted_keys(&self) -> Vec<(usize, u32, u32, u32, u32, i32)> {
-        self.loader.wanted()
+        let wanted = self.loader.wanted().into_iter();
+        wanted.map(|(TileKey { lod_level, t, z, y, x }, priority)| (lod_level, t, z, y, x, priority)).collect()
     }
 
     /// Number of tiles that were pushed but not uploaded yet. If this is
@@ -921,10 +922,12 @@ impl PyTiledVisual {
         with(&self.visual, |v| v.set_lod_bias(bias))
     }
 
-    /// Tiles uploaded per frame (default 16). Raise it when all the
-    /// data is in memory and should appear at once.
-    fn set_max_tiles_per_frame(&self, tiles: usize) -> PyResult<()> {
-        with(&self.visual, |v| v.set_max_tiles_per_frame(tiles))
+    /// How much to upload per frame (32 MB by default), or None for all that's there, such
+    /// as when the data is in memory and should appear at once. At least one tile always
+    /// goes, and small ones count as 512 KB.
+    #[pyo3(signature = (bytes))]
+    fn set_max_bytes_per_frame(&self, bytes: Option<usize>) -> PyResult<()> {
+        with(&self.visual, |v| v.set_max_bytes_per_frame(bytes))
     }
 
     /// Show timepoint `t`, the `t` of `wanted_keys()` and
@@ -946,7 +949,8 @@ impl PyTiledVisual {
         &self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, data: PyReadonlyArray3<u8>,
     ) -> PyResult<()> {
         let key = TileKey { lod_level, t, z, y, x };
-        self.loader.push_u8(key, tile_shape(data.shape()), values(&data)).map_err(value_error)
+        let (shape, values) = (tile_shape(data.shape()), values(&data));
+        data.py().allow_threads(|| self.loader.push_u8(key, shape, values)).map_err(value_error)
     }
 
     /// Provide uint16 tile data, shaped (z, y, x). In an r16float atlas, the full u16 range
@@ -956,7 +960,8 @@ impl PyTiledVisual {
         &self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, data: PyReadonlyArray3<u16>,
     ) -> PyResult<()> {
         let key = TileKey { lod_level, t, z, y, x };
-        self.loader.push_u16(key, tile_shape(data.shape()), &values(&data)).map_err(value_error)
+        let (shape, values) = (tile_shape(data.shape()), values(&data));
+        data.py().allow_threads(|| self.loader.push_u16(key, shape, &values)).map_err(value_error)
     }
 
     /// Provide uint32 tile data for labels, shaped (z, y, x). It's a ValueError if one
@@ -965,7 +970,8 @@ impl PyTiledVisual {
         &self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, data: PyReadonlyArray3<u32>,
     ) -> PyResult<()> {
         let key = TileKey { lod_level, t, z, y, x };
-        self.loader.push_u32(key, tile_shape(data.shape()), &values(&data)).map_err(value_error)
+        let (shape, values) = (tile_shape(data.shape()), values(&data));
+        data.py().allow_threads(|| self.loader.push_u32(key, shape, &values)).map_err(value_error)
     }
 
     /// Provide float32 tile data, shaped (z, y, x) and stored as is (rounded to half floats
@@ -974,7 +980,8 @@ impl PyTiledVisual {
         &self, lod_level: usize, t: u32, z: u32, y: u32, x: u32, data: PyReadonlyArray3<f32>,
     ) -> PyResult<()> {
         let key = TileKey { lod_level, t, z, y, x };
-        self.loader.push_f32(key, tile_shape(data.shape()), &values(&data)).map_err(value_error)
+        let (shape, values) = (tile_shape(data.shape()), values(&data));
+        data.py().allow_threads(|| self.loader.push_f32(key, shape, &values)).map_err(value_error)
     }
 
     /// Provide color tile data for an rgba8unorm atlas: uint8, shaped (z, y, x,
@@ -985,7 +992,8 @@ impl PyTiledVisual {
     ) -> PyResult<()> {
         let key = TileKey { lod_level, t, z, y, x };
         let shape = data.shape();
-        self.loader.push_rgba8(key, tile_shape(shape), shape[3], values(&data)).map_err(value_error)
+        let (channels, shape, values) = (shape[3], tile_shape(shape), values(&data));
+        data.py().allow_threads(|| self.loader.push_rgba8(key, shape, channels, values)).map_err(value_error)
     }
 
     /// Provide color tile data for an rgba16float atlas: float32, shaped (z, y,
@@ -996,7 +1004,8 @@ impl PyTiledVisual {
     ) -> PyResult<()> {
         let key = TileKey { lod_level, t, z, y, x };
         let shape = data.shape();
-        self.loader.push_rgba_f32(key, tile_shape(shape), shape[3], &values(&data)).map_err(value_error)
+        let (channels, shape, values) = (shape[3], tile_shape(shape), values(&data));
+        data.py().allow_threads(|| self.loader.push_rgba_f32(key, shape, channels, &values)).map_err(value_error)
     }
 }
 

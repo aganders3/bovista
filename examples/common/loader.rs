@@ -1,9 +1,8 @@
 //! Pull-based OME-Zarr tile loader worker pool, shared by the native examples.
 //!
-//! Workers poll bovista's `wanted` map (the priority-ordered set of tiles it
-//! wants right now), claim the highest-priority unclaimed key (coarser LOD
-//! first so the volume blocks in low-res before refining), decode it via
-//! `read_tile`, and insert the resulting `TileData` into `pending` — but only
+//! Workers poll the visual's `TileLoader` for the tiles it wants right now, claim
+//! the most urgent unclaimed key (coarser LOD first so the volume blocks in
+//! low-res before refining), decode it via `read_tile`, and push it — but only
 //! if the key is STILL wanted at the end (otherwise the view moved on during
 //! the fetch). There is no internal scheduler queue: bovista's `wanted` IS the
 //! queue, and cancellation is implicit (keys that vanish are simply never
@@ -14,13 +13,13 @@
 #![allow(dead_code)]
 
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use bovista::visuals::gpu_structs::TileKey;
-use bovista::visuals::virtual_texture::{push_tile, PendingChunks, Wanted};
 use bovista::visuals::LodLevelConfig;
+use bovista::TileLoader;
 
 use crate::ome_zarr::{read_tile, Level, TileHook};
 
@@ -28,10 +27,8 @@ use crate::ome_zarr::{read_tile, Level, TileHook};
 pub struct LoaderHandles {
     pub levels: Arc<Vec<Level>>,
     pub lods: Vec<LodLevelConfig>,
-    /// Filled in by the example after its visual is constructed.
-    pub pending_slot: Arc<Mutex<Option<PendingChunks>>>,
-    /// Filled in by the example after its visual is constructed.
-    pub wanted_slot: Arc<Mutex<Option<Wanted>>>,
+    /// Set by the example after its visual is constructed.
+    pub loader: Arc<OnceLock<TileLoader>>,
     /// Per-tile diagnostics callback.
     pub tile_hook: TileHook,
 }
@@ -52,43 +49,26 @@ pub fn spawn_workers(handles: LoaderHandles, n_workers: usize) {
     let LoaderHandles {
         levels,
         lods,
-        pending_slot,
-        wanted_slot,
+        loader,
         tile_hook,
     } = handles;
 
     for _ in 0..n_workers {
-        let wanted_slot = wanted_slot.clone();
+        let loader = loader.clone();
         let claimed = claimed.clone();
-        let pending_slot = pending_slot.clone();
         let levels = levels.clone();
         let lods = lods.clone();
         let tile_hook = tile_hook.clone();
 
         thread::spawn(move || loop {
-            // Wait for bovista to hand us its wanted handle. Once populated this
-            // never goes back to None.
-            let wanted = loop {
-                if let Some(w) = wanted_slot.lock().unwrap().clone() {
-                    break w;
-                }
-                thread::sleep(Duration::from_millis(20));
-            };
+            let loader = loader.wait();
 
-            // Pick the highest-priority unclaimed key. Tiebreak: coarser LOD
-            // first so the volume blocks in at low resolution before refining.
+            // Pick the most urgent key that nobody else has.
             let key = {
-                let w = wanted.lock().unwrap();
-                let mut c = claimed.lock().unwrap();
-                let pick = w
-                    .iter()
-                    .filter(|(k, _)| !c.contains(k))
-                    .min_by_key(|(k, p)| (**p, -(k.lod_level as i32)))
-                    .map(|(k, _)| *k);
-                if let Some(k) = pick {
-                    c.insert(k);
-                }
-                pick
+                let mut claimed = claimed.lock().unwrap();
+                let key = loader.wanted().into_iter().map(|(key, _)| key).find(|key| !claimed.contains(key));
+                claimed.extend(key);
+                key
             };
             let Some(key) = key else {
                 thread::sleep(Duration::from_millis(20));
@@ -106,15 +86,13 @@ pub fn spawn_workers(handles: LoaderHandles, n_workers: usize) {
 
             // Re-check membership: if bovista dropped this key since we claimed
             // it, don't waste a pending-slot.
-            let still_wanted = wanted.lock().unwrap().contains_key(&key);
+            let still_wanted = loader.is_wanted(&key);
             match result {
                 Ok(data) if still_wanted => {
-                    if let Some(p) = pending_slot.lock().unwrap().clone() {
-                        if p.lock().unwrap().len() < PENDING_BACKSTOP {
-                            push_tile(&p, &wanted, key, data);
-                            let now_ns = origin.elapsed().as_nanos() as u64;
-                            (tile_hook)(now_ns, decode_ns);
-                        }
+                    if loader.pending_count() < PENDING_BACKSTOP {
+                        loader.push_tile(key, data);
+                        let now_ns = origin.elapsed().as_nanos() as u64;
+                        (tile_hook)(now_ns, decode_ns);
                     }
                 }
                 Ok(_) => { /* dropped by bovista; throw bytes away */ }

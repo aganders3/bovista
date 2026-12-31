@@ -128,8 +128,7 @@ impl ExampleApp for VolumeRenderer {
 
         let atlas = AtlasOptions { count: self.args.atlas_count, ..AtlasOptions::new(self.args.cache) };
         let volume = Volume::new(ctx.renderer, self.setup.lods.clone(), atlas).expect("a usable dataset");
-        *self.setup.pending_slot.lock().unwrap() = Some(volume.pending_chunks());
-        *self.setup.wanted_slot.lock().unwrap() = Some(volume.wanted_handle());
+        assert!(self.setup.loader.set(volume.loader()).is_ok(), "there is one visual");
         let volume = Arc::new(Mutex::new(volume));
         ctx.scene.add(volume.clone());
         self.volume = Some(volume);

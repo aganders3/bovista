@@ -39,12 +39,9 @@ fn camera(position: Vec3, mode: ProjectionMode, mirrored: bool) -> Camera {
 
 /// All of the canvas, after loading what the visual wants: voxels are brighter along x.
 fn picture<T: Tiled + 'static>(r: &Renderer, visual: &Arc<Mutex<T>>, camera: &Camera, viewport: Option<Viewport>) -> Vec<[u8; 4]> {
-    let (pending, wanted) = {
-        let visual = visual.lock().unwrap();
-        (visual.pending_chunks(), visual.wanted_handle())
-    };
+    let loader = visual.lock().unwrap().loader();
     let picture = drawn(r, visual, camera, viewport, || {
-        push_wanted(&pending, &wanted, &levels(), |x, _| 0.2 + x as f32 / 80.0);
+        push_wanted(&loader, &levels(), |x, _| 0.2 + x as f32 / 80.0);
     });
     let (loaded, visible) = visual.lock().unwrap().current_t_load_status();
     assert_eq!(loaded, visible);
@@ -264,8 +261,7 @@ fn tiles_outside_of_the_region_are_not_loaded() {
         let mut count = |region: Option<&ClipRegion>| {
             set_region(visual, region.cloned());
             visual.prepare(r.device(), r.queue(), &info);
-            let count = visual.wanted_handle().lock().unwrap().len();
-            count
+            visual.loader().wanted().len()
         };
         assert_eq!(count(None), all);
         assert_eq!(count(Some(&corner)), 1);
