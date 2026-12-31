@@ -1,7 +1,7 @@
 import dask.array as da
 import numpy as np
 import pytest
-from conftest import assert_draws, canvas_of, image_colors, shoot, wait_until_loaded
+from conftest import assert_draws, canvas_of, coordinates_under_pixels, image_colors, shoot, wait_until_loaded
 
 
 @pytest.mark.parametrize('dtype', [bool, 'u1', 'i1', 'u2', 'i2', 'u4', 'f2', 'f4', 'f8'])
@@ -155,6 +155,40 @@ def test_multiscale_zoomed_out(qtbot, viewer):
     layer = viewer.add_image(data, multiscale=True, contrast_limits=(0, 1))
     wait_until_loaded(qtbot, viewer)
     assert_draws(viewer, layer, image_colors(layer), tolerance=3)
+
+
+def assert_in_place(qtbot, viewer, layer, size, voxel):
+    """The layer's values say how far along x they are. Those drawn may be off by half a ``voxel``, plus rounding."""
+    span = 100  # of the values that can be told apart at once
+    for start in (0, size // 2, size - span):
+        viewer.scene.camera.center = (0, 150, start + span / 2)
+        layer.contrast_limits = (start - 10, start + span + 10)
+        wait_until_loaded(qtbot, viewer)
+        x = coordinates_under_pixels(viewer, layer)[100, :, -1]
+        inside = (x > start) & (x < start + span - 1)
+        drawn = start - 10 + shoot(viewer)[100, :, 0] / 255 * (span + 20)
+        error = (drawn - x)[inside]
+        assert inside.sum() > 5
+        assert np.abs(error).max() <= voxel / 2 + 1, f'{error.min():.1f} to {error.max():.1f} from {start}'
+
+
+@pytest.mark.parametrize(('zoom', 'voxel'), [(0.43, 4), (0.23, 8), (0.11, 16)])
+def test_coarser_views_of_arrays_are_in_place(qtbot, viewer, zoom, voxel):
+    layer = viewer.add_image(np.broadcast_to(np.arange(4100, dtype='f4'), (300, 4100)))
+    viewer.scene.camera.zoom = zoom
+    assert_in_place(qtbot, viewer, layer, 4100, voxel)
+
+
+@pytest.mark.parametrize('factor', [2.5, 3, 3.7])
+def test_multiscale_with_any_factor(qtbot, viewer, factor):
+    sizes = [2000, int(2000 / factor), int(2000 / factor**2)]
+    # each voxel has the value in the middle of what it stands for
+    levels = [((np.arange(n) + 0.5) * 2000 / n - 0.5).astype('f4') for n in sizes]
+    data = [np.broadcast_to(level, (int(300 * n / 2000), n)) for level, n in zip(levels, sizes, strict=True)]
+    layer = viewer.add_image(data, multiscale=True)
+    for level in (1, 2):
+        viewer.scene.camera.zoom = 1.03 / factor**level  # just enough for this level
+        assert_in_place(qtbot, viewer, layer, 2000, factor**level)
 
 
 def test_multiscale_loads_only_what_it_needs(qtbot, viewer, rng):
