@@ -33,8 +33,6 @@ const MIN_TILE_BYTES: usize = 512 << 10;
 /// most recent prepare.
 #[derive(Default, Clone, Debug)]
 pub struct PrepareStats {
-    /// Frame number this snapshot covers.
-    pub frame: u64,
     /// Tiles taken from the loader and successfully written.
     pub tiles_installed: usize,
     /// Tiles taken from the loader but dropped (no longer visible, or `alloc_or_evict` returned
@@ -214,7 +212,6 @@ pub struct VirtualTextureData {
     /// example's render loop to print `[perf]` lines.
     pub stats: PrepareStats,
 
-    pub max_tiles: usize,
     frame_counter: u64,
 
     /// Visible tile spatial keys. All entries have `t = 0` — this set is
@@ -447,7 +444,7 @@ impl VirtualTextureData {
             }
         }
 
-        let page_table = PageTable::new(device, &lod_levels);
+        let page_table = PageTable::new(device, &lod_levels)?;
 
         Ok(Self {
             loader: TileLoader::new(TileLayout {
@@ -471,7 +468,6 @@ impl VirtualTextureData {
             lru_map: HashMap::new(),
             rejected: HashSet::new(),
             stats: PrepareStats::default(),
-            max_tiles,
             frame_counter: 0,
             visible_tile_keys: HashSet::new(),
             clip_bounds: Vec::new(),
@@ -542,7 +538,7 @@ impl VirtualTextureData {
     pub fn uniforms(&self) -> VTUniforms {
         VTUniforms {
             lod_count: self.levels.len().min(VT_MAX_LODS) as u32,
-            page_table_width: self.page_table.width,
+            page_table_shifts: self.page_table.shifts(),
             target_lod: self.cached_ideal_lod as u32,
             desired_t: self.desired_t(),
             apron: self.apron(),
@@ -959,9 +955,10 @@ impl VirtualTextureData {
         let base_dims = xyz(self.levels[0].volume_size);
         let base_voxel = xyz(self.levels[0].voxel_size);
         let mut lods = [VTLodInfo::default(); VT_MAX_LODS];
-        for (info, level) in lods.iter_mut().zip(&self.levels) {
+        for (lod, (info, level)) in lods.iter_mut().zip(&self.levels).enumerate() {
             let voxel = xyz(level.voxel_size);
             info.grid_dims = xyz(level.grid_size());
+            info.first_tile = self.page_table.first_tile(lod);
             info.volume_dims = xyz(level.volume_size);
             info.tile_dims = xyz(level.tile_size);
             for a in 0..3 {
@@ -1311,7 +1308,7 @@ impl VirtualTextureData {
     pub(crate) fn prepare(
         &mut self, queue: &Queue, frame_number: u64, camera: CameraInfo, slice: Option<SlicePlane>,
     ) {
-        self.stats = PrepareStats { frame: frame_number, ..Default::default() };
+        self.stats = PrepareStats::default();
         self.frame_counter = frame_number;
         let started = web_time::Instant::now();
         self.choose_visible(&View { camera, slice });

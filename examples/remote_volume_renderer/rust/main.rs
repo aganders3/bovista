@@ -139,13 +139,7 @@ fn main() {
     // didn't take effect — modern NVIDIA shows "4.6.0 NVIDIA …" instead.
     println!("[orbit] driver: {} / {}", info.driver, info.driver_info);
 
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("orbit-device"),
-        required_features: adapter.features() & bovista::visuals::OPTIONAL_FEATURES,
-        required_limits: wgpu::Limits::default(),
-        memory_hints: Default::default(),
-        trace: wgpu::Trace::Off,
-    })).expect("request_device failed");
+    let (device, queue) = pollster::block_on(bovista::request_device(&adapter)).expect("request_device failed");
 
     // Not an sRGB format: what visuals draw is encoded already.
     let surface_format = wgpu::TextureFormat::Bgra8Unorm;
@@ -162,7 +156,6 @@ fn main() {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
-    let color_view = color_tex.create_view(&wgpu::TextureViewDescriptor::default());
     let depth_view = renderer.create_depth_texture(width, height);
 
     // Shared view state: the render loop reads it each frame, and the page's
@@ -249,11 +242,13 @@ fn main() {
     let frame_slot = Arc::new(LatestFrame::new());
     let client_connected = Arc::new(AtomicBool::new(false));
     let perf = Arc::new(PerfCounters::new());
-    spawn_http_server(
-        port, width, height, fps,
-        frame_slot.clone(), client_connected.clone(),
-        view_state.clone(), n_timepoints, perf.clone(),
-    );
+    spawn_http_server(port, Server {
+        width, height, fps, n_timepoints,
+        frame_slot: frame_slot.clone(),
+        client_connected: client_connected.clone(),
+        view_state: view_state.clone(),
+        perf: perf.clone(),
+    });
 
     println!("[orbit] ready; open http://localhost:{}/ (Ctrl-C to stop)", port);
 
@@ -356,9 +351,7 @@ fn main() {
         );
 
         let (bgra, prepare_dt) = render_one_frame(
-            &renderer, &mut scene, &camera,
-            &color_tex, &color_view, &depth_view,
-            width, height,
+            &renderer, &mut scene, &camera, &color_tex, &depth_view,
         );
         // Sample diagnostic counters from bovista for the progress log.
         let (loaded_now, visible_now, current_t_now, prep_stats) = {
@@ -515,10 +508,10 @@ fn render_one_frame(
     scene: &mut Scene,
     camera: &Camera,
     color_tex: &wgpu::Texture,
-    color_view: &wgpu::TextureView,
     depth_view: &wgpu::TextureView,
-    width: u32, height: u32,
 ) -> (Vec<u8>, Duration) {
+    let (width, height) = (color_tex.width(), color_tex.height());
+    let color_view = color_tex.create_view(&wgpu::TextureViewDescriptor::default());
     let device = renderer.device();
     let queue = renderer.queue();
 
@@ -529,7 +522,7 @@ fn render_one_frame(
     scene.prepare(device, queue, &camera_info);
     let prepare_dt = prepare_start.elapsed();
 
-    renderer.render(scene, color_view, depth_view, wgpu::Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 });
+    renderer.render(scene, &color_view, depth_view, wgpu::Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 });
 
     // Copy → staging, map, strip padding.
     let bpp = 4u32;
@@ -906,46 +899,33 @@ impl ViewState {
 // One thread per connection so slider updates aren't blocked by the long-lived
 // /stream client.
 
-fn spawn_http_server(
-    port: u16,
+/// What the server needs to know, and shares with the render loop.
+#[derive(Clone)]
+struct Server {
     width: u32,
     height: u32,
     fps: u32,
+    n_timepoints: u32,
     frame_slot: Arc<LatestFrame>,
     client_connected: Arc<AtomicBool>,
     view_state: Arc<ViewState>,
-    n_timepoints: u32,
     perf: Arc<PerfCounters>,
-) {
+}
+
+fn spawn_http_server(port: u16, server: Server) {
     let listener = TcpListener::bind(("0.0.0.0", port))
         .unwrap_or_else(|e| panic!("bind 0.0.0.0:{} failed: {}", port, e));
 
     std::thread::spawn(move || {
         for incoming in listener.incoming() {
             let Ok(socket) = incoming else { continue };
-            let frame_slot = frame_slot.clone();
-            let client_connected = client_connected.clone();
-            let view_state = view_state.clone();
-            let perf = perf.clone();
-            std::thread::spawn(move || {
-                handle_request(
-                    socket, width, height, fps,
-                    frame_slot, client_connected, view_state, n_timepoints, perf,
-                );
-            });
+            let server = server.clone();
+            std::thread::spawn(move || handle_request(socket, server));
         }
     });
 }
 
-fn handle_request(
-    mut socket: TcpStream,
-    width: u32, height: u32, fps: u32,
-    frame_slot: Arc<LatestFrame>,
-    client_connected: Arc<AtomicBool>,
-    view_state: Arc<ViewState>,
-    n_timepoints: u32,
-    perf: Arc<PerfCounters>,
-) {
+fn handle_request(mut socket: TcpStream, server: Server) {
     let accept_t = Instant::now();
     // Read the request line + headers (up to first blank line).
     let _ = socket.set_read_timeout(Some(Duration::from_millis(500)));
@@ -961,17 +941,17 @@ fn handle_request(
         .unwrap_or("/");
 
     if path == "/" || path.starts_with("/?") {
-        serve_html(&mut socket, &view_state, n_timepoints, width, height);
+        serve_html(&mut socket, &server);
     } else if path == "/stream" {
-        serve_stream(&mut socket, width, height, fps, frame_slot, client_connected, perf);
+        serve_stream(&mut socket, server);
     } else if let Some(query) = path.strip_prefix("/set?") {
-        serve_set(&mut socket, query, &view_state);
+        serve_set(&mut socket, query, &server.view_state);
         // /set request timing — accept → response written. The
         // [perf] line samples per-second avg + max for this.
         let dt_ns = accept_t.elapsed().as_nanos() as u64;
-        perf.set_count.fetch_add(1, Ordering::Relaxed);
-        perf.set_ns_total.fetch_add(dt_ns, Ordering::Relaxed);
-        perf.record_set_max(dt_ns);
+        server.perf.set_count.fetch_add(1, Ordering::Relaxed);
+        server.perf.set_ns_total.fetch_add(dt_ns, Ordering::Relaxed);
+        server.perf.record_set_max(dt_ns);
     } else {
         let _ = socket.write_all(
             b"HTTP/1.0 404 Not Found\r\n\
@@ -981,13 +961,8 @@ fn handle_request(
     }
 }
 
-fn serve_html(
-    socket: &mut TcpStream,
-    view: &ViewState,
-    n_timepoints: u32,
-    width: u32,
-    height: u32,
-) {
+fn serve_html(socket: &mut TcpStream, server: &Server) {
+    let &Server { width, height, n_timepoints, view_state: ref view, .. } = server;
     // Hide the t-slider entirely on non-temporal datasets.
     let t_row_style = if n_timepoints > 1 { "" } else { "display:none;" };
     let t_max = n_timepoints.saturating_sub(1);
@@ -1015,13 +990,8 @@ fn serve_html(
     let _ = socket.write_all(body.as_bytes());
 }
 
-fn serve_stream(
-    socket: &mut TcpStream,
-    width: u32, height: u32, fps: u32,
-    frame_slot: Arc<LatestFrame>,
-    client_connected: Arc<AtomicBool>,
-    perf: Arc<PerfCounters>,
-) {
+fn serve_stream(socket: &mut TcpStream, server: Server) {
+    let Server { width, height, fps, frame_slot, client_connected, perf, .. } = server;
     // Single-client policy: refuse if someone else is already streaming.
     if client_connected
         .compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed)

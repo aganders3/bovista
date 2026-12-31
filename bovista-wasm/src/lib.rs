@@ -159,25 +159,9 @@ impl JsViewer {
             .await
             .map_err(|_| JsValue::from_str("Failed to find adapter"))?;
 
-        let adapter_limits = adapter.limits();
-        let (device, queue) = adapter
-            .request_device(
-                &wgpu::DeviceDescriptor {
-                    label: None,
-                    required_features: adapter.features() & bovista_core::visuals::OPTIONAL_FEATURES,
-                    required_limits: wgpu::Limits {
-                        // Inherit the adapter's buffer size limit so large atlas textures
-                        // and staging buffers don't hit the conservative 256 MB default.
-                        max_buffer_size: adapter_limits.max_buffer_size,
-                        ..wgpu::Limits::downlevel_webgl2_defaults()
-                            .using_resolution(adapter_limits)
-                    },
-                    memory_hints: wgpu::MemoryHints::default(),
-                    trace: wgpu::Trace::Off,
-                },
-            )
+        let (device, queue) = bovista_core::request_device(&adapter)
             .await
-            .map_err(|e| JsValue::from_str(&format!("Failed to request device: {:?}", e)))?;
+            .map_err(|e| JsValue::from_str(&format!("Failed to request device: {e:?}")))?;
 
         // These come after the call that caused them, so that can't fail. Most repeat every
         // frame, and are due to the first.

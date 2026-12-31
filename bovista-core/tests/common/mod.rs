@@ -17,11 +17,7 @@ pub fn renderer() -> Option<Renderer> {
         Err(error) if std::env::var_os("CI").is_some() => panic!("nothing was tested: {error}"),
         Err(_) => return None,
     };
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_features: adapter.features() & bovista::visuals::OPTIONAL_FEATURES,
-        ..Default::default()
-    }))
-    .unwrap();
+    let (device, queue) = pollster::block_on(bovista::request_device(&adapter)).unwrap();
     Some(pollster::block_on(Renderer::new(device, queue, FORMAT)))
 }
 

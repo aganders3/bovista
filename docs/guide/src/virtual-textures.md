@@ -112,19 +112,19 @@ Tiles stream on demand, so the atlas doesn't limit the size of a dataset. These 
 | Limit | Value | Source |
 |-------|-------|--------|
 | Voxels per axis | 2³² ≈ 4.3 billion | `volume_size` is `u32` per axis |
-| Tiles in a LOD | `max_texture_dimension_2d²`: 8192² ≈ 67 million in Python, and up to 16384² in browsers, depending on the GPU | they share a layer of the page table; with more, making the visual is an error |
+| Tiles in a LOD | `max_texture_dimension_2d²`: 8192² ≈ 67 million in Python, and up to 16384² in browsers, depending on the GPU | with more, making the visual is an error, as it is if all levels have more than the page table can hold, 2³² at most |
 | Resident tiles | 4 atlases × 65,536 = 262,144 | a page-table texel has 8, 8 and 16 bits for the slot's position, and 2 for the atlas. The size of a 3D texture usually limits it sooner |
 | Timepoints (4D) | 2²⁹ ≈ 537 million | 29-bit `t` field in the page-table texel |
 | LOD levels | 16 | `VT_MAX_LODS` |
 
-In practice, the memory of the page table comes first. It takes 16 bytes for each tile of the finest level, times the number of levels. With 64³ tiles and 8 levels, that is:
+In practice, the memory of the page table comes first. It takes 16 bytes for each tile of any level, loaded or not. With 64³ tiles, and levels that halve each side, that is:
 
 | Volume | Page table |
 |--|--|
-| 4,000³ | 32 MB |
-| 8,000³ | 250 MB |
-| 12,000³ | 850 MB |
-| 20,000³ | 3.9 GB |
+| 4,000³ | 5 MB |
+| 8,000³ | 36 MB |
+| 12,000³ | 120 MB |
+| 20,000³ | 560 MB |
 
 Tiles of 128³ take an eighth of it.
 

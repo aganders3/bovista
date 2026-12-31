@@ -81,7 +81,7 @@ The versions have to match, which CI checks. Python writes `0.1.0-alpha.1` as `0
 
 ### Releases
 
-1. Set the new version in the three files above, and run `cargo update --workspace` for `Cargo.lock`. If `napari-bovista` needs the new `bovista`, raise that in its `pyproject.toml` too. Update the version of `cargo add` in Getting Started.
+1. Set the new version in the three files above, and run `cargo update --workspace` for `Cargo.lock`. Set it in `napari-bovista/pyproject.toml` too, which requires exactly that version of `bovista`. Update the version of `cargo add` in Getting Started.
 2. Merge that, and push a tag of the merged commit with the same version: `git tag v0.1.0-alpha.2 && git push origin v0.1.0-alpha.2`.
 3. When all the tests have passed, CI publishes to crates.io, npm and PyPI, then makes the GitHub release.
 

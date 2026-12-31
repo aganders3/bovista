@@ -29,6 +29,30 @@ pub struct CameraUniforms {
     pub _pad: [f32; 2],
 }
 
+/// Get a device to make a [`Renderer`] with: one with the
+/// [`OPTIONAL_FEATURES`](crate::visuals::OPTIONAL_FEATURES) that the adapter has, and its
+/// limits for the size of textures and buffers, so that atlases can be large.
+pub async fn request_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), wgpu::RequestDeviceError> {
+    let available = adapter.limits();
+    // browsers can have less than the defaults
+    let least = if cfg!(target_arch = "wasm32") {
+        wgpu::Limits::downlevel_webgl2_defaults()
+    } else {
+        wgpu::Limits::default()
+    };
+    adapter
+        .request_device(&wgpu::DeviceDescriptor {
+            label: Some("Bovista Device"),
+            required_features: adapter.features() & crate::visuals::OPTIONAL_FEATURES,
+            required_limits: wgpu::Limits {
+                max_buffer_size: available.max_buffer_size,
+                ..least.using_resolution(available)
+            },
+            ..Default::default()
+        })
+        .await
+}
+
 /// The main renderer manages GPU resources and coordinates scene rendering.
 ///
 /// The renderer owns the GPU device and queue, and provides shared resources

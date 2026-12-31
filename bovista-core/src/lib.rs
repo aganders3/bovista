@@ -53,9 +53,8 @@
 //! use bovista::visual::CameraInfo;
 //! use bovista::{Camera, Points, Renderer, Scene};
 //!
-//! # async fn example(device: wgpu::Device, queue: wgpu::Queue, surface_format: wgpu::TextureFormat,
-//! #     color_view: wgpu::TextureView) {
-//! // Request `visuals::OPTIONAL_FEATURES` too, as far as the adapter has them.
+//! # async fn example(adapter: wgpu::Adapter, surface_format: wgpu::TextureFormat, color_view: wgpu::TextureView) {
+//! let (device, queue) = bovista::request_device(&adapter).await.expect("a device");
 //! let renderer = Renderer::new(device, queue, surface_format).await;
 //! let mut scene = Scene::new();
 //! let (width, height) = (800, 600);
@@ -87,7 +86,7 @@ pub mod visual;
 pub mod visuals;
 
 pub use camera::{Camera, FrustumPlanes, ProjectionMode};
-pub use renderer::{CameraUniforms, Renderer};
+pub use renderer::{request_device, CameraUniforms, Renderer};
 pub use packing::{TileLoader, Voxels};
 pub use scene::{Scene, Viewport};
 pub use transparency::Transparency;
