@@ -180,7 +180,7 @@ class BovistaScalarFieldLayer(BovistaBaseLayer):
         self._visual.set_display_colors(True)
         if self._source.in_memory:
             # the whole view should appear in one frame
-            self._visual.set_max_tiles_per_frame(2**31)
+            self._visual.set_max_bytes_per_frame(None)
 
     # -- chunks ----------------------------------------------------------------------
     def serve(self) -> bool:

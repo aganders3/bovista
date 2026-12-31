@@ -285,7 +285,7 @@ impl VolumeCore {
         // Grayscale with proportional alpha
         let gray = (0..=255u8).flat_map(|v| [v, v, v, v]).collect();
         let tiled = TiledState::new(device, lod_levels, atlas, is_labels, true, gray)?;
-        let filterable = tiled.vt.atlas_format != wgpu::TextureFormat::R32Float
+        let filterable = tiled.vt.atlas_format() != wgpu::TextureFormat::R32Float
             || device.features().contains(wgpu::Features::FLOAT32_FILTERABLE);
 
         let vt_uniform_buffer = uniform_buffer::<VTUniforms>(device, "Volume VT Uniform Buffer");

@@ -11,7 +11,7 @@ pub mod page_table;
 pub mod points;
 pub mod primitives;
 pub mod gpu_structs;
-mod tile_border;
+pub(crate) mod tile_border;
 pub mod tiled;
 pub mod virtual_texture;
 pub mod volume;

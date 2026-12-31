@@ -238,8 +238,8 @@ def test_the_page_uploads_all_it_gets(show, qtbot):
     viewer.add_image([np.zeros((512, 512), np.uint8), np.zeros((256, 256), np.uint8)], multiscale=True)
     page = show(viewer)
     page.next_frame(qtbot)
-    ((*_, (limit,)),) = page.calls('set_max_tiles_per_frame')
-    assert limit * 256 * 256 > remote.CHUNK_BYTES_PER_FRAME
+    ((*_, (limit,)),) = page.calls('set_max_bytes_per_frame')
+    assert limit is None
 
 
 def test_removed_layers_are_deleted_in_the_page(show, qtbot):

@@ -29,7 +29,7 @@ This happens in every frame, in `VirtualTextureData`:
 
 1. **LOD selection** — the size of a voxel on screen selects the ideal LOD (biased by `lod_bias`): one for a whole slice, and one for each part of a volume.
 2. **Tile visibility** — finds which tiles of those LODs are in view, and on the slice plane for slices. The coarsest tiles in view are always included, as a fallback. If all of them don't fit in the atlas, coarser LODs are used.
-3. **Upload arrived tiles** — moves tiles from `PendingChunks`, where they're pushed, into atlas slots, and updates the page table. That's 16 per frame, unless you change it. Tiles in another format, or larger than their level's tile size, are left out with a warning in the log, and not asked for again.
+3. **Upload arrived tiles** — moves tiles that were pushed to the `TileLoader` into atlas slots, and updates the page table. That's 32 MB per frame, unless you change it. What takes longer was done when they were pushed, usually in other threads: padding them to the size of a slot, and finding their lowest and highest value. Tiles in another format, or larger than their level's tile size, are left out with a warning in the log, and not asked for again.
 4. **Publish wanted tiles** — lists the key `(lod, t, z, y, x)` of each tile that's missing, with a priority (lower = more urgent). There are at most 512 at a time, counting those that wait for step 3.
 
 Loading is **pull-based**: the engine only publishes what it wants; the app polls that set and pushes tiles back, with no engine callback on the hot path and implicit cancellation (a tile that leaves the view simply drops out of the set). The poll-loop API — `wanted_keys()` / `wantedKeys()` and `set_chunk_data_u16()` / `setChunkDataU16()` — is covered in the [Python API](./12-python.md#tile-loading) and [JavaScript API](./13-wasm.md#tile-loading).
@@ -95,9 +95,9 @@ The web examples have a budget in GB, and use the most tiles whose atlas fits in
 | `VirtualTextureData` | Orchestrates streaming, atlas, page table, LOD selection |
 | `AtlasAllocator` | Slot assignment and LRU eviction in the 3D atlas texture |
 | `PageTable` | GPU indirection: maps `(lod, t, z, y, x)` → atlas slot |
-| `PendingChunks` | Lock-protected queue for tile data pushed from background threads |
+| `TileLoader` | Has the tiles that are wanted, and takes and prepares those that are pushed, from any thread |
 | Wanted set | Engine-published set of desired tiles; the loader polls it via `wanted_keys()` |
-| `set_chunk_data_u16()` | Pushes arrived tile data into `PendingChunks` |
+| `set_chunk_data_u16()` | Pushes arrived tile data to the `TileLoader` |
 
 ## Limits
 
