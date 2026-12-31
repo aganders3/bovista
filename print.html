@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-05655cc5.js";
+            window.path_to_searchindex_js = "searchindex-605a4d06.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -1422,7 +1422,7 @@ pip install -e "napari-bovista[web,testing]"
 python -m napari_bovista.web
 (cd napari-bovista &amp;&amp; pytest)
 </code></pre>
-<p>The first two steps are for the page, and git ignores what they make. The tests run without a display, but need a GPU.</p>
+<p>The first two steps are for the page, and git ignores what they make. The tests run without a display, but need a GPU. Those in <code>test_web_page.py</code> open the page in Chrome, and are skipped if there’s none or the page isn’t built.</p>
 <h3 id="the-docs"><a class="header" href="#the-docs">The docs</a></h3>
 <p><code>./serve_docs.sh</code> builds this guide, the API reference and the live examples, and serves them. For the guide alone, run <code>mdbook serve</code> in <code>docs/guide</code>. Pushing to <code>main</code> publishes them.</p>
 <h2 id="packages"><a class="header" href="#packages">Packages</a></h2>
