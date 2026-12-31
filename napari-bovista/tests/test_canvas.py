@@ -2,7 +2,9 @@ import gc
 import weakref
 
 import numpy as np
+import pytest
 from conftest import (
+    RIGHT,
     assert_draws,
     canvas_of,
     drag,
@@ -45,6 +47,63 @@ def test_rotate_in_3d(viewer):
     before = viewer.scene.camera.angles
     drag(viewer, (150, 100), (170, 120), (200, 130))
     assert not np.allclose(before, viewer.scene.camera.angles)
+
+
+def test_right_drag_zooms_in_2d(viewer):
+    """Up is in, and what was pressed stays there."""
+    viewer.add_image(np.zeros((40, 60)))
+    zoom, pressed = viewer.scene.camera.zoom, viewer.canvas_to_world((60, 40), (0, 0))
+    drag(viewer, (40, 60), (45, 40), (70, 10), button=RIGHT)
+    assert viewer.scene.camera.zoom == pytest.approx(zoom * 1.007**50)
+    np.testing.assert_allclose(viewer.canvas_to_world((60, 40), (0, 0)), pressed, atol=1e-6)
+    drag(viewer, (40, 60), (40, 110), button=RIGHT)
+    assert viewer.scene.camera.zoom == pytest.approx(zoom)
+
+
+def test_right_drag_zooms_in_3d(viewer_3d):
+    viewer_3d.add_image(np.zeros((20, 20, 20)))
+    camera = viewer_3d.scene.camera
+    zoom, center, angles = camera.zoom, camera.center, camera.angles
+    drag(viewer_3d, (40, 60), (45, 40), (70, 10), button=RIGHT)
+    assert camera.zoom == pytest.approx(zoom * 1.007**50)
+    drag(viewer_3d, (40, 60), (40, 110), button=RIGHT)
+    assert camera.zoom == pytest.approx(zoom)
+    assert (camera.center, camera.angles) == (center, angles)
+
+
+def test_shift_drag_pans_in_3d(viewer_3d):
+    """What was pressed stays under the mouse."""
+    viewer_3d.add_image(np.zeros((20, 20, 20)))
+    camera = viewer_3d.scene.camera
+    camera.angles = 20, 50, -30
+    angles, zoom, before = camera.angles, camera.zoom, np.array(camera.center)
+    pressed = np.array(viewer_3d.canvas_to_world((100, 150), (0, 0)))
+    drag(viewer_3d, (150, 100), (160, 105), (190, 70), modifiers=Qt.KeyboardModifier.ShiftModifier)
+    moved = viewer_3d.canvas_to_world((70, 190), (0, 0)) - pressed
+    np.testing.assert_allclose(np.cross(moved, camera.view_direction), 0, atol=1e-6)  # but for the depth
+    assert np.linalg.norm(camera.center - before) == pytest.approx(50 / zoom)
+    assert (camera.angles, camera.zoom) == (angles, zoom)
+
+
+def test_shift_right_drag_changes_the_perspective(viewer_3d):
+    viewer_3d.add_image(np.zeros((20, 20, 20)))
+    camera = viewer_3d.scene.camera
+    camera.perspective = 20
+    for end, expected in ((50, 30), (150, 20), (199, 0.2), (199, 0), (0, 20)):  # 5 pixels per degree, up is more
+        drag(viewer_3d, (150, 100), (150, end), button=RIGHT, modifiers=Qt.KeyboardModifier.ShiftModifier)
+        assert camera.perspective == pytest.approx(expected)
+
+
+@pytest.mark.parametrize('ndisplay', [2, 3])
+def test_wheel_with_a_key_moves_through_slices(viewer, ndisplay):
+    """That's napari's, so the camera stays."""
+    viewer.add_image(np.zeros((9, 20, 20, 20)))
+    viewer.dims.ndisplay = ndisplay
+    viewer.dims.set_current_step(0, 4)
+    zoom = viewer.scene.camera.zoom
+    wheel(viewer, 40, 60, 1, modifiers=Qt.KeyboardModifier.ControlModifier)
+    assert viewer.scene.camera.zoom == zoom
+    assert viewer.dims.current_step[0] != 4
 
 
 def test_cursor_reports_position_and_value(viewer):

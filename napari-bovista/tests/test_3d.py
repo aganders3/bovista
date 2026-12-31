@@ -5,9 +5,11 @@ from conftest import (
     canvas_of,
     data_under_pixels,
     image_colors,
+    look_at_middle,
     shoot,
     wait_until_loaded,
 )
+from napari.utils import Colormap
 
 
 @pytest.fixture
@@ -96,6 +98,27 @@ def test_iso_and_translucent_draw_something(viewer):
         assert image[100, 150, 0] > 40, rendering
         assert image[100, 150, 1:].max() <= 80, rendering  # highlights
         assert image[5, 5].max() == 0, rendering
+
+
+@pytest.mark.parametrize('angles', [(0, 0, 0), (20, 50, -30)])
+def test_light_on_isosurfaces(viewer, angles):
+    """It comes from the viewer, so a ball gets darker towards its edge, on all sides alike."""
+    z, y, x = np.mgrid[-20:21, -20:21, -20:21]
+    ball = np.exp(-(z**2 + y**2 + x**2) / 200).astype('f4')
+    radius = 14
+    red = Colormap([[1, 0, 0, 1], [1, 0, 0, 1]])
+    viewer.add_image(
+        ball, rendering='iso', iso_threshold=np.exp(-(radius**2) / 200), contrast_limits=(0, 1), colormap=red
+    )
+    image = look_at_middle(viewer, angles)
+    rows, cols = np.mgrid[:200, :300] + 0.5
+    distance = np.hypot(rows - 100, cols - 150) / 4 / radius
+    facing = np.sqrt(1 - distance.clip(0, 1) ** 2)  # cosine between the surface's normal and the light
+    highlight = 0.3 * (2 * facing**2 - 1).clip(0) ** 32
+    expected = np.stack([0.2 + 0.7 * facing + highlight, highlight, highlight], axis=-1).clip(0, 1) * 255
+    error = np.abs(image - expected).max(axis=-1)
+    assert error[distance < 0.85].max() < 8
+    assert not image[distance > 1.05].any()
 
 
 def test_plane(viewer, volume):
