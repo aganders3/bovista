@@ -4,8 +4,6 @@
 //!
 //! `#[path]`-included into each example binary; self-contained (no `super::`).
 
-#![allow(dead_code)]
-
 use bovista::{Camera, ProjectionMode};
 
 /// Largest of the (z, y, x) world extents.

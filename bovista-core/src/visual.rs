@@ -53,15 +53,6 @@ impl VertexFormat {
             VertexFormat::Uint32x4 => wgpu::VertexFormat::Uint32x4,
         }
     }
-
-    pub fn size(&self) -> u64 {
-        match self {
-            VertexFormat::Float32 | VertexFormat::Uint32 => 4,
-            VertexFormat::Float32x2 | VertexFormat::Uint32x2 => 8,
-            VertexFormat::Float32x3 | VertexFormat::Uint32x3 => 12,
-            VertexFormat::Float32x4 | VertexFormat::Uint32x4 => 16,
-        }
-    }
 }
 
 /// Describes a vertex attribute for dynamic vertex buffer layouts
@@ -82,20 +73,6 @@ pub struct VertexBufferLayout {
 }
 
 impl VertexBufferLayout {
-    /// Attributes that follow each other without gaps, as (location, format).
-    pub fn packed(attributes: &[(u32, VertexFormat)]) -> Self {
-        let mut stride = 0;
-        let attributes = attributes
-            .iter()
-            .map(|(location, format)| {
-                let offset = stride;
-                stride += format.size();
-                VertexAttribute { location: *location, format: format.clone(), offset }
-            })
-            .collect();
-        Self { attributes, stride }
-    }
-
     /// From a (location, name of the format, offset) for each attribute.
     pub fn from_names(stride: u64, attributes: &[(u32, String, u64)]) -> Result<Self, String> {
         if stride == 0 {

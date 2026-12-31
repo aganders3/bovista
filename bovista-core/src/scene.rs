@@ -451,8 +451,10 @@ mod tests {
     const GLASS: DepthUse = DepthUse::Writes { see_through: true };
     const FOG: DepthUse = DepthUse::Reads;
 
-    /// (in_order, solids, whether any is see-through, readers) of each wave.
-    fn waves(visuals: &[(Option<Viewport>, DepthUse)]) -> Vec<(Vec<usize>, Vec<usize>, bool, Vec<usize>)> {
+    /// (in_order, solids, whether any is see-through, readers)
+    type Summary = (Vec<usize>, Vec<usize>, bool, Vec<usize>);
+
+    fn waves(visuals: &[(Option<Viewport>, DepthUse)]) -> Vec<Summary> {
         plan_waves(visuals.iter().enumerate().map(|(i, &(viewport, depth_use))| (i, viewport, depth_use)))
             .into_iter()
             .map(|w| (w.in_order, w.solids, !w.see_through.is_empty(), w.readers))

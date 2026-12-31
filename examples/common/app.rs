@@ -12,8 +12,6 @@
 //!
 //! `#[path]`-included into each example binary; self-contained (no `super::`).
 
-#![allow(dead_code)]
-
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -45,33 +43,16 @@ pub struct BuildCtx<'a> {
     pub height: u32,
 }
 
-/// Context handed to per-frame input callbacks.
-pub struct FrameCtx<'a> {
-    pub renderer: &'a Renderer,
-    pub scene: &'a mut Scene,
-    pub camera: &'a mut Camera,
-    pub width: u32,
-    pub height: u32,
-}
-
 /// Interface each native example implements.
 pub trait ExampleApp {
     /// Build the visual(s), wire the loader slots, add to the scene, and frame
     /// the camera. Called once, after the GPU is up.
     fn build(&mut self, ctx: &mut BuildCtx);
     /// A key was pressed (logical key). Drag/zoom are handled by the harness.
-    fn on_key(&mut self, key: &Key, ctx: &mut FrameCtx);
+    fn on_key(&mut self, key: &Key, camera: &mut Camera);
     /// Right- or middle-button drag, in pixels. `shift` reflects the modifier.
     #[allow(unused_variables)]
-    fn on_secondary_drag(
-        &mut self,
-        dx: f32,
-        dy: f32,
-        shift: bool,
-        btn: SecondaryButton,
-        ctx: &mut FrameCtx,
-    ) {
-    }
+    fn on_secondary_drag(&mut self, dx: f32, dy: f32, shift: bool, btn: SecondaryButton) {}
     /// Emit a one-line console status (called ~1 Hz).
     fn print_stats(&mut self);
     /// Help text printed once at startup.
@@ -158,14 +139,7 @@ impl<A: ExampleApp> ApplicationHandler for Harness<A> {
         let info = adapter.get_info();
         println!("[app] adapter: {} ({:?})", info.name, info.backend);
 
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("example-device"),
-            required_features: adapter.features() & bovista::visuals::OPTIONAL_FEATURES,
-            required_limits: wgpu::Limits::default(),
-            memory_hints: Default::default(),
-            trace: wgpu::Trace::Off,
-        }))
-        .expect("request_device failed");
+        let (device, queue) = pollster::block_on(bovista::request_device(&adapter)).expect("request_device failed");
 
         let caps = surface.get_capabilities(&adapter);
         // Non-sRGB format + Opaque alpha so bovista's premultiplied output is
@@ -240,17 +214,7 @@ impl<A: ExampleApp> ApplicationHandler for Harness<A> {
 
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state == ElementState::Pressed {
-                    let (w, h) = self.size();
-                    if let Some(renderer) = &self.renderer {
-                        let mut ctx = FrameCtx {
-                            renderer,
-                            scene: &mut self.scene,
-                            camera: &mut self.camera,
-                            width: w,
-                            height: h,
-                        };
-                        self.app.on_key(&event.logical_key, &mut ctx);
-                    }
+                    self.app.on_key(&event.logical_key, &mut self.camera);
                 }
             }
 
@@ -285,18 +249,7 @@ impl<A: ExampleApp> ApplicationHandler for Harness<A> {
                     } else {
                         SecondaryButton::Middle
                     };
-                    let (w, h) = self.size();
-                    let shift = self.shift;
-                    if let Some(renderer) = &self.renderer {
-                        let mut ctx = FrameCtx {
-                            renderer,
-                            scene: &mut self.scene,
-                            camera: &mut self.camera,
-                            width: w,
-                            height: h,
-                        };
-                        self.app.on_secondary_drag(dx, dy, shift, btn, &mut ctx);
-                    }
+                    self.app.on_secondary_drag(dx, dy, self.shift, btn);
                 }
             }
 

@@ -183,15 +183,6 @@ li {
     margin: 0.25em 0;
 }
 
-/* Checkmarks for benefits */
-li:has(> .checkmark)::marker {
-    content: "✅ ";
-}
-
-li:has(> .crossmark)::marker {
-    content: "❌ ";
-}
-
 /* Code inline highlights */
 code {
     background-color: var(--inline-code-bg);
@@ -211,15 +202,6 @@ h2 {
 h3 {
     margin-top: 1.5em;
     margin-bottom: 0.5em;
-}
-
-/* Info boxes */
-.info-box {
-    padding: 1em;
-    margin: 1em 0;
-    border-radius: 4px;
-    background-color: var(--quote-bg);
-    border-left: 4px solid var(--quote-border);
 }
 
 /* Next chapter link styling */
