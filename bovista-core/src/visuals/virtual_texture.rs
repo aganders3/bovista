@@ -447,7 +447,7 @@ impl VirtualTextureData {
             }
         }
 
-        let page_table = PageTable::new(device, &lod_levels);
+        let page_table = PageTable::new(device, &lod_levels)?;
 
         Ok(Self {
             loader: TileLoader::new(TileLayout {
@@ -542,7 +542,7 @@ impl VirtualTextureData {
     pub fn uniforms(&self) -> VTUniforms {
         VTUniforms {
             lod_count: self.levels.len().min(VT_MAX_LODS) as u32,
-            page_table_width: self.page_table.width,
+            page_table_shifts: self.page_table.shifts(),
             target_lod: self.cached_ideal_lod as u32,
             desired_t: self.desired_t(),
             apron: self.apron(),
@@ -959,9 +959,10 @@ impl VirtualTextureData {
         let base_dims = xyz(self.levels[0].volume_size);
         let base_voxel = xyz(self.levels[0].voxel_size);
         let mut lods = [VTLodInfo::default(); VT_MAX_LODS];
-        for (info, level) in lods.iter_mut().zip(&self.levels) {
+        for (lod, (info, level)) in lods.iter_mut().zip(&self.levels).enumerate() {
             let voxel = xyz(level.voxel_size);
             info.grid_dims = xyz(level.grid_size());
+            info.first_tile = self.page_table.first_tile(lod);
             info.volume_dims = xyz(level.volume_size);
             info.tile_dims = xyz(level.tile_size);
             for a in 0..3 {

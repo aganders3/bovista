@@ -220,7 +220,8 @@ pub const VT_MAX_LODS: usize = 16;
 pub struct VTLodInfo {
     /// Number of tiles in (x, y, z) at this LOD (ceil).
     pub grid_dims: [u32; 3],
-    pub _pad: u32,
+    /// How many tiles the levels before this one have, which come first in the page table.
+    pub first_tile: u32,
     /// Voxels of this LOD per unit of volume UV, per axis (x, y, z). From the
     /// LOD-0 extent and this level's voxel size, so it needn't equal
     /// `volume_dims` when a pyramid level was rounded up or down.
@@ -238,7 +239,7 @@ pub struct VTLodInfo {
 impl Default for VTLodInfo {
     fn default() -> Self {
         Self {
-            grid_dims: [1; 3], _pad: 0,
+            grid_dims: [1; 3], first_tile: 0,
             uv_to_voxel: [1.0; 3], reach: 0.0,
             volume_dims: [1; 3], _pad4: 0,
             tile_dims: [1; 3], _pad5: 0,
@@ -256,8 +257,8 @@ pub struct VTUniforms {
     pub contrast_max: f32,
     /// Non-zero enables debug LOD tinting (green=LOD0, red=coarsest).
     pub debug_mode: u32,
-    /// Width of the page table texture (for linear→2D index mapping in the shader).
-    pub page_table_width: u32,
+    /// The size of the page table: see `PageTable::shifts`.
+    pub page_table_shifts: u32,
     /// The finest LOD in use in this frame (accounts for lod_bias and camera distance).
     /// Volumes start their page-table walk here rather than at LOD 0; slices have
     /// [`VTLodInfo::reach`].
@@ -301,7 +302,7 @@ impl Default for VTUniforms {
             contrast_min: 0.0,
             contrast_max: 1.0,
             debug_mode: 0,
-            page_table_width: 1,
+            page_table_shifts: 0,
             target_lod: 0,
             desired_t: 0,
             opacity: 1.0,
