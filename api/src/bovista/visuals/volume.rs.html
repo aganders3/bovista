@@ -285,7 +285,7 @@
 <a href=#285 id=285 data-nosnippet>285</a>        <span class="comment">// Grayscale with proportional alpha
 <a href=#286 id=286 data-nosnippet>286</a>        </span><span class="kw">let </span>gray = (<span class="number">0</span>..=<span class="number">255u8</span>).flat_map(|v| [v, v, v, v]).collect();
 <a href=#287 id=287 data-nosnippet>287</a>        <span class="kw">let </span>tiled = TiledState::new(device, lod_levels, atlas, is_labels, <span class="bool-val">true</span>, gray)<span class="question-mark">?</span>;
-<a href=#288 id=288 data-nosnippet>288</a>        <span class="kw">let </span>filterable = tiled.vt.atlas_format != wgpu::TextureFormat::R32Float
+<a href=#288 id=288 data-nosnippet>288</a>        <span class="kw">let </span>filterable = tiled.vt.atlas_format() != wgpu::TextureFormat::R32Float
 <a href=#289 id=289 data-nosnippet>289</a>            || device.features().contains(wgpu::Features::FLOAT32_FILTERABLE);
 <a href=#290 id=290 data-nosnippet>290</a>
 <a href=#291 id=291 data-nosnippet>291</a>        <span class="kw">let </span>vt_uniform_buffer = uniform_buffer::&lt;VTUniforms&gt;(device, <span class="string">"Volume VT Uniform Buffer"</span>);

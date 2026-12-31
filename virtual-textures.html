@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-605a4d06.js";
+            window.path_to_searchindex_js = "searchindex-c4cf5d0e.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -200,7 +200,7 @@ Atlas slot index → 3D atlas sample
 <ol>
 <li><strong>LOD selection</strong> — the size of a voxel on screen selects the ideal LOD (biased by <code>lod_bias</code>): one for a whole slice, and one for each part of a volume.</li>
 <li><strong>Tile visibility</strong> — finds which tiles of those LODs are in view, and on the slice plane for slices. The coarsest tiles in view are always included, as a fallback. If all of them don’t fit in the atlas, coarser LODs are used.</li>
-<li><strong>Upload arrived tiles</strong> — moves tiles from <code>PendingChunks</code>, where they’re pushed, into atlas slots, and updates the page table. That’s 16 per frame, unless you change it. Tiles in another format, or larger than their level’s tile size, are left out with a warning in the log, and not asked for again.</li>
+<li><strong>Upload arrived tiles</strong> — moves tiles that were pushed to the <code>TileLoader</code> into atlas slots, and updates the page table. That’s 32 MB per frame, unless you change it. What takes longer was done when they were pushed, usually in other threads: padding them to the size of a slot, and finding their lowest and highest value. Tiles in another format, or larger than their level’s tile size, are left out with a warning in the log, and not asked for again.</li>
 <li><strong>Publish wanted tiles</strong> — lists the key <code>(lod, t, z, y, x)</code> of each tile that’s missing, with a priority (lower = more urgent). There are at most 512 at a time, counting those that wait for step 3.</li>
 </ol>
 <p>Loading is <strong>pull-based</strong>: the engine only publishes what it wants; the app polls that set and pushes tiles back, with no engine callback on the hot path and implicit cancellation (a tile that leaves the view simply drops out of the set). The poll-loop API — <code>wanted_keys()</code> / <code>wantedKeys()</code> and <code>set_chunk_data_u16()</code> / <code>setChunkDataU16()</code> — is covered in the <a href="./12-python.html#tile-loading">Python API</a> and <a href="./13-wasm.html#tile-loading">JavaScript API</a>.</p>
@@ -255,9 +255,9 @@ for (var lod = ideal_lod; lod &lt;= max_lod; lod++) {
 <tr><td><code>VirtualTextureData</code></td><td>Orchestrates streaming, atlas, page table, LOD selection</td></tr>
 <tr><td><code>AtlasAllocator</code></td><td>Slot assignment and LRU eviction in the 3D atlas texture</td></tr>
 <tr><td><code>PageTable</code></td><td>GPU indirection: maps <code>(lod, t, z, y, x)</code> → atlas slot</td></tr>
-<tr><td><code>PendingChunks</code></td><td>Lock-protected queue for tile data pushed from background threads</td></tr>
+<tr><td><code>TileLoader</code></td><td>Has the tiles that are wanted, and takes and prepares those that are pushed, from any thread</td></tr>
 <tr><td>Wanted set</td><td>Engine-published set of desired tiles; the loader polls it via <code>wanted_keys()</code></td></tr>
-<tr><td><code>set_chunk_data_u16()</code></td><td>Pushes arrived tile data into <code>PendingChunks</code></td></tr>
+<tr><td><code>set_chunk_data_u16()</code></td><td>Pushes arrived tile data to the <code>TileLoader</code></td></tr>
 </tbody>
 </table>
 </div>

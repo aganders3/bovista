@@ -306,9 +306,10 @@ export class Image {
      */
     setLodBias(bias: number): void;
     /**
-     * Tiles uploaded per frame (default 16).
+     * How much to upload per frame (32 MB by default), or undefined for all that's
+     * there. At least one tile always goes, and small ones count as 512 KB.
      */
-    setMaxTilesPerFrame(tiles: number): void;
+    setMaxBytesPerFrame(bytes?: number | null): void;
     /**
      * Set per-visual opacity in [0, 1].
      */
@@ -489,9 +490,10 @@ export class LabelVolume {
      */
     setLodBias(bias: number): void;
     /**
-     * Tiles uploaded per frame (default 16).
+     * How much to upload per frame (32 MB by default), or undefined for all that's
+     * there. At least one tile always goes, and small ones count as 512 KB.
      */
-    setMaxTilesPerFrame(tiles: number): void;
+    setMaxBytesPerFrame(bytes?: number | null): void;
     /**
      * Set per-visual opacity in [0, 1].
      */
@@ -659,9 +661,10 @@ export class Labels {
      */
     setLodBias(bias: number): void;
     /**
-     * Tiles uploaded per frame (default 16).
+     * How much to upload per frame (32 MB by default), or undefined for all that's
+     * there. At least one tile always goes, and small ones count as 512 KB.
      */
-    setMaxTilesPerFrame(tiles: number): void;
+    setMaxBytesPerFrame(bytes?: number | null): void;
     /**
      * Set per-visual opacity in [0, 1].
      */
@@ -1335,9 +1338,10 @@ export class Volume {
      */
     setLodBias(bias: number): void;
     /**
-     * Tiles uploaded per frame (default 16).
+     * How much to upload per frame (32 MB by default), or undefined for all that's
+     * there. At least one tile always goes, and small ones count as 512 KB.
      */
-    setMaxTilesPerFrame(tiles: number): void;
+    setMaxBytesPerFrame(bytes?: number | null): void;
     /**
      * Set per-visual opacity in [0, 1].
      */
@@ -1422,7 +1426,7 @@ export interface InitOutput {
     readonly jsimage_setDisplayColors: (a: number, b: number) => [number, number];
     readonly jsimage_setInterpolation: (a: number, b: number) => [number, number];
     readonly jsimage_setLodBias: (a: number, b: number) => [number, number];
-    readonly jsimage_setMaxTilesPerFrame: (a: number, b: number) => [number, number];
+    readonly jsimage_setMaxBytesPerFrame: (a: number, b: number) => [number, number];
     readonly jsimage_setOpacity: (a: number, b: number) => [number, number];
     readonly jsimage_setPrefetch: (a: number, b: number, c: number) => [number, number];
     readonly jsimage_setSliceFromAngles: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
@@ -1455,7 +1459,7 @@ export interface InitOutput {
     readonly jslabels_setLabelSeed: (a: number, b: number) => [number, number];
     readonly jslabels_setLabelTable: (a: number, b: number, c: number) => [number, number];
     readonly jslabels_setLodBias: (a: number, b: number) => [number, number];
-    readonly jslabels_setMaxTilesPerFrame: (a: number, b: number) => [number, number];
+    readonly jslabels_setMaxBytesPerFrame: (a: number, b: number) => [number, number];
     readonly jslabels_setOpacity: (a: number, b: number) => [number, number];
     readonly jslabels_setPrefetch: (a: number, b: number, c: number) => [number, number];
     readonly jslabels_setSliceFromAngles: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
@@ -1487,7 +1491,7 @@ export interface InitOutput {
     readonly jslabelvolume_setLabelSeed: (a: number, b: number) => [number, number];
     readonly jslabelvolume_setLabelTable: (a: number, b: number, c: number) => [number, number];
     readonly jslabelvolume_setLodBias: (a: number, b: number) => [number, number];
-    readonly jslabelvolume_setMaxTilesPerFrame: (a: number, b: number) => [number, number];
+    readonly jslabelvolume_setMaxBytesPerFrame: (a: number, b: number) => [number, number];
     readonly jslabelvolume_setOpacity: (a: number, b: number) => [number, number];
     readonly jslabelvolume_setPrefetch: (a: number, b: number, c: number) => [number, number];
     readonly jslabelvolume_setRelativeStepSize: (a: number, b: number) => [number, number];
@@ -1599,7 +1603,7 @@ export interface InitOutput {
     readonly jsvolume_setDisplayColors: (a: number, b: number) => [number, number];
     readonly jsvolume_setInterpolation: (a: number, b: number) => [number, number];
     readonly jsvolume_setLodBias: (a: number, b: number) => [number, number];
-    readonly jsvolume_setMaxTilesPerFrame: (a: number, b: number) => [number, number];
+    readonly jsvolume_setMaxBytesPerFrame: (a: number, b: number) => [number, number];
     readonly jsvolume_setOpacity: (a: number, b: number) => [number, number];
     readonly jsvolume_setPrefetch: (a: number, b: number, c: number) => [number, number];
     readonly jsvolume_setRelativeStepSize: (a: number, b: number) => [number, number];

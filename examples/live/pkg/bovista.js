@@ -608,11 +608,12 @@ export class Image {
         }
     }
     /**
-     * Tiles uploaded per frame (default 16).
-     * @param {number} tiles
+     * How much to upload per frame (32 MB by default), or undefined for all that's
+     * there. At least one tile always goes, and small ones count as 512 KB.
+     * @param {number | null} [bytes]
      */
-    setMaxTilesPerFrame(tiles) {
-        const ret = wasm.jsimage_setMaxTilesPerFrame(this.__wbg_ptr, tiles);
+    setMaxBytesPerFrame(bytes) {
+        const ret = wasm.jsimage_setMaxBytesPerFrame(this.__wbg_ptr, isLikeNone(bytes) ? Number.MAX_SAFE_INTEGER : (bytes) >>> 0);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -1096,11 +1097,12 @@ export class LabelVolume {
         }
     }
     /**
-     * Tiles uploaded per frame (default 16).
-     * @param {number} tiles
+     * How much to upload per frame (32 MB by default), or undefined for all that's
+     * there. At least one tile always goes, and small ones count as 512 KB.
+     * @param {number | null} [bytes]
      */
-    setMaxTilesPerFrame(tiles) {
-        const ret = wasm.jslabelvolume_setMaxTilesPerFrame(this.__wbg_ptr, tiles);
+    setMaxBytesPerFrame(bytes) {
+        const ret = wasm.jslabelvolume_setMaxBytesPerFrame(this.__wbg_ptr, isLikeNone(bytes) ? Number.MAX_SAFE_INTEGER : (bytes) >>> 0);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -1539,11 +1541,12 @@ export class Labels {
         }
     }
     /**
-     * Tiles uploaded per frame (default 16).
-     * @param {number} tiles
+     * How much to upload per frame (32 MB by default), or undefined for all that's
+     * there. At least one tile always goes, and small ones count as 512 KB.
+     * @param {number | null} [bytes]
      */
-    setMaxTilesPerFrame(tiles) {
-        const ret = wasm.jslabels_setMaxTilesPerFrame(this.__wbg_ptr, tiles);
+    setMaxBytesPerFrame(bytes) {
+        const ret = wasm.jslabels_setMaxBytesPerFrame(this.__wbg_ptr, isLikeNone(bytes) ? Number.MAX_SAFE_INTEGER : (bytes) >>> 0);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -3276,11 +3279,12 @@ export class Volume {
         }
     }
     /**
-     * Tiles uploaded per frame (default 16).
-     * @param {number} tiles
+     * How much to upload per frame (32 MB by default), or undefined for all that's
+     * there. At least one tile always goes, and small ones count as 512 KB.
+     * @param {number | null} [bytes]
      */
-    setMaxTilesPerFrame(tiles) {
-        const ret = wasm.jsvolume_setMaxTilesPerFrame(this.__wbg_ptr, tiles);
+    setMaxBytesPerFrame(bytes) {
+        const ret = wasm.jsvolume_setMaxBytesPerFrame(this.__wbg_ptr, isLikeNone(bytes) ? Number.MAX_SAFE_INTEGER : (bytes) >>> 0);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
@@ -4487,12 +4491,12 @@ function __wbg_get_imports() {
             arg0.writeTexture(arg1, arg2, arg3, arg4);
         }, arguments); },
         __wbindgen_cast_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 225, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 229, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue__core_37adf5fa73ae8b92___result__Result_____wasm_bindgen_a0c3c95190c59f21___JsError___true_);
             return ret;
         },
         __wbindgen_cast_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("GPUUncapturedErrorEvent")], shim_idx: 199, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("GPUUncapturedErrorEvent")], shim_idx: 203, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_a0c3c95190c59f21___convert__closures_____invoke___wasm_bindgen_a0c3c95190c59f21___JsValue______true_);
             return ret;
         },

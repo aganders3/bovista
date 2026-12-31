@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-605a4d06.js";
+            window.path_to_searchindex_js = "searchindex-c4cf5d0e.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -273,7 +273,7 @@ image.setClipRegion(region);          // only show what's in a ClipRegion; clear
 image.setLodBias(bias);               // higher for finer levels
 image.setDesiredTimepoint(t);
 image.setPrefetch(lookahead, tCount); // also load the next timepoints, of so many in all
-image.setMaxTilesPerFrame(n);         // uploads; 16 if not set
+image.setMaxBytesPerFrame(n);         // uploads; 32 MB if not set
 image.getStats();                     // [loaded, visible] tiles
 image.pendingCount();                 // tiles to upload; if not 0, draw another frame
 </code></pre>

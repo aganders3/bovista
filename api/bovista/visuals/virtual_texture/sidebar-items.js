@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["DEFAULT_TILES_PER_FRAME","MAX_ATLAS_COUNT"],"fn":["push_tile","wanted_sorted"],"struct":["LodLevelConfig","PrepareStats","VirtualTextureData"],"type":["PendingChunks","Wanted"]};
+window.SIDEBAR_ITEMS = {"constant":["DEFAULT_BYTES_PER_FRAME","MAX_ATLAS_COUNT"],"struct":["LodLevelConfig","PrepareStats","VirtualTextureData"]};

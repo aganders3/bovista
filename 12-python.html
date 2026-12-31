@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-605a4d06.js";
+            window.path_to_searchindex_js = "searchindex-c4cf5d0e.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fcde852b.js"></script>
@@ -429,7 +429,8 @@ viewer.add(custom)
 <li><code>image.set_chunk_data_u16(lod, t, z, y, x, array)</code> pushes a tile back. There’s one for each kind of data; see below. Pushing one that’s loaded replaces it, such as after an edit. One that’s larger than its level’s <code>chunk_size</code> is dropped.</li>
 <li><code>image.set_desired_timepoint(t)</code> chooses the timepoint to show, from 0. Tiles of others stay cached. Until all of its own are there, coarser ones stand in.</li>
 <li><code>image.set_prefetch(lookahead, t_count)</code> also asks for the next <code>lookahead</code> timepoints, of <code>t_count</code> in all, for smooth playback. They come after those of the timepoint that’s shown, and only as far as the atlas has room.</li>
-<li>At most 16 tiles are uploaded per frame (<code>image.set_max_tiles_per_frame(n)</code>). If <code>image.pending_count()</code> is nonzero after a frame, draw another.</li>
+<li>Pushing a tile gets it ready for the GPU, so do that in the threads that load them. Other Python threads go on in the meantime.</li>
+<li>At most 32 MB are uploaded per frame (<code>image.set_max_bytes_per_frame(n)</code>, or <code>None</code> for no limit). Small tiles count as 512 KB. If <code>image.pending_count()</code> is nonzero after a frame, draw another.</li>
 </ul>
 <h3 id="atlas-formats"><a class="header" href="#atlas-formats">Atlas formats</a></h3>
 <p><code>atlas_format</code>, for the constructors, is how the GPU keeps tiles. It decides which data you can push, and the units of <code>set_contrast</code>:</p>
