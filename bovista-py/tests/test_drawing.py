@@ -3,6 +3,10 @@
 How it's drawn is tested in Rust, in bovista-core/tests, and through napari-bovista.
 """
 
+import sys
+import threading
+import time
+
 import bovista as bv
 import numpy as np
 import pytest
@@ -347,6 +351,63 @@ def test_errors_of_the_gpu_can_be_caught(viewer):
         viewer.render_to_array()
     visual.set_texture(None)  # it still works
     assert color_at(viewer) == [255, 0, 0, 255]
+
+
+def test_other_threads_go_on(viewer):
+    viewer.add(bv.Image(viewer, make_levels(), max_tiles=50))
+    go, ran = [], []
+
+    def wait():
+        while not go:
+            time.sleep(0)
+        ran.append(True)
+
+    thread = threading.Thread(target=wait)
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1000)  # threads only take turns if one lets the others
+    try:
+        thread.start()
+        go.append(True)
+        end = time.perf_counter() + 5
+        while not ran and time.perf_counter() < end:
+            viewer.render_to_array()
+        assert ran
+    finally:
+        sys.setswitchinterval(interval)
+        thread.join()
+
+
+def test_visuals_can_be_used_while_drawing(viewer):
+    image = bv.Volume(viewer, make_levels(), max_tiles=50)
+    points = bv.Markers(viewer)  # out of view
+    viewer.add(image)
+    viewer.add(points)
+    done, errors = [], []
+
+    def work():
+        try:
+            while not done:
+                for n in (1, 1000):  # a frame has either
+                    color = np.ones((n, 4), 'f4')
+                    points.set_data(np.full((n, 3), 1e3, 'f4'), color[:, 0], color, color, color[:, 0], np.zeros(n, 'u4'))
+                image.get_stats()
+                for *key, _ in image.wanted_keys():
+                    image.set_chunk_data_u8(*key, np.full((16, 16, 16), 255, np.uint8))
+        except Exception as error:
+            errors.append(error)
+
+    threads = [threading.Thread(target=work) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    try:
+        for _ in range(100):
+            viewer.render_to_array()
+    finally:
+        done.append(True)
+        for thread in threads:
+            thread.join()
+    assert not errors
+    assert color_at(viewer) == WHITE
 
 
 def test_canvases_can_be_too_large(viewer):
