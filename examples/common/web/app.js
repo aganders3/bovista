@@ -4,8 +4,12 @@ import { Contrast } from './contrast.js';
 import { DATASETS } from './datasets.js';
 import { openOmeZarr } from './ome_zarr.js';
 import { TileLoader } from './tile_loader.js';
+import { listenToTouch } from './touch.js';
 
 const GIB = 1024 ** 3;
+
+// Tablets and phones close pages that use much memory.
+const HAS_LITTLE_MEMORY = matchMedia('(pointer: coarse)').matches;
 
 const CHANNEL_COLORS = [
     [255, 0, 0], [0, 255, 0], [0, 128, 255],
@@ -52,7 +56,8 @@ function tilesThatFit(bytes, [depth, height, width]) {
  * - `createVisual(app, levels, maxTiles, channel)` makes the visual of one channel.
  * - `applySettings(app)` sets what the page's controls say. Called with new visuals.
  * - `onDataset(app)`, if any, resets what depends on the dataset.
- * - `onDrag(app, dx, dy, event)` handles drags with the left and right buttons.
+ * - `onDrag(app, dx, dy, { buttons, shiftKey })` handles drags with the left and right buttons.
+ *   Two fingers are the right button, and three are that with Shift.
  */
 export class App {
     bovista = null;
@@ -162,7 +167,9 @@ export class App {
         }
         this.#applyContrast();
         this.#example.applySettings(this);
-        this.#loader = new TileLoader(this.visuals, this.dataset.readTile);
+        // Each tile takes a whole chunk, which can be larger, until it's loaded.
+        const maxPending = HAS_LITTLE_MEMORY ? Math.max(Math.floor(GIB / 8 / this.dataset.chunkBytes), 2) : Infinity;
+        this.#loader = new TileLoader(this.visuals, this.dataset.readTile, maxPending);
     }
 
     #frameCamera() {
@@ -190,6 +197,7 @@ export class App {
         const picker = element('dataset-select');
         for (const [key, { name }] of Object.entries(DATASETS)) picker.add(new Option(name, key));
         element('load-btn').disabled = false;
+        if (HAS_LITTLE_MEMORY) element('vram-budget').value = '0.5';
         element('load-btn').addEventListener('click', () => {
             if (picker.value) this.#load(DATASETS[picker.value]);
         });
@@ -202,16 +210,23 @@ export class App {
         const canvas = this.#canvas;
         let last = null;
         canvas.addEventListener('pointerdown', event => {
+            if (event.pointerType === 'touch') return; // see below
             // So that drags go on outside of the canvas, and end there
             canvas.setPointerCapture(event.pointerId);
             last = { x: event.clientX, y: event.clientY };
         });
         canvas.addEventListener('pointermove', event => {
-            if (!event.isPrimary || !canvas.hasPointerCapture(event.pointerId)) return;
+            if (event.pointerType === 'touch' || !event.isPrimary || !canvas.hasPointerCapture(event.pointerId)) return;
             const dx = event.clientX - last.x, dy = event.clientY - last.y;
             last = { x: event.clientX, y: event.clientY };
             if (event.buttons & 4) this.contrast.drag(dx, dy);
             else this.#example.onDrag(this, dx, dy, event);
+        });
+        listenToTouch(canvas, {
+            onDrag: (dx, dy, fingers) => {
+                this.#example.onDrag(this, dx, dy, { buttons: fingers > 1 ? 2 : 1, shiftKey: fingers > 2 });
+            },
+            onPinch: ratio => this.viewer.zoomCamera(-Math.log(ratio) / Math.log(1.001)),
         });
         canvas.addEventListener('wheel', event => {
             event.preventDefault();

@@ -21,6 +21,8 @@ What it looks like is set with `volume.set_rendering(...)` in Python and `volume
 | Middle-drag | Contrast: ↔ moves the window, ↕ changes its width. In Rust, right-drag too | browser and Rust |
 | D | Tint tiles by level, for direct rendering | browser and Rust |
 
+On a touch screen, in browsers: drag to orbit, and pinch to zoom.
+
 In Python and the browser, the rest is in the window or page: rendering, contrast, density, step size, LOD bias, and views for debugging. In Rust, everything has a key, which it lists when it starts.
 
 ## API pattern (Python)
