@@ -36,7 +36,37 @@ pytestmark = pytest.mark.skipif(
     not (CHROME and IS_BUILT) and 'CI' not in os.environ, reason='needs Chrome and the page, which development.md tells how to build'
 )
 # Draws without a GPU, as in bovista-wasm/tests/run.mjs
+IS_SOFTWARE = sys.platform == 'linux' and 'CI' in os.environ
 SOFTWARE = ['--enable-features=Vulkan', '--use-angle=vulkan', '--disable-vulkan-surface']
+MOUSE = '--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2'
+# Screenshots leave out what WebGPU draws there, so the page draws in a texture that can be read
+READABLE = """
+GPUCanvasContext.prototype.configure = function ({ device, format, usage = GPUTextureUsage.RENDER_ATTACHMENT, viewFormats = [] }) {
+  const { width, height } = this.canvas;
+  window.drawn?.texture.destroy();
+  const texture = device.createTexture({ size: [width, height], format, usage: usage | GPUTextureUsage.COPY_SRC, viewFormats });
+  window.drawn = { device, texture };
+};
+GPUCanvasContext.prototype.getCurrentTexture = () => window.drawn.texture;
+"""
+READ = """(async () => {
+  if (!window.drawn) return null;
+  const { device, texture } = window.drawn;
+  const { width, height, format } = texture;
+  const bytesPerRow = Math.ceil(width / 64) * 256;
+  const buffer = device.createBuffer({ size: bytesPerRow * height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  const encoder = device.createCommandEncoder();
+  encoder.copyTextureToBuffer({ texture }, { buffer, bytesPerRow }, [width, height]);
+  device.queue.submit([encoder.finish()]);
+  await buffer.mapAsync(GPUMapMode.READ);
+  const data = await new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(',')[1]);
+    reader.readAsDataURL(new Blob([buffer.getMappedRange()]));
+  });
+  buffer.destroy();
+  return { data, width, height, isBgr: format.startsWith('bgra') };
+})()"""
 TIMEOUT = 20_000  # ms
 SHIFT = 8  # as Chrome numbers them
 
@@ -48,11 +78,10 @@ class Browser:
     """
 
     def __init__(self, profile):
-        is_software = sys.platform == 'linux' and 'CI' in os.environ
         self._process = subprocess.Popen(
             [
                 CHROME, '--headless=new', '--no-first-run', '--enable-unsafe-webgpu', '--remote-debugging-port=0',
-                f'--user-data-dir={profile}', *(SOFTWARE if is_software else []), 'about:blank',
+                f'--user-data-dir={profile}', MOUSE, *(SOFTWARE if IS_SOFTWARE else []), 'about:blank',
             ],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
@@ -119,6 +148,8 @@ class Tab:
         self.call('Runtime.enable')
         self.call('Page.enable')
         self.call('Emulation.setDeviceMetricsOverride', width=1000, height=700, deviceScaleFactor=1, mobile=False)
+        if IS_SOFTWARE:
+            self.call('Page.addScriptToEvaluateOnNewDocument', source=READABLE)
         self.call('Page.navigate', url=url)
 
     def _on_event(self, method, params):
@@ -148,10 +179,10 @@ class Tab:
         return value
 
     def wait_for_text(self, text):
-        self.wait_for(f"document.body.innerText.replace(/\\s+/g, ' ').includes({json.dumps(text)})")
+        self.wait_for(f"(document.body?.innerText ?? '').replace(/\\s+/g, ' ').includes({json.dumps(text)})")
 
     def text(self):
-        return self.evaluate('document.body.innerText')
+        return self.evaluate('document.body?.innerText')
 
     def box(self, element):
         """Left, top, width and height of what the code ``element`` finds."""
@@ -194,6 +225,9 @@ class Tab:
     def shoot(self):
         """What the canvas shows, as an (h, w, 3) int array."""
         x, y, width, height = self.box("document.getElementById('canvas')")
+        if (drawn := self.evaluate(READ)) is not None:
+            image = np.frombuffer(base64.b64decode(drawn['data']), np.uint8).reshape(drawn['height'], -1, 4)
+            return image[:, :drawn['width'], [2, 1, 0] if drawn['isBgr'] else [0, 1, 2]].astype(int)
         clip = {'x': x, 'y': y, 'width': width, 'height': height, 'scale': 1}
         data = base64.b64decode(self.call('Page.captureScreenshot', format='png', clip=clip)['data'])
         return iio.imread(BytesIO(data), extension='.png')[..., :3].astype(int)
